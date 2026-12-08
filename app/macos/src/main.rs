@@ -1,0 +1,33 @@
+//! School of Voice for macOS.
+//!
+//! Run with no arguments it is the app: a menu bar item, and the capture service behind it.
+//! With a subcommand it is a tool for looking at what the app does (`cli.rs`).
+
+#[cfg(not(target_os = "macos"))]
+compile_error!("this is the macOS app; other systems get an app of their own on the same core");
+
+mod app;
+mod cli;
+mod glyph;
+mod log;
+mod mic_access;
+mod names;
+mod status_item;
+
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        None => app::run(),
+        Some("--version" | "-V") => {
+            println!("school-of-voice {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Some("--help" | "-h" | "help") => {
+            print!("{}", cli::HELP);
+            ExitCode::SUCCESS
+        }
+        Some(command) => cli::run(command, &args[1..]),
+    }
+}

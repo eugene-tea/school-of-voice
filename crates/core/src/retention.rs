@@ -1,0 +1,348 @@
+//! The purge: nothing about a day's speech outlives the retention.
+//!
+//! Clips, their transcripts and scores, daily reports and practice attempts go once they
+//! are older than the retention (7 days at most, [`crate::MAX_RETENTION_DAYS`]). Only
+//! `progress_stats` stays: averages by sound and by word, with no audio, sentence, app or
+//! time of day.
+//!
+//! The files are the ground truth. A clip file older than the retention is deleted whether
+//! or not the database knows it, so a damaged or replaced database cannot keep audio alive.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use rusqlite::params;
+use serde::Serialize;
+
+use crate::paths::local_date;
+use crate::{DataPaths, Db, MAX_RETENTION_DAYS, Result, UnixMillis};
+
+const DAY_MS: i64 = 86_400_000;
+/// A file no row points to is left alone this long: the capture thread writes a clip's file
+/// a moment before its row.
+const ORPHAN_GRACE_MS: i64 = 3_600_000;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct PurgeReport {
+    /// Clip rows removed (their transcripts and scores go with them).
+    pub clips: u64,
+    /// Files removed from the clips folder.
+    pub files: u64,
+    pub bytes: u64,
+    pub daily_reports: u64,
+    pub practice_attempts: u64,
+    /// What could not be removed, and why. The purge goes on past each.
+    pub problems: Vec<String>,
+}
+
+/// The instant before which everything goes.
+pub fn cutoff(now: UnixMillis, retention_days: u32) -> UnixMillis {
+    now - i64::from(retention_days.clamp(1, MAX_RETENTION_DAYS)) * DAY_MS
+}
+
+pub fn purge(db: &Db, paths: &DataPaths, now: UnixMillis, retention_days: u32) -> Result<PurgeReport> {
+    let cutoff = cutoff(now, retention_days);
+    let mut report = PurgeReport::default();
+
+    // Rows first: were the run to stop halfway, a row without its file is the lesser evil
+    // (the nightly run skips it), a file without its row would wait for the sweep below.
+    let conn = db.conn();
+    report.clips = conn.execute("DELETE FROM clips WHERE started_at < ?1", [cutoff])? as u64;
+    // A report holds the words of its whole day: it goes as soon as that day began longer
+    // ago than the retention.
+    report.daily_reports =
+        conn.execute("DELETE FROM daily_reports WHERE date <= ?1", [local_date(cutoff)])? as u64;
+    report.practice_attempts =
+        conn.execute("DELETE FROM practice_attempts WHERE attempted_at < ?1", [cutoff])? as u64;
+
+    let known: HashSet<String> = {
+        let mut stmt = conn.prepare("SELECT path FROM clips")?;
+        stmt.query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    sweep_clips(paths, &known, now, cutoff, &mut report);
+
+    // Rows whose file is gone (deleted by hand, or by the sweep above).
+    let mut missing = Vec::new();
+    for rel in &known {
+        if !paths.resolve(rel).exists() {
+            missing.push(rel.as_str());
+        }
+    }
+    for rel in missing {
+        report.clips += conn.execute("DELETE FROM clips WHERE path = ?1", params![rel])? as u64;
+    }
+
+    // The write-ahead log still holds the deleted rows until it is folded back into the file.
+    if let Err(err) = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())) {
+        report.problems.push(format!("checkpoint: {err}"));
+    }
+    Ok(report)
+}
+
+/// Deletes clip files older than `cutoff`, files no row points to, and day folders left
+/// empty.
+fn sweep_clips(paths: &DataPaths, known: &HashSet<String>, now: UnixMillis, cutoff: UnixMillis, report: &mut PurgeReport) {
+    let clips_dir = paths.clips_dir();
+    let Ok(days) = std::fs::read_dir(&clips_dir) else { return };
+    for day in days.flatten() {
+        let day_path = day.path();
+        if !day_path.is_dir() {
+            continue;
+        }
+        let Ok(files) = std::fs::read_dir(&day_path) else { continue };
+        for file in files.flatten() {
+            let path = file.path();
+            let Ok(meta) = file.metadata() else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let modified = modified_ms(&meta).unwrap_or(now);
+            let rel = path
+                .strip_prefix(paths.root())
+                .ok()
+                .and_then(Path::to_str)
+                .map(|rel| rel.replace(std::path::MAIN_SEPARATOR, "/"));
+            let orphan = rel.as_deref().is_none_or(|rel| !known.contains(rel));
+            if modified < cutoff || (orphan && modified < now - ORPHAN_GRACE_MS) {
+                match std::fs::remove_file(&path) {
+                    Ok(()) => {
+                        report.files += 1;
+                        report.bytes += meta.len();
+                    }
+                    Err(err) => report.problems.push(format!("{}: {err}", path.display())),
+                }
+            }
+        }
+        // Fails, as it should, while the folder still holds something.
+        let _ = std::fs::remove_dir(&day_path);
+    }
+}
+
+/// Deletes the files directly in `dir` that were last written before `cutoff` (the logs).
+pub fn purge_files_older_than(dir: &Path, cutoff: UnixMillis) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_file()
+            && modified_ms(&meta).is_some_and(|at| at < cutoff)
+            && std::fs::remove_file(entry.path()).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+fn modified_ms(meta: &std::fs::Metadata) -> Option<UnixMillis> {
+    let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_millis()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NewClip;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    const NOW: UnixMillis = 1_796_666_400_000;
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        paths: DataPaths,
+        db: Db,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DataPaths::new(dir.path());
+        paths.ensure().unwrap();
+        let db = Db::open(&paths.db()).unwrap();
+        Fixture { _dir: dir, paths, db }
+    }
+
+    impl Fixture {
+        /// A clip that started `age_days` ago, with its file dated the same.
+        fn clip(&self, age_days: f64) -> (i64, std::path::PathBuf) {
+            let started_at = NOW - (age_days * DAY_MS as f64) as i64;
+            let rel = DataPaths::clip_rel_path(started_at);
+            let path = self.file(&rel, started_at);
+            let id = self
+                .db
+                .insert_clip(&NewClip {
+                    path: &rel,
+                    started_at,
+                    duration_ms: 3_000,
+                    bundle_id: Some("com.apple.Terminal"),
+                    frontmost_bundle_id: None,
+                    trigger: None,
+                })
+                .unwrap();
+            (id, path)
+        }
+
+        fn file(&self, rel: &str, modified: UnixMillis) -> std::path::PathBuf {
+            let path = self.paths.resolve(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"OggS not really").unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(UNIX_EPOCH + Duration::from_millis(modified as u64)).unwrap();
+            path
+        }
+
+        fn count(&self, table: &str) -> i64 {
+            self.db
+                .conn()
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+                .unwrap()
+        }
+    }
+
+    #[test]
+    fn clips_older_than_seven_days_go_with_their_files_and_the_rest_stay() {
+        let fx = fixture();
+        let (old_id, old_file) = fx.clip(7.01);
+        let (new_id, new_file) = fx.clip(6.99);
+
+        let report = purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+
+        assert_eq!((report.clips, report.files), (1, 1));
+        assert!(report.problems.is_empty(), "{:?}", report.problems);
+        assert!(!old_file.exists());
+        assert!(fx.db.clip(old_id).unwrap().is_none());
+        assert!(new_file.exists());
+        assert!(fx.db.clip(new_id).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_shorter_retention_is_honoured_and_a_longer_one_is_not() {
+        let fx = fixture();
+        let (_, two_days) = fx.clip(2.0);
+        let (_, eight_days) = fx.clip(8.0);
+
+        // 30 days asked for: 7 applied.
+        purge(&fx.db, &fx.paths, NOW, 30).unwrap();
+        assert!(two_days.exists());
+        assert!(!eight_days.exists());
+
+        purge(&fx.db, &fx.paths, NOW, 1).unwrap();
+        assert!(!two_days.exists());
+        assert_eq!(fx.count("clips"), 0);
+    }
+
+    #[test]
+    fn transcripts_and_scores_go_with_their_clip() {
+        let fx = fixture();
+        let (old, _) = fx.clip(9.0);
+        let (new, _) = fx.clip(1.0);
+        for id in [old, new] {
+            fx.db
+                .conn()
+                .execute(
+                    "INSERT INTO transcripts (clip_id, text, words, confidence, model, created_at)
+                     VALUES (?1, 'hello world', '[]', 0.9, 'base.en', ?2)",
+                    params![id, NOW],
+                )
+                .unwrap();
+            fx.db
+                .conn()
+                .execute(
+                    "INSERT INTO word_scores (clip_id, engine, word, position, score) VALUES (?1, 'pronunciada', 'world', 1, 0.7)",
+                    [id],
+                )
+                .unwrap();
+        }
+
+        purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+
+        assert_eq!(fx.count("transcripts"), 1);
+        assert_eq!(fx.count("word_scores"), 1);
+    }
+
+    #[test]
+    fn reports_and_practice_go_and_progress_stays() {
+        let fx = fixture();
+        let conn = fx.db.conn();
+        for age_days in [8, 3] {
+            let at = NOW - age_days * DAY_MS;
+            conn.execute(
+                "INSERT INTO daily_reports (date, engine, overall_score, top_words, problem_sounds, clip_count, created_at)
+                 VALUES (?1, 'pronunciada', 0.8, '[]', '[]', 4, ?2)",
+                params![local_date(at), at],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO practice_attempts (date, word, engine, score, attempted_at) VALUES (?1, 'thorough', 'pronunciada', 0.6, ?2)",
+                params![local_date(at), at],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO progress_stats (date, kind, key, engine, avg_score, count) VALUES (?1, 'sound', 'TH', 'pronunciada', 0.6, 12)",
+                params![local_date(at)],
+            )
+            .unwrap();
+        }
+
+        let report = purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+
+        assert_eq!((report.daily_reports, report.practice_attempts), (1, 1));
+        assert_eq!(fx.count("daily_reports"), 1);
+        assert_eq!(fx.count("practice_attempts"), 1);
+        assert_eq!(fx.count("progress_stats"), 2);
+    }
+
+    #[test]
+    fn an_old_file_goes_even_when_the_database_never_heard_of_it() {
+        let fx = fixture();
+        let old = fx.file("clips/2026-11-20/101500-000.opus", NOW - 10 * DAY_MS);
+
+        let report = purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+
+        assert_eq!(report.files, 1);
+        assert!(!old.exists());
+        assert!(!old.parent().unwrap().exists(), "the empty day folder goes too");
+    }
+
+    #[test]
+    fn a_file_without_a_row_goes_after_an_hour_and_not_before() {
+        let fx = fixture();
+        let fresh = fx.file("clips/2026-12-07/120000-000.opus", NOW - 60_000);
+        let stale = fx.file("clips/2026-12-07/090000-000.opus.part", NOW - 2 * ORPHAN_GRACE_MS);
+
+        purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+
+        assert!(fresh.exists());
+        assert!(!stale.exists());
+    }
+
+    #[test]
+    fn a_row_whose_file_is_gone_goes_too() {
+        let fx = fixture();
+        let (id, file) = fx.clip(1.0);
+        std::fs::remove_file(file).unwrap();
+
+        let report = purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+
+        assert_eq!(report.clips, 1);
+        assert!(fx.db.clip(id).unwrap().is_none());
+    }
+
+    #[test]
+    fn old_logs_are_removed_by_age() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, age_days: i64| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"log").unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(UNIX_EPOCH + Duration::from_millis((NOW - age_days * DAY_MS) as u64)).unwrap();
+            path
+        };
+        let old = write("2026-11-28.log", 9);
+        let new = write("2026-12-06.log", 1);
+
+        assert_eq!(purge_files_older_than(dir.path(), cutoff(NOW, 7)), 1);
+        assert!(!old.exists());
+        assert!(new.exists());
+    }
+}

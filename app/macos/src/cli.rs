@@ -1,0 +1,235 @@
+//! The subcommands: ways to look at what the app does, from a terminal.
+//!
+//! They use the same data folder as the app (`SCHOOL_OF_VOICE_HOME` moves it). A recording
+//! made from a terminal is made under the terminal's microphone permission, not the app's.
+
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use objc2_core_foundation::CFRunLoop;
+use sov_core::capture::{self, Deps, Event, Status};
+use sov_core::paths::local_time;
+use sov_core::policy::Verdict;
+use sov_core::{DataPaths, Db, Settings, audio, now_ms, retention};
+use sov_platform::cpal_capture::{CpalCapture, input_devices};
+use sov_platform::{FrontmostApp, MicActivity, MicSnapshot};
+use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, log_dir};
+
+pub const HELP: &str = "\
+School of Voice
+
+  school-of-voice                    run the app (the menu bar item)
+
+Looking at what it does:
+  school-of-voice mic                who has the microphone now, and on every change;
+                                     says for each moment whether it would be recorded
+  school-of-voice capture            run the capture service here, printing what it does
+  school-of-voice clips [N]          the newest N clips (20)
+  school-of-voice export ID FILE     write clip ID as a WAV file
+  school-of-voice purge              remove what is older than the retention, now
+  school-of-voice devices            the input devices
+  school-of-voice paths              where the data and the logs are
+
+SCHOOL_OF_VOICE_HOME=<folder> keeps data and logs in <folder> instead.
+";
+
+type Outcome = Result<(), String>;
+
+fn text(err: impl std::fmt::Display) -> String {
+    err.to_string()
+}
+
+pub fn run(command: &str, args: &[String]) -> ExitCode {
+    crate::log::to_stderr();
+    let outcome = match command {
+        "mic" => mic(),
+        "capture" => capture(),
+        "clips" => clips(args),
+        "export" => export(args),
+        "purge" => purge(),
+        "devices" => devices(),
+        "paths" => {
+            println!("data  {}", data_dir().display());
+            println!("logs  {}", log_dir().display());
+            Ok(())
+        }
+        other => Err(format!("unknown command: {other}\n\n{HELP}")),
+    };
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("school-of-voice: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn clock(at: i64) -> String {
+    local_time(at).format("%H:%M:%S").to_string()
+}
+
+/// The database, if the app has made one. A subcommand that only reads never creates it.
+fn existing_db() -> Result<(DataPaths, Db), String> {
+    let paths = DataPaths::new(data_dir());
+    if !paths.db().exists() {
+        return Err(format!("no data yet in {}", paths.root().display()));
+    }
+    let db = Db::open(&paths.db()).map_err(text)?;
+    Ok((paths, db))
+}
+
+fn settings() -> Settings {
+    existing_db().ok().and_then(|(_, db)| db.load_settings().ok()).unwrap_or_default()
+}
+
+fn mic() -> Outcome {
+    let mic = MacMicActivity::new().map_err(text)?;
+    let rules = settings().rules;
+    let show = move |snapshot: MicSnapshot| {
+        let now = clock(now_ms());
+        if snapshot.holders.is_empty() {
+            println!("{now}  nobody has the microphone");
+            return;
+        }
+        let front = MacFrontmost.frontmost().and_then(|app| app.bundle_id);
+        for holder in &snapshot.holders {
+            println!(
+                "{now}  {}  [process {}, {}, pid {}]",
+                holder.app_bundle_id.as_deref().unwrap_or("no app"),
+                holder.process_bundle_id.as_deref().unwrap_or("no bundle ID"),
+                holder.executable.as_deref().unwrap_or("?"),
+                holder.pid,
+            );
+        }
+        println!("          in front: {}", front.as_deref().unwrap_or("nothing"));
+        let verdict = match rules.evaluate(&snapshot.holders, front.as_deref()) {
+            Verdict::Idle => return,
+            Verdict::Record { app, trigger } => {
+                format!("would record, for {} (because of {trigger})", app.as_deref().unwrap_or("no app"))
+            }
+            Verdict::Blocked { by } => format!("would not record: {by} is on the block list"),
+            Verdict::NotAllowed => "would not record: nobody here is on the allow or dictation list".into(),
+        };
+        println!("          {verdict}");
+    };
+
+    println!("Who has the microphone (this process is never listed). Start dictation to see it; Ctrl-C ends.");
+    show(mic.snapshot().map_err(text)?);
+    let _subscription = mic.subscribe(Box::new(show)).map_err(text)?;
+    // NSWorkspace learns which app is in front from the main thread's run loop.
+    CFRunLoop::run();
+    Ok(())
+}
+
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn interrupted(_signal: libc::c_int) {
+    INTERRUPTED.store(true, Ordering::SeqCst);
+}
+
+fn describe(event: &Event) -> String {
+    match event {
+        Event::Status { status: Status::Idle } => "waiting for dictation".into(),
+        Event::Status { status: Status::Recording { app } } => {
+            format!("recording, for {}", app.as_deref().unwrap_or("no app"))
+        }
+        Event::Status { status: Status::Paused { until: Some(at) } } => format!("paused until {}", clock(*at)),
+        Event::Status { status: Status::Paused { until: None } } => "paused".into(),
+        Event::Status { status: Status::Blocked { by } } => format!("not recording: {by} is on the block list"),
+        Event::ClipSaved { clip } => format!(
+            "clip {} kept: {:.1} s, for {}, {}",
+            clip.id,
+            clip.duration_ms as f64 / 1000.0,
+            clip.bundle_id.as_deref().unwrap_or("no app"),
+            clip.path
+        ),
+        Event::ClipDiscarded { reason, recorded_ms } => {
+            format!("recording of {:.1} s not kept: {reason:?}", *recorded_ms as f64 / 1000.0)
+        }
+        Event::Purged { report } => format!("purged {} clips, {} files", report.clips, report.files),
+        Event::Problem { message } => format!("problem: {message}"),
+    }
+}
+
+fn capture() -> Outcome {
+    let paths = DataPaths::new(data_dir());
+    println!("Capturing into {} (Ctrl-C ends, keeping what is being said).", paths.root().display());
+    let handle = capture::spawn(Deps {
+        paths,
+        mic: Arc::new(MacMicActivity::new().map_err(text)?),
+        frontmost: Arc::new(MacFrontmost),
+        audio: Box::new(|| Box::new(CpalCapture::new())),
+        events: Box::new(|event| println!("{}  {}", clock(now_ms()), describe(&event))),
+    })
+    .map_err(text)?;
+
+    // SAFETY: the handler only stores into an atomic, which a signal handler may do.
+    unsafe { libc::signal(libc::SIGINT, interrupted as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    std::thread::spawn(move || {
+        while !INTERRUPTED.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        handle.shutdown();
+        std::process::exit(0);
+    });
+    CFRunLoop::run();
+    Ok(())
+}
+
+fn clips(args: &[String]) -> Outcome {
+    let limit = match args.first() {
+        Some(n) => n.parse().map_err(|_| format!("not a number: {n}"))?,
+        None => 20,
+    };
+    let (_, db) = existing_db()?;
+    let totals = db.clip_totals().map_err(text)?;
+    println!("{} clips, {:.1} min in all", totals.count, totals.duration_ms as f64 / 60_000.0);
+    for clip in db.recent_clips(limit).map_err(text)? {
+        println!(
+            "{:>5}  {}  {:>6.1} s  {:<10}  {}  {}",
+            clip.id,
+            local_time(clip.started_at).format("%Y-%m-%d %H:%M:%S"),
+            clip.duration_ms as f64 / 1000.0,
+            clip.status,
+            clip.bundle_id.as_deref().unwrap_or("-"),
+            clip.path,
+        );
+    }
+    Ok(())
+}
+
+fn export(args: &[String]) -> Outcome {
+    let [id, file] = args else { return Err("usage: school-of-voice export ID FILE".into()) };
+    let id: i64 = id.parse().map_err(|_| format!("not a clip ID: {id}"))?;
+    let (paths, db) = existing_db()?;
+    let clip = db.clip(id).map_err(text)?.ok_or_else(|| format!("no clip {id}"))?;
+    let pcm = audio::opus_ogg::read(&paths.resolve(&clip.path)).map_err(text)?;
+    audio::wav::write(std::path::Path::new(file), &pcm).map_err(text)?;
+    println!("{file}: {:.1} s", pcm.len() as f64 / f64::from(audio::CLIP_RATE));
+    Ok(())
+}
+
+fn purge() -> Outcome {
+    let (paths, db) = existing_db()?;
+    let days = db.load_settings().map_err(text)?.retention_days;
+    let now = now_ms();
+    let report = retention::purge(&db, &paths, now, days).map_err(text)?;
+    let logs = retention::purge_files_older_than(&log_dir(), retention::cutoff(now, days));
+    println!(
+        "older than {days} days: {} clips, {} files ({} bytes), {} reports, {} practice attempts, {logs} logs",
+        report.clips, report.files, report.bytes, report.daily_reports, report.practice_attempts
+    );
+    for problem in &report.problems {
+        eprintln!("  {problem}");
+    }
+    Ok(())
+}
+
+fn devices() -> Outcome {
+    for device in input_devices().map_err(text)? {
+        println!("{} {}  [{}]", if device.is_default { "*" } else { " " }, device.name, device.id);
+    }
+    Ok(())
+}

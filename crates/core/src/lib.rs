@@ -1,0 +1,64 @@
+//! The part of School of Voice that is the same on every OS: where things are kept, how long,
+//! which speech is recorded, and how a recording becomes a clip.
+//!
+//! Nothing here touches the OS directly. The microphone, the frontmost app and the audio
+//! device come in through the traits of `sov-platform`.
+
+pub mod audio;
+pub mod capture;
+pub mod db;
+pub mod paths;
+pub mod policy;
+pub mod retention;
+pub mod settings;
+
+pub use db::{Clip, Db, NewClip};
+pub use paths::DataPaths;
+pub use settings::Settings;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("database: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("{context}: {source}")]
+    Io {
+        context: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("settings: {0}")]
+    Settings(#[from] serde_json::Error),
+    #[error("audio: {0}")]
+    Audio(String),
+    #[error(transparent)]
+    Platform(#[from] sov_platform::PlatformError),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+pub(crate) trait IoContext<T> {
+    /// Names the file or folder an I/O error is about.
+    fn at(self, what: impl AsRef<std::path::Path>) -> Result<T>;
+}
+
+impl<T> IoContext<T> for std::io::Result<T> {
+    fn at(self, what: impl AsRef<std::path::Path>) -> Result<T> {
+        self.map_err(|source| Error::Io {
+            context: what.as_ref().display().to_string(),
+            source,
+        })
+    }
+}
+
+/// Milliseconds since 1970 (UTC): how every instant is stored.
+pub type UnixMillis = i64;
+
+pub fn now_ms() -> UnixMillis {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// The longest anything about a day's speech is kept, in days. Settings may shorten it,
+/// never extend it.
+pub const MAX_RETENTION_DAYS: u32 = 7;

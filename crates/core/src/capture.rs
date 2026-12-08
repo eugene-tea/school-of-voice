@@ -1,0 +1,880 @@
+//! The capture service: record while a tool we keep speech for has the microphone, and
+//! turn each recording into a clip.
+//!
+//! [`Engine`] is the whole behaviour with the clock and the OS passed in, so the tests drive
+//! it step by step. [`spawn`] runs one on a thread of its own: it sleeps until the
+//! microphone's holders change, and only while recording wakes ten times a second to move
+//! audio along. Nothing is transcribed or scored here.
+
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use serde::Serialize;
+use sov_platform::{AudioCapture, FrontmostApp, MicActivity, MicSnapshot};
+
+use crate::audio::resample::Resampler;
+use crate::audio::vad::{EnergyVad, SpeechDetector, trim};
+use crate::audio::{CLIP_RATE, ms_to_samples, opus_ogg, samples_to_ms};
+use crate::policy::Verdict;
+use crate::retention::{self, PurgeReport};
+use crate::settings::{Pause, Settings};
+use crate::{Clip, DataPaths, Db, IoContext, NewClip, Result, UnixMillis, now_ms};
+
+/// Silence kept before the first word and after the last.
+const PAD_MS: u32 = 200;
+/// The longest silence left inside a clip.
+const MAX_GAP_MS: u32 = 700;
+/// How often audio is moved from the device to the recording.
+const TICK: Duration = Duration::from_millis(100);
+/// While recording the holders are also asked for outright this often, in case a change
+/// notice was lost: recording past the end of dictation is the one thing that must not
+/// happen.
+const HOLDER_POLL_MS: i64 = 500;
+const PURGE_EVERY_MS: i64 = 6 * 3_600_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Status {
+    /// Waiting for dictation.
+    Idle,
+    /// Recording speech meant for `app`.
+    Recording { app: Option<String> },
+    /// Paused by the person, for good or until an instant.
+    Paused { until: Option<UnixMillis> },
+    /// A blocked app has the microphone or is in front (a call).
+    Blocked { by: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Discard {
+    /// Nobody spoke.
+    NoSpeech,
+    /// Less speech than the settings' minimum.
+    TooShort,
+    /// The device gave nothing but zeros: usually microphone access is off.
+    Silent,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    Status { status: Status },
+    ClipSaved { clip: Clip },
+    ClipDiscarded { reason: Discard, recorded_ms: i64 },
+    Purged { report: PurgeReport },
+    /// Something a person should know, in words for them.
+    Problem { message: String },
+}
+
+pub type EventSink = Box<dyn Fn(Event) + Send>;
+
+pub enum Command {
+    Pause(Pause),
+    Resume,
+    /// Changes the settings. Every change goes through here, so there is one writer.
+    UpdateSettings(Box<dyn FnOnce(&mut Settings) + Send>),
+    PurgeNow,
+    Shutdown,
+}
+
+struct Recording {
+    started_at: UnixMillis,
+    app: Option<String>,
+    frontmost: Option<String>,
+    trigger: String,
+    resampler: Resampler,
+    /// Straight from the device, between a drain and the resampler.
+    raw: Vec<f32>,
+    /// At [`CLIP_RATE`].
+    pcm: Vec<f32>,
+    peak: f32,
+}
+
+pub struct Engine {
+    paths: DataPaths,
+    db: Db,
+    settings: Settings,
+    frontmost: Arc<dyn FrontmostApp>,
+    audio: Box<dyn AudioCapture>,
+    detector: Box<dyn SpeechDetector>,
+    events: EventSink,
+    holders: MicSnapshot,
+    recording: Option<Recording>,
+    status: Option<Status>,
+    next_purge: UnixMillis,
+}
+
+impl Engine {
+    pub fn new(
+        paths: DataPaths,
+        db: Db,
+        frontmost: Arc<dyn FrontmostApp>,
+        audio: Box<dyn AudioCapture>,
+        events: EventSink,
+    ) -> Result<Self> {
+        let settings = db.load_settings()?;
+        Ok(Self {
+            paths,
+            db,
+            settings,
+            frontmost,
+            audio,
+            detector: Box::new(EnergyVad::default()),
+            events,
+            holders: MicSnapshot::default(),
+            recording: None,
+            status: None,
+            next_purge: 0,
+        })
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    /// The microphone's holders changed.
+    pub fn set_holders(&mut self, holders: MicSnapshot, now: UnixMillis) {
+        self.holders = holders;
+        self.reconcile(now);
+    }
+
+    pub fn command(&mut self, command: Command, now: UnixMillis) {
+        match command {
+            Command::Pause(pause) => self.update_settings(|s| s.pause = pause),
+            Command::Resume => self.update_settings(|s| s.pause = Pause::Off),
+            Command::UpdateSettings(change) => self.update_settings(change),
+            Command::PurgeNow => self.purge(now),
+            Command::Shutdown => {
+                // Told apart from a pause: what was said so far is kept.
+                self.finish(now);
+                return;
+            }
+        }
+        self.reconcile(now);
+    }
+
+    fn update_settings(&mut self, change: impl FnOnce(&mut Settings)) {
+        let mut settings = self.settings.clone();
+        change(&mut settings);
+        let settings = settings.sanitized();
+        if settings != self.settings {
+            if let Err(err) = self.db.save_settings(&settings) {
+                self.problem(format!("The settings could not be saved: {err}"));
+            }
+            self.settings = settings;
+        }
+    }
+
+    /// Time passed. Moves audio along, ends a pause that ran out, purges when due.
+    pub fn tick(&mut self, now: UnixMillis) {
+        if let Some(recording) = &mut self.recording {
+            recording.pull(self.audio.as_mut());
+            if let Some(err) = self.audio.take_error() {
+                self.problem(format!("The microphone stopped: {err}"));
+                self.finish(now);
+            } else if recording.pcm.len() >= self.settings.max_clip_secs as usize * CLIP_RATE as usize {
+                // Cut here; `reconcile` starts the next clip while the tool is still listening.
+                self.finish(now);
+            }
+        }
+        self.reconcile(now);
+        if self.recording.is_none() && now >= self.next_purge {
+            self.purge(now);
+        }
+    }
+
+    /// How long the service may sleep when nothing else wakes it. `None`: for good.
+    pub fn sleep(&self, now: UnixMillis) -> Option<Duration> {
+        if self.recording.is_some() {
+            return Some(TICK);
+        }
+        let mut wake = self.next_purge;
+        if let Pause::Until { at } = self.settings.pause {
+            wake = wake.min(at);
+        }
+        Some(Duration::from_millis((wake - now).max(0) as u64))
+    }
+
+    fn reconcile(&mut self, now: UnixMillis) {
+        let pause = self.settings.pause.at(now);
+        if pause != self.settings.pause {
+            self.update_settings(|s| s.pause = pause);
+        }
+
+        let verdict = if pause.is_active(now) {
+            None
+        } else if self.holders.holders.is_empty() {
+            Some(Verdict::Idle)
+        } else {
+            let front = self.frontmost.frontmost().and_then(|app| app.bundle_id);
+            Some((self.settings.rules.evaluate(&self.holders.holders, front.as_deref()), front))
+                .map(|(verdict, front)| {
+                    if let (Verdict::Record { app, trigger }, None) = (&verdict, &self.recording) {
+                        self.start(app.clone(), trigger.clone(), front, now);
+                    }
+                    verdict
+                })
+        };
+
+        if self.recording.is_some() && !matches!(verdict, Some(Verdict::Record { .. })) {
+            self.finish(now);
+        }
+
+        let status = match (&self.recording, pause, verdict) {
+            (Some(recording), _, _) => Status::Recording { app: recording.app.clone() },
+            (None, Pause::Until { at }, _) => Status::Paused { until: Some(at) },
+            (None, Pause::Indefinite, _) => Status::Paused { until: None },
+            (None, Pause::Off, Some(Verdict::Blocked { by })) => Status::Blocked { by },
+            (None, Pause::Off, _) => Status::Idle,
+        };
+        if self.status.as_ref() != Some(&status) {
+            self.status = Some(status.clone());
+            (self.events)(Event::Status { status });
+        }
+    }
+
+    fn start(&mut self, app: Option<String>, trigger: String, frontmost: Option<String>, now: UnixMillis) {
+        match self.audio.start(self.settings.input_device.as_deref()) {
+            Ok(format) => {
+                self.recording = Some(Recording {
+                    started_at: now,
+                    app,
+                    frontmost,
+                    trigger,
+                    resampler: Resampler::new(format.sample_rate, CLIP_RATE),
+                    raw: Vec::new(),
+                    pcm: Vec::new(),
+                    peak: 0.0,
+                });
+            }
+            Err(err) => self.problem(format!("The microphone could not be opened: {err}")),
+        }
+    }
+
+    /// Ends the recording, if any, and keeps it as a clip when there is speech in it.
+    fn finish(&mut self, _now: UnixMillis) {
+        let Some(mut recording) = self.recording.take() else { return };
+        self.audio.stop();
+        recording.pull(self.audio.as_mut());
+        recording.resampler.finish(&mut recording.pcm);
+        let recorded_ms = samples_to_ms(recording.pcm.len());
+
+        match self.keep(&recording) {
+            Ok(Ok(clip)) => (self.events)(Event::ClipSaved { clip }),
+            Ok(Err(reason)) => {
+                (self.events)(Event::ClipDiscarded { reason, recorded_ms });
+                if reason == Discard::Silent {
+                    self.problem(
+                        "The microphone gave only silence. Microphone access may be off for \
+                         School of Voice: System Settings, Privacy & Security, Microphone."
+                            .into(),
+                    );
+                }
+            }
+            Err(err) => self.problem(format!("A clip could not be saved: {err}")),
+        }
+    }
+
+    fn keep(&mut self, recording: &Recording) -> Result<std::result::Result<Clip, Discard>> {
+        let pcm = &recording.pcm;
+        if recording.peak == 0.0 && pcm.len() >= CLIP_RATE as usize / 2 {
+            return Ok(Err(Discard::Silent));
+        }
+        let speech = self.detector.speech_ranges(pcm);
+        let Some(trimmed) = trim(pcm, &speech, ms_to_samples(PAD_MS), ms_to_samples(MAX_GAP_MS)) else {
+            return Ok(Err(Discard::NoSpeech));
+        };
+        if samples_to_ms(trimmed.speech) < i64::from(self.settings.min_speech_ms) {
+            return Ok(Err(Discard::TooShort));
+        }
+
+        let started_at = recording.started_at + samples_to_ms(trimmed.offset);
+        let rel = DataPaths::clip_rel_path(started_at);
+        let path = self.paths.resolve(&rel);
+        if let Some(day) = path.parent() {
+            std::fs::create_dir_all(day).at(day)?;
+            crate::paths::owner_only(day)?;
+        }
+        opus_ogg::write(&path, &trimmed.pcm)?;
+
+        let inserted = self.db.insert_clip(&NewClip {
+            path: &rel,
+            started_at,
+            duration_ms: samples_to_ms(trimmed.pcm.len()),
+            bundle_id: recording.app.as_deref(),
+            frontmost_bundle_id: recording.frontmost.as_deref(),
+            trigger: Some(&recording.trigger),
+        });
+        match inserted.and_then(|id| self.db.clip(id)) {
+            Ok(Some(clip)) => Ok(Ok(clip)),
+            Ok(None) => Err(crate::Error::Invalid("the clip's row vanished".into())),
+            Err(err) => {
+                // No audio without its row.
+                let _ = std::fs::remove_file(&path);
+                Err(err)
+            }
+        }
+    }
+
+    fn purge(&mut self, now: UnixMillis) {
+        self.next_purge = now + PURGE_EVERY_MS;
+        match retention::purge(&self.db, &self.paths, now, self.settings.retention_days) {
+            Ok(report) => {
+                if report != PurgeReport::default() {
+                    (self.events)(Event::Purged { report });
+                }
+            }
+            Err(err) => self.problem(format!("Old clips could not be removed: {err}")),
+        }
+    }
+
+    fn problem(&self, message: String) {
+        tracing::warn!("{message}");
+        (self.events)(Event::Problem { message });
+    }
+}
+
+impl Recording {
+    fn pull(&mut self, audio: &mut dyn AudioCapture) {
+        self.raw.clear();
+        audio.drain(&mut self.raw);
+        for &sample in &self.raw {
+            self.peak = self.peak.max(sample.abs());
+        }
+        self.resampler.process(&self.raw, &mut self.pcm);
+    }
+}
+
+enum Input {
+    Holders(MicSnapshot),
+    Command(Command),
+}
+
+/// What [`spawn`] needs from the app: where the data is, and the OS.
+pub struct Deps {
+    pub paths: DataPaths,
+    pub mic: Arc<dyn MicActivity>,
+    pub frontmost: Arc<dyn FrontmostApp>,
+    /// Called on the service's thread: an audio stream stays on the thread that opened it.
+    pub audio: Box<dyn FnOnce() -> Box<dyn AudioCapture> + Send>,
+    pub events: EventSink,
+}
+
+/// The running service. Dropping it shuts the service down and waits for it.
+pub struct CaptureHandle {
+    tx: mpsc::Sender<Input>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl CaptureHandle {
+    pub fn send(&self, command: Command) {
+        // A send fails only once the service is gone, and then there is nothing to command.
+        let _ = self.tx.send(Input::Command(command));
+    }
+
+    pub fn pause(&self, pause: Pause) {
+        self.send(Command::Pause(pause));
+    }
+
+    pub fn resume(&self) {
+        self.send(Command::Resume);
+    }
+
+    /// Saves what is being recorded and stops.
+    pub fn shutdown(mut self) {
+        self.stop();
+    }
+
+    fn stop(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            self.send(Command::Shutdown);
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for CaptureHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Opens the database, subscribes to the microphone and starts the service's thread.
+pub fn spawn(deps: Deps) -> Result<CaptureHandle> {
+    let Deps { paths, mic, frontmost, audio, events } = deps;
+    paths.ensure()?;
+    let db = Db::open(&paths.db())?;
+
+    let (tx, rx) = mpsc::channel();
+    let sink = tx.clone();
+    let subscription = mic.subscribe(Box::new(move |holders| {
+        let _ = sink.send(Input::Holders(holders));
+    }))?;
+
+    let thread = std::thread::Builder::new()
+        .name("capture".into())
+        .spawn(move || {
+            // Ends the subscription when the thread does.
+            let _subscription = subscription;
+            let mut engine = match Engine::new(paths, db, frontmost, audio(), events) {
+                Ok(engine) => engine,
+                Err(err) => {
+                    tracing::error!("the capture service could not start: {err}");
+                    return;
+                }
+            };
+            let mut polled = now_ms();
+            match mic.snapshot() {
+                Ok(holders) => engine.set_holders(holders, polled),
+                Err(err) => engine.problem(format!("The microphone cannot be watched: {err}")),
+            }
+            loop {
+                let now = now_ms();
+                let input = match engine.sleep(now) {
+                    Some(wait) => rx.recv_timeout(wait),
+                    None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                };
+                let now = now_ms();
+                match input {
+                    Ok(Input::Holders(holders)) => engine.set_holders(holders, now),
+                    Ok(Input::Command(Command::Shutdown)) | Err(RecvTimeoutError::Disconnected) => {
+                        engine.command(Command::Shutdown, now);
+                        break;
+                    }
+                    Ok(Input::Command(command)) => engine.command(command, now),
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
+                engine.tick(now);
+                if engine.is_recording() && now - polled >= HOLDER_POLL_MS {
+                    polled = now;
+                    if let Ok(holders) = mic.snapshot() {
+                        engine.set_holders(holders, now);
+                    }
+                }
+            }
+        })
+        .at("capture thread")?;
+
+    Ok(CaptureHandle { tx, thread: Some(thread) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sov_platform::{AppInfo, CaptureFormat, MicHolder, PlatformError};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    const T0: UnixMillis = 1_796_666_400_000;
+    const DEVICE_RATE: u32 = 48_000;
+    const VSCODE: &str = "com.microsoft.VSCode";
+
+    #[derive(Default)]
+    struct Mic {
+        open: AtomicBool,
+        opened: AtomicU32,
+        fail: AtomicBool,
+        /// What the device has for the next drain.
+        pending: Mutex<Vec<f32>>,
+        error: Mutex<Option<String>>,
+    }
+
+    struct FakeAudio(Arc<Mic>);
+
+    impl AudioCapture for FakeAudio {
+        fn start(&mut self, _device: Option<&str>) -> sov_platform::Result<CaptureFormat> {
+            if self.0.fail.load(Ordering::SeqCst) {
+                return Err(PlatformError::NoInputDevice);
+            }
+            self.0.open.store(true, Ordering::SeqCst);
+            self.0.opened.fetch_add(1, Ordering::SeqCst);
+            Ok(CaptureFormat { sample_rate: DEVICE_RATE })
+        }
+        fn drain(&mut self, out: &mut Vec<f32>) {
+            out.append(&mut self.0.pending.lock().unwrap());
+        }
+        fn stop(&mut self) {
+            self.0.open.store(false, Ordering::SeqCst);
+        }
+        fn take_error(&mut self) -> Option<String> {
+            self.0.error.lock().unwrap().take()
+        }
+        fn dropped_samples(&self) -> u64 {
+            0
+        }
+    }
+
+    struct Front(Mutex<Option<String>>);
+
+    impl FrontmostApp for Front {
+        fn frontmost(&self) -> Option<AppInfo> {
+            Some(AppInfo { pid: 1, bundle_id: self.0.lock().unwrap().clone(), name: None })
+        }
+    }
+
+    struct Rig {
+        _dir: tempfile::TempDir,
+        paths: DataPaths,
+        mic: Arc<Mic>,
+        front: Arc<Front>,
+        events: Arc<Mutex<Vec<Event>>>,
+        engine: Engine,
+    }
+
+    fn rig() -> Rig {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DataPaths::new(dir.path());
+        paths.ensure().unwrap();
+        let db = Db::open(&paths.db()).unwrap();
+        let mic = Arc::new(Mic::default());
+        let front = Arc::new(Front(Mutex::new(Some(VSCODE.into()))));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let mut engine = Engine::new(
+            paths.clone(),
+            db,
+            front.clone(),
+            Box::new(FakeAudio(mic.clone())),
+            Box::new(move |event| sink.lock().unwrap().push(event)),
+        )
+        .unwrap();
+        // The first purge of an empty folder, out of the way.
+        engine.tick(T0);
+        Rig { _dir: dir, paths, mic, front, events, engine }
+    }
+
+    fn holder(app: &str) -> MicSnapshot {
+        MicSnapshot {
+            holders: vec![MicHolder {
+                pid: 42,
+                app_bundle_id: Some(app.into()),
+                process_bundle_id: Some(format!("{app}.helper")),
+                executable: None,
+            }],
+        }
+    }
+
+    fn nobody() -> MicSnapshot {
+        MicSnapshot::default()
+    }
+
+    /// What a microphone at the device's rate hears: room noise, with a voice-like buzz over
+    /// the stretches marked `true`.
+    fn sound(parts: &[(bool, u32)]) -> Vec<f32> {
+        let mut seed = 99u32;
+        let mut out = Vec::new();
+        for &(voice, ms) in parts {
+            for i in 0..(DEVICE_RATE as usize * ms as usize / 1000) {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let mut sample = ((seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.004;
+                if voice {
+                    let t = i as f32 / DEVICE_RATE as f32;
+                    let syllable = 0.55 + 0.45 * (2.0 * std::f32::consts::PI * 4.0 * t).sin();
+                    sample += 0.2 * syllable * (2.0 * std::f32::consts::PI * 180.0 * t).sin();
+                }
+                out.push(sample);
+            }
+        }
+        out
+    }
+
+    impl Rig {
+        fn hear(&mut self, parts: &[(bool, u32)], at: UnixMillis) {
+            self.mic.pending.lock().unwrap().extend(sound(parts));
+            self.engine.tick(at);
+        }
+
+        fn statuses(&self) -> Vec<Status> {
+            self.events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Status { status } => Some(status.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn saved(&self) -> Vec<Clip> {
+            self.events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|e| match e {
+                    Event::ClipSaved { clip } => Some(clip.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn discarded(&self) -> Vec<Discard> {
+            self.events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|e| match e {
+                    Event::ClipDiscarded { reason, .. } => Some(*reason),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn problems(&self) -> usize {
+            self.events.lock().unwrap().iter().filter(|e| matches!(e, Event::Problem { .. })).count()
+        }
+
+        fn rows(&self) -> i64 {
+            Db::open(&self.paths.db()).unwrap().clip_totals().unwrap().count
+        }
+    }
+
+    #[test]
+    fn dictation_in_an_allowed_app_becomes_one_clip_with_its_details() {
+        let mut rig = rig();
+
+        rig.engine.set_holders(holder(VSCODE), T0);
+        assert!(rig.mic.open.load(Ordering::SeqCst), "recording starts with dictation");
+        rig.hear(&[(false, 600), (true, 2_000), (false, 900)], T0 + 3_500);
+        rig.engine.set_holders(nobody(), T0 + 3_500);
+
+        assert!(!rig.mic.open.load(Ordering::SeqCst), "and ends with it");
+        assert_eq!(
+            rig.statuses(),
+            [Status::Idle, Status::Recording { app: Some(VSCODE.into()) }, Status::Idle]
+        );
+        let saved = rig.saved();
+        assert_eq!(saved.len(), 1);
+        let clip = &saved[0];
+        assert_eq!(clip.bundle_id.as_deref(), Some(VSCODE));
+        assert_eq!(clip.frontmost_bundle_id.as_deref(), Some(VSCODE));
+        assert_eq!(clip.trigger.as_deref(), Some(VSCODE));
+        // 2 s of speech with 200 ms kept on each side; it began 400 ms into the recording.
+        assert!((2_250..=2_550).contains(&clip.duration_ms), "{} ms", clip.duration_ms);
+        assert!((T0 + 300..=T0 + 500).contains(&clip.started_at), "{}", clip.started_at - T0);
+
+        let file = rig.paths.resolve(&clip.path);
+        let pcm = opus_ogg::read(&file).unwrap();
+        assert_eq!(samples_to_ms(pcm.len()), clip.duration_ms);
+        assert_eq!(rig.rows(), 1);
+    }
+
+    #[test]
+    fn a_call_produces_no_clip() {
+        for app in ["us.zoom.xos", "com.apple.FaceTime"] {
+            let mut rig = rig();
+            *rig.front.0.lock().unwrap() = Some(app.into());
+
+            rig.engine.set_holders(holder(app), T0);
+            rig.hear(&[(true, 3_000)], T0 + 3_000);
+            rig.engine.set_holders(nobody(), T0 + 3_000);
+
+            assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 0, "{app}: the microphone is never opened");
+            assert_eq!(rig.statuses(), [Status::Idle, Status::Blocked { by: app.into() }, Status::Idle]);
+            assert_eq!(rig.rows(), 0);
+            assert!(rig.paths.clips_dir().read_dir().unwrap().next().is_none());
+        }
+    }
+
+    #[test]
+    fn a_call_that_starts_during_dictation_ends_the_recording_there() {
+        let mut rig = rig();
+        rig.engine.set_holders(holder(VSCODE), T0);
+        rig.hear(&[(false, 300), (true, 1_500), (false, 300)], T0 + 2_100);
+
+        let mut both = holder(VSCODE);
+        both.holders.extend(holder("us.zoom.xos").holders);
+        rig.engine.set_holders(both, T0 + 2_100);
+
+        assert!(!rig.mic.open.load(Ordering::SeqCst));
+        assert_eq!(rig.statuses().last(), Some(&Status::Blocked { by: "us.zoom.xos".into() }));
+        assert_eq!(rig.saved().len(), 1, "what was dictated before the call is kept");
+    }
+
+    #[test]
+    fn silence_is_not_kept() {
+        let mut rig = rig();
+        rig.engine.set_holders(holder(VSCODE), T0);
+        rig.hear(&[(false, 2_500)], T0 + 2_500);
+        rig.engine.set_holders(nobody(), T0 + 2_500);
+
+        assert_eq!(rig.discarded(), [Discard::NoSpeech]);
+        assert_eq!(rig.rows(), 0);
+        assert_eq!(rig.problems(), 0);
+    }
+
+    #[test]
+    fn a_word_too_short_is_not_kept() {
+        let mut rig = rig();
+        rig.engine.set_holders(holder(VSCODE), T0);
+        rig.hear(&[(false, 800), (true, 200), (false, 800)], T0 + 1_800);
+        rig.engine.set_holders(nobody(), T0 + 1_800);
+
+        assert_eq!(rig.discarded(), [Discard::TooShort]);
+        assert_eq!(rig.rows(), 0);
+    }
+
+    #[test]
+    fn a_microphone_that_gives_zeros_is_reported() {
+        let mut rig = rig();
+        rig.engine.set_holders(holder(VSCODE), T0);
+        rig.mic.pending.lock().unwrap().extend(vec![0.0; DEVICE_RATE as usize * 2]);
+        rig.engine.tick(T0 + 2_000);
+        rig.engine.set_holders(nobody(), T0 + 2_000);
+
+        assert_eq!(rig.discarded(), [Discard::Silent]);
+        assert_eq!(rig.problems(), 1);
+        assert_eq!(rig.rows(), 0);
+    }
+
+    #[test]
+    fn nothing_is_recorded_while_paused_and_resuming_picks_dictation_up() {
+        let mut rig = rig();
+        rig.engine.command(Command::Pause(Pause::Indefinite), T0);
+        rig.engine.set_holders(holder(VSCODE), T0 + 10);
+        assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 0);
+        assert_eq!(rig.statuses().last(), Some(&Status::Paused { until: None }));
+
+        rig.engine.command(Command::Resume, T0 + 20);
+        assert!(rig.mic.open.load(Ordering::SeqCst), "the tool is still listening");
+
+        // Pausing in the middle keeps nothing more.
+        rig.hear(&[(true, 1_000)], T0 + 1_000);
+        rig.engine.command(Command::Pause(Pause::Indefinite), T0 + 1_000);
+        assert!(!rig.mic.open.load(Ordering::SeqCst));
+        assert_eq!(rig.saved().len(), 1);
+    }
+
+    #[test]
+    fn a_pause_until_ends_by_itself_and_is_remembered_until_then() {
+        let mut rig = rig();
+        rig.engine.command(Command::Pause(Pause::Until { at: T0 + 60_000 }), T0);
+        assert_eq!(rig.statuses().last(), Some(&Status::Paused { until: Some(T0 + 60_000) }));
+        assert_eq!(rig.engine.sleep(T0), Some(Duration::from_millis(60_000)));
+        assert_eq!(
+            Db::open(&rig.paths.db()).unwrap().load_settings().unwrap().pause,
+            Pause::Until { at: T0 + 60_000 }
+        );
+
+        rig.engine.tick(T0 + 60_000);
+        assert_eq!(rig.statuses().last(), Some(&Status::Idle));
+        assert_eq!(Db::open(&rig.paths.db()).unwrap().load_settings().unwrap().pause, Pause::Off);
+    }
+
+    #[test]
+    fn a_long_recording_is_cut_into_clips() {
+        let mut rig = rig();
+        rig.engine.command(Command::UpdateSettings(Box::new(|s| s.max_clip_secs = 10)), T0);
+        rig.engine.set_holders(holder(VSCODE), T0);
+        // In the service's own steps: a clip runs over by one step at most.
+        for step in 1..=250 {
+            rig.hear(&[(true, 100)], T0 + step * 100);
+        }
+        rig.engine.set_holders(nobody(), T0 + 25_000);
+
+        let saved = rig.saved();
+        assert_eq!(saved.len(), 3, "10 s, 10 s and the rest");
+        assert!(saved.iter().all(|clip| clip.duration_ms <= 10_200), "{saved:?}");
+        assert!(saved[1].started_at > saved[0].started_at + 9_900, "{saved:?}");
+        assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn a_microphone_that_cannot_be_opened_is_a_problem_not_a_crash() {
+        let mut rig = rig();
+        rig.mic.fail.store(true, Ordering::SeqCst);
+        rig.engine.set_holders(holder(VSCODE), T0);
+        assert!(!rig.engine.is_recording());
+        assert_eq!(rig.problems(), 1);
+
+        // The next dictation works again.
+        rig.mic.fail.store(false, Ordering::SeqCst);
+        rig.engine.set_holders(nobody(), T0 + 100);
+        rig.engine.set_holders(holder(VSCODE), T0 + 200);
+        assert!(rig.engine.is_recording());
+    }
+
+    #[test]
+    fn a_device_error_ends_the_recording_and_keeps_what_was_said() {
+        let mut rig = rig();
+        rig.engine.set_holders(holder(VSCODE), T0);
+        rig.hear(&[(true, 1_500)], T0 + 1_500);
+        *rig.mic.error.lock().unwrap() = Some("device unplugged".into());
+        rig.engine.tick(T0 + 1_600);
+
+        assert_eq!(rig.saved().len(), 1);
+        assert_eq!(rig.problems(), 1);
+    }
+
+    #[test]
+    fn shutting_down_keeps_what_is_being_recorded() {
+        let mut rig = rig();
+        rig.engine.set_holders(holder(VSCODE), T0);
+        rig.hear(&[(true, 1_200)], T0 + 1_200);
+        rig.engine.command(Command::Shutdown, T0 + 1_200);
+
+        assert!(!rig.mic.open.load(Ordering::SeqCst));
+        assert_eq!(rig.saved().len(), 1);
+    }
+
+    #[test]
+    fn the_purge_runs_at_the_start_and_every_six_hours_while_idle() {
+        let mut rig = rig();
+        let old = rig.paths.resolve("clips/2026-11-20/101500-000.opus");
+        let plant = |path: &std::path::Path, age_days: i64, now: UnixMillis| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+            let at = std::time::UNIX_EPOCH + Duration::from_millis((now - age_days * 86_400_000) as u64);
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+        };
+        plant(&old, 8, T0);
+
+        rig.engine.tick(T0 + PURGE_EVERY_MS - 1);
+        assert!(old.exists(), "not due yet");
+        rig.engine.tick(T0 + PURGE_EVERY_MS);
+        assert!(!old.exists());
+        assert!(rig.events.lock().unwrap().iter().any(|e| matches!(e, Event::Purged { .. })));
+    }
+
+    #[test]
+    fn the_service_runs_on_its_own_thread_and_stops_cleanly() {
+        struct NoMic;
+        impl MicActivity for NoMic {
+            fn snapshot(&self) -> sov_platform::Result<MicSnapshot> {
+                Ok(MicSnapshot::default())
+            }
+            fn subscribe(&self, _sink: sov_platform::MicSink) -> sov_platform::Result<sov_platform::Subscription> {
+                Ok(sov_platform::Subscription::noop())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mic = Arc::new(Mic::default());
+        let handle = spawn(Deps {
+            paths: DataPaths::new(dir.path().join("data")),
+            mic: Arc::new(NoMic),
+            frontmost: Arc::new(Front(Mutex::new(None))),
+            audio: Box::new(move || Box::new(FakeAudio(mic))),
+            events: Box::new(move |event| {
+                let _ = tx.send(event);
+            }),
+        })
+        .unwrap();
+
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Status { status: Status::Idle });
+        handle.pause(Pause::Indefinite);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Event::Status { status: Status::Paused { until: None } }
+        );
+        handle.shutdown();
+        assert!(dir.path().join("data/coach.db").exists());
+    }
+}

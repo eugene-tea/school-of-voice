@@ -1,0 +1,20 @@
+[package]
+name = "sov-platform"
+description = "What School of Voice needs from the operating system, as traits, and audio capture on cpal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["cpal-capture"]
+# AudioCapture on cpal. Off in the core, which only needs the traits.
+cpal-capture = ["dep:cpal", "dep:rtrb"]
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+cpal = { version = "0.18", optional = true }
+# The lock-free ring between the audio thread and the capture service.
+rtrb = { version = "0.4", optional = true }

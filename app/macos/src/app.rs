@@ -1,0 +1,317 @@
+//! The app: NSApplication as an accessory (no Dock icon, no windows yet), the menu bar item,
+//! and the capture service behind it.
+//!
+//! Two threads matter. The main thread runs AppKit and owns [`App`]. The capture service
+//! runs on its own (`sov_core::capture`) and tells the main thread what happened through
+//! GCD; the main thread tells it what to do through its handle. Nothing else is shared.
+
+use std::cell::RefCell;
+use std::fs::File;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use dispatch2::DispatchQueue;
+use objc2::rc::Retained;
+use objc2::{MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSWorkspace};
+use objc2_foundation::{
+    MainThreadMarker, NSDate, NSDateFormatter, NSDateFormatterStyle, NSNotification, NSObject, NSObjectProtocol,
+    NSString, NSURL,
+};
+use sov_core::capture::{self, CaptureHandle, Deps, Event};
+use sov_core::paths::local_date;
+use sov_core::settings::Pause;
+use sov_core::{DataPaths, Db, UnixMillis, now_ms, retention};
+use sov_platform::cpal_capture::CpalCapture;
+use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, exclude_from_backup, log_dir};
+
+use crate::mic_access::{self, MicAccess};
+use crate::names::app_name;
+use crate::status_item::{self, MenuAction, MenuState, StatusItem};
+
+/// Set (to anything) to keep a launch from asking for microphone access: test runs.
+const NO_PROMPT: &str = "SCHOOL_OF_VOICE_NO_PROMPT";
+
+struct App {
+    mtm: MainThreadMarker,
+    status_item: StatusItem,
+    state: MenuState,
+    capture: Option<CaptureHandle>,
+    paths: DataPaths,
+    /// For reading only: the capture service is the one writer.
+    db: Option<Db>,
+    /// Held for as long as the app runs: one copy at a time per data folder.
+    _lock: File,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static DELEGATE: RefCell<Option<Retained<AppDelegate>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with the app. Skipped when the app is busy higher up the stack: nothing here
+/// may wait on itself.
+fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|slot| slot.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+/// The same, from any thread, a moment later.
+fn on_main(f: impl FnOnce(&mut App) + Send + 'static) {
+    DispatchQueue::main().exec_async(move || {
+        with_app(f);
+    });
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements; AppDelegate does not implement Drop.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SOVAppDelegate"]
+    struct AppDelegate;
+
+    // SAFETY: NSObjectProtocol has no safety requirements.
+    unsafe impl NSObjectProtocol for AppDelegate {}
+
+    // SAFETY: the one method implemented has the signature the protocol declares.
+    unsafe impl NSApplicationDelegate for AppDelegate {
+        /// However the app ends (the menu, a logout, a restart): what is being said is kept.
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _notification: &NSNotification) {
+            if let Some(Some(capture)) = with_app(|app| app.capture.take()) {
+                capture.shutdown();
+            }
+            tracing::info!("quit");
+        }
+    }
+);
+
+impl AppDelegate {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        // SAFETY: NSObject's init on a freshly allocated instance.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// A time of day as this Mac writes it (12 or 24 hours, by the person's settings).
+fn clock(at: UnixMillis) -> String {
+    let date = NSDate::dateWithTimeIntervalSince1970(at as f64 / 1000.0);
+    NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
+        &date,
+        NSDateFormatterStyle::NoStyle,
+        NSDateFormatterStyle::ShortStyle,
+    )
+    .to_string()
+}
+
+impl App {
+    fn refresh(&mut self) {
+        self.status_item.update(self.mtm, &self.state, now_ms(), app_name, clock);
+    }
+
+    fn count_today(&mut self) {
+        let Some(db) = &self.db else { return };
+        let today = local_date(now_ms());
+        let count = db.conn().query_row("SELECT COUNT(*) FROM clips WHERE local_date = ?1", [today], |row| row.get(0));
+        if let Ok(count) = count {
+            self.state.clips_today = count;
+        }
+    }
+
+    fn on_event(&mut self, event: Event) {
+        match event {
+            Event::Status { status } => {
+                tracing::info!(?status, "status");
+                self.state.status = Some(status);
+            }
+            Event::ClipSaved { clip } => {
+                tracing::info!(id = clip.id, ms = clip.duration_ms, app = ?clip.bundle_id, "clip kept");
+                self.state.problem = None;
+                self.count_today();
+            }
+            Event::ClipDiscarded { reason, recorded_ms } => {
+                tracing::info!(?reason, ms = recorded_ms, "recording not kept");
+            }
+            Event::Purged { report } => {
+                tracing::info!(clips = report.clips, files = report.files, bytes = report.bytes, "purged");
+                for problem in &report.problems {
+                    tracing::warn!("purge: {problem}");
+                }
+                let cutoff = retention::cutoff(now_ms(), sov_core::MAX_RETENTION_DAYS);
+                retention::purge_files_older_than(&log_dir(), cutoff);
+                self.count_today();
+            }
+            Event::Problem { message } => self.state.problem = Some(message),
+        }
+        self.refresh();
+    }
+
+    /// What a menu click does. `true` when the app is to quit, which the caller does once it
+    /// has let go of the app.
+    fn on_action(&mut self, action: MenuAction) -> bool {
+        let pause = |app: &App, pause: Pause| {
+            if let Some(capture) = &app.capture {
+                capture.pause(pause);
+            }
+        };
+        match action {
+            MenuAction::Opening => {
+                // Access may have been given or taken in System Settings meanwhile, and the
+                // day may have turned.
+                self.state.mic_access = mic_access::status();
+                self.count_today();
+                self.refresh();
+            }
+            MenuAction::PauseForAnHour => pause(self, Pause::Until { at: now_ms() + 3_600_000 }),
+            MenuAction::PauseUntilTomorrow => {
+                pause(self, Pause::Until { at: status_item::tomorrow(chrono::Local::now()) });
+            }
+            MenuAction::Pause => pause(self, Pause::Indefinite),
+            MenuAction::Resume => {
+                if let Some(capture) = &self.capture {
+                    capture.resume();
+                }
+            }
+            MenuAction::AllowMicrophone => ask_for_microphone(),
+            MenuAction::OpenMicrophoneSettings => mic_access::open_settings(),
+            MenuAction::ShowClips => {
+                if let Some(path) = self.paths.clips_dir().to_str() {
+                    NSWorkspace::sharedWorkspace().openURL(&NSURL::fileURLWithPath(&NSString::from_str(path)));
+                }
+            }
+            MenuAction::Quit => return true,
+        }
+        false
+    }
+}
+
+fn ask_for_microphone() {
+    mic_access::request(|granted| {
+        tracing::info!(granted, "microphone access answered");
+        on_main(|app| {
+            app.state.mic_access = mic_access::status();
+            app.refresh();
+        });
+    });
+}
+
+/// Has SIGTERM and SIGINT quit the app the way the menu does, so that what is being said is
+/// kept. Called before any other thread exists: the signals are blocked here, every later
+/// thread inherits that, and one thread waits for them.
+fn quit_on_signals() {
+    // SAFETY: plain libc calls on a set that lives on this stack frame, then moves into the
+    // thread that waits on it.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGTERM);
+        libc::sigaddset(&mut set, libc::SIGINT);
+        if libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) != 0 {
+            return;
+        }
+        let spawned = std::thread::Builder::new().name("signals".into()).spawn(move || {
+            let mut signal = 0;
+            if libc::sigwait(&set, &mut signal) == 0 {
+                tracing::info!(signal, "asked to quit");
+                DispatchQueue::main().exec_async(|| {
+                    if let Some(mtm) = MainThreadMarker::new() {
+                        NSApplication::sharedApplication(mtm).terminate(None);
+                    }
+                });
+            }
+        });
+        if spawned.is_err() {
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, &set, std::ptr::null_mut());
+        }
+    }
+}
+
+/// The lock that keeps a second copy from recording the same dictation twice.
+fn lock(paths: &DataPaths) -> Option<File> {
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(paths.root().join(".lock"))
+        .ok()?;
+    // SAFETY: a valid descriptor; the lock goes when the file closes.
+    (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(file)
+}
+
+pub fn run() -> ExitCode {
+    let Some(mtm) = MainThreadMarker::new() else {
+        eprintln!("school-of-voice: the app must start on the main thread");
+        return ExitCode::FAILURE;
+    };
+    quit_on_signals();
+    crate::log::to_file(log_dir());
+
+    let paths = DataPaths::new(data_dir());
+    if let Err(err) = paths.ensure() {
+        tracing::error!("the data folder cannot be used: {err}");
+        return ExitCode::FAILURE;
+    }
+    let Some(lock) = lock(&paths) else {
+        tracing::info!("already running; this copy leaves");
+        return ExitCode::SUCCESS;
+    };
+    // Before anything is written into it: a clip must not outlive its week in a backup.
+    if let Err(err) = exclude_from_backup(paths.root()) {
+        tracing::warn!("the data folder could not be kept out of backups: {err}");
+    }
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "launched");
+
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    let delegate = AppDelegate::new(mtm);
+    app.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*delegate)));
+    DELEGATE.with(|slot| *slot.borrow_mut() = Some(delegate));
+
+    let mut state = MenuState { mic_access: mic_access::status(), ..MenuState::default() };
+    let capture = MacMicActivity::new().map_err(sov_core::Error::from).and_then(|mic| {
+        capture::spawn(Deps {
+            paths: paths.clone(),
+            mic: Arc::new(mic),
+            frontmost: Arc::new(MacFrontmost),
+            audio: Box::new(|| Box::new(CpalCapture::new())),
+            events: Box::new(|event| on_main(move |app| app.on_event(event))),
+        })
+    });
+    let capture = match capture {
+        Ok(capture) => Some(capture),
+        Err(err) => {
+            tracing::error!("the capture service did not start: {err}");
+            state.problem = Some(format!("School of Voice cannot watch the microphone: {err}"));
+            None
+        }
+    };
+
+    let mut this = App {
+        mtm,
+        status_item: StatusItem::new(mtm),
+        state,
+        capture,
+        db: Db::open(&paths.db()).ok(),
+        paths,
+        _lock: lock,
+    };
+    this.count_today();
+    this.refresh();
+    let ask = this.state.mic_access == MicAccess::NotAsked && std::env::var_os(NO_PROMPT).is_none();
+    APP.with(|slot| *slot.borrow_mut() = Some(this));
+
+    status_item::set_action_handler(move |action| {
+        if with_app(|app| app.on_action(action)) == Some(true) {
+            NSApplication::sharedApplication(mtm).terminate(None);
+        }
+    });
+    if ask {
+        ask_for_microphone();
+    }
+
+    app.run();
+    ExitCode::SUCCESS
+}
