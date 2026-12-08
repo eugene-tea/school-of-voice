@@ -1,16 +1,20 @@
 # School of Voice — build, bundle, sign, run.
 #
 # `make run` launches through LaunchServices so macOS checks the microphone grant against the
-# bundle, not the terminal. Signing uses the stable self-signed identity
-# "School of Voice Local Signing" (make cert, once); never ad-hoc.
+# bundle, not the terminal. Signing uses a stable self-signed identity, never ad-hoc:
+# "School of Voice Local Signing" (make cert, once), or one this Mac already has, named in
+# local.mk (not in the repo) as `CERT_NAME := <its name>`.
 
 SHELL := /bin/bash
 export PATH := $(HOME)/.cargo/bin:$(PATH)
 
+-include local.mk
+export CERT_NAME
+
 CARGO := nice -n 18 cargo
 APP   := target/School of Voice.app
 
-.PHONY: build bundle cert sign run install check
+.PHONY: build bundle cert sign run install check test-capture
 
 ## build: cargo build --release
 build:
@@ -40,6 +44,11 @@ install: sign
 	rm -rf "$(HOME)/Applications/School of Voice.app"
 	ditto "$(APP)" "$(HOME)/Applications/School of Voice.app"
 	@echo "Installed $(HOME)/Applications/School of Voice.app"
+
+## test-capture: a live test of capture through a loopback audio device, with no voice and
+##               no room (scripts/test-capture.sh; needs BlackHole and sox, and the app not running)
+test-capture: build
+	scripts/test-capture.sh
 
 ## check: cargo test + clippy -D warnings
 check:

@@ -4,26 +4,43 @@ What is still to do, in order. [CHANGELOG.md](CHANGELOG.md) has what is done.
 
 ## 1. Capture, checked against real dictation
 
-Built and unit tested. Checked live on 12-07: the app sees Safari's audio process holding
-the microphone, traces it to Safari and stays out; idle CPU time did not grow over 12 s; a
-second copy leaves; SIGTERM quits cleanly; the data folder is 0700 and out of backups.
+Built and unit tested. Checked live on 12-07:
 
-Not checked yet, and needs a person at the Mac (docs/DEVELOPMENT.md, "Checking capture by
-hand"):
+- **The whole path, through a loopback device** (`make test-capture`): a process of the
+  shell held the input, was traced to Claude Code and recorded for; the recording stopped
+  when that process let go, though our own stream still had the device open; the clip was
+  the sentence spoken (speech 5.09 s against 5.10 s, loudness contour 0.975, 200 ms kept
+  before it).
+- **How much is lost at the start:** our recording begins 172 to 184 ms after the tool
+  starts hearing, and ends about 45 ms after the tool stops (three runs, a frequency sweep
+  as the clock, the tool's own recording as the reference).
+- **The signed app** (the identity Stage Manager uses, through `local.mk`): launched, asked
+  for the microphone, was allowed. With Safari's audio process holding the microphone it
+  traced it to Safari and stayed out. Every thread was waiting through a 10 s sample. A
+  second copy leaves; SIGTERM quits through the same path as the menu; the data folder is
+  0700, its files 0600, and it is out of backups.
 
-- [ ] A real recording through the microphone, end to end, in the signed build.
+Not checked yet, and needs a person speaking at the Mac (docs/DEVELOPMENT.md, "Checking
+capture by hand"):
+
+- [ ] A person's dictation recorded by the signed app through a real microphone.
 - [ ] Which process holds the microphone for the system's dictation on this macOS (`mic`
       shows it); the two IDs in `policy.rs` are from older systems.
-- [ ] The same for VS Code's speech extension, Claude Code in a terminal, Claude's app, and
-      the dictation tools on the default list.
+- [ ] The same for VS Code's speech extension, Claude Code's own voice input, Claude's app,
+      and the dictation tools on the default list.
 - [ ] FaceTime and Zoom calls: the holder is named and blocked.
-- [ ] How much of the first word is lost between the tool opening the microphone and our
-      stream starting.
 - [ ] AirPods: that our recording does not hold the headset in its call mode after the
       tool lets go.
 
 Then:
 
+- [ ] Start sooner. Most of the 180 ms is opening the audio stream; a stream kept built and
+      unstarted would leave only the start. To be measured on a USB microphone and on the
+      built-in one as well.
+- [ ] Channels are averaged to mono, so a microphone on one input of a two-input interface
+      is recorded 6 dB down. Take the loudest channel instead?
+- [ ] A browser tab that keeps the microphone open blocks every recording for as long as
+      it stays open (seen 12-07 with Safari). The menu says so; is that enough?
 - [ ] The settings window: the three lists, the input device, retention (1 to 7 days), the
       nightly time. Standard controls, a toolbar of panes.
 - [ ] Launch at login.

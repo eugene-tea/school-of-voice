@@ -70,7 +70,9 @@ Core Audio answers it per process (`kAudioProcessPropertyIsRunningInput` on each
 process objects, macOS 14.2 and later). The simpler flag on the input device
 (`kAudioDevicePropertyDeviceIsRunningSomewhere`) cannot be used: it stays on for as long as
 School of Voice itself records alongside a dictation tool, so it never shows the tool
-letting go. This process is always left out of the answer.
+letting go. This process is always left out of the answer. What counts as recording is
+Core Audio's call, not ours: a process is a holder when it runs input on a device, which
+includes a program that plays through a device with inputs and leaves its input side on.
 
 Each holder is traced back to an app (`platform-macos/src/process.rs`): the app bundle its
 executable is inside, else the app of the process macOS holds responsible for it (a tool run

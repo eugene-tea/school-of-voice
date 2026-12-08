@@ -19,6 +19,9 @@ a stable self-signed one ("School of Voice Local Signing"), never ad-hoc: an ad-
 signature changes with every build and macOS forgets the grant. The first signing asks to
 use the key once: Always Allow.
 
+A Mac that already has such an identity for another app can use it instead: a `local.mk`
+beside the Makefile (not in the repo) with `CERT_NAME := <its name>`.
+
 ## The subcommands
 
 The binary is the app when run with no arguments, and a tool otherwise
@@ -57,6 +60,33 @@ cargo run -p school-of-voice -- mic
 - **platform-macos**: reads the real audio system's process list (no microphone is opened)
   and traces processes back to apps.
 - **app**: the menu's contents and wording for every state, and the glyph's geometry.
+
+## A live test without a voice
+
+```bash
+make test-capture
+```
+
+`scripts/test-capture.sh` checks the whole path through the real audio system with nobody
+speaking and nothing heard in the room. Synthetic speech (`say`) goes into a loopback device
+(BlackHole 2ch); a process of the shell (`sox`) holds that device's input the way a
+dictation tool holds a microphone; the capture service, in a folder of its own and set to
+record from the loopback only, records alongside it. The test passes when one clip is kept
+and it is the sentence that was spoken: the same length of speech, the same loudness
+contour, 200 ms of silence kept before it.
+
+It needs BlackHole and sox (`brew install blackhole-2ch sox`), and a terminal that has
+microphone access and is on the allow list. It refuses to run while the app is running: the
+app would take the test's "tool" for dictation and record the room.
+
+Two things it taught, worth knowing when testing by hand:
+
+- **A program that only plays can count as using the microphone.** Core Audio marks a
+  process as recording when it runs input on a device, and a player that opens a device with
+  both outputs and inputs for both directions (sox does) is marked too. `say` and most apps
+  play through an output-only path and are not.
+- **A tool run from a shell belongs to the app the shell runs in.** `sox` started from
+  Claude Code's shell was a holder of `com.anthropic.claude-code`.
 
 ## Checking capture by hand
 
