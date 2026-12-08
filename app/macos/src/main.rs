@@ -8,6 +8,7 @@ compile_error!("this is the macOS app; other systems get an app of their own on 
 
 mod app;
 mod cli;
+mod engines;
 mod glyph;
 mod log;
 mod mic_access;

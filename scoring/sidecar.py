@@ -1,0 +1,254 @@
+"""School of Voice's Python side.
+
+The app starts this at night, and while someone practises, and talks to it over its standard
+input and output: one request per line, one answer per line, both JSON. It calls the
+transcriber (faster-whisper) and the pronunciation engine (Pronunciada) as their authors
+publish them and hands back what they return. Nothing here judges pronunciation, and
+nothing here decides what a result means: that is the app's side.
+
+Requests:
+  {"op": "hello"}
+  {"op": "prepare", "whisper_model": "small"}         downloads what is missing; the only
+                                                       request that may use the network
+  {"op": "transcribe", "wav": "/path.wav", "model": "small"}
+  {"op": "score", "wav": "/path.wav", "text": "what was said"}
+Every answer has "ok"; when it is false, "error" says why, and "setup" is true when the
+reason is a model or a package that is missing, which no later request would get past.
+
+Unless SOV_ALLOW_NETWORK=1 is set, nothing is downloaded: a model that is not on the disk is
+an error. The audio never leaves the machine either way.
+"""
+
+import json
+import os
+import sys
+
+# The answers go out on the real standard output; anything a library prints (a progress bar,
+# a warning) goes to standard error instead, so it cannot break a line of the protocol.
+_answers = os.fdopen(os.dup(1), "w", encoding="utf-8")
+os.dup2(2, 1)
+sys.stdout = sys.stderr
+
+ONLINE = os.environ.get("SOV_ALLOW_NETWORK") == "1"
+THREADS = int(os.environ.get("SOV_THREADS", "0")) or None
+MODELS = os.environ["SOV_MODELS"]
+
+os.environ.setdefault("PRONUNCIADA_CACHE", os.path.join(MODELS, "pronunciada"))
+os.environ.setdefault("HF_HOME", os.path.join(MODELS, "huggingface"))
+os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+if not ONLINE:
+    os.environ["HF_HUB_OFFLINE"] = "1"
+
+WHISPER_DIR = os.path.join(MODELS, "whisper")
+SCORER_PRECISION = "q4"
+
+_whisper = {}
+_scorer = None
+
+
+class Setup(Exception):
+    """A model or a package is missing: no request can be answered until it is installed."""
+
+    def __str__(self):
+        return self.args[0]
+
+
+def answer(obj):
+    _answers.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    _answers.flush()
+
+
+def version(package):
+    from importlib.metadata import version as installed
+
+    return installed(package)
+
+
+def folder_bytes(path):
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            path = os.path.join(root, name)
+            # A model cache links its files under a second name; each is counted once.
+            if os.path.islink(path):
+                continue
+            try:
+                total += os.path.getsize(path)
+            except OSError:
+                pass
+    return total
+
+
+def scorer_cached():
+    from pronunciada.acoustic import model_cached
+
+    return model_cached(precision=SCORER_PRECISION)
+
+
+def whisper_cached(name):
+    from faster_whisper import download_model
+
+    try:
+        download_model(name, local_files_only=True, cache_dir=WHISPER_DIR)
+        return True
+    except Exception:
+        return False
+
+
+def whisper(name):
+    if name not in _whisper:
+        try:
+            from faster_whisper import WhisperModel
+
+            # On the CPU at full precision. Measured on an M5 Pro with the large model: 2.4
+            # times real time, against 1.4 for 8-bit weights, which also misheard a word
+            # that full precision got right. (The library's Metal backend was 5.5 times
+            # real time, and calls itself experimental.)
+            _whisper[name] = WhisperModel(
+                name,
+                device="cpu",
+                compute_type="float32",
+                cpu_threads=THREADS or 0,
+                download_root=WHISPER_DIR,
+                local_files_only=not ONLINE,
+            )
+        except Exception as error:
+            raise Setup(f"the transcriber's model {name!r} could not be loaded: {error}") from error
+    return _whisper[name]
+
+
+def scorer():
+    global _scorer
+    if _scorer is None:
+        if not ONLINE and not scorer_cached():
+            raise Setup("the pronunciation model is not installed")
+        try:
+            import pronunciada
+
+            _scorer = pronunciada.Scorer("en", precision=SCORER_PRECISION, threads=THREADS)
+        except Exception as error:
+            raise Setup(f"the pronunciation engine could not be loaded: {error}") from error
+    return _scorer
+
+
+def drop_other_whisper_models(name):
+    """Removes transcriber models other than the one in use: each is hundreds of megabytes."""
+    from faster_whisper import download_model
+    from huggingface_hub import scan_cache_dir
+
+    kept = os.path.realpath(download_model(name, local_files_only=True, cache_dir=WHISPER_DIR))
+    cache = scan_cache_dir(WHISPER_DIR)
+    others = [
+        revision.commit_hash
+        for repo in cache.repos
+        if not kept.startswith(os.path.realpath(str(repo.repo_path)) + os.sep)
+        for revision in repo.revisions
+    ]
+    if others:
+        cache.delete_revisions(*others).execute()
+
+
+def hello(_request):
+    return {
+        "python": sys.version.split()[0],
+        "pronunciada": version("pronunciada"),
+        "faster_whisper": version("faster-whisper"),
+        "scorer_ready": scorer_cached(),
+        "online": ONLINE,
+    }
+
+
+def prepare(request):
+    if not ONLINE:
+        raise RuntimeError("prepare needs SOV_ALLOW_NETWORK=1")
+    name = request["whisper_model"]
+    whisper(name)
+    scorer()
+    drop_other_whisper_models(name)
+    return {
+        "whisper_model": name,
+        "whisper_bytes": folder_bytes(WHISPER_DIR),
+        "scorer_bytes": folder_bytes(os.environ["PRONUNCIADA_CACHE"]),
+    }
+
+
+def transcribe(request):
+    import soundfile
+
+    name = request["model"]
+    model = whisper(name)
+    # Read here and handed over as samples: the app writes 16 kHz mono, which is what the
+    # transcriber works in, so its own decoder is not needed.
+    samples, rate = soundfile.read(request["wav"], dtype="float32")
+    if rate != 16000 or samples.ndim != 1:
+        raise ValueError(f"expected 16 kHz mono, got {rate} Hz with shape {samples.shape}")
+    segments, info = model.transcribe(
+        samples,
+        language=request.get("language"),
+        beam_size=5,
+        word_timestamps=True,
+        condition_on_previous_text=False,
+        vad_filter=False,
+    )
+    out = {
+        "model": name,
+        "language": info.language,
+        "language_probability": info.language_probability,
+        "segments": [],
+    }
+    # Decoding happens while the segments are read. A recording in another language is not
+    # decoded at all.
+    if info.language != "en":
+        return out
+    for segment in segments:
+        out["segments"].append(
+            {
+                "start": segment.start,
+                "end": segment.end,
+                "text": segment.text,
+                "avg_logprob": segment.avg_logprob,
+                "no_speech_prob": segment.no_speech_prob,
+                "compression_ratio": segment.compression_ratio,
+                "words": [
+                    {"word": word.word, "start": word.start, "end": word.end, "probability": word.probability}
+                    for word in (segment.words or [])
+                ],
+            }
+        )
+    return out
+
+
+def score(request):
+    from pronunciada.report import payload
+
+    result = scorer().score(request["wav"], request["text"])
+    out = payload(result, debug=False)
+    out.pop("timing_ms", None)
+    out["engine"] = "pronunciada " + version("pronunciada")
+    return out
+
+
+OPS = {"hello": hello, "prepare": prepare, "transcribe": transcribe, "score": score}
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            request = json.loads(line)
+            result = OPS[request["op"]](request)
+            answer({"ok": True, **result})
+        except (ValueError, OSError) as error:
+            # This recording or this text cannot be read (the engines raise ValueError for
+            # both). The next request may be fine.
+            answer({"ok": False, "error": f"{type(error).__name__}: {error}"})
+        except Exception as error:
+            # Anything else is the setup: a missing model, or packages that do not fit
+            # together. Every request would fail the same way.
+            answer({"ok": False, "setup": True, "error": f"{type(error).__name__}: {error}"})
+
+
+if __name__ == "__main__":
+    main()

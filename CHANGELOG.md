@@ -4,6 +4,19 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+- The nightly run, started by hand for now (`school-of-voice nightly`). Each clip is
+  transcribed on the Mac (Whisper) and each word is scored by a pronunciation engine
+  (Pronunciada): the probability that a listener would accept the word, and each of its
+  sounds. Speech in another language, and anything the transcriber was unsure of, is left
+  out. Nothing is sent anywhere.
+- The report (`school-of-voice report`): the day's weak words sorted into four levels by how
+  much evidence there is, from "every time" to "once", so that the few habits worth fixing
+  come before the many one-off low scores. A sound that is weak most of the times it is said
+  is named as a habit, with the words it was weak in. The small words of grammar (the, to,
+  of) are left out, because fluent speakers shorten them too.
+- The transcriber and the scoring engine are installed on request into the data folder
+  (`school-of-voice engines install`, about 1.9 GB) from a lock file that pins the version
+  and checksum of every package. Deleting the folder removes them.
 - The menu bar item: five bars while waiting for dictation, a red dot between two bars while
   recording, five dots while paused or while a call is on. Its menu says the same in words
   and counts the day's clips.

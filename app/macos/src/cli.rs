@@ -29,6 +29,15 @@ Looking at what it does:
   school-of-voice clips [N]          the newest N clips (20)
   school-of-voice export ID FILE     write clip ID as a WAV file
   school-of-voice purge              remove what is older than the retention, now
+
+The nightly run and the report:
+  school-of-voice engines            whether the transcriber and the scoring engine are installed
+  school-of-voice engines install    install them into the data folder (downloads; needs uv)
+  school-of-voice nightly            transcribe and score the clips that are waiting, now
+  school-of-voice nightly --again    the same for every clip, forgetting earlier results
+  school-of-voice report [DATE]      what to work on, for the newest day with scores or DATE
+
+Looking closer:
   school-of-voice devices            the input devices
   school-of-voice paths              where the data and the logs are
   school-of-voice glyph DIR          draw the menu bar glyph's three forms into DIR, large
@@ -50,6 +59,9 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "clips" => clips(args),
         "export" => export(args),
         "purge" => purge(),
+        "engines" => engines(args),
+        "nightly" => nightly(args),
+        "report" => report(args),
         "devices" => devices(),
         "glyph" => glyph(args),
         "paths" => {
@@ -225,6 +237,144 @@ fn purge() -> Outcome {
     );
     for problem in &report.problems {
         eprintln!("  {problem}");
+    }
+    Ok(())
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{:.0} MB", bytes as f64 / 1e6)
+}
+
+fn engines(args: &[String]) -> Outcome {
+    let settings = settings();
+    let paths = crate::engines::engine_paths();
+    let describe = |installed: &sov_core::engine::Installed| {
+        println!("  Pronunciada {} (scoring), its model {}", installed.pronunciada, megabytes(installed.scorer_bytes));
+        println!(
+            "  faster-whisper {} (transcribing), model \"{}\" {}",
+            installed.faster_whisper,
+            installed.whisper_model,
+            megabytes(installed.whisper_bytes)
+        );
+        println!("  Python {}", installed.python);
+    };
+    match args.first().map(String::as_str) {
+        None => {
+            match crate::engines::installed(&settings) {
+                Some(installed) => {
+                    println!("Installed in {}", paths.root().display());
+                    describe(&installed);
+                }
+                None => println!("Not installed. `school-of-voice engines install` puts them in {}", paths.root().display()),
+            }
+            Ok(())
+        }
+        Some("install") => {
+            let uv = crate::engines::find_uv().ok_or(
+                "uv is needed to install the engines and was not found (https://docs.astral.sh/uv/; \
+                 SCHOOL_OF_VOICE_UV names it)",
+            )?;
+            println!("Installing into {} with {}", paths.root().display(), uv.display());
+            let launch = crate::engines::launch(&settings, false, true);
+            let installed =
+                sov_core::engine::install(&paths, &uv, &launch, &mut |step| println!("... {step}")).map_err(text)?;
+            println!("Installed:");
+            describe(&installed);
+            Ok(())
+        }
+        Some(other) => Err(format!("unknown: engines {other}")),
+    }
+}
+
+fn nightly(args: &[String]) -> Outcome {
+    use sov_core::nightly::Stage;
+    match args {
+        [] => {}
+        [again] if again == "--again" => {
+            let (_, mut db) = existing_db()?;
+            println!("forgot what was known of {} clips", db.forget_processing().map_err(text)?);
+        }
+        _ => return Err("usage: school-of-voice nightly [--again]".into()),
+    }
+    // Ctrl-C lets the clip in hand finish; the rest waits for the next run.
+    // SAFETY: the handler only stores into an atomic, which a signal handler may do.
+    unsafe { libc::signal(libc::SIGINT, interrupted as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    let mut last = None;
+    let summary = crate::engines::run_nightly(false, false, &|| INTERRUPTED.load(Ordering::SeqCst), &mut |progress| {
+        if last != Some(progress.stage) {
+            last = Some(progress.stage);
+            let what = if progress.stage == Stage::Transcribing { "transcribing" } else { "scoring" };
+            println!("{}  {what} {} clips", clock(now_ms()), progress.of);
+        }
+    })?;
+    println!(
+        "{}  {} transcribed, {} scored ({} words), {} dropped, {} failed{}",
+        clock(now_ms()),
+        summary.transcribed,
+        summary.scored,
+        summary.words,
+        summary.dropped,
+        summary.failed,
+        if summary.stopped { ", stopped early" } else { "" },
+    );
+    Ok(())
+}
+
+fn report(args: &[String]) -> Outcome {
+    use sov_core::report::{self, STRESS, Trouble};
+    use sov_core::sounds;
+    let (_, db) = existing_db()?;
+    let settings = db.load_settings().map_err(text)?;
+    let date = match args.first() {
+        Some(date) => date.clone(),
+        None => report::latest_date(&db).map_err(text)?.ok_or("nothing has been scored yet: school-of-voice nightly")?,
+    };
+    let report = report::load(&db, &date, &settings).map_err(text)?;
+    let Some(overall) = report.overall() else {
+        println!("{date}: no scored words");
+        return Ok(());
+    };
+    println!(
+        "{date}: {} words in {} clips, {:.0}% of them clear",
+        report.words,
+        report.clips,
+        overall * 100.0
+    );
+    let name = |ipa: &str| if ipa == STRESS { "word stress".to_owned() } else { format!("/{ipa}/, {}", sounds::label(ipa)) };
+    if !report.sounds.is_empty() {
+        println!("\nSounds that are habits:");
+        for sound in &report.sounds {
+            println!(
+                "  level {}  {}: weak {} of {} times ({})",
+                sound.level,
+                name(&sound.ipa),
+                sound.weak,
+                sound.said,
+                sound.words.join(", ")
+            );
+        }
+    }
+    match report.level {
+        None => println!("\nNothing came out weak."),
+        Some(level) => {
+            println!("\nTo work on, level {level} first ({} words came out weak):", report.focus.len());
+            for word in report.top(settings.report_words as usize) {
+                let trouble = match &word.trouble {
+                    Trouble::Sound { ipa, .. } => name(ipa),
+                    Trouble::Stress => "the stress".into(),
+                    Trouble::Whole => "the word as a whole".into(),
+                };
+                println!(
+                    "  level {}  {:<16} /{}/  weak {} of {}  {}",
+                    word.level,
+                    word.word,
+                    word.phones.join(" "),
+                    word.weak,
+                    word.said,
+                    trouble
+                );
+            }
+        }
     }
     Ok(())
 }

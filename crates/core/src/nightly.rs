@@ -1,0 +1,788 @@
+//! The nightly run: the day's clips become transcripts, and the transcripts become scores.
+//!
+//! Each clip goes `captured` → `transcribed` → `scored`, or to `dropped` with the reason
+//! (another language, a transcript the transcriber was unsure of, a recording too poor to
+//! judge), or to `failed`, to be tried again the next night. A run that is stopped halfway
+//! loses nothing: the next one picks every clip up in the state it was left in.
+//!
+//! The scorer needs the text that was said, and the only text there is comes from the
+//! transcriber. So everything the transcriber was unsure of is left out before scoring, and
+//! each word keeps the transcriber's confidence in it, for the report to weigh.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::audio::{self, CLIP_RATE};
+use crate::db::{Clip, NewWordScore, StoredPhone, StoredSegment, StoredTranscript, StoredWord};
+use crate::engine::{self, Scored, Scorer, Segment, Transcriber};
+use crate::{DataPaths, Db, Error, IoContext, Result, Settings, UnixMillis, report};
+
+/// A segment the transcriber gave a mean token probability below e^-0.8 (0.45) is a guess.
+const MIN_AVG_LOGPROB: f64 = -0.8;
+/// The transcriber's own mark of silence it wrote words over.
+const MAX_NO_SPEECH: f64 = 0.6;
+/// Above this the text repeats itself: the transcriber's own mark of having lost the thread.
+const MAX_COMPRESSION: f64 = 2.4;
+const MIN_LANGUAGE_PROBABILITY: f64 = 0.5;
+/// The scorer is given this much speech at a time. Its memory grows with the length, and
+/// its authors advise a sentence at a time.
+const MAX_CHUNK_MS: i64 = 15_000;
+/// Kept around a chunk, so that its first and last sounds are whole.
+const CHUNK_PAD_MS: i64 = 250;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Transcribing,
+    Scoring,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub stage: Stage,
+    /// Clips of this stage finished, and how many it has.
+    pub done: u32,
+    pub of: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Summary {
+    pub transcribed: u32,
+    pub scored: u32,
+    pub dropped: u32,
+    pub failed: u32,
+    /// Words scored.
+    pub words: u32,
+    /// The days that got new scores, and so a new report.
+    pub dates: Vec<String>,
+    /// The run was asked to stop before it was through.
+    pub stopped: bool,
+}
+
+/// What a run works with.
+pub struct Night<'a> {
+    pub db: &'a mut Db,
+    pub paths: &'a DataPaths,
+    pub transcriber: &'a mut dyn Transcriber,
+    pub scorer: &'a mut dyn Scorer,
+    pub settings: &'a Settings,
+    pub now: UnixMillis,
+}
+
+/// Runs both stages over every clip that is waiting, then renews the report of each day
+/// that got new scores. `stop` is asked between clips.
+pub fn run(night: Night<'_>, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(Progress)) -> Result<Summary> {
+    let Night { db, paths, transcriber, scorer, settings, now } = night;
+    let work = Work::new(paths)?;
+    let mut summary = Summary::default();
+    // What failed last night may have failed for a reason that is gone.
+    db.retry_failed()?;
+
+    let waiting = db.clips_with_status("captured")?;
+    for (index, clip) in waiting.iter().enumerate() {
+        if stop() {
+            summary.stopped = true;
+            return Ok(summary);
+        }
+        progress(Progress { stage: Stage::Transcribing, done: index as u32, of: waiting.len() as u32 });
+        match transcribe(db, paths, &work, transcriber, clip, now) {
+            Ok(None) => summary.transcribed += 1,
+            Ok(Some(reason)) => {
+                db.set_clip_status(clip.id, "dropped", Some(&reason))?;
+                summary.dropped += 1;
+            }
+            Err(err) => fail(db, clip, err, &mut summary)?,
+        }
+    }
+
+    let waiting = db.clips_with_status("transcribed")?;
+    for (index, clip) in waiting.iter().enumerate() {
+        if stop() {
+            summary.stopped = true;
+            break;
+        }
+        progress(Progress { stage: Stage::Scoring, done: index as u32, of: waiting.len() as u32 });
+        match score(db, paths, &work, scorer, clip) {
+            Ok(Ok(words)) => {
+                summary.scored += 1;
+                summary.words += words;
+                if !summary.dates.contains(&clip.local_date) {
+                    summary.dates.push(clip.local_date.clone());
+                }
+            }
+            Ok(Err(reason)) => {
+                db.set_clip_status(clip.id, "dropped", Some(&reason))?;
+                summary.dropped += 1;
+            }
+            Err(err) => fail(db, clip, err, &mut summary)?,
+        }
+    }
+
+    for date in &summary.dates {
+        report::save_day(db, date, settings, now)?;
+    }
+    Ok(summary)
+}
+
+/// A clip that cannot be read or that the engine refused is marked and the run goes on. An
+/// engine that is gone, or a database that cannot be written, ends the run: every clip
+/// after this one would fail the same way, and they are better left for the next night.
+fn fail(db: &Db, clip: &Clip, err: Error, summary: &mut Summary) -> Result<()> {
+    match err {
+        Error::EngineDown(_) | Error::Db(_) => Err(err),
+        err => {
+            tracing::warn!(clip = clip.id, %err, "clip failed");
+            db.set_clip_status(clip.id, "failed", Some(&err.to_string()))?;
+            summary.failed += 1;
+            Ok(())
+        }
+    }
+}
+
+/// `Ok(None)`: transcribed and kept. `Ok(Some(reason))`: to be dropped.
+fn transcribe(
+    db: &mut Db,
+    paths: &DataPaths,
+    work: &Work,
+    transcriber: &mut dyn Transcriber,
+    clip: &Clip,
+    now: UnixMillis,
+) -> Result<Option<String>> {
+    let pcm = audio::opus_ogg::read(&paths.resolve(&clip.path))?;
+    let wav = work.wav(&pcm)?;
+    let heard = transcriber.transcribe(&wav);
+    work.clear();
+    let heard = heard?;
+
+    if heard.language != "en" || heard.language_probability < MIN_LANGUAGE_PROBABILITY {
+        return Ok(Some(format!("not English ({})", heard.language)));
+    }
+    let kept: Vec<&Segment> = heard.segments.iter().filter(|segment| is_clear(segment)).collect();
+    if kept.is_empty() {
+        return Ok(Some(if heard.segments.is_empty() { "no words".into() } else { "transcript not certain enough".into() }));
+    }
+
+    let ms = |seconds: f64| (seconds * 1000.0).round() as i64;
+    let segments: Vec<StoredSegment> = kept
+        .iter()
+        .map(|segment| StoredSegment {
+            start_ms: ms(segment.start),
+            end_ms: ms(segment.end),
+            text: segment.text.trim().to_owned(),
+            confidence: segment.avg_logprob.exp(),
+            words: segment
+                .words
+                .iter()
+                .map(|word| StoredWord {
+                    word: word.word.trim().to_owned(),
+                    start_ms: ms(word.start),
+                    end_ms: ms(word.end),
+                    confidence: word.probability,
+                })
+                .collect(),
+        })
+        .collect();
+    let seconds: f64 = kept.iter().map(|segment| (segment.end - segment.start).max(0.1)).sum();
+    let confidence = kept
+        .iter()
+        .map(|segment| segment.avg_logprob.exp() * (segment.end - segment.start).max(0.1))
+        .sum::<f64>()
+        / seconds;
+    let text = segments.iter().map(|segment| segment.text.as_str()).collect::<Vec<_>>().join(" ");
+    db.save_transcript(
+        &StoredTranscript { clip_id: clip.id, text, segments, confidence, model: heard.model },
+        now,
+    )?;
+    Ok(None)
+}
+
+fn is_clear(segment: &Segment) -> bool {
+    segment.avg_logprob >= MIN_AVG_LOGPROB
+        && segment.no_speech_prob <= MAX_NO_SPEECH
+        && segment.compression_ratio <= MAX_COMPRESSION
+        && segment.text.chars().any(char::is_alphanumeric)
+}
+
+/// `Ok(Ok(words))`: scored, with how many words. `Ok(Err(reason))`: to be dropped.
+fn score(
+    db: &mut Db,
+    paths: &DataPaths,
+    work: &Work,
+    scorer: &mut dyn Scorer,
+    clip: &Clip,
+) -> Result<std::result::Result<u32, String>> {
+    let Some(transcript) = db.transcript(clip.id)? else {
+        return Err(Error::Invalid("the clip is marked transcribed and has no transcript".into()));
+    };
+    let pcm = audio::opus_ogg::read(&paths.resolve(&clip.path))?;
+    let total_ms = audio::samples_to_ms(pcm.len());
+
+    let chunks = chunks(&transcript.segments);
+    let mut words: Vec<NewWordScore> = Vec::new();
+    let mut issues: Vec<String> = Vec::new();
+    for (index, chunk) in chunks.iter().enumerate() {
+        // No further than halfway into the silence shared with the neighbouring chunk.
+        let earliest = if index == 0 { 0 } else { (chunks[index - 1].end_ms + chunk.start_ms) / 2 };
+        let latest = chunks.get(index + 1).map_or(total_ms, |next| (chunk.end_ms + next.start_ms) / 2);
+        let from_ms = (chunk.start_ms - CHUNK_PAD_MS).max(earliest).max(0);
+        let to_ms = (chunk.end_ms + CHUNK_PAD_MS).min(latest).min(total_ms);
+        let sample = |ms: i64| ((ms.max(0) as u64 * u64::from(CLIP_RATE) / 1000) as usize).min(pcm.len());
+        let slice = &pcm[sample(from_ms)..sample(to_ms).max(sample(from_ms))];
+        if slice.is_empty() {
+            continue;
+        }
+
+        let text =
+            chunk.segments.clone().map(|i| transcript.segments[i].text.as_str()).collect::<Vec<_>>().join(" ");
+        let wav = work.wav(slice)?;
+        let scored = scorer.score(&wav, &text);
+        work.clear();
+        let scored = match scored {
+            Ok(scored) => scored,
+            // The engine could not read this stretch (no sound it can score, say). The rest
+            // of the clip may still be fine.
+            Err(Error::Engine(reason)) => {
+                issues.push(reason);
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+        if let Some(check) = scored.audio.as_ref().filter(|check| check.retry_recommended) {
+            issues.push(if check.issues.is_empty() { "poor recording".into() } else { check.issues.join(", ") });
+            continue;
+        }
+        let first = words.len() as i64;
+        words.extend(words_of(&scored, &transcript.segments, chunk.segments.clone(), from_ms, first));
+    }
+
+    if words.is_empty() {
+        issues.sort();
+        issues.dedup();
+        return Ok(Err(if issues.is_empty() { "nothing to score".into() } else { issues.join("; ") }));
+    }
+    let count = words.len() as u32;
+    db.save_word_scores(clip.id, engine::SCORER, &words)?;
+    Ok(Ok(count))
+}
+
+/// Consecutive segments handed to the scorer as one recording.
+#[derive(Debug, Clone, PartialEq)]
+struct Chunk {
+    segments: std::ops::Range<usize>,
+    start_ms: i64,
+    end_ms: i64,
+}
+
+fn chunks(segments: &[StoredSegment]) -> Vec<Chunk> {
+    let mut chunks: Vec<Chunk> = Vec::new();
+    for (index, segment) in segments.iter().enumerate() {
+        match chunks.last_mut() {
+            Some(chunk) if segment.end_ms - chunk.start_ms <= MAX_CHUNK_MS => {
+                chunk.segments.end = index + 1;
+                chunk.end_ms = segment.end_ms;
+            }
+            _ => chunks.push(Chunk { segments: index..index + 1, start_ms: segment.start_ms, end_ms: segment.end_ms }),
+        }
+    }
+    chunks
+}
+
+/// How a word is compared and counted: lower case, without what is not a letter, a digit or
+/// an apostrophe inside it.
+pub fn word_key(word: &str) -> String {
+    let lower: String = word
+        .chars()
+        .map(|c| if c == '\u{2019}' { '\'' } else { c })
+        .filter(|c| c.is_alphanumeric() || *c == '\'')
+        .flat_map(char::to_lowercase)
+        .collect();
+    lower.trim_matches('\'').to_owned()
+}
+
+/// A written word cut the way the scorer cuts text: runs of letters (apostrophes inside
+/// them) and runs of digits.
+fn tokens(word: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut digits = false;
+    for c in word.chars().map(|c| if c == '\u{2019}' { '\'' } else { c }) {
+        let is_digit = c.is_numeric();
+        let joins = if is_digit { true } else { c.is_alphabetic() || (c == '\'' && !current.is_empty() && !digits) };
+        if !joins || (!current.is_empty() && is_digit != digits) {
+            tokens.push(std::mem::take(&mut current));
+        }
+        if joins {
+            digits = is_digit;
+            current.push(c);
+        }
+    }
+    tokens.push(current);
+    tokens.into_iter().map(|token| word_key(&token)).filter(|token| !token.is_empty()).collect()
+}
+
+/// The scorer's words as rows, with clip times, and with the transcriber's confidence in
+/// each where the two agree on the word.
+fn words_of(
+    scored: &Scored,
+    segments: &[StoredSegment],
+    range: std::ops::Range<usize>,
+    offset_ms: i64,
+    first_position: i64,
+) -> Vec<NewWordScore> {
+    // The transcriber's words of these segments, in order, cut like the scorer's, each with
+    // its confidence and its segment.
+    let heard: Vec<(String, f64, usize)> = range
+        .clone()
+        .flat_map(|index| segments[index].words.iter().map(move |word| (index, word)))
+        .flat_map(|(index, word)| tokens(&word.word).into_iter().map(move |token| (token, word.confidence, index)))
+        .collect();
+    let unknown: Vec<String> =
+        scored.warnings.iter().filter_map(|warning| warning.strip_prefix("oov:")).map(word_key).collect();
+
+    let ms = |seconds: f64| offset_ms + (seconds * 1000.0).round() as i64;
+    let mut next = 0;
+    let mut segment = range.start;
+    scored
+        .words
+        .iter()
+        .enumerate()
+        .map(|(index, word)| {
+            let key = word_key(&word.text);
+            // The two lists are the same text, so they run in step; a few words of slack
+            // cover what one of them cut differently.
+            let found = (next..heard.len().min(next + 4)).find(|&i| heard[i].0 == key);
+            // A word the transcriber's list does not have stays in the segment of the one before.
+            if let Some(found) = found {
+                next = found + 1;
+                segment = heard[found].2;
+            }
+            NewWordScore {
+                position: first_position + index as i64,
+                segment: segment as i64,
+                score: word.prob,
+                start_ms: ms(word.start),
+                end_ms: ms(word.end),
+                omitted: word.omitted,
+                heard: found.map(|i| heard[i].1),
+                in_dictionary: !unknown.contains(&key),
+                stress: word.stress_prob.filter(|_| word.syllables.len() > 1),
+                phones: word
+                    .phones
+                    .iter()
+                    .map(|phone| StoredPhone {
+                        ipa: phone.ipa.clone(),
+                        prob: phone.prob,
+                        start_ms: ms(phone.start),
+                        end_ms: ms(phone.end),
+                    })
+                    .collect(),
+                word: key,
+            }
+        })
+        .collect()
+}
+
+/// A folder of this run's own for the recordings handed to the engines. Never holds more
+/// than one file, and is gone when the run ends.
+struct Work {
+    dir: PathBuf,
+}
+
+impl Work {
+    fn new(paths: &DataPaths) -> Result<Self> {
+        let dir = paths.work_dir().join(std::process::id().to_string());
+        std::fs::create_dir_all(&dir).at(&dir)?;
+        crate::paths::owner_only(&paths.work_dir())?;
+        crate::paths::owner_only(&dir)?;
+        let work = Self { dir };
+        work.clear();
+        Ok(work)
+    }
+
+    fn wav(&self, pcm: &[f32]) -> Result<PathBuf> {
+        let path = self.dir.join("speech.wav");
+        audio::wav::write_private(&path, pcm)?;
+        Ok(path)
+    }
+
+    fn clear(&self) {
+        remove_files(&self.dir);
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.clear();
+        let _ = std::fs::remove_dir(&self.dir);
+    }
+}
+
+fn remove_files(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let _ = std::fs::remove_file(entry.path());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::NewClip;
+    use crate::engine::{AudioCheck, HeardWord, ScoredPhone, ScoredSyllable, ScoredWord, Transcript};
+
+    /// A transcriber that answers from a script, one answer per call.
+    struct Heard(Vec<Result<Transcript>>);
+
+    impl Transcriber for Heard {
+        fn transcribe(&mut self, wav: &Path) -> Result<Transcript> {
+            assert!(wav.exists(), "the recording is on the disk while the engine reads it");
+            self.0.remove(0)
+        }
+    }
+
+    /// A scorer that gives every word of the text the same result, and notes what it was asked.
+    #[derive(Default)]
+    struct Judge {
+        asked: RefCell<Vec<(String, f64)>>,
+        audio: Option<AudioCheck>,
+        warnings: Vec<String>,
+        fail: Option<fn() -> Error>,
+    }
+
+    impl Scorer for Judge {
+        fn score(&mut self, wav: &Path, text: &str) -> Result<Scored> {
+            let seconds = (std::fs::metadata(wav).unwrap().len() - 44) as f64 / 2.0 / f64::from(CLIP_RATE);
+            self.asked.borrow_mut().push((text.to_owned(), seconds));
+            if let Some(fail) = self.fail {
+                return Err(fail());
+            }
+            let words = text
+                .split_whitespace()
+                .flat_map(tokens)
+                .enumerate()
+                .map(|(index, text)| ScoredWord {
+                    prob: if text == "think" { 0.2 } else { 0.9 },
+                    start: 0.25 + index as f64 * 0.3,
+                    end: 0.5 + index as f64 * 0.3,
+                    omitted: false,
+                    stress_prob: Some(0.4),
+                    phones: vec![ScoredPhone { ipa: "θ".into(), prob: 0.1, start: 0.25, end: 0.3 }],
+                    syllables: vec![
+                        ScoredSyllable { stress_expected: Some(1), stress_prob: Some(0.4) };
+                        if text == "pronunciation" { 5 } else { 1 }
+                    ],
+                    text,
+                })
+                .collect();
+            Ok(Scored {
+                engine: "judge 1".into(),
+                prob: 0.5,
+                words,
+                warnings: self.warnings.clone(),
+                audio: self.audio.clone(),
+            })
+        }
+    }
+
+    fn segment(start: f64, text: &str) -> Segment {
+        let count = text.split_whitespace().count() as f64;
+        Segment {
+            start,
+            end: start + count * 0.3,
+            text: format!(" {text}"),
+            avg_logprob: -0.2,
+            no_speech_prob: 0.01,
+            compression_ratio: 1.0,
+            words: text
+                .split_whitespace()
+                .enumerate()
+                .map(|(i, word)| HeardWord {
+                    word: format!(" {word}"),
+                    start: start + i as f64 * 0.3,
+                    end: start + (i + 1) as f64 * 0.3,
+                    probability: if word.starts_with("frob") { 0.3 } else { 0.95 },
+                })
+                .collect(),
+        }
+    }
+
+    fn english(segments: Vec<Segment>) -> Result<Transcript> {
+        Ok(Transcript { model: "small".into(), language: "en".into(), language_probability: 0.99, segments })
+    }
+
+    struct Home {
+        _dir: tempfile::TempDir,
+        paths: DataPaths,
+        db: Db,
+    }
+
+    fn home() -> Home {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DataPaths::new(dir.path().join("data"));
+        paths.ensure().unwrap();
+        let db = Db::open(&paths.db()).unwrap();
+        Home { _dir: dir, paths, db }
+    }
+
+    /// A clip of `seconds` of a tone, on the disk and in the database.
+    fn clip(home: &Home, started_at: UnixMillis, seconds: f64) -> i64 {
+        let rel = DataPaths::clip_rel_path(started_at);
+        let path = home.paths.resolve(&rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let pcm: Vec<f32> =
+            (0..(seconds * f64::from(CLIP_RATE)) as usize).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+        audio::opus_ogg::write(&path, &pcm).unwrap();
+        home.db
+            .insert_clip(&NewClip {
+                path: &rel,
+                started_at,
+                duration_ms: (seconds * 1000.0) as i64,
+                bundle_id: Some("com.microsoft.VSCode"),
+                frontmost_bundle_id: None,
+                trigger: None,
+            })
+            .unwrap()
+    }
+
+    fn night(home: &mut Home, heard: Vec<Result<Transcript>>, judge: &mut Judge) -> Result<Summary> {
+        run(
+            Night {
+                db: &mut home.db,
+                paths: &home.paths,
+                transcriber: &mut Heard(heard),
+                scorer: judge,
+                settings: &Settings::default(),
+                now: 1_796_700_000_000,
+            },
+            &|| false,
+            &mut |_| {},
+        )
+    }
+
+    const NOON: UnixMillis = 1_796_666_400_000;
+
+    fn status(home: &Home, id: i64) -> (String, Option<String>) {
+        (home.db.clip(id).unwrap().unwrap().status, home.db.drop_reason(id).unwrap())
+    }
+
+    #[test]
+    fn a_dictation_becomes_a_transcript_and_a_score_for_each_word() {
+        let mut home = home();
+        let id = clip(&home, NOON, 3.0);
+        let mut judge = Judge { warnings: vec!["oov:frobnicate".into()], ..Judge::default() };
+        let heard = vec![english(vec![segment(0.2, "I think, we frobnicate the pronunciation.")])];
+
+        let summary = night(&mut home, heard, &mut judge).unwrap();
+
+        assert_eq!((summary.transcribed, summary.scored, summary.words), (1, 1, 6));
+        assert_eq!(summary.dates, [crate::paths::local_date(NOON)]);
+        assert_eq!(status(&home, id).0, "scored");
+        let date = crate::paths::local_date(NOON);
+        let words = home.db.scored_words(engine::SCORER, &date, &date).unwrap();
+        let said: Vec<&str> = words.iter().map(|w| w.word.as_str()).collect();
+        assert_eq!(said, ["i", "think", "we", "frobnicate", "the", "pronunciation"]);
+
+        let think = &words[1];
+        assert_eq!((think.position, think.segment, think.score), (1, 0, 0.2));
+        assert_eq!(think.heard, Some(0.95));
+        assert!(think.in_dictionary);
+        assert_eq!(think.phones[0].ipa, "θ");
+        assert_eq!(think.stress, None, "a word of one syllable has no stress to judge");
+        // The scorer's times are from the start of what it was given, which began where the
+        // segment did; the stored ones are from the start of the clip.
+        assert_eq!((think.start_ms, think.end_ms), (550, 800));
+
+        let frobnicate = &words[3];
+        assert!(!frobnicate.in_dictionary, "a word the engine read by rule is marked");
+        assert_eq!(frobnicate.heard, Some(0.3), "and keeps how unsure the transcriber was");
+        assert_eq!(words[5].stress, Some(0.4));
+
+        // The engine was given the sentence as written and only the stretch that holds it.
+        let asked = judge.asked.borrow();
+        assert_eq!(asked[0].0, "I think, we frobnicate the pronunciation.");
+        assert!((asked[0].1 - 2.25).abs() < 0.05, "{} s", asked[0].1);
+        assert!(std::fs::read_dir(home.paths.work_dir()).unwrap().next().is_none(), "nothing is left unpacked");
+    }
+
+    #[test]
+    fn speech_in_another_language_is_dropped_and_never_scored() {
+        let mut home = home();
+        let id = clip(&home, NOON, 2.0);
+        let mut judge = Judge::default();
+        let heard = vec![Ok(Transcript {
+            model: "small".into(),
+            language: "uk".into(),
+            language_probability: 0.97,
+            segments: vec![],
+        })];
+        let summary = night(&mut home, heard, &mut judge).unwrap();
+        assert_eq!((summary.dropped, summary.scored), (1, 0));
+        assert_eq!(status(&home, id), ("dropped".into(), Some("not English (uk)".into())));
+        assert!(judge.asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn what_the_transcriber_was_unsure_of_is_left_out() {
+        let mut home = home();
+        let kept = clip(&home, NOON, 3.0);
+        let dropped = clip(&home, NOON + 60_000, 3.0);
+        let guess = |text: &str| Segment { avg_logprob: -1.3, ..segment(1.5, text) };
+        let silence = Segment { no_speech_prob: 0.9, ..segment(2.0, "Thanks for watching") };
+        let stuck = Segment { compression_ratio: 3.1, ..segment(2.2, "no no no no no no") };
+        let heard = vec![
+            english(vec![segment(0.2, "I think so"), guess("mumble mumble"), silence, stuck]),
+            english(vec![guess("something or other")]),
+        ];
+        let mut judge = Judge::default();
+        let summary = night(&mut home, heard, &mut judge).unwrap();
+
+        assert_eq!((summary.transcribed, summary.dropped, summary.scored), (1, 1, 1));
+        assert_eq!(home.db.transcript(kept).unwrap().unwrap().text, "I think so");
+        assert_eq!(status(&home, dropped), ("dropped".into(), Some("transcript not certain enough".into())));
+        assert_eq!(judge.asked.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_recording_the_engine_would_not_judge_is_dropped_with_its_reason() {
+        let mut home = home();
+        let id = clip(&home, NOON, 2.0);
+        let mut judge = Judge {
+            audio: Some(AudioCheck { issues: vec!["too_noisy".into()], retry_recommended: true }),
+            ..Judge::default()
+        };
+        let summary = night(&mut home, vec![english(vec![segment(0.2, "I think so")])], &mut judge).unwrap();
+        assert_eq!((summary.dropped, summary.scored, summary.words), (1, 0, 0));
+        assert_eq!(status(&home, id), ("dropped".into(), Some("too_noisy".into())));
+    }
+
+    #[test]
+    fn a_long_dictation_is_scored_a_stretch_at_a_time() {
+        let mut home = home();
+        clip(&home, NOON, 40.0);
+        let heard = vec![english(vec![
+            segment(0.5, "one two three"),
+            segment(9.0, "four five six"),
+            segment(18.0, "seven eight nine"),
+            segment(34.0, "ten eleven twelve"),
+        ])];
+        let mut judge = Judge::default();
+        let summary = night(&mut home, heard, &mut judge).unwrap();
+        assert_eq!(summary.words, 12);
+
+        let asked = judge.asked.borrow();
+        let texts: Vec<&str> = asked.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(texts, ["one two three four five six", "seven eight nine", "ten eleven twelve"]);
+        assert!(asked.iter().all(|(_, seconds)| *seconds <= 15.6), "{asked:?}");
+
+        let date = crate::paths::local_date(NOON);
+        let words = home.db.scored_words(engine::SCORER, &date, &date).unwrap();
+        assert_eq!(words.iter().map(|w| w.position).collect::<Vec<_>>(), (0..12).collect::<Vec<_>>());
+        // "seven" is the first word of the second stretch, which was cut 250 ms before its segment.
+        assert_eq!((words[6].word.as_str(), words[6].segment, words[6].start_ms), ("seven", 2, 18_000));
+        assert_eq!((words[3].word.as_str(), words[3].segment), ("four", 1));
+    }
+
+    #[test]
+    fn an_engine_that_is_gone_ends_the_run_and_the_clips_wait_for_the_next() {
+        let mut home = home();
+        let first = clip(&home, NOON, 2.0);
+        let second = clip(&home, NOON + 60_000, 2.0);
+        let heard = vec![english(vec![segment(0.2, "I think so")]), Err(Error::EngineDown("ended".into()))];
+        let mut judge = Judge::default();
+        assert!(matches!(night(&mut home, heard, &mut judge), Err(Error::EngineDown(_))));
+        assert_eq!(status(&home, first).0, "transcribed");
+        assert_eq!(status(&home, second).0, "captured");
+
+        // The next night: the first is scored from the transcript it already has.
+        let heard = vec![english(vec![segment(0.2, "we think")])];
+        let summary = night(&mut home, heard, &mut judge).unwrap();
+        assert_eq!((summary.transcribed, summary.scored), (1, 2));
+        assert_eq!(status(&home, first).0, "scored");
+        assert_eq!(status(&home, second).0, "scored");
+    }
+
+    #[test]
+    fn a_clip_that_cannot_be_read_fails_alone() {
+        let mut home = home();
+        let broken = clip(&home, NOON, 2.0);
+        let fine = clip(&home, NOON + 60_000, 2.0);
+        std::fs::write(home.paths.resolve(&home.db.clip(broken).unwrap().unwrap().path), b"not audio").unwrap();
+        let mut judge = Judge::default();
+        let summary = night(&mut home, vec![english(vec![segment(0.2, "I think so")])], &mut judge).unwrap();
+        assert_eq!((summary.failed, summary.scored), (1, 1));
+        assert_eq!(status(&home, broken).0, "failed");
+        assert_eq!(status(&home, fine).0, "scored");
+
+        // It is tried again the next night, and fails again for as long as it is broken.
+        let summary = night(&mut home, vec![], &mut judge).unwrap();
+        assert_eq!((summary.failed, summary.scored), (1, 0));
+        assert_eq!(status(&home, broken).0, "failed");
+    }
+
+    #[test]
+    fn a_stretch_the_engine_refuses_does_not_lose_the_rest_and_a_refused_clip_is_dropped() {
+        let mut home = home();
+        let id = clip(&home, NOON, 2.0);
+        let mut judge =
+            Judge { fail: Some(|| Error::Engine("ValueError: no scorable sounds".into())), ..Judge::default() };
+        let summary = night(&mut home, vec![english(vec![segment(0.2, "hmm")])], &mut judge).unwrap();
+        assert_eq!(summary.dropped, 1);
+        assert_eq!(status(&home, id), ("dropped".into(), Some("ValueError: no scorable sounds".into())));
+    }
+
+    #[test]
+    fn a_run_asked_to_stop_stops_between_clips() {
+        let mut home = home();
+        let id = clip(&home, NOON, 2.0);
+        let mut judge = Judge::default();
+        let summary = run(
+            Night {
+                db: &mut home.db,
+                paths: &home.paths,
+                transcriber: &mut Heard(vec![]),
+                scorer: &mut judge,
+                settings: &Settings::default(),
+                now: 0,
+            },
+            &|| true,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(summary.stopped);
+        assert_eq!(status(&home, id).0, "captured");
+    }
+
+    #[test]
+    fn written_words_are_cut_the_way_the_scorer_cuts_them() {
+        assert_eq!(tokens(" lines,"), ["lines"]);
+        assert_eq!(tokens("don\u{2019}t"), ["don't"]);
+        assert_eq!(tokens("snake_case"), ["snake", "case"]);
+        assert_eq!(tokens("v2"), ["v", "2"]);
+        assert_eq!(tokens("well-known"), ["well", "known"]);
+        assert_eq!(tokens("'quoted'"), ["quoted"]);
+        assert_eq!(tokens("..."), Vec::<String>::new());
+        assert_eq!(word_key("Think!"), "think");
+        assert_eq!(word_key("I\u{2019}m"), "i'm");
+    }
+
+    #[test]
+    fn segments_are_grouped_up_to_the_longest_stretch() {
+        let at = |start_ms: i64, end_ms: i64| StoredSegment {
+            start_ms,
+            end_ms,
+            text: String::new(),
+            confidence: 1.0,
+            words: vec![],
+        };
+        let grouped = chunks(&[at(0, 5_000), at(5_500, 14_000), at(14_500, 16_000), at(20_000, 45_000)]);
+        assert_eq!(
+            grouped,
+            [
+                Chunk { segments: 0..2, start_ms: 0, end_ms: 14_000 },
+                Chunk { segments: 2..3, start_ms: 14_500, end_ms: 16_000 },
+                Chunk { segments: 3..4, start_ms: 20_000, end_ms: 45_000 },
+            ]
+        );
+    }
+}

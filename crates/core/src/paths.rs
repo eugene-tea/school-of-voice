@@ -28,6 +28,16 @@ impl DataPaths {
         self.root.join("clips")
     }
 
+    /// Where a recording is unpacked for the engines to read; emptied after every use.
+    pub fn work_dir(&self) -> PathBuf {
+        self.root.join("work")
+    }
+
+    /// The transcriber and the scoring engine, with their models.
+    pub fn engines_dir(&self) -> PathBuf {
+        self.root.join("engines")
+    }
+
     /// Creates the folders and the database file, readable by the owner alone. (SQLite
     /// gives its journal files the permissions of the database file, so it is made here,
     /// empty, before SQLite first opens it.)

@@ -1,5 +1,6 @@
 //! The part of School of Voice that is the same on every OS: where things are kept, how long,
-//! which speech is recorded, and how a recording becomes a clip.
+//! which speech is recorded, how a recording becomes a clip, and how a day's clips become a
+//! report.
 //!
 //! Nothing here touches the OS directly. The microphone, the frontmost app and the audio
 //! device come in through the traits of `sov-platform`.
@@ -7,10 +8,14 @@
 pub mod audio;
 pub mod capture;
 pub mod db;
+pub mod engine;
+pub mod nightly;
 pub mod paths;
 pub mod policy;
+pub mod report;
 pub mod retention;
 pub mod settings;
+pub mod sounds;
 
 pub use db::{Clip, Db, NewClip};
 pub use paths::DataPaths;
@@ -26,8 +31,14 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
-    #[error("settings: {0}")]
-    Settings(#[from] serde_json::Error),
+    #[error("stored data: {0}")]
+    Json(#[from] serde_json::Error),
+    /// The engine answered that it could not do what was asked of this recording.
+    #[error("engine: {0}")]
+    Engine(String),
+    /// The engine process is not there to ask: not installed, ended, or silent.
+    #[error("engine not running: {0}")]
+    EngineDown(String),
     #[error("audio: {0}")]
     Audio(String),
     #[error(transparent)]

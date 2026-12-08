@@ -1,0 +1,612 @@
+//! The report: a day's scored words turned into a short list of what to work on.
+//!
+//! A day of dictation is thousands of words, and a scoring engine marks some of every
+//! speaker's words down by chance. Listing every low score would bury the few things worth
+//! fixing. So the report sorts by evidence, into four levels:
+//!
+//! 1. **Every time.** A sound that comes out weak most of the times it is said, and words
+//!    that came out weak three times or more, most of the times they were said. One habit
+//!    fixed here is heard all day.
+//! 2. **Often.** The same, on less evidence or less often.
+//! 3. **Sometimes.** Weak at least twice.
+//! 4. **Once.** Weak a single time: as likely the engine's doubt as the speaker's.
+//!
+//! The level to work on is the lowest that has anything in it; the rest waits. A word takes
+//! the level of the sound that troubles it, when that sound is a habit of its own: "think"
+//! said once badly belongs to the th habit, not to chance.
+//!
+//! The evidence is everything still kept (up to seven days); the report is of one day, and
+//! lists the words that came out weak on that day.
+//!
+//! What a mistake *is* comes from the engine: the probability that a listener would accept
+//! a word or a sound, with one half as the bar its authors set. What was said instead of a
+//! sound is not known, and is not guessed.
+
+use std::collections::HashMap;
+
+use serde::Serialize;
+
+use crate::db::{DailyReport, WordRow};
+use crate::{Db, Result, Settings, UnixMillis, engine};
+
+/// The engine's bar: below it a listener would probably not accept the word or the sound.
+pub const ACCEPT: f64 = 0.5;
+/// A word the transcriber gave less than this is not counted: it may be another word.
+const MIN_HEARD: f64 = 0.6;
+/// A sound is judged as a habit only when it was said this often.
+const MIN_SOUND_SAID: u32 = 10;
+/// Share of the times weak, at the low end of what the count supports, for each level.
+const EVERY_TIME: f64 = 0.5;
+const OFTEN: f64 = 0.3;
+const SOMETIMES: f64 = 0.15;
+/// The small words of grammar. Fluent speakers shorten them in running speech ("to" as
+/// "tuh", "and" as "n", "kind of" as "kinda"), and the engine hears a shortened word as a
+/// weak one. They are no evidence of anything, as words or for their sounds.
+const GRAMMAR_WORDS: &[&str] = &[
+    "a", "an", "the", "and", "or", "but", "nor", "so", "if", "than", "then", "that", "this", "these", "those", "to",
+    "of", "in", "on", "at", "for", "from", "with", "by", "as", "into", "about", "is", "are", "was", "were", "be",
+    "been", "am", "do", "does", "did", "have", "has", "had", "can", "could", "will", "would", "shall", "should",
+    "must", "may", "might", "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us", "them", "my",
+    "your", "his", "its", "our", "their", "not", "no", "yes", "there", "here", "just", "what", "which", "who",
+    "when", "where", "how", "why", "some", "any", "all", "up", "out", "okay", "ok", "oh", "um", "uh",
+];
+
+/// How far back the evidence goes: no further than anything is kept.
+const WINDOW_DAYS: i64 = crate::MAX_RETENTION_DAYS as i64;
+/// The key of word stress among the sounds.
+pub const STRESS: &str = "stress";
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Report {
+    /// The day the report is of.
+    pub date: String,
+    /// Clips of that day with scored words.
+    pub clips: usize,
+    /// Words of that day that count, and how many of them a listener would accept.
+    pub words: usize,
+    pub accepted: usize,
+    /// The level to work on now: the lowest that has a word in it.
+    pub level: Option<u8>,
+    /// The day's weak words, the most worth working on first.
+    pub focus: Vec<FocusWord>,
+    /// The sounds that are habits, the strongest habit first.
+    pub sounds: Vec<SoundHabit>,
+}
+
+impl Report {
+    /// The share of the day's words a listener would accept.
+    pub fn overall(&self) -> Option<f64> {
+        (self.words > 0).then(|| self.accepted as f64 / self.words as f64)
+    }
+
+    /// The first `limit` words of the level to work on, then of the next.
+    pub fn top(&self, limit: usize) -> &[FocusWord] {
+        &self.focus[..self.focus.len().min(limit)]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SoundHabit {
+    /// The engine's symbol, or [`STRESS`].
+    pub ipa: String,
+    pub level: u8,
+    /// Times said in the days of evidence, and times weak.
+    pub said: u32,
+    pub weak: u32,
+    /// The person's own words in which it was weak, the most often said first.
+    pub words: Vec<String>,
+}
+
+/// What to work on in a word.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum Trouble {
+    /// One sound: its place among the word's sounds.
+    Sound { index: usize, ipa: String },
+    /// The stress is on the wrong syllable.
+    Stress,
+    /// The word as a whole scored low and no single sound did.
+    Whole,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FocusWord {
+    pub word: String,
+    pub level: u8,
+    /// Times said in the days of evidence, and times weak.
+    pub said: u32,
+    pub weak: u32,
+    /// The same on the day of the report.
+    pub said_today: u32,
+    pub weak_today: u32,
+    /// The word's sounds, and how many times each was weak.
+    pub phones: Vec<String>,
+    pub weak_phones: Vec<u32>,
+    pub trouble: Trouble,
+    /// Where it was said on the day of the report, the weakest first.
+    pub occurrences: Vec<Occurrence>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Occurrence {
+    pub clip_id: i64,
+    pub position: i64,
+    pub segment: i64,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub score: f64,
+    pub bundle_id: Option<String>,
+    /// When the clip began.
+    pub clip_started_at: UnixMillis,
+}
+
+/// The low end of the share `weak / said` that the counts support (the Wilson interval at
+/// one standard deviation). Three of three is 0.75, one of one is 0.5, thirty of forty 0.68:
+/// a small count cannot claim a habit.
+pub fn lower_share(weak: u32, said: u32) -> f64 {
+    if said == 0 {
+        return 0.0;
+    }
+    let (n, p) = (f64::from(said), f64::from(weak) / f64::from(said));
+    let centre = p + 1.0 / (2.0 * n);
+    let spread = (p * (1.0 - p) / n + 1.0 / (4.0 * n * n)).sqrt();
+    ((centre - spread) / (1.0 + 1.0 / n)).max(0.0)
+}
+
+fn level_of_share(share: f64) -> Option<u8> {
+    match share {
+        s if s >= EVERY_TIME => Some(1),
+        s if s >= OFTEN => Some(2),
+        s if s >= SOMETIMES => Some(3),
+        _ => None,
+    }
+}
+
+/// Whether a scored word is evidence of anything: it was said, the transcriber was sure of
+/// it, the engine knew it, it is a word of content (not a number, a grammar word or a
+/// contraction of one), and the person has not asked for it to be left out.
+fn counts(row: &WordRow, ignore: &[String]) -> bool {
+    !row.omitted
+        && row.in_dictionary
+        && row.heard.is_some_and(|heard| heard >= MIN_HEARD)
+        && !row.phones.is_empty()
+        && row.word.chars().all(char::is_alphabetic)
+        && !GRAMMAR_WORDS.contains(&row.word.as_str())
+        && !ignore.iter().any(|ignored| ignored.eq_ignore_ascii_case(&row.word))
+}
+
+/// The first day of the evidence for a report of `date`.
+pub fn window_start(date: &str) -> String {
+    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .map(|day| (day - chrono::Duration::days(WINDOW_DAYS - 1)).format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|_| date.to_owned())
+}
+
+/// The report of `date` from the words scored in the days up to it.
+pub fn load(db: &Db, date: &str, settings: &Settings) -> Result<Report> {
+    let rows = db.scored_words(engine::SCORER, &window_start(date), date)?;
+    Ok(build(&rows, date, &settings.ignore_words))
+}
+
+/// The newest day that has scores, if any.
+pub fn latest_date(db: &Db) -> Result<Option<String>> {
+    Ok(db.scored_dates(engine::SCORER)?.into_iter().next())
+}
+
+pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
+    let rows: Vec<&WordRow> = rows.iter().filter(|row| counts(row, ignore)).collect();
+    let today: Vec<&WordRow> = rows.iter().copied().filter(|row| row.local_date == date).collect();
+
+    // The sounds: how often each was said, how often weak, and in which words.
+    #[derive(Default)]
+    struct Sound<'a> {
+        said: u32,
+        weak: u32,
+        words: HashMap<&'a str, u32>,
+    }
+    let mut sounds: HashMap<&str, Sound> = HashMap::new();
+    for row in &rows {
+        for phone in &row.phones {
+            let sound = sounds.entry(phone.ipa.as_str()).or_default();
+            sound.said += 1;
+            if phone.prob < ACCEPT {
+                sound.weak += 1;
+                *sound.words.entry(row.word.as_str()).or_default() += 1;
+            }
+        }
+        if let Some(stress) = row.stress {
+            let sound = sounds.entry(STRESS).or_default();
+            sound.said += 1;
+            if stress < ACCEPT {
+                sound.weak += 1;
+                *sound.words.entry(row.word.as_str()).or_default() += 1;
+            }
+        }
+    }
+    let sound_level = |ipa: &str| {
+        sounds
+            .get(ipa)
+            .filter(|sound| sound.said >= MIN_SOUND_SAID)
+            .and_then(|sound| level_of_share(lower_share(sound.weak, sound.said)))
+    };
+    let mut habits: Vec<SoundHabit> = sounds
+        .iter()
+        .filter_map(|(ipa, sound)| {
+            let mut words: Vec<(&str, u32)> = sound.words.iter().map(|(word, count)| (*word, *count)).collect();
+            words.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+            Some(SoundHabit {
+                ipa: (*ipa).to_owned(),
+                level: sound_level(ipa)?,
+                said: sound.said,
+                weak: sound.weak,
+                words: words.into_iter().take(8).map(|(word, _)| word.to_owned()).collect(),
+            })
+        })
+        .collect();
+    habits.sort_by(|a, b| a.level.cmp(&b.level).then(b.weak.cmp(&a.weak)).then(a.ipa.cmp(&b.ipa)));
+
+    // The words.
+    let mut by_word: HashMap<&str, Vec<&WordRow>> = HashMap::new();
+    for row in &rows {
+        by_word.entry(row.word.as_str()).or_default().push(row);
+    }
+    let mut focus: Vec<FocusWord> = by_word
+        .into_iter()
+        .filter_map(|(word, said)| {
+            let weak_today = said.iter().filter(|row| row.local_date == date && row.score < ACCEPT).count() as u32;
+            if weak_today == 0 {
+                return None;
+            }
+            let weak = said.iter().filter(|row| row.score < ACCEPT).count() as u32;
+
+            // The word's sounds as it was most often read (a word can have two readings).
+            let mut readings: HashMap<Vec<&str>, u32> = HashMap::new();
+            for row in &said {
+                *readings.entry(row.phones.iter().map(|phone| phone.ipa.as_str()).collect()).or_default() += 1;
+            }
+            let phones = readings.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))?.0;
+            let mut weak_phones = vec![0u32; phones.len()];
+            let mut lowest = vec![1.0f64; phones.len()];
+            let mut weak_stress = 0;
+            for row in &said {
+                if row.phones.len() == phones.len() && row.phones.iter().zip(&phones).all(|(a, b)| a.ipa == *b) {
+                    for (index, phone) in row.phones.iter().enumerate() {
+                        weak_phones[index] += u32::from(phone.prob < ACCEPT);
+                        lowest[index] = lowest[index].min(phone.prob);
+                    }
+                }
+                weak_stress += u32::from(row.stress.is_some_and(|stress| stress < ACCEPT));
+            }
+            let worst = (0..phones.len())
+                .filter(|&index| weak_phones[index] > 0)
+                .max_by(|&a, &b| weak_phones[a].cmp(&weak_phones[b]).then(lowest[b].total_cmp(&lowest[a])));
+            let trouble = match worst {
+                Some(index) if weak_phones[index] >= weak_stress => Trouble::Sound { index, ipa: phones[index].to_owned() },
+                _ if weak_stress > 0 => Trouble::Stress,
+                _ => Trouble::Whole,
+            };
+
+            let own = match (weak, lower_share(weak, said.len() as u32)) {
+                (3.., share) if share >= EVERY_TIME => 1,
+                (2.., share) if share >= OFTEN => 2,
+                (2.., _) => 3,
+                _ => 4,
+            };
+            let habit = match &trouble {
+                Trouble::Sound { ipa, .. } => sound_level(ipa),
+                Trouble::Stress => sound_level(STRESS),
+                Trouble::Whole => None,
+            };
+
+            let mut occurrences: Vec<Occurrence> = said
+                .iter()
+                .filter(|row| row.local_date == date)
+                .map(|row| Occurrence {
+                    clip_id: row.clip_id,
+                    position: row.position,
+                    segment: row.segment,
+                    start_ms: row.start_ms,
+                    end_ms: row.end_ms,
+                    score: row.score,
+                    bundle_id: row.bundle_id.clone(),
+                    clip_started_at: row.clip_started_at,
+                })
+                .collect();
+            occurrences.sort_by(|a, b| a.score.total_cmp(&b.score).then(a.clip_started_at.cmp(&b.clip_started_at)));
+
+            Some(FocusWord {
+                word: word.to_owned(),
+                level: habit.map_or(own, |habit| habit.min(own)),
+                said: said.len() as u32,
+                weak,
+                said_today: occurrences.len() as u32,
+                weak_today,
+                phones: phones.into_iter().map(str::to_owned).collect(),
+                weak_phones,
+                trouble,
+                occurrences,
+            })
+        })
+        .collect();
+    focus.sort_by(|a, b| {
+        a.level
+            .cmp(&b.level)
+            .then(b.weak.cmp(&a.weak))
+            .then(b.said.cmp(&a.said))
+            .then(a.occurrences[0].score.total_cmp(&b.occurrences[0].score))
+            .then(a.word.cmp(&b.word))
+    });
+
+    let mut clips: Vec<i64> = today.iter().map(|row| row.clip_id).collect();
+    clips.sort_unstable();
+    clips.dedup();
+    Report {
+        date: date.to_owned(),
+        clips: clips.len(),
+        words: today.len(),
+        accepted: today.iter().filter(|row| row.score >= ACCEPT).count(),
+        level: focus.first().map(|word| word.level),
+        focus,
+        sounds: habits,
+    }
+}
+
+/// Renews what is kept of a day after its clips were scored: the day's summary, which goes
+/// with the day, and its averages by sound, which stay. The averages name no word.
+pub fn save_day(db: &mut Db, date: &str, settings: &Settings, now: UnixMillis) -> Result<()> {
+    let rows = db.scored_words(engine::SCORER, &window_start(date), date)?;
+    let report = build(&rows, date, &settings.ignore_words);
+
+    #[derive(Serialize)]
+    struct Word<'a> {
+        word: &'a str,
+        level: u8,
+        said: u32,
+        weak: u32,
+    }
+    let top: Vec<Word> = report
+        .top(settings.report_words as usize)
+        .iter()
+        .map(|word| Word { word: &word.word, level: word.level, said: word.said, weak: word.weak })
+        .collect();
+    db.save_daily_report(&DailyReport {
+        date: date.to_owned(),
+        engine: engine::SCORER.to_owned(),
+        overall_score: report.overall(),
+        top_words: serde_json::to_string(&top)?,
+        problem_sounds: serde_json::to_string(&report.sounds)?,
+        clip_count: report.clips as i64,
+        created_at: now,
+    })?;
+
+    let mut sounds: HashMap<&str, (f64, i64)> = HashMap::new();
+    for row in rows.iter().filter(|row| row.local_date == date && counts(row, &settings.ignore_words)) {
+        for phone in &row.phones {
+            let entry = sounds.entry(phone.ipa.as_str()).or_default();
+            entry.0 += phone.prob;
+            entry.1 += 1;
+        }
+    }
+    let mut averages: Vec<(String, f64, i64)> =
+        sounds.into_iter().map(|(ipa, (sum, count))| (ipa.to_owned(), sum / count as f64, count)).collect();
+    averages.sort_by(|a, b| a.0.cmp(&b.0));
+    db.save_sound_progress(date, engine::SCORER, &averages)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::StoredPhone;
+
+    const TODAY: &str = "2026-12-07";
+    const EARLIER: &str = "2026-12-04";
+
+    /// A word said once: its sounds as `(symbol, probability)`, the word's own score the
+    /// lowest of them.
+    fn said(date: &str, word: &str, phones: &[(&str, f64)]) -> WordRow {
+        WordRow {
+            clip_id: 1,
+            clip_started_at: 1_000,
+            local_date: date.into(),
+            bundle_id: Some("com.microsoft.VSCode".into()),
+            word: word.into(),
+            position: 0,
+            segment: 0,
+            score: phones.iter().map(|(_, prob)| *prob).fold(1.0, f64::min),
+            start_ms: 100,
+            end_ms: 400,
+            omitted: false,
+            heard: Some(0.95),
+            in_dictionary: true,
+            stress: None,
+            phones: phones
+                .iter()
+                .map(|(ipa, prob)| StoredPhone { ipa: (*ipa).into(), prob: *prob, start_ms: 100, end_ms: 150 })
+                .collect(),
+        }
+    }
+
+    fn think(date: &str, th: f64) -> WordRow {
+        said(date, "think", &[("θ", th), ("ɪ", 0.9), ("ŋ", 0.9), ("k", 0.9)])
+    }
+
+    fn fine(date: &str, word: &str) -> WordRow {
+        said(date, word, &[("m", 0.9), ("æ", 0.9), ("n", 0.9)])
+    }
+
+    fn word<'a>(report: &'a Report, word: &str) -> &'a FocusWord {
+        report.focus.iter().find(|w| w.word == word).unwrap_or_else(|| panic!("{word} is not in the report"))
+    }
+
+    #[test]
+    fn a_small_count_cannot_claim_a_habit() {
+        let close = |a: f64, b: f64| (a - b).abs() < 0.005;
+        assert!(close(lower_share(3, 3), 0.75));
+        assert!(close(lower_share(3, 4), 0.5));
+        assert!(close(lower_share(2, 2), 0.667));
+        assert!(close(lower_share(1, 1), 0.5));
+        assert!(close(lower_share(2, 5), 0.216));
+        assert!(close(lower_share(30, 40), 0.676));
+        assert_eq!(lower_share(0, 0), 0.0);
+        assert!(lower_share(0, 50) < 0.001);
+    }
+
+    #[test]
+    fn words_are_sorted_into_levels_by_how_often_they_came_out_weak() {
+        let mut rows = Vec::new();
+        // Weak every one of four times: a habit of the word's own.
+        rows.extend((0..4).map(|_| said(TODAY, "weather", &[("w", 0.9), ("ɛ", 0.2), ("ð", 0.9), ("ɜ˞", 0.9)])));
+        // Weak twice of two.
+        rows.extend((0..2).map(|_| said(TODAY, "little", &[("l", 0.9), ("ɪ", 0.9), ("t", 0.3), ("l̴", 0.9)])));
+        // Weak twice of six.
+        rows.extend((0..2).map(|_| said(TODAY, "really", &[("ɹ", 0.4), ("i", 0.9), ("l", 0.9), ("i", 0.9)])));
+        rows.extend((0..4).map(|_| said(TODAY, "really", &[("ɹ", 0.9), ("i", 0.9), ("l", 0.9), ("i", 0.9)])));
+        // Weak once.
+        rows.push(said(TODAY, "figure", &[("f", 0.9), ("ɪ", 0.9), ("g", 0.45), ("j", 0.9), ("ɜ˞", 0.9)]));
+        // Never weak.
+        rows.extend((0..5).map(|_| fine(TODAY, "man")));
+
+        let report = build(&rows, TODAY, &[]);
+
+        let levels: Vec<(&str, u8)> = report.focus.iter().map(|w| (w.word.as_str(), w.level)).collect();
+        assert_eq!(levels, [("weather", 1), ("little", 2), ("really", 3), ("figure", 4)]);
+        assert_eq!(report.level, Some(1));
+        assert_eq!(report.top(2).len(), 2);
+        assert_eq!((report.words, report.accepted), (18, 9));
+        assert_eq!(report.overall(), Some(0.5));
+
+        let weather = word(&report, "weather");
+        assert_eq!((weather.said, weather.weak, weather.said_today, weather.weak_today), (4, 4, 4, 4));
+        assert_eq!(weather.phones, ["w", "ɛ", "ð", "ɜ˞"]);
+        assert_eq!(weather.weak_phones, [0, 4, 0, 0]);
+        assert_eq!(weather.trouble, Trouble::Sound { index: 1, ipa: "ɛ".into() });
+        assert_eq!(weather.occurrences.len(), 4);
+        assert!(report.sounds.is_empty(), "no sound was said often enough to be called a habit");
+    }
+
+    #[test]
+    fn a_sound_that_is_weak_most_of_the_time_is_a_habit_and_its_words_take_its_level() {
+        let mut rows = Vec::new();
+        // The th of "think" is weak in nine of twelve words, each of which was said once or twice.
+        for (word, th) in [("thing", 0.2), ("thanks", 0.3), ("method", 0.1), ("three", 0.2), ("through", 0.4)] {
+            rows.push(said(EARLIER, word, &[("θ", th), ("ɪ", 0.9)]));
+        }
+        rows.extend([think(EARLIER, 0.2), think(EARLIER, 0.3), think(EARLIER, 0.9), think(EARLIER, 0.8)]);
+        rows.extend([think(TODAY, 0.1), said(TODAY, "both", &[("b", 0.9), ("oʊ", 0.9), ("θ", 0.2)])]);
+        rows.push(said(TODAY, "math", &[("m", 0.9), ("æ", 0.9), ("θ", 0.9)]));
+        rows.extend((0..12).map(|_| fine(TODAY, "man")));
+
+        let report = build(&rows, TODAY, &[]);
+
+        assert_eq!(report.sounds.len(), 1);
+        let th = &report.sounds[0];
+        assert_eq!((th.ipa.as_str(), th.level, th.said, th.weak), ("θ", 1, 12, 9));
+        assert_eq!(th.words[0], "think", "the word it was weak in most often comes first");
+
+        // "both" was weak once, which alone is level 4; its weak sound is the habit.
+        let both = word(&report, "both");
+        assert_eq!((both.weak, both.level), (1, 1));
+        assert_eq!(both.trouble, Trouble::Sound { index: 2, ipa: "θ".into() });
+        // Only what came out weak today is listed; the evidence is the whole week's.
+        let listed: Vec<&str> = report.focus.iter().map(|w| w.word.as_str()).collect();
+        assert_eq!(listed, ["think", "both"]);
+        let think = word(&report, "think");
+        assert_eq!((think.said, think.weak, think.said_today, think.weak_today), (5, 3, 1, 1));
+        assert_eq!(think.occurrences.len(), 1);
+    }
+
+    #[test]
+    fn words_that_are_no_evidence_are_left_out() {
+        let weak = |word: &str| said(TODAY, word, &[("θ", 0.1), ("ɪ", 0.9)]);
+        let rows = vec![
+            WordRow { omitted: true, ..weak("skipped") },
+            WordRow { heard: Some(0.4), ..weak("misheard") },
+            WordRow { heard: None, ..weak("unmatched") },
+            WordRow { in_dictionary: false, ..weak("kubectl") },
+            weak("3"),
+            weak("anthropic"),
+            weak("the"),
+            weak("that's"),
+            weak("thin"),
+        ];
+        let report = build(&rows, TODAY, &["anthropic".into()]);
+        assert_eq!(report.focus.iter().map(|w| w.word.as_str()).collect::<Vec<_>>(), ["thin"]);
+        assert_eq!((report.words, report.accepted), (1, 0));
+    }
+
+    #[test]
+    fn stress_on_the_wrong_syllable_is_named_as_the_trouble() {
+        let record = |stress: f64| WordRow {
+            stress: Some(stress),
+            score: 0.3,
+            ..said(TODAY, "record", &[("ɹ", 0.9), ("ɛ", 0.8), ("k", 0.9), ("ɜ˞", 0.9), ("d", 0.9)])
+        };
+        let report = build(&[record(0.2), record(0.1)], TODAY, &[]);
+        let word = word(&report, "record");
+        assert_eq!(word.trouble, Trouble::Stress);
+        assert_eq!(word.level, 2);
+
+        let low = WordRow { score: 0.4, ..fine(TODAY, "man") };
+        assert_eq!(build(&[low], TODAY, &[]).focus[0].trouble, Trouble::Whole);
+    }
+
+    #[test]
+    fn a_day_with_nothing_weak_has_nothing_to_work_on() {
+        let report = build(&[fine(TODAY, "man"), fine(EARLIER, "man")], TODAY, &[]);
+        assert_eq!((report.level, report.focus.len(), report.words), (None, 0, 1));
+        assert_eq!(report.overall(), Some(1.0));
+        assert_eq!(build(&[], TODAY, &[]).overall(), None);
+    }
+
+    #[test]
+    fn the_evidence_goes_back_as_far_as_anything_is_kept() {
+        assert_eq!(window_start("2026-12-07"), "2026-12-01");
+        assert_eq!(window_start("2026-03-02"), "2026-02-24");
+    }
+
+    #[test]
+    fn a_days_summary_and_its_averages_by_sound_are_kept() {
+        let mut db = Db::open_in_memory().unwrap();
+        let clip = db
+            .insert_clip(&crate::NewClip {
+                path: "clips/a.opus",
+                started_at: 1_796_666_400_000,
+                duration_ms: 3_000,
+                bundle_id: None,
+                frontmost_bundle_id: None,
+                trigger: None,
+            })
+            .unwrap();
+        let date = crate::paths::local_date(1_796_666_400_000);
+        let row = |position: i64, th: f64| crate::db::NewWordScore {
+            word: "think".into(),
+            position,
+            segment: 0,
+            score: th,
+            start_ms: 0,
+            end_ms: 300,
+            omitted: false,
+            heard: Some(0.9),
+            in_dictionary: true,
+            stress: None,
+            phones: vec![StoredPhone { ipa: "θ".into(), prob: th, start_ms: 0, end_ms: 50 }],
+        };
+        db.save_word_scores(clip, engine::SCORER, &[row(0, 0.2), row(1, 0.4)]).unwrap();
+
+        save_day(&mut db, &date, &Settings::default(), 5).unwrap();
+
+        let kept = db.daily_report(&date, engine::SCORER).unwrap().unwrap();
+        assert_eq!((kept.overall_score, kept.clip_count), (Some(0.0), 1));
+        assert!(kept.top_words.contains("\"think\""), "{}", kept.top_words);
+        let (average, count): (f64, i64) = db
+            .conn()
+            .query_row("SELECT avg_score, count FROM progress_stats WHERE kind = 'sound' AND key = 'θ'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert!((average - 0.3).abs() < 1e-9);
+        assert_eq!(count, 2);
+        let words: i64 =
+            db.conn().query_row("SELECT COUNT(*) FROM progress_stats WHERE kind = 'word'", [], |r| r.get(0)).unwrap();
+        assert_eq!(words, 0, "what stays for good names no word");
+    }
+}

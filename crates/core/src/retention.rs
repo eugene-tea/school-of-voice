@@ -61,6 +61,7 @@ pub fn purge(db: &Db, paths: &DataPaths, now: UnixMillis, retention_days: u32) -
             .collect::<rusqlite::Result<_>>()?
     };
     sweep_clips(paths, &known, now, cutoff, &mut report);
+    sweep_work(paths, now, &mut report);
 
     // Rows whose file is gone (deleted by hand, or by the sweep above).
     let mut missing = Vec::new();
@@ -116,6 +117,29 @@ fn sweep_clips(paths: &DataPaths, known: &HashSet<String>, now: UnixMillis, cuto
         }
         // Fails, as it should, while the folder still holds something.
         let _ = std::fs::remove_dir(&day_path);
+    }
+}
+
+/// Deletes what a nightly run left unpacked for the engines. A run removes each recording
+/// as soon as the engine has read it, so anything an hour old was left by a run that died.
+fn sweep_work(paths: &DataPaths, now: UnixMillis, report: &mut PurgeReport) {
+    let Ok(runs) = std::fs::read_dir(paths.work_dir()) else { return };
+    for run in runs.flatten() {
+        let run_path = run.path();
+        let Ok(files) = std::fs::read_dir(&run_path) else { continue };
+        for file in files.flatten() {
+            let Ok(meta) = file.metadata() else { continue };
+            if meta.is_file() && modified_ms(&meta).unwrap_or(now) < now - ORPHAN_GRACE_MS {
+                match std::fs::remove_file(file.path()) {
+                    Ok(()) => {
+                        report.files += 1;
+                        report.bytes += meta.len();
+                    }
+                    Err(err) => report.problems.push(format!("{}: {err}", file.path().display())),
+                }
+            }
+        }
+        let _ = std::fs::remove_dir(&run_path);
     }
 }
 
@@ -232,6 +256,20 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_left_unpacked_by_a_run_that_died_goes_within_the_hour() {
+        let fx = fixture();
+        let stale = fx.file("work/4242/speech.wav", NOW - 2 * 3_600_000);
+        let in_use = fx.file("work/77/speech.wav", NOW - 60_000);
+
+        let report = purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+
+        assert!(!stale.exists());
+        assert!(!stale.parent().unwrap().exists(), "and its folder with it");
+        assert!(in_use.exists(), "a run that is going keeps its file");
+        assert_eq!(report.files, 1);
+    }
+
+    #[test]
     fn transcripts_and_scores_go_with_their_clip() {
         let fx = fixture();
         let (old, _) = fx.clip(9.0);
@@ -240,7 +278,7 @@ mod tests {
             fx.db
                 .conn()
                 .execute(
-                    "INSERT INTO transcripts (clip_id, text, words, confidence, model, created_at)
+                    "INSERT INTO transcripts (clip_id, text, segments, confidence, model, created_at)
                      VALUES (?1, 'hello world', '[]', 0.9, 'base.en', ?2)",
                     params![id, NOW],
                 )

@@ -23,6 +23,13 @@ pub struct Settings {
     pub max_clip_secs: u32,
     /// Words never reported (project names, jargon the scorer gets wrong).
     pub ignore_words: Vec<String>,
+    /// The transcriber's model. A multilingual one, so that speech in another language is
+    /// recognised as such and left out. The large one by default: the scorer is told what
+    /// was said by the transcriber, and a smaller model's mishearings ("Opus" as "operas")
+    /// come back as mispronunciations that never happened.
+    pub whisper_model: String,
+    /// How many words the report puts forward for a day.
+    pub report_words: u32,
 }
 
 impl Default for Settings {
@@ -36,6 +43,8 @@ impl Default for Settings {
             min_speech_ms: 400,
             max_clip_secs: 300,
             ignore_words: Vec::new(),
+            whisper_model: "large-v3-turbo".into(),
+            report_words: 10,
         }
     }
 }
@@ -47,6 +56,10 @@ impl Settings {
         self.retention_days = self.retention_days.clamp(1, MAX_RETENTION_DAYS);
         self.min_speech_ms = self.min_speech_ms.clamp(100, 5_000);
         self.max_clip_secs = self.max_clip_secs.clamp(10, 900);
+        self.report_words = self.report_words.clamp(5, 50);
+        if self.whisper_model.trim().is_empty() {
+            self.whisper_model = Settings::default().whisper_model;
+        }
         if parse_clock(&self.nightly_at).is_none() {
             self.nightly_at = Settings::default().nightly_at;
         }

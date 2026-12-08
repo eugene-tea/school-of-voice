@@ -28,6 +28,12 @@ pub fn write(path: &Path, pcm: &[f32]) -> Result<()> {
     file.write_all(&bytes).at(path)
 }
 
+/// The same, in a file only its owner can read: for speech that stays inside the data folder.
+pub fn write_private(path: &Path, pcm: &[f32]) -> Result<()> {
+    crate::paths::create_private(path).at(path)?;
+    write(path, pcm)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
