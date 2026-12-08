@@ -434,8 +434,9 @@ fn practice(args: &[String]) -> Outcome {
     drop(recording);
     match outcome {
         Try::Scored(attempt) => {
-            println!("{}", crate::report_model::attempt_text(attempt.accepted, &attempt.weak));
-            println!("A listener would accept it with probability {:.2}. This is how it sounded:", attempt.score);
+            println!("{}", crate::report_model::attempt_text(&attempt));
+            println!("{}", crate::report_model::attempt_sounds(&attempt).0);
+            println!("This is how it sounded:");
             player.play(&attempt.pcm);
             wait_until(|| !player.is_busy());
             Ok(())

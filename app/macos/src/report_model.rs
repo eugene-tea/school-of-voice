@@ -8,6 +8,8 @@ use sov_core::nightly::{Progress, Stage};
 use sov_core::report::{FocusWord, Occurrence, Report, STRESS, SoundHabit, Trouble};
 use sov_core::sounds;
 
+use crate::practice::{Attempt, Grade};
+
 /// One line of the list on the left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
@@ -93,7 +95,7 @@ pub struct Page {
     pub title: String,
     /// The word's sounds between slashes, and where in that text (in UTF-16 units, as
     /// AppKit counts) the sound to work on is.
-    pub sounds: Option<(String, Option<(usize, usize)>)>,
+    pub sounds: Option<(String, Vec<(usize, usize)>)>,
     pub summary: String,
     /// What "Hear It" says aloud.
     pub say: Option<String>,
@@ -198,15 +200,15 @@ fn word_summary(word: &FocusWord) -> String {
 }
 
 /// A word's sounds between slashes, and where the `marked` one is in UTF-16 units.
-pub fn sounds_text(phones: &[String], marked: Option<usize>) -> (String, Option<(usize, usize)>) {
+pub fn sounds_text(phones: &[String], marked: &[usize]) -> (String, Vec<(usize, usize)>) {
     let mut text = String::from("/");
-    let mut mark = None;
+    let mut mark = Vec::new();
     for (index, phone) in phones.iter().enumerate() {
         if index > 0 {
             text.push(' ');
         }
-        if marked == Some(index) {
-            mark = Some((text.encode_utf16().count(), phone.encode_utf16().count()));
+        if marked.contains(&index) {
+            mark.push((text.encode_utf16().count(), phone.encode_utf16().count()));
         }
         text.push_str(phone);
     }
@@ -222,9 +224,9 @@ pub fn word_page(
     name_of: impl Fn(&str) -> String,
     clock: impl Fn(UnixMillis) -> String,
 ) -> Page {
-    let marked = match &word.trouble {
-        Trouble::Sound { index, .. } => Some(*index),
-        _ => None,
+    let marked: Vec<usize> = match &word.trouble {
+        Trouble::Sound { index, .. } => vec![*index],
+        _ => Vec::new(),
     };
     let sentences = word
         .occurrences
@@ -235,7 +237,7 @@ pub fn word_page(
         .collect();
     Page {
         title: word.word.clone(),
-        sounds: Some(sounds_text(&word.phones, marked)),
+        sounds: Some(sounds_text(&word.phones, &marked)),
         summary: word_summary(word),
         say: Some(word.word.clone()),
         practice: Some(word.word.clone()),
@@ -286,7 +288,7 @@ pub fn sound_page(habit: &SoundHabit) -> Page {
     }
     Page {
         title: sound_name(&habit.ipa),
-        sounds: known.map(|sound| (format!("/{}/", sound.ipa), None)),
+        sounds: known.map(|sound| (format!("/{}/", sound.ipa), Vec::new())),
         summary: format!(
             "Level {}, {}. Weak {} of the {} times you said it this week.",
             habit.level,
@@ -314,16 +316,36 @@ pub fn empty_page() -> Page {
 
 /// What a practice try came to, in words. `weak`: the sounds that did not pass, as the
 /// engine names them.
-pub fn attempt_text(accepted: bool, weak: &[String]) -> String {
-    if accepted {
-        return "✓ Accepted. A listener would take that.".into();
+/// The verdict on a practice try: the score out of 100, the grade, the sounds to work on,
+/// and the try before it to measure against.
+pub fn attempt_text(attempt: &Attempt) -> String {
+    let score = |prob: f64| (prob * 100.0).round() as i64;
+    let mut text = match attempt.grade {
+        Grade::Clean => format!("✓ {} of 100. Clean.", score(attempt.score)),
+        Grade::Close => format!("≈ {} of 100. Close: a listener would follow, but it is not clean yet.", score(attempt.score)),
+        Grade::NotYet => format!("✗ {} of 100. Not yet: a listener would not take it for the word.", score(attempt.score)),
+    };
+    let mut names: Vec<String> = Vec::new();
+    for sound in attempt.sounds.iter().filter(|sound| sound.weak) {
+        let name = sound_name(&sound.ipa);
+        if !names.contains(&name) {
+            names.push(name);
+        }
     }
-    let mut names: Vec<String> = weak.iter().map(|ipa| sound_name(ipa)).collect();
-    names.dedup();
-    match names.len() {
-        0 => "✗ Not yet. Listen to it once more and try again.".into(),
-        _ => format!("✗ Not yet. Still weak: {}.", names.join(", ")),
+    if !names.is_empty() {
+        text.push_str(&format!(" Work on: {}.", names.join(", ")));
     }
+    if let Some(previous) = attempt.previous {
+        text.push_str(&format!(" The try before: {}.", score(previous)));
+    }
+    text
+}
+
+/// The sounds of a practice try as one line, with the ranges of the ones to work on.
+pub fn attempt_sounds(attempt: &Attempt) -> (String, Vec<(usize, usize)>) {
+    let phones: Vec<String> = attempt.sounds.iter().map(|sound| sound.ipa.clone()).collect();
+    let marked: Vec<usize> = attempt.sounds.iter().enumerate().filter(|(_, sound)| sound.weak).map(|(index, _)| index).collect();
+    sounds_text(&phones, &marked)
 }
 
 /// What the app is doing behind the window, or needs before it can do anything.
@@ -365,6 +387,8 @@ mod tests {
     use super::*;
     use sov_core::db::{StoredSegment, StoredWord};
     use sov_core::report::ACCEPT;
+
+    use crate::practice::TriedSound;
 
     fn occurrence(score: f64) -> Occurrence {
         Occurrence {
@@ -449,12 +473,13 @@ mod tests {
     #[test]
     fn the_sound_to_work_on_is_found_in_the_text_as_appkit_counts_it() {
         let phones: Vec<String> = ["b", "ɜ˞", "θ", "d", "eɪ"].map(String::from).to_vec();
-        let (text, mark) = sounds_text(&phones, Some(2));
+        let (text, mark) = sounds_text(&phones, &[2]);
         assert_eq!(text, "/b ɜ˞ θ d eɪ/");
         // "/b ɜ˞ " is six UTF-16 units; θ is one.
-        assert_eq!(mark, Some((6, 1)));
-        assert_eq!(sounds_text(&phones, Some(1)).1, Some((3, 2)), "a sound of two code points is marked whole");
-        assert_eq!(sounds_text(&phones, None).1, None);
+        assert_eq!(mark, [(6, 1)]);
+        assert_eq!(sounds_text(&phones, &[1]).1, [(3, 2)], "a sound of two code points is marked whole");
+        assert_eq!(sounds_text(&phones, &[0, 2]).1.len(), 2);
+        assert!(sounds_text(&phones, &[]).1.is_empty());
     }
 
     #[test]
@@ -478,7 +503,7 @@ mod tests {
         let page = word_page(&focus("think", 1, th()), transcript, |_| "Claude".into(), |at| format!("@{at}"));
 
         assert_eq!(page.title, "think");
-        assert_eq!(page.sounds, Some(("/θ ɪ ŋ k/".into(), Some((1, 1)))));
+        assert_eq!(page.sounds, Some(("/θ ɪ ŋ k/".into(), vec![(1, 1)])));
         assert_eq!(page.summary, "Level 1, every time. Weak 5 of the 7 times you said it this week.");
         assert_eq!(page.say.as_deref(), Some("think"));
         assert_eq!(page.practice.as_deref(), Some("think"));
@@ -505,7 +530,7 @@ mod tests {
     fn a_sounds_page_says_how_it_is_made_and_in_which_words() {
         let page = sound_page(&habit());
         assert_eq!(page.title, "th as in think");
-        assert_eq!(page.sounds, Some(("/θ/".into(), None)));
+        assert_eq!(page.sounds, Some(("/θ/".into(), vec![])));
         assert_eq!(page.summary, "Level 1, every time. Weak 30 of the 40 times you said it this week.");
         assert_eq!(page.say.as_deref(), Some("think"));
         assert_eq!(page.practice, None);
@@ -537,9 +562,28 @@ mod tests {
 
     #[test]
     fn a_try_is_judged_against_the_bar_and_not_against_the_last_try() {
-        assert_eq!(attempt_text(true, &[]), "✓ Accepted. A listener would take that.");
-        assert_eq!(attempt_text(false, &["θ".into()]), "✗ Not yet. Still weak: th as in think.");
-        assert_eq!(attempt_text(false, &[]), "✗ Not yet. Listen to it once more and try again.");
+        let tried = |score: f64, grade: Grade, sounds: &[(&str, bool)], previous: Option<f64>| Attempt {
+            score,
+            grade,
+            sounds: sounds.iter().map(|(ipa, weak)| TriedSound { ipa: (*ipa).into(), weak: *weak }).collect(),
+            previous,
+            pcm: Vec::new(),
+        };
+        let clean = tried(0.965, Grade::Clean, &[("θ", false), ("ɪ", false)], None);
+        assert_eq!(attempt_text(&clean), "✓ 97 of 100. Clean.");
+
+        let close = tried(0.61, Grade::Close, &[("θ", true), ("ɪ", false), ("θ", true)], Some(0.965));
+        assert_eq!(
+            attempt_text(&close),
+            "≈ 61 of 100. Close: a listener would follow, but it is not clean yet. Work on: th as in think. The try before: 97."
+        );
+        assert_eq!(attempt_sounds(&close), ("/θ ɪ θ/".into(), vec![(1, 1), (5, 1)]));
+
+        let not_yet = tried(0.15, Grade::NotYet, &[("θ", true), ("ɪ", true)], None);
+        assert_eq!(
+            attempt_text(&not_yet),
+            "✗ 15 of 100. Not yet: a listener would not take it for the word. Work on: th as in think, i as in sit."
+        );
     }
 
     #[test]

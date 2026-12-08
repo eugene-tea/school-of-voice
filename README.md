@@ -41,7 +41,8 @@ speaker's words down by chance. So the list is short and sorted by evidence, in 
 You start at the lowest level that has anything in it; the rest waits. A word's page marks
 the sound to work on, says how that sound is made, and has three buttons: **Hear It** (the
 Mac's voice), **Hear Yourself** (the word cut out of your own clip) and **Practice** (say it
-again and have it judged on the spot).
+again and have it graded on the spot: a score out of 100, clean, close or not yet, and the
+sounds to work on).
 
 ## The engines
 

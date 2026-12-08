@@ -389,17 +389,17 @@ fn headword(mtm: MainThreadMarker, title: &str) -> Retained<NSTextField> {
 }
 
 /// The word's sounds, with the one to work on heavier and underlined (not by colour alone).
-fn sounds_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>) -> Retained<NSTextField> {
+fn sounds_line(mtm: MainThreadMarker, text: &str, marks: &[(usize, usize)], size: f64) -> Retained<NSTextField> {
     let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
     let whole = NSRange::new(0, string.length());
-    let regular = NSFont::systemFontOfSize_weight(17.0, unsafe { NSFontWeightRegular });
+    let regular = NSFont::systemFontOfSize_weight(size, unsafe { NSFontWeightRegular });
     // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
     // and the ranges are inside the string.
     unsafe {
         string.addAttribute_value_range(NSFontAttributeName, &regular, whole);
-        if let Some((start, length)) = mark.filter(|(start, length)| start + length <= whole.length) {
+        for (start, length) in marks.iter().copied().filter(|(start, length)| start + length <= whole.length) {
             let range = NSRange::new(start, length);
-            string.addAttribute_value_range(NSFontAttributeName, &NSFont::boldSystemFontOfSize(17.0), range);
+            string.addAttribute_value_range(NSFontAttributeName, &NSFont::boldSystemFontOfSize(size), range);
             string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(1), range);
         }
     }
@@ -455,8 +455,8 @@ fn show_page(mtm: MainThreadMarker) {
     };
 
     add(&headword(mtm, &page.title), 2.0);
-    if let Some((sounds, mark)) = &page.sounds {
-        add(&sounds_line(mtm, sounds, *mark), 10.0);
+    if let Some((sounds, marks)) = &page.sounds {
+        add(&sounds_line(mtm, sounds, marks, 17.0), 10.0);
     }
     add(&text(mtm, &page.summary, 13.0, true), 16.0);
 
@@ -487,13 +487,19 @@ fn show_page(mtm: MainThreadMarker) {
     }
     let said = match (recording, &attempt) {
         (true, _) => Some("Listening… say the word.".to_owned()),
-        (false, Some(Outcome::Scored(attempt))) => Some(report_model::attempt_text(attempt.accepted, &attempt.weak)),
+        (false, Some(Outcome::Scored(attempt))) => Some(report_model::attempt_text(attempt)),
         (false, Some(Outcome::NothingHeard)) => Some("Nothing was heard. Try again, a little closer to the microphone.".into()),
         (false, Some(Outcome::Failed(why))) => Some(format!("That try could not be scored: {why}")),
         (false, None) => None,
     };
     if let Some(said) = said {
-        add(&text(mtm, &said, 13.0, false), 12.0);
+        add(&text(mtm, &said, 13.0, false), 4.0);
+    }
+    // The same sounds as under the headword, marked as this try came out; the line above
+    // names them in words, for a reader who cannot see the marks.
+    if let (false, Some(Outcome::Scored(attempt))) = (recording, &attempt) {
+        let (sounds, marks) = report_model::attempt_sounds(attempt);
+        add(&sounds_line(mtm, &sounds, &marks, 14.0), 12.0);
     }
 
     for section in &page.sections {

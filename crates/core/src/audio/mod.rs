@@ -1,6 +1,7 @@
 //! From what the microphone gave to a clip on disk: resample to 16 kHz, find the speech,
 //! cut the silence, write Opus.
 
+pub mod level;
 pub mod opus_ogg;
 pub mod resample;
 pub mod vad;

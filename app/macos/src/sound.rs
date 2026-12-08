@@ -45,10 +45,11 @@ impl Player {
         }
     }
 
-    /// Plays 16 kHz mono samples.
+    /// Plays 16 kHz mono samples, as loud as the voice of [`Player::say`] so that the two
+    /// can be compared by ear.
     pub fn play(&mut self, pcm: &[f32]) {
         self.stop();
-        let data = NSData::from_vec(audio::wav::encode(pcm));
+        let data = NSData::from_vec(audio::wav::encode(&audio::level::at_spoken_level(pcm)));
         // SAFETY: the data is a complete WAV file; the player keeps it.
         match unsafe { AVAudioPlayer::initWithData_error(AVAudioPlayer::alloc(), &data) } {
             Ok(player) => {

@@ -207,10 +207,21 @@ the one to work on marked, how that sound is made, and the sentences it was said
   the person has downloaded, else the system's.
 - **Hear Yourself** plays the word cut out of the clip with 150 ms around it. A single
   sound is 20 to 40 ms and cannot be recognised alone.
+- **Everything of the person's own is played at the level of the Mac's voice**
+  (`audio/level.rs`): the speech in it is brought to -20 dBFS, by 20 dB at most, and peaks
+  are rounded off. A microphone set for a dictation tool gave clips 5 to 10 dB under the
+  voice. Only what is played is changed, never the clip.
 - **Practice** records a word (`practice.rs`), ends when the word is over, and has it scored
-  at once by an engine process that lives as long as the window. The try is judged against
-  the bar, not against the last try: how much a score moves between two readings by the
-  same person has not been measured. The recording is kept in memory, to be heard back.
+  at once by an engine process that lives as long as the window. The recording is kept in
+  memory, to be heard back.
+- **A try has three grades**, and its bar is higher than the night's. The night asks whether
+  a listener would take the word at all (0.5), which keeps the morning's list short; held
+  to that, practice accepted every careless try. A try is *clean* at 0.8 or more with every
+  sound over its own bar and every consonant come out as itself, *close* between the two
+  bars, and *not yet* under the lower one. A try that is not clean names the sounds under
+  the bar, or the lowest one when none is. The grade is against the bar; the score of the
+  try before is shown next to it and decides nothing, because the same recording can score
+  differently through two microphones.
 
 What the window says is decided in `report_model.rs`, as plain data, and tested there; the
 window lays it out. `school-of-voice window` draws it into a PNG without showing it.

@@ -10,11 +10,13 @@ follows is what is not checked yet, what is rough, and what is not built.
 Everything below was run on 12-07 with the Mac's own voice through a loopback device, or on
 the first four real clips. None of it has been heard by a person yet.
 
-- [ ] **The report window in use:** Hear It, Hear Yourself and the play button of a sentence
-      sound right; Practice records from the real microphone and its verdict is fair; the
-      window reads well with VoiceOver and in light mode.
-- [ ] **The nightly run by itself:** at the hour set (02:00), or at the first wake after it,
-      with the day's clips scored in the morning and nothing felt while it ran.
+- [ ] **The report window in use.** First use, 12-08: Hear Yourself was far quieter than
+      Hear It, and Practice accepted every way of saying "directory". Both are changed
+      (playback at the voice's level; three grades and a higher bar) and both are to be
+      tried again by ear. Still open: the window with VoiceOver and in light mode.
+- [ ] **The nightly run by itself.** It started on its own at 02:01 on 12-08 with nothing
+      waiting. Not seen yet: a morning with the day's clips scored, and nothing felt while
+      it ran.
 - [ ] Which process holds the microphone for the system's dictation on this macOS (`mic`
       shows it); the two IDs in `policy.rs` are from older systems.
 - [ ] The same for VS Code's speech extension, Claude Code's own voice input, and the
@@ -25,6 +27,14 @@ the first four real clips. None of it has been heard by a person yet.
 
 ## 2. What the first real data left open
 
+- [ ] **The bar of a clean try** (`practice.rs`: 0.8) comes from one word and one person:
+      careful 0.97, careless 0.61 to 0.77. Said right by the Mac's best voice, 5 words of
+      46 fell under it, and 7 with the check of each sound. Said wrong on purpose,
+      "directly" reached 0.79 through the loopback. A week of tries will say where it
+      belongs, and whether the night's bar (0.5) lets too much pass as well.
+- [ ] **The same recording scores differently by the path it took:** "dilectoly" for
+      "directory" was 0.15 from a file and 0.63 through the loopback device. How much a
+      score moves between two tries by the same person is still not measured.
 - [ ] **The bars of the levels** (`report.rs`: a habit is a sound weak in at least 15% of
       its occurrences, at the low end of what the count supports, and said ten times) are
       first guesses. Four clips cannot test them; a week of dictation can.

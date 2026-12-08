@@ -4,6 +4,14 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+- **Practice is stricter and says more.** A try gets a score out of 100 and one of three
+  grades: clean (80 or more, with every sound in place), close (a listener would follow,
+  but something is off) or not yet. The sounds to work on are named and marked, and the
+  score of the try before is shown. Before, anything a listener would follow at all was
+  accepted, so a careless try passed like a careful one.
+- **Hear Yourself is as loud as Hear It.** What the microphone recorded played 5 to 10 dB
+  under the Mac's voice; your own words are now played at the voice's level. The clips
+  themselves are not changed.
 - The report window (**Open Report…** in the menu, or opening the app again), in the manner
   of the Dictionary app: the day's words to work on in a list, sorted into levels, and a
   page for each. A word's page marks the sound to work on, says how it is made, and lists

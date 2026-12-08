@@ -112,7 +112,8 @@ device, in a folder of their own and muted:
 - **Practice:** a folder whose settings name the loopback as the input, then
   `SCHOOL_OF_VOICE_HOME=<folder> SCHOOL_OF_VOICE_ENGINES=<the real engines folder>
   SCHOOL_OF_VOICE_MUTE=1 school-of-voice practice think`, and `say -a "BlackHole 2ch" think`
-  two and a half seconds later. "think" is accepted; "sink" is not, and the th is named.
+  two and a half seconds later. "think" is clean; "sink" is only close, and the th is named.
+  "directory" is clean; "tirectory", "directly" and "dilectoly" are not.
 - **The nightly run** works on whatever clips the folder has: `nightly`, then `report`.
 
 What this taught on 12-07, on the first four real clips:
@@ -133,7 +134,9 @@ What this taught on 12-07, on the first four real clips:
 - [ ] A word's page: the sound to work on is heavier and underlined; Hear It says the word;
       Hear Yourself plays the word from the clip; a sentence's button plays the sentence.
 - [ ] Practice: the button turns to Stop, ends by itself after the word, and the verdict
-      appears. Hear That Try plays it back. Nothing is recorded as a clip meanwhile.
+      appears: a score, a grade, the sounds to work on, and the word's sounds with those
+      marked. Hear That Try plays it back. Nothing is recorded as a clip meanwhile.
+- [ ] Hear Yourself and Hear That Try are as loud as Hear It.
 - [ ] ⌘W closes the window, ⌘Q quits, text on the page can be selected and copied.
 - [ ] With VoiceOver every button says what it does.
 
