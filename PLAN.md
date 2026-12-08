@@ -20,14 +20,22 @@ Built and unit tested. Checked live on 12-07:
   second copy leaves; SIGTERM quits through the same path as the menu; the data folder is
   0700, its files 0600, and it is out of backups.
 
+- **A person's dictation, through the built-in microphone, by the signed app:** two
+  dictations into Claude's app became two clips (5.7 s and 13.3 s), tagged with Claude's
+  app. The holder is Claude's helper process (`com.anthropic.claudefordesktop.helper`),
+  traced to `com.anthropic.claudefordesktop` and allowed by `com.anthropic.*`. In both
+  clips the speech starts 200 ms in with silence before it: a person takes longer to start
+  speaking than we take to start recording, so no first word was cut. A dictation before
+  those was seen and left alone while a Safari tab held the microphone; recording began
+  with the next dictation after the tab was closed. Measured, not yet listened to.
+
 Not checked yet, and needs a person speaking at the Mac (docs/DEVELOPMENT.md, "Checking
 capture by hand"):
 
-- [ ] A person's dictation recorded by the signed app through a real microphone.
 - [ ] Which process holds the microphone for the system's dictation on this macOS (`mic`
       shows it); the two IDs in `policy.rs` are from older systems.
-- [ ] The same for VS Code's speech extension, Claude Code's own voice input, Claude's app,
-      and the dictation tools on the default list.
+- [ ] The same for VS Code's speech extension, Claude Code's own voice input, and the
+      dictation tools on the default list.
 - [ ] FaceTime and Zoom calls: the holder is named and blocked.
 - [ ] AirPods: that our recording does not hold the headset in its call mode after the
       tool lets go.
