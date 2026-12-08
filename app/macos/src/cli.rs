@@ -31,6 +31,7 @@ Looking at what it does:
   school-of-voice purge              remove what is older than the retention, now
   school-of-voice devices            the input devices
   school-of-voice paths              where the data and the logs are
+  school-of-voice glyph DIR          draw the menu bar glyph's three forms into DIR, large
 
 SCHOOL_OF_VOICE_HOME=<folder> keeps data and logs in <folder> instead.
 ";
@@ -50,6 +51,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "export" => export(args),
         "purge" => purge(),
         "devices" => devices(),
+        "glyph" => glyph(args),
         "paths" => {
             println!("data  {}", data_dir().display());
             println!("logs  {}", log_dir().display());
@@ -223,6 +225,19 @@ fn purge() -> Outcome {
     );
     for problem in &report.problems {
         eprintln!("  {problem}");
+    }
+    Ok(())
+}
+
+fn glyph(args: &[String]) -> Outcome {
+    let [dir] = args else { return Err("usage: school-of-voice glyph DIR".into()) };
+    let mtm = objc2_foundation::MainThreadMarker::new().ok_or("not on the main thread")?;
+    std::fs::create_dir_all(dir).map_err(text)?;
+    for glyph in crate::glyph::Glyph::ALL {
+        let file = std::path::Path::new(dir).join(format!("{glyph:?}.png").to_lowercase());
+        let png = crate::glyph::png(mtm, glyph, 16).ok_or("the glyph could not be drawn")?;
+        std::fs::write(&file, png).map_err(text)?;
+        println!("{}", file.display());
     }
     Ok(())
 }

@@ -14,10 +14,13 @@
 //! tall, 2 pt bars. Every edge sits on a whole pixel at 2x.
 
 use block2::RcBlock;
+use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::Bool;
-use objc2_app_kit::{NSBezierPath, NSColor, NSImage};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_app_kit::{
+    NSBezierPath, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage,
+};
+use objc2_foundation::{MainThreadMarker, NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
 /// The image's size in points (width, height).
 pub const SIZE: (f64, f64) = (18.0, 15.0);
@@ -95,6 +98,38 @@ pub fn image(glyph: Glyph) -> Retained<NSImage> {
     image.setTemplate(true);
     image.setAccessibilityDescription(Some(&NSString::from_str(glyph.description())));
     image
+}
+
+/// The glyph as PNG bytes, `scale` pixels to the point, black on clear: for looking at it
+/// larger than the menu bar shows it (`school-of-voice glyph`).
+pub fn png(_mtm: MainThreadMarker, glyph: Glyph, scale: usize) -> Option<Vec<u8>> {
+    let (width, height) = (SIZE.0 as usize * scale, SIZE.1 as usize * scale);
+    // SAFETY: no planes are passed (AppKit allocates them), and the layout asked for is
+    // 8-bit RGBA, which the device RGB colour space has.
+    let rep = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            width as isize,
+            height as isize,
+            8,
+            4,
+            true,
+            false,
+            NSDeviceRGBColorSpace,
+            0,
+            0,
+        )
+    }?;
+    let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(Some(&context));
+    image(glyph).drawInRect(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width as f64, height as f64)));
+    context.flushGraphics();
+    NSGraphicsContext::restoreGraphicsState_class();
+    // SAFETY: PNG takes no properties; an empty dictionary is valid.
+    let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
+    Some(data.to_vec())
 }
 
 #[cfg(test)]

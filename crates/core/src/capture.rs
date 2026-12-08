@@ -208,23 +208,21 @@ impl Engine {
             self.update_settings(|s| s.pause = pause);
         }
 
-        let verdict = if pause.is_active(now) {
+        // While paused there is no verdict at all. The app in front is only asked for when
+        // someone has the microphone.
+        let paused = pause.is_active(now);
+        let front = if paused || self.holders.holders.is_empty() {
             None
-        } else if self.holders.holders.is_empty() {
-            Some(Verdict::Idle)
         } else {
-            let front = self.frontmost.frontmost().and_then(|app| app.bundle_id);
-            Some((self.settings.rules.evaluate(&self.holders.holders, front.as_deref()), front))
-                .map(|(verdict, front)| {
-                    if let (Verdict::Record { app, trigger }, None) = (&verdict, &self.recording) {
-                        self.start(app.clone(), trigger.clone(), front, now);
-                    }
-                    verdict
-                })
+            self.frontmost.frontmost().and_then(|app| app.bundle_id)
         };
+        let verdict = (!paused).then(|| self.settings.rules.evaluate(&self.holders.holders, front.as_deref()));
 
-        if self.recording.is_some() && !matches!(verdict, Some(Verdict::Record { .. })) {
-            self.finish(now);
+        match (&verdict, self.recording.is_some()) {
+            (Some(Verdict::Record { app, trigger }), false) => self.start(app.clone(), trigger.clone(), front, now),
+            // Recording goes on for the app it began for, whoever else joins.
+            (Some(Verdict::Record { .. }), true) | (_, false) => {}
+            (_, true) => self.finish(now),
         }
 
         let status = match (&self.recording, pause, verdict) {
