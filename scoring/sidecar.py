@@ -220,10 +220,20 @@ def transcribe(request):
 
 def score(request):
     from pronunciada.report import payload
+    from pronunciada.text.ipa import is_vowel
 
     result = scorer().score(request["wav"], request["text"])
     out = payload(result, debug=False)
     out.pop("timing_ms", None)
+    # The engine's second question, for each consonant that was said: the probability that it
+    # came out as itself and not as the sound nearest to it. Its main score lets a near
+    # twin pass ("sink" for "think"); this does not. Which sound the twin was is left out.
+    for wi, word in enumerate(out["words"]):
+        if word.get("omitted"):
+            continue
+        for pi, phone in enumerate(word["phones"]):
+            if not is_vowel(phone["ipa"]):
+                phone["distinct"] = result.contrast(wi, pi)["prob"]
     out["engine"] = "pronunciada " + version("pronunciada")
     return out
 

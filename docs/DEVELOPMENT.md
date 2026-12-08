@@ -4,7 +4,9 @@
 
 Rust and the Xcode Command Line Tools. `rust-toolchain.toml` pins the Rust version; rustup
 installs it on the first `cargo` run here. No C toolchain beyond what the Command Line Tools
-bring, no cmake, no Node.
+bring, no cmake, no Node. The engines (the transcriber and the scorer) are not part of the
+build: `school-of-voice engines install` puts them into the data folder, and needs
+[uv](https://docs.astral.sh/uv/) on the Mac.
 
 ```bash
 make check    # cargo test + clippy -D warnings
@@ -40,12 +42,21 @@ cargo run -p school-of-voice -- mic
 | `purge` | Removes what is older than the retention, now. |
 | `devices` | The input devices. |
 | `paths` | Where the data and the logs are. |
+| `engines` | Whether the transcriber and the scoring engine are installed, and their versions. `engines install` installs them (about 1.9 GB) from `scoring/uv.lock`. |
+| `nightly` | Transcribes and scores the clips that are waiting, now. `nightly --again` forgets every transcript and score first and does all the clips again: for after the model or an engine changed. |
+| `report [DATE]` | What to work on, for the newest day with scores or `DATE`. |
+| `practice WORD` | Says `WORD`, records you saying it, prints the verdict and plays the try back. |
 | `glyph DIR` | Draws the menu bar glyph's three forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
+| `window FILE [ROW]` | Draws the report window into `FILE` as a PNG without showing it, on row `ROW` of its list. The picture holds a person's own words: keep it out of the repository. |
 
 ## Environment
 
 - `SCHOOL_OF_VOICE_HOME=<folder>`: data in `<folder>`, logs in `<folder>/logs`. Use it for
   every test run, so a person's real clips are never touched.
+- `SCHOOL_OF_VOICE_ENGINES=<folder>`: the engines are in `<folder>`, so that a test folder
+  need not install 1.9 GB of its own.
+- `SCHOOL_OF_VOICE_UV=<file>`: the uv binary, when it is not on the PATH or in a usual place.
+- `SCHOOL_OF_VOICE_MUTE=1`: everything is played and said at no volume.
 - `SCHOOL_OF_VOICE_NO_PROMPT=1`: the app does not ask for the microphone at launch.
 - `RUST_LOG=debug`: more in the log.
 
@@ -53,13 +64,18 @@ cargo run -p school-of-voice -- mic
 
 `make check` runs everything that needs no microphone:
 
-- **core**: the schema, settings, the rules (`policy.rs`), the purge, the resampler (level,
-  alignment, what would fold back), the speech detector, Opus round trips, and the capture
-  service driven step by step with a fake microphone (`capture.rs`: dictation becomes a clip
-  with its details, a call produces none, pauses, long recordings, a failing device).
+- **core**: the schema and its migration, settings, the rules (`policy.rs`), the purge, the
+  resampler (level, alignment, what would fold back), the speech detector, Opus round trips,
+  and the capture service driven step by step with a fake microphone (`capture.rs`:
+  dictation becomes a clip with its details, a call produces none, pauses, long recordings,
+  a failing device). The nightly run with a scripted transcriber and scorer (`nightly.rs`:
+  another language, an unsure transcript, a poor recording, a long dictation, an engine that
+  is gone, a clip that cannot be read), and the report's levels (`report.rs`). No test
+  starts Python or needs the engines.
 - **platform-macos**: reads the real audio system's process list (no microphone is opened)
   and traces processes back to apps.
-- **app**: the menu's contents and wording for every state, and the glyph's geometry.
+- **app**: the menu's contents and wording for every state, the glyph's geometry, what the
+  report window's list and pages say (`report_model.rs`), and when a practice word is over.
 
 ## A live test without a voice
 
@@ -87,6 +103,39 @@ Two things it taught, worth knowing when testing by hand:
   play through an output-only path and are not.
 - **A tool run from a shell belongs to the app the shell runs in.** `sox` started from
   Claude Code's shell was a holder of `com.anthropic.claude-code`.
+
+## The nightly run and practice, without a voice
+
+With the engines installed, both can be run on the Mac's own voice through the loopback
+device, in a folder of their own and muted:
+
+- **Practice:** a folder whose settings name the loopback as the input, then
+  `SCHOOL_OF_VOICE_HOME=<folder> SCHOOL_OF_VOICE_ENGINES=<the real engines folder>
+  SCHOOL_OF_VOICE_MUTE=1 school-of-voice practice think`, and `say -a "BlackHole 2ch" think`
+  two and a half seconds later. "think" is accepted; "sink" is not, and the th is named.
+- **The nightly run** works on whatever clips the folder has: `nightly`, then `report`.
+
+What this taught on 12-07, on the first four real clips:
+
+- **The small Whisper model is not enough.** It heard "Opus" as "operas" and "directory" as
+  "director", and those then scored as weak words. large-v3-turbo heard both.
+- **Full precision beats 8-bit weights on Apple silicon:** 2.4 times real time against 1.4,
+  and a word right that the 8-bit model got wrong.
+- **faster-whisper 1.2.1 cannot decode with PyAV 19** (an argument PyAV dropped), so the
+  sidecar reads the WAV itself and hands over samples.
+- **The engine's main score lets a near twin pass.** "sink" for "think" scored 0.89. Its
+  second question (`contrast`) gave 0.03. The second question is asked of every consonant.
+
+## Checking the report by hand
+
+- [ ] **Open Report…** shows the newest day; the list is the day, the words under their
+      levels, then the sounds. Opening the app again from the Finder shows the same window.
+- [ ] A word's page: the sound to work on is heavier and underlined; Hear It says the word;
+      Hear Yourself plays the word from the clip; a sentence's button plays the sentence.
+- [ ] Practice: the button turns to Stop, ends by itself after the word, and the verdict
+      appears. Hear That Try plays it back. Nothing is recorded as a clip meanwhile.
+- [ ] ⌘W closes the window, ⌘Q quits, text on the page can be selected and copied.
+- [ ] With VoiceOver every button says what it does.
 
 ## Checking capture by hand
 

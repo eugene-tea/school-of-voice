@@ -4,7 +4,21 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
-- The nightly run, started by hand for now (`school-of-voice nightly`). Each clip is
+- The report window (**Open Report…** in the menu, or opening the app again), in the manner
+  of the Dictionary app: the day's words to work on in a list, sorted into levels, and a
+  page for each. A word's page marks the sound to work on, says how it is made, and lists
+  the sentences it was said in.
+- **Hear It** says the word in the Mac's voice, **Hear Yourself** plays the word cut out of
+  your own clip, and the play button of a sentence plays the sentence.
+- **Practice** records you saying the word and judges the try at once: accepted or not yet,
+  and which sound is still weak. It is the one time the app opens the microphone itself.
+- The nightly run starts by itself at 02:00, or when the Mac wakes after that, at
+  background priority.
+- A word said as its near twin ("sink" for "think") is now caught, in the nightly scores and
+  in practice: the engine is also asked whether each consonant came out as itself.
+- While School of Voice itself uses the microphone (practice, or one of its commands in a
+  terminal), nothing is recorded as dictation.
+- The nightly run (`school-of-voice nightly` starts one by hand). Each clip is
   transcribed on the Mac (Whisper) and each word is scored by a pronunciation engine
   (Pronunciada): the probability that a listener would accept the word, and each of its
   sounds. Speech in another language, and anything the transcriber was unsure of, is left

@@ -35,6 +35,8 @@ pub enum MenuAction {
     AllowMicrophone,
     /// Open System Settings where microphone access is given.
     OpenMicrophoneSettings,
+    /// Open the report: what to work on.
+    OpenReport,
     ShowClips,
     Quit,
 }
@@ -115,6 +117,11 @@ define_class!(
             dispatch(MenuAction::OpenMicrophoneSettings);
         }
 
+        #[unsafe(method(openReport:))]
+        fn open_report(&self, _sender: Option<&AnyObject>) {
+            dispatch(MenuAction::OpenReport);
+        }
+
         #[unsafe(method(showClips:))]
         fn show_clips(&self, _sender: Option<&AnyObject>) {
             dispatch(MenuAction::ShowClips);
@@ -160,6 +167,7 @@ pub enum Item {
     MicrophoneOff,
     AllowMicrophone,
     OpenMicrophoneSettings,
+    OpenReport,
     ShowClips,
     Quit,
 }
@@ -181,6 +189,7 @@ fn all_items() -> Vec<Item> {
         AllowMicrophone,
         OpenMicrophoneSettings,
         Separator(2),
+        OpenReport,
         ShowClips,
         Separator(3),
         Quit,
@@ -210,7 +219,7 @@ pub fn items(state: &MenuState) -> Vec<Item> {
     if out.len() > before {
         out.push(Separator(2));
     }
-    out.extend([ShowClips, Separator(3), Quit]);
+    out.extend([OpenReport, ShowClips, Separator(3), Quit]);
     out
 }
 
@@ -318,6 +327,7 @@ fn entry(mtm: MainThreadMarker, which: Item, target: &MenuTarget) -> Retained<NS
         Item::OpenMicrophoneSettings => {
             item(mtm, "Open Microphone Settings…", Some(sel!(openMicrophoneSettings:)), "", target)
         }
+        Item::OpenReport => item(mtm, "Open Report…", Some(sel!(openReport:)), "", target),
         Item::ShowClips => item(mtm, "Show Clips in Finder", Some(sel!(showClips:)), "", target),
         Item::Quit => item(mtm, "Quit School of Voice", Some(sel!(quit:)), "q", target),
         Item::Separator(_) => NSMenuItem::separatorItem(mtm),
@@ -406,7 +416,7 @@ mod tests {
     fn the_menu_while_waiting_offers_the_three_pauses() {
         assert_eq!(
             items(&state(Status::Idle)),
-            [StatusLine, Today, Separator(0), PauseForAnHour, PauseUntilTomorrow, Pause, Separator(1), ShowClips, Separator(3), Quit]
+            [StatusLine, Today, Separator(0), PauseForAnHour, PauseUntilTomorrow, Pause, Separator(1), OpenReport, ShowClips, Separator(3), Quit]
         );
     }
 

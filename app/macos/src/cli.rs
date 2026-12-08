@@ -36,11 +36,13 @@ The nightly run and the report:
   school-of-voice nightly            transcribe and score the clips that are waiting, now
   school-of-voice nightly --again    the same for every clip, forgetting earlier results
   school-of-voice report [DATE]      what to work on, for the newest day with scores or DATE
+  school-of-voice practice WORD      hear WORD, say it, and have the try scored and played back
 
 Looking closer:
   school-of-voice devices            the input devices
   school-of-voice paths              where the data and the logs are
   school-of-voice glyph DIR          draw the menu bar glyph's three forms into DIR, large
+  school-of-voice window FILE [ROW]  draw the report window into FILE (PNG), on ROW of its list
 
 SCHOOL_OF_VOICE_HOME=<folder> keeps data and logs in <folder> instead.
 ";
@@ -62,8 +64,10 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "engines" => engines(args),
         "nightly" => nightly(args),
         "report" => report(args),
+        "practice" => practice(args),
         "devices" => devices(),
         "glyph" => glyph(args),
+        "window" => window(args),
         "paths" => {
             println!("data  {}", data_dir().display());
             println!("logs  {}", log_dir().display());
@@ -129,7 +133,7 @@ fn mic() -> Outcome {
         println!("          {verdict}");
     };
 
-    println!("Who has the microphone (this process is never listed). Start dictation to see it; Ctrl-C ends.");
+    println!("Who has the microphone (School of Voice itself is never listed). Start dictation to see it; Ctrl-C ends.");
     show(mic.snapshot().map_err(text)?);
     let _subscription = mic.subscribe(Box::new(show)).map_err(text)?;
     // NSWorkspace learns which app is in front from the main thread's run loop.
@@ -389,6 +393,68 @@ fn glyph(args: &[String]) -> Outcome {
         std::fs::write(&file, png).map_err(text)?;
         println!("{}", file.display());
     }
+    Ok(())
+}
+
+/// Lets the main thread's run loop turn until `done`, for sound that plays on its own.
+fn wait_until(done: impl Fn() -> bool) {
+    while !done() {
+        CFRunLoop::run_in_mode(unsafe { objc2_core_foundation::kCFRunLoopDefaultMode }, 0.1, false);
+    }
+}
+
+fn practice(args: &[String]) -> Outcome {
+    use crate::practice::{self, Outcome as Try};
+    let [word] = args else { return Err("usage: school-of-voice practice WORD".into()) };
+    let paths = DataPaths::new(data_dir());
+    paths.ensure().map_err(text)?;
+    let settings = settings();
+    if crate::engines::installed(&settings).is_none() {
+        return Err("the engines are not installed: school-of-voice engines install".into());
+    }
+    let mut player = crate::sound::Player::new();
+    println!("Listen.");
+    player.say(word);
+    wait_until(|| !player.is_busy());
+
+    println!("Now say it: {word}");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let recording = practice::start(
+        word.clone(),
+        settings.input_device.clone(),
+        paths,
+        crate::engines::engine_paths(),
+        crate::engines::launch(&settings, false, false),
+        Default::default(),
+        move |outcome| {
+            let _ = tx.send(outcome);
+        },
+    );
+    let outcome = rx.recv().map_err(text)?;
+    drop(recording);
+    match outcome {
+        Try::Scored(attempt) => {
+            println!("{}", crate::report_model::attempt_text(attempt.accepted, &attempt.weak));
+            println!("A listener would accept it with probability {:.2}. This is how it sounded:", attempt.score);
+            player.play(&attempt.pcm);
+            wait_until(|| !player.is_busy());
+            Ok(())
+        }
+        Try::NothingHeard => Err("nothing was heard".into()),
+        Try::Failed(why) => Err(why),
+    }
+}
+
+fn window(args: &[String]) -> Outcome {
+    let (file, row) = match args {
+        [file] => (file, None),
+        [file, row] => (file, Some(row.parse().map_err(|_| format!("not a row: {row}"))?)),
+        _ => return Err("usage: school-of-voice window FILE [ROW]".into()),
+    };
+    let mtm = objc2_foundation::MainThreadMarker::new().ok_or("not on the main thread")?;
+    let png = crate::report_window::picture(mtm, row).ok_or("the window could not be drawn")?;
+    std::fs::write(file, png).map_err(text)?;
+    println!("{file}");
     Ok(())
 }
 

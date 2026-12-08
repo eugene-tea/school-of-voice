@@ -45,6 +45,20 @@ pub fn launch(settings: &Settings, background: bool, show_output: bool) -> Launc
     }
 }
 
+/// The next time the clock shows `at` (hour, minute), after `now`.
+pub fn next_run(now: chrono::DateTime<chrono::Local>, at: (u32, u32)) -> chrono::DateTime<chrono::Local> {
+    use chrono::{Days, TimeZone};
+    let on = |day: chrono::NaiveDate| {
+        day.and_hms_opt(at.0, at.1, 0).and_then(|time| chrono::Local.from_local_datetime(&time).earliest())
+    };
+    let today = now.date_naive();
+    on(today)
+        .filter(|time| *time > now)
+        .or_else(|| today.checked_add_days(Days::new(1)).and_then(on))
+        // A time the clock skips on the day it changes: a day from now will do.
+        .unwrap_or(now + chrono::Duration::days(1))
+}
+
 pub fn installed(settings: &Settings) -> Option<Installed> {
     engine_paths().installed(&settings.whisper_model)
 }
@@ -110,4 +124,21 @@ pub fn run_nightly(
         progress,
     )
     .map_err(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{Local, TimeZone};
+
+    use super::*;
+
+    #[test]
+    fn the_nightly_run_is_at_the_next_time_the_clock_shows_its_hour() {
+        let at = |day, hour, minute| Local.with_ymd_and_hms(2026, 12, day, hour, minute, 0).unwrap();
+        assert_eq!(next_run(at(7, 21, 30), (2, 0)), at(8, 2, 0));
+        assert_eq!(next_run(at(8, 1, 59), (2, 0)), at(8, 2, 0));
+        // At the time itself the run is the next day's: it has just been started.
+        assert_eq!(next_run(at(8, 2, 0), (2, 0)), at(9, 2, 0));
+        assert_eq!(next_run(at(8, 2, 1), (23, 45)), at(8, 23, 45));
+    }
 }

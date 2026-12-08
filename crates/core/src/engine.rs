@@ -108,9 +108,14 @@ pub struct ScoredWord {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ScoredPhone {
     pub ipa: String,
+    /// The probability that a listener would accept the sound.
     pub prob: f64,
     pub start: f64,
     pub end: f64,
+    /// For a consonant: the probability that it came out as itself and not as the sound
+    /// nearest to it. The first probability lets a near twin pass ("sink" for "think");
+    /// this one does not.
+    pub distinct: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -451,12 +456,15 @@ mod tests {
             "words": [{"text": "think", "prob": 0.2, "start": 0.42, "end": 0.8, "omitted": false,
                 "present_prob": 0.99, "sounds_prob": 0.2, "stress_prob": null, "score": 0.4,
                 "phones": [{"ipa": "θ", "prob": 0.1, "start": 0.42, "end": 0.5, "score": 0.3,
-                            "length_expected": null, "length_prob": null}],
+                            "length_expected": null, "length_prob": null, "distinct": 0.03},
+                           {"ipa": "ɪ", "prob": 0.9, "start": 0.5, "end": 0.6}],
                 "syllables": [{"text": "think", "start": 0.42, "end": 0.8, "stress_expected": 1,
                                "stress_prob": 0.9, "tone_expected": null}]}]
         }))
         .unwrap();
         assert_eq!(scored.words[0].phones[0].ipa, "θ");
+        assert_eq!(scored.words[0].phones[0].distinct, Some(0.03));
+        assert_eq!(scored.words[0].phones[1].distinct, None, "a vowel has no such answer");
         assert!(scored.audio.unwrap().retry_recommended);
     }
 }

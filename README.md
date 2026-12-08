@@ -13,31 +13,62 @@ It never interrupts. Nothing is shown, played or asked while you work.
 
 ## Where it stands
 
-Early. The first part works: capture.
+Early, and the whole loop runs: capture during the day, scoring at night, the report, and
+practice.
 
-- **Works now:** the menu bar item, recording alongside dictation, the lists of apps,
-  pausing, clips on disk, and the purge after 7 days.
-- **Next:** the nightly run (transcribe, score), the morning report, practice. [PLAN.md](PLAN.md)
-  has the order.
+- **Works now:** the menu bar item, recording alongside dictation, the nightly run, the
+  report window with playback and practice, and the purge after 7 days.
+- **Not yet:** a settings window, launch at login, a first-launch setup. [PLAN.md](PLAN.md)
+  has the order, and what has not been checked by a person yet.
 
 There is no download yet. It builds from source (below).
+
+## The report
+
+**Open Report…** in the menu (or opening the app again) shows the day in the manner of the
+Dictionary app: a list of words on the left, a word's page on the right.
+
+A day of dictation is thousands of words, and any scoring engine marks some of a fluent
+speaker's words down by chance. So the list is short and sorted by evidence, in four levels:
+
+| | |
+|---|---|
+| Level 1, every time | A sound or a word that comes out weak most of the times you say it. One habit fixed here is heard all day. |
+| Level 2, often | The same, on less evidence. |
+| Level 3, sometimes | Weak at least twice. |
+| Level 4, once | A single low score: as likely the engine's doubt as yours. |
+
+You start at the lowest level that has anything in it; the rest waits. A word's page marks
+the sound to work on, says how that sound is made, and has three buttons: **Hear It** (the
+Mac's voice), **Hear Yourself** (the word cut out of your own clip) and **Practice** (say it
+again and have it judged on the spot).
+
+## The engines
+
+Transcribing is done by Whisper (through faster-whisper, MIT) and scoring by
+[Pronunciada](https://github.com/moglearn/Pronunciada) (Apache-2.0; its speech model, ZIPA,
+is CC BY 4.0). They are not part of the app: **Install…** in the report window puts them,
+with a Python of their own, into the data folder (about 1.9 GB) from a lock file that pins
+the version and checksum of every package. Both run on the Mac. Deleting the `engines`
+folder removes them.
 
 ## What is recorded, and what is not
 
 - **Only while another app is using the microphone.** School of Voice never opens the
   microphone by itself. It records alongside a dictation tool and stops when the tool does.
+  The one exception is the Practice button, which you press.
 - **Only for apps on its list:** code editors, terminals, Claude, and dictation that types
   into any app (the system's, and tools like it).
 - **Never during a call.** While Zoom, Teams, FaceTime, Slack, Discord or another call app
   has the microphone, or is in front, nothing is recorded. Browsers are off as well, since a
   meeting in a browser looks like any other tab.
 - **Silence is cut.** A recording with no speech in it is not kept at all.
-- **7 days at most.** Clips, and later their transcripts, scores and reports, are deleted
-  after 7 days. Settings can shorten that, never extend it. What stays longer is averages by
-  sound and by word, with no audio, sentence, app or time.
-- **Nothing leaves the Mac.** This build opens no network connection. Later builds will go
-  online for one thing: downloading the scoring engine and its models, once, when asked.
-  The data folder is kept out of Time Machine and other backups.
+- **7 days at most.** Clips, their transcripts, scores and reports are deleted after 7
+  days. Settings can shorten that, never extend it. What stays longer is averages by sound,
+  with no audio, word, sentence, app or time.
+- **Nothing leaves the Mac.** The app goes online for one thing: downloading the engines
+  and their models, once, when you ask. The nightly run and practice are started with the
+  network forbidden. The data folder is kept out of Time Machine and other backups.
 
 Clips are in `~/Library/Application Support/School of Voice`, as Opus files, one folder a day.
 
@@ -50,7 +81,7 @@ Clips are in `~/Library/Application Support/School of Voice`, as Opus files, one
 | Five dots | Not recording: paused, or a call is on |
 
 The menu says the same in words, counts the day's clips, and has **Pause for an Hour**,
-**Pause Until Tomorrow** and **Pause**.
+**Pause Until Tomorrow**, **Pause** and **Open Report…**.
 
 ## First launch
 
@@ -60,7 +91,7 @@ at its first launch, so the question does not come up in the middle of your dict
 ## Building it
 
 Rust (the version in `rust-toolchain.toml`, installed by rustup on the first build) and the
-Xcode Command Line Tools. Nothing else.
+Xcode Command Line Tools. Installing the engines also needs [uv](https://docs.astral.sh/uv/).
 
 ```bash
 make cert   # once: a local signing identity, so macOS remembers the microphone grant
@@ -74,7 +105,7 @@ recorded, without recording anything. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 ## Learn more
 
 - [How it is built](docs/ARCHITECTURE.md): the parts, the threads, and the rules the code keeps
-- [Development](docs/DEVELOPMENT.md): build, test, the subcommands, checking capture by hand
+- [Development](docs/DEVELOPMENT.md): build, test, the subcommands, checking it by hand
 - [Plan](PLAN.md): what is still to do
 - [Changelog](CHANGELOG.md)
 

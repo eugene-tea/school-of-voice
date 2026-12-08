@@ -374,6 +374,7 @@ fn words_of(
                         prob: phone.prob,
                         start_ms: ms(phone.start),
                         end_ms: ms(phone.end),
+                        distinct: phone.distinct,
                     })
                     .collect(),
                 word: key,
@@ -467,7 +468,7 @@ mod tests {
                     end: 0.5 + index as f64 * 0.3,
                     omitted: false,
                     stress_prob: Some(0.4),
-                    phones: vec![ScoredPhone { ipa: "θ".into(), prob: 0.1, start: 0.25, end: 0.3 }],
+                    phones: vec![ScoredPhone { ipa: "θ".into(), prob: 0.1, start: 0.25, end: 0.3, distinct: Some(0.2) }],
                     syllables: vec![
                         ScoredSyllable { stress_expected: Some(1), stress_prob: Some(0.4) };
                         if text == "pronunciation" { 5 } else { 1 }
@@ -587,7 +588,7 @@ mod tests {
         assert_eq!((think.position, think.segment, think.score), (1, 0, 0.2));
         assert_eq!(think.heard, Some(0.95));
         assert!(think.in_dictionary);
-        assert_eq!(think.phones[0].ipa, "θ");
+        assert_eq!((think.phones[0].ipa.as_str(), think.phones[0].distinct), ("θ", Some(0.2)));
         assert_eq!(think.stress, None, "a word of one syllable has no stress to judge");
         // The scorer's times are from the start of what it was given, which began where the
         // segment did; the stored ones are from the start of the clip.

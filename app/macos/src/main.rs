@@ -13,6 +13,10 @@ mod glyph;
 mod log;
 mod mic_access;
 mod names;
+mod practice;
+mod report_model;
+mod report_window;
+mod sound;
 mod status_item;
 
 use std::process::ExitCode;

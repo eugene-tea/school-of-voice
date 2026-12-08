@@ -69,9 +69,22 @@ pub struct StoredWord {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StoredPhone {
     pub ipa: String,
+    /// The probability that a listener would accept the sound.
     pub prob: f64,
     pub start_ms: i64,
     pub end_ms: i64,
+    /// For a consonant: the probability that it came out as itself and not as the sound
+    /// nearest to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distinct: Option<f64>,
+}
+
+impl StoredPhone {
+    /// Whether the sound is something to work on: a listener would not accept it, or it
+    /// came out as another sound.
+    pub fn is_weak(&self, bar: f64) -> bool {
+        self.prob < bar || self.distinct.is_some_and(|distinct| distinct < bar)
+    }
 }
 
 /// A word as the scoring engine judged it, ready to be stored.
@@ -644,7 +657,7 @@ mod tests {
             heard: Some(0.97),
             in_dictionary: true,
             stress: None,
-            phones: vec![StoredPhone { ipa: "θ".into(), prob: 0.2, start_ms: 420, end_ms: 480 }],
+            phones: vec![StoredPhone { ipa: "θ".into(), prob: 0.2, start_ms: 420, end_ms: 480, distinct: Some(0.1) }],
         }
     }
 

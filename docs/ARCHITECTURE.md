@@ -4,24 +4,24 @@
 
 1. **Workday: capture only.** While another app is using the microphone for dictation, record
    alongside it, cut the silence, keep an Opus clip tagged with the app the words were for.
-2. **Night: process.** Transcribe each clip, drop the ones the transcriber was unsure of,
-   score the rest with a pronunciation engine, add the day up, delete what is older than
-   7 days. *(Not built yet.)*
-3. **Morning: optional practice.** A report, the person's own clip beside a reference voice,
-   re-record and score on the spot. *(Not built yet.)*
+2. **Night: process.** Transcribe each clip, drop what the transcriber was unsure of, score
+   the rest with a pronunciation engine, delete what is older than 7 days.
+3. **Morning: optional practice.** A report of the few things worth working on, the
+   person's own clip beside the Mac's voice, a new try scored on the spot.
 
 ## The rules the code keeps
 
 - **Zero interference.** Nothing is shown, played or asked during the day. Daytime work is
   saving clips and nothing else: no transcription, no scoring, no model in memory. While no
-  dictation is going on the app sleeps: it does not poll.
+  dictation is going on the app sleeps: it does not poll. The engines run at night at
+  background priority, and during the day only while a person practises.
 - **Delayed review.** All analysis runs at night; practice is optional.
 - **Fully local.** Audio, transcripts and scores never leave the Mac. The network is for
-  downloading engines and models, on request, and for nothing else. The capture build opens
-  no connection at all.
+  downloading engines and models, on request, and for nothing else: the engine process is
+  started with the network forbidden for every run but the install.
 - **Short retention.** Clips, transcripts, word scores, daily reports and practice attempts
   are deleted after 7 days at most (`sov_core::MAX_RETENTION_DAYS`); settings shorten that,
-  never extend it. Only `progress_stats` stays. The files are the ground truth: a clip file
+  never extend it. Only `progress_stats` stays: averages by sound, which name no word. The files are the ground truth: a clip file
   older than the retention goes whether or not the database knows it. The data folder is
   kept out of backups, and deleted rows are overwritten (`secure_delete`), not left in the
   database file's free pages.
@@ -43,18 +43,28 @@
 app/macos            the macOS app: AppKit through objc2, and the subcommands
   status_item.rs       the menu bar item and its menu
   glyph.rs             the menu bar glyph, drawn in code
-  app.rs               NSApplication, the capture service's handle, events to the menu
+  app.rs               NSApplication, the capture service's handle, the nightly timer
+  report_window.rs     the report window: the list, a word's page, the buttons
+  report_model.rs      what the window says, as plain data and plain words
+  sound.rs             playing a stretch of a clip; the Mac's voice
+  practice.rs          a practice try: record a word, score it
+  engines.rs           where the engines are on this Mac, and starting the nightly run
   mic_access.rs        asking for microphone access, and reading whether it was given
-  cli.rs               mic, capture, clips, export, purge, devices, paths
+  cli.rs               the subcommands
 crates/core          the same on every OS
   capture.rs           the capture service: when to record, and recordings into clips
   policy.rs            the allow, dictation and block lists; the verdict on a moment
   audio/               resample to 16 kHz, find the speech, cut the silence, Opus in Ogg
-  db.rs, schema.sql    coach.db
+  engine.rs            the engines as two traits; the process that runs them; the install
+  nightly.rs           the nightly run: clips to transcripts to scores
+  report.rs            a day's scores sorted into levels
+  sounds.rs            the sounds of English: how each is spelled and made
+  db.rs, schema*.sql   coach.db
   retention.rs         the purge
   settings.rs          what a person can change
 crates/platform      what the core needs from an OS, as traits; audio capture on cpal
 crates/platform-macos  Core Audio (who has the microphone), NSWorkspace (the app in front)
+scoring/             the Python side: the pinned packages and the script that calls them
 ```
 
 The UI is native to each OS. On macOS it is AppKit driven from Rust, with standard controls,
@@ -119,13 +129,105 @@ that length.
 - **Opus** is libopus transpiled to Rust (`unsafe-libopus`): the same bitstream, with no C
   toolchain in the build on any OS. 32 kb/s, 20 ms frames, in an Ogg container (RFC 7845).
 
+## The engines (`engine.rs`, `scoring/`)
+
+The transcriber (Whisper, through faster-whisper) and the scorer (Pronunciada) are the
+upstream packages as published. `scoring/pyproject.toml` pins one version of each and
+`scoring/uv.lock` the version and checksum of everything they pull in. The three files of
+`scoring/` are compiled into the app; the install writes them into the data folder, has uv
+build a Python environment from the lock there (with a Python of its own, so nothing else
+on the Mac can change it), and downloads the two models there. Deleting the folder removes
+all of it.
+
+The app talks to `scoring/sidecar.py` over its standard input and output, a line of JSON
+each way. The script calls the two packages and hands back what they return: it judges
+nothing. It is started without the network unless the install is running, so a missing
+model is an error and never a download. An answer says whether a failure is this
+recording's (the run goes on) or the setup's (the run ends, and the clips wait).
+
+The core sees two traits, `Transcriber` and `Scorer`. A second engine, or one that runs in
+the app's own process, is a new implementation of a trait.
+
+## The nightly run (`nightly.rs`)
+
+Each clip goes `captured` → `transcribed` → `scored`, or to `dropped` with its reason, or
+to `failed` to be tried again the next night. A run that is stopped loses nothing.
+
+1. **Transcribe.** The clip is unpacked to a WAV file in a folder of the run's own, read by
+   the transcriber, and removed. A clip in another language is dropped. So is a segment
+   whose words the transcriber gave a mean probability under 0.45, or that it marked as
+   silence or as repeating itself: the scorer is told what was said by the transcriber, and
+   a wrong word in the transcript comes back as a mispronunciation that never happened.
+2. **Score.** Segments are handed to the scorer up to fifteen seconds at a time, each cut
+   from the clip with a quarter second around it. A stretch the engine itself will not
+   judge (too noisy, clipped) is left out. Each word is stored with where it is in the clip,
+   the transcriber's confidence in it, and whether the engine knew the word or read it by
+   spelling rules.
+3. **The day.** A summary of each day that got new scores, which goes with the day, and its
+   averages by sound, which stay.
+
+The engine answers two questions with a probability. The first: would a listener accept
+this word, this sound? The second, asked of every consonant: did it come out as itself and
+not as the sound nearest to it? The first lets a near twin pass ("sink" for "think" scored
+0.89 on 12-07); the second does not (0.03). Which sound was said instead is not stored:
+the engine's authors measured that guess and found it right half the time.
+
+The run starts by itself at the hour in the settings (02:00). The timer follows the clock on
+the wall, so a Mac that slept through the hour starts the run when it wakes. Then the engine
+process runs at the priority macOS gives work nobody waits for.
+
+## The report (`report.rs`)
+
+A day of dictation is thousands of words, and the engine marks some of any speaker's words
+down by chance. The report's work is to keep the list short and in the right order.
+
+- **What counts.** A word is evidence when it was said, the transcriber gave it at least
+  0.6, the engine knew it, and it is a word of content: not a number, not one of the small
+  words of grammar (fluent speakers shorten those, and the engine hears a shortened word as
+  a weak one), not on the person's list of words to leave out.
+- **What is weak.** A word a listener would probably not accept (below 0.5, the bar the
+  engine's authors set), or one with a consonant that came out as another sound.
+- **The levels.** By how often, at the low end of what the count supports (three weak of
+  three is 0.75; one of one is 0.5): 1, every time; 2, often; 3, sometimes; 4, once. A
+  sound said ten times or more gets a level of its own, and a word takes the level of the
+  sound that troubles it: "think" said badly once belongs to the th habit, not to chance.
+- **The window.** The evidence is everything still kept, up to seven days. The list is of
+  one day: the words that came out weak on it.
+
+The report is worked out from the stored words each time it is shown, so a word added to
+the leave-out list is gone from it at once.
+
+## The report window (`report_window.rs`, `report_model.rs`)
+
+In the manner of the Dictionary app: a list on the left (the day, the words under their
+levels, the sounds that are habits), a page on the right. A word's page has its sounds with
+the one to work on marked, how that sound is made, and the sentences it was said in.
+
+- **Hear It** is the Mac's voice (`AVSpeechSynthesizer`): the best American English voice
+  the person has downloaded, else the system's.
+- **Hear Yourself** plays the word cut out of the clip with 150 ms around it. A single
+  sound is 20 to 40 ms and cannot be recognised alone.
+- **Practice** records a word (`practice.rs`), ends when the word is over, and has it scored
+  at once by an engine process that lives as long as the window. The try is judged against
+  the bar, not against the last try: how much a score moves between two readings by the
+  same person has not been measured. The recording is kept in memory, to be heard back.
+
+What the window says is decided in `report_model.rs`, as plain data, and tested there; the
+window lays it out. `school-of-voice window` draws it into a PNG without showing it.
+
 ## Threads
 
 - **Main**: AppKit. Owns the menu bar item and the app's state.
 - **capture**: the capture service (`sov_core::capture::spawn`). Owns the audio stream, which
-  on macOS belongs to the thread that opened it, and is the only writer of `coach.db`. Told
-  what to do through its handle (a channel); tells the main thread what happened through
-  GCD.
+  on macOS belongs to the thread that opened it, and is the only writer of clips and of the
+  settings. Told what to do through its handle (a channel); tells the main thread what
+  happened through GCD.
+- **nightly**, **report-work**: the nightly run, started by the timer or from the report
+  window. Writes transcripts and scores through a connection of its own, and holds
+  `nightly.lock` so that two runs never overlap.
+- **practice**: one per try. Opens the microphone, records a word, has it scored.
+- **engine-answers**: reads the engine process's answers, so that a call can give up on a
+  process that hangs.
 - **mic-watch**: woken by Core Audio's listeners, reads who holds the microphone, hands
   changes to the capture thread.
 - **the audio thread** (Core Audio's): the device's callback. Averages the channels to mono
@@ -135,18 +237,19 @@ that length.
 ## Storage
 
 `~/Library/Application Support/School of Voice/` (Application Support, so there is no
-file-access prompt): `coach.db` and `clips/YYYY-MM-DD/HHMMSS-mmm.opus`. Folders are 0700,
-files 0600. The log is `~/Library/Logs/School of Voice/YYYY-MM-DD.log` and is purged with
-everything else.
+file-access prompt): `coach.db`, `clips/YYYY-MM-DD/HHMMSS-mmm.opus`, `engines/` (the Python
+environment and the models) and `work/` (one recording at a time, while an engine reads it).
+Folders are 0700, files 0600. The log is `~/Library/Logs/School of Voice/YYYY-MM-DD.log` and
+is purged with everything else.
 
 | Table | Holds | Kept |
 | --- | --- | --- |
 | clips | path, start, duration, the app, status | 7 days |
-| transcripts | text, word times, confidence | 7 days |
-| word_scores | word, position, score, phoneme details, engine | 7 days |
-| daily_reports | overall score, top words, problem sounds, tips, engine | 7 days |
+| transcripts | text, the segments with their words, times and confidence | 7 days |
+| word_scores | word, where it is in the clip, score, its sounds, engine | 7 days |
+| daily_reports | overall score, top words, problem sounds, engine | 7 days |
 | practice_attempts | word, score, the score before | 7 days |
-| progress_stats | date, sound or word, average score, count | for good |
+| progress_stats | date, sound, average score, count | for good |
 | settings | one JSON value | |
 
 `engine` is in the keys of everything scored, so two engines can score the same day side by
@@ -178,5 +281,16 @@ process tree.
   but it cannot be bundled or linked into an MIT app. Pronunciada (Apache-2.0) stays the
   default.
 - **Per-word statistics are not anonymous.** A list of the words someone says is content.
-  The plan keeps per-word averages for good; that needs a decision (see PLAN).
-EOF
+  The plan kept per-word averages for good; here only averages by sound are kept.
+- **Transcribing in the engine process, not in the app.** The plan had whisper.cpp built
+  into the app. Python is needed for the scorer anyway, so the transcriber runs in the same
+  environment: one install, one lock file, and no C++ toolchain in the app's build.
+- **The large Whisper model.** The plan had a mid-size one. On the first real clips the
+  small model's mishearings came back as mispronunciations.
+- **No launchd job.** The app runs all day anyway; a timer on the wall clock starts the run.
+- **The Mac's voice as the model.** The plan had Kokoro or Piper, a download each. The
+  system's voices are there already; a better one is a later choice.
+- **Levels, and a second question.** The plan ranked "weakest words". A day has too many
+  low scores for a ranking to mean much, so words are sorted by how much evidence there is
+  that they are a habit; and the engine's main score alone misses a word said as its near
+  twin.

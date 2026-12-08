@@ -106,9 +106,23 @@ fn read_string(object: AudioObjectID, selector: AudioObjectPropertySelector) -> 
     Some(string.to_string())
 }
 
-/// The processes recording right now, this one left out, in a stable order.
+/// The file name of this program, for telling its own processes among the holders.
+fn own_program() -> Option<String> {
+    let path = std::env::current_exe().ok()?;
+    Some(path.file_name()?.to_string_lossy().into_owned())
+}
+
+/// Whether a holder is this program in another process: a subcommand run in a terminal, or
+/// a second copy. Its recording is never dictation, whatever app the terminal is.
+fn is_own(holder: &MicHolder, own_program: Option<&str>) -> bool {
+    own_program.is_some() && holder.executable.as_deref() == own_program
+}
+
+/// The processes recording right now, in a stable order. This process and every other
+/// process of this program are left out.
 fn holders() -> Vec<MicHolder> {
     let me = std::process::id() as i32;
+    let own = own_program();
     let mut holders: Vec<MicHolder> = read_list(SYSTEM, kAudioHardwarePropertyProcessObjectList)
         .into_iter()
         .filter(|&object| read::<u32>(object, kAudioProcessPropertyIsRunningInput).is_some_and(|on| on != 0))
@@ -116,6 +130,7 @@ fn holders() -> Vec<MicHolder> {
             let pid = read::<i32>(object, kAudioProcessPropertyPID)?;
             (pid != me).then(|| process::describe(pid, read_string(object, kAudioProcessPropertyBundleID)))
         })
+        .filter(|holder| !is_own(holder, own.as_deref()))
         .collect();
     holders.sort_by_key(|holder| holder.pid);
     holders
@@ -275,6 +290,20 @@ impl MicActivity for MacMicActivity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_program_in_another_process_is_not_a_holder() {
+        let holder = |executable: Option<&str>| MicHolder {
+            pid: 1,
+            app_bundle_id: Some("com.apple.Terminal".into()),
+            process_bundle_id: None,
+            executable: executable.map(str::to_owned),
+        };
+        assert!(is_own(&holder(Some("school-of-voice")), Some("school-of-voice")));
+        assert!(!is_own(&holder(Some("sox")), Some("school-of-voice")));
+        assert!(!is_own(&holder(None), Some("school-of-voice")));
+        assert!(!is_own(&holder(None), None), "an unnamed holder is never taken for ours");
+    }
 
     // These read the real audio system (no microphone is opened, no permission is needed).
 

@@ -7,6 +7,12 @@ use super::CLIP_RATE;
 use crate::{IoContext, Result};
 
 pub fn write(path: &Path, pcm: &[f32]) -> Result<()> {
+    let mut file = std::fs::File::create(path).at(path)?;
+    file.write_all(&encode(pcm)).at(path)
+}
+
+/// The bytes of the file: for a player that takes a recording from memory.
+pub fn encode(pcm: &[f32]) -> Vec<u8> {
     let data_len = (pcm.len() * 2) as u32;
     let mut bytes = Vec::with_capacity(44 + pcm.len() * 2);
     bytes.extend_from_slice(b"RIFF");
@@ -24,8 +30,7 @@ pub fn write(path: &Path, pcm: &[f32]) -> Result<()> {
     for &sample in pcm {
         bytes.extend_from_slice(&((sample.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes());
     }
-    let mut file = std::fs::File::create(path).at(path)?;
-    file.write_all(&bytes).at(path)
+    bytes
 }
 
 /// The same, in a file only its owner can read: for speech that stays inside the data folder.

@@ -18,9 +18,13 @@
 //! The evidence is everything still kept (up to seven days); the report is of one day, and
 //! lists the words that came out weak on that day.
 //!
-//! What a mistake *is* comes from the engine: the probability that a listener would accept
-//! a word or a sound, with one half as the bar its authors set. What was said instead of a
-//! sound is not known, and is not guessed.
+//! What a mistake *is* comes from the engine, which answers two questions with one half as
+//! the bar its authors set: the probability that a listener would accept a word or a sound,
+//! and, for a consonant, the probability that it came out as itself and not as the sound
+//! nearest to it. The first lets a near twin pass ("sink" for "think" scores 0.89); the
+//! second does not (0.03). A word is weak when either says so. Which sound was said instead
+//! is not reported: the engine's authors measured that guess and found it right half the
+//! time.
 
 use std::collections::HashMap;
 
@@ -122,7 +126,7 @@ pub struct FocusWord {
     pub phones: Vec<String>,
     pub weak_phones: Vec<u32>,
     pub trouble: Trouble,
-    /// Where it was said on the day of the report, the weakest first.
+    /// Where it was said on the day of the report, the weak ones first.
     pub occurrences: Vec<Occurrence>,
 }
 
@@ -133,6 +137,7 @@ pub struct Occurrence {
     pub segment: i64,
     pub start_ms: i64,
     pub end_ms: i64,
+    pub weak: bool,
     pub score: f64,
     pub bundle_id: Option<String>,
     /// When the clip began.
@@ -159,6 +164,12 @@ fn level_of_share(share: f64) -> Option<u8> {
         s if s >= SOMETIMES => Some(3),
         _ => None,
     }
+}
+
+/// Whether a word that counts is something to work on: a listener would not accept it, or
+/// one of its consonants came out as another sound.
+fn is_weak(row: &WordRow) -> bool {
+    row.score < ACCEPT || row.phones.iter().any(|phone| phone.distinct.is_some_and(|distinct| distinct < ACCEPT))
 }
 
 /// Whether a scored word is evidence of anything: it was said, the transcriber was sure of
@@ -208,7 +219,7 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
         for phone in &row.phones {
             let sound = sounds.entry(phone.ipa.as_str()).or_default();
             sound.said += 1;
-            if phone.prob < ACCEPT {
+            if phone.is_weak(ACCEPT) {
                 sound.weak += 1;
                 *sound.words.entry(row.word.as_str()).or_default() += 1;
             }
@@ -252,11 +263,11 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
     let mut focus: Vec<FocusWord> = by_word
         .into_iter()
         .filter_map(|(word, said)| {
-            let weak_today = said.iter().filter(|row| row.local_date == date && row.score < ACCEPT).count() as u32;
+            let weak_today = said.iter().filter(|row| row.local_date == date && is_weak(row)).count() as u32;
             if weak_today == 0 {
                 return None;
             }
-            let weak = said.iter().filter(|row| row.score < ACCEPT).count() as u32;
+            let weak = said.iter().filter(|row| is_weak(row)).count() as u32;
 
             // The word's sounds as it was most often read (a word can have two readings).
             let mut readings: HashMap<Vec<&str>, u32> = HashMap::new();
@@ -270,8 +281,8 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
             for row in &said {
                 if row.phones.len() == phones.len() && row.phones.iter().zip(&phones).all(|(a, b)| a.ipa == *b) {
                     for (index, phone) in row.phones.iter().enumerate() {
-                        weak_phones[index] += u32::from(phone.prob < ACCEPT);
-                        lowest[index] = lowest[index].min(phone.prob);
+                        weak_phones[index] += u32::from(phone.is_weak(ACCEPT));
+                        lowest[index] = lowest[index].min(phone.prob).min(phone.distinct.unwrap_or(1.0));
                     }
                 }
                 weak_stress += u32::from(row.stress.is_some_and(|stress| stress < ACCEPT));
@@ -306,12 +317,15 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
                     segment: row.segment,
                     start_ms: row.start_ms,
                     end_ms: row.end_ms,
+                    weak: is_weak(row),
                     score: row.score,
                     bundle_id: row.bundle_id.clone(),
                     clip_started_at: row.clip_started_at,
                 })
                 .collect();
-            occurrences.sort_by(|a, b| a.score.total_cmp(&b.score).then(a.clip_started_at.cmp(&b.clip_started_at)));
+            occurrences.sort_by(|a, b| {
+                b.weak.cmp(&a.weak).then(a.score.total_cmp(&b.score)).then(a.clip_started_at.cmp(&b.clip_started_at))
+            });
 
             Some(FocusWord {
                 word: word.to_owned(),
@@ -343,7 +357,7 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
         date: date.to_owned(),
         clips: clips.len(),
         words: today.len(),
-        accepted: today.iter().filter(|row| row.score >= ACCEPT).count(),
+        accepted: today.iter().filter(|row| !is_weak(row)).count(),
         level: focus.first().map(|word| word.level),
         focus,
         sounds: habits,
@@ -420,7 +434,7 @@ mod tests {
             stress: None,
             phones: phones
                 .iter()
-                .map(|(ipa, prob)| StoredPhone { ipa: (*ipa).into(), prob: *prob, start_ms: 100, end_ms: 150 })
+                .map(|(ipa, prob)| StoredPhone { ipa: (*ipa).into(), prob: *prob, start_ms: 100, end_ms: 150, distinct: None })
                 .collect(),
         }
     }
@@ -515,6 +529,25 @@ mod tests {
     }
 
     #[test]
+    fn a_consonant_that_came_out_as_another_sound_makes_the_word_weak_whatever_its_score() {
+        // "think" said as "sink": a listener would let the word pass, and the th is not a th.
+        let mut sink = think(TODAY, 0.58);
+        sink.score = 0.89;
+        sink.phones[0].distinct = Some(0.03);
+        let mut fine = think(TODAY, 0.87);
+        fine.phones[0].distinct = Some(0.97);
+
+        let report = build(&[sink, fine], TODAY, &[]);
+
+        let word = word(&report, "think");
+        assert_eq!((word.said, word.weak), (2, 1));
+        assert_eq!(word.weak_phones, [1, 0, 0, 0]);
+        assert_eq!(word.trouble, Trouble::Sound { index: 0, ipa: "θ".into() });
+        assert!(word.occurrences[0].weak && !word.occurrences[1].weak, "the weak one comes first");
+        assert_eq!((report.words, report.accepted), (2, 1));
+    }
+
+    #[test]
     fn words_that_are_no_evidence_are_left_out() {
         let weak = |word: &str| said(TODAY, word, &[("θ", 0.1), ("ɪ", 0.9)]);
         let rows = vec![
@@ -588,7 +621,7 @@ mod tests {
             heard: Some(0.9),
             in_dictionary: true,
             stress: None,
-            phones: vec![StoredPhone { ipa: "θ".into(), prob: th, start_ms: 0, end_ms: 50 }],
+            phones: vec![StoredPhone { ipa: "θ".into(), prob: th, start_ms: 0, end_ms: 50, distinct: None }],
         };
         db.save_word_scores(clip, engine::SCORER, &[row(0, 0.2), row(1, 0.4)]).unwrap();
 
