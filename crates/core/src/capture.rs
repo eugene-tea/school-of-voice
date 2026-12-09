@@ -43,8 +43,12 @@ pub enum Status {
     Recording { app: Option<String> },
     /// Paused by the person, for good or until an instant.
     Paused { until: Option<UnixMillis> },
+    /// Recording a person's own side of a meeting held in `app`.
+    Meeting { app: String },
     /// A blocked app has the microphone or is in front (a call).
     Blocked { by: String },
+    /// A meeting in `by` that would be recorded, were the sound not on speakers.
+    Speakers { by: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -82,6 +86,8 @@ pub enum Command {
 
 struct Recording {
     started_at: UnixMillis,
+    /// A person's own side of a meeting, not dictation.
+    meeting: bool,
     app: Option<String>,
     frontmost: Option<String>,
     trigger: String,
@@ -139,7 +145,7 @@ impl Engine {
         self.recording.is_some()
     }
 
-    /// The microphone's holders changed.
+    /// The microphone's holders changed, or where the sound goes.
     pub fn set_holders(&mut self, holders: MicSnapshot, now: UnixMillis) {
         self.holders = holders;
         self.reconcile(now);
@@ -216,20 +222,31 @@ impl Engine {
         } else {
             self.frontmost.frontmost().and_then(|app| app.bundle_id)
         };
-        let verdict = (!paused).then(|| self.settings.rules.evaluate(&self.holders.holders, front.as_deref()));
+        let meetings = self.settings.meetings(self.holders.output.as_ref());
+        let verdict =
+            (!paused).then(|| self.settings.rules.evaluate(&self.holders.holders, front.as_deref(), meetings));
 
         match (&verdict, self.recording.is_some()) {
-            (Some(Verdict::Record { app, trigger }), false) => self.start(app.clone(), trigger.clone(), front, now),
+            (Some(Verdict::Record { app, trigger }), false) => {
+                self.start(app.clone(), trigger.clone(), front, false, now);
+            }
+            (Some(Verdict::Meeting { app, trigger }), false) => {
+                self.start(Some(app.clone()), trigger.clone(), front, true, now);
+            }
             // Recording goes on for the app it began for, whoever else joins.
-            (Some(Verdict::Record { .. }), true) | (_, false) => {}
+            (Some(Verdict::Record { .. } | Verdict::Meeting { .. }), true) | (_, false) => {}
+            // Among the rest: the headphones came off in a meeting. What follows would have
+            // the others in it.
             (_, true) => self.finish(now),
         }
 
         let status = match (&self.recording, pause, verdict) {
+            (Some(Recording { meeting: true, app: Some(app), .. }), _, _) => Status::Meeting { app: app.clone() },
             (Some(recording), _, _) => Status::Recording { app: recording.app.clone() },
             (None, Pause::Until { at }, _) => Status::Paused { until: Some(at) },
             (None, Pause::Indefinite, _) => Status::Paused { until: None },
             (None, Pause::Off, Some(Verdict::Blocked { by })) => Status::Blocked { by },
+            (None, Pause::Off, Some(Verdict::Speakers { by })) => Status::Speakers { by },
             (None, Pause::Off, _) => Status::Idle,
         };
         if self.status.as_ref() != Some(&status) {
@@ -238,11 +255,19 @@ impl Engine {
         }
     }
 
-    fn start(&mut self, app: Option<String>, trigger: String, frontmost: Option<String>, now: UnixMillis) {
+    fn start(
+        &mut self,
+        app: Option<String>,
+        trigger: String,
+        frontmost: Option<String>,
+        meeting: bool,
+        now: UnixMillis,
+    ) {
         match self.audio.start(self.settings.input_device.as_deref()) {
             Ok(format) => {
                 self.recording = Some(Recording {
                     started_at: now,
+                    meeting,
                     app,
                     frontmost,
                     trigger,
@@ -466,13 +491,14 @@ pub fn spawn(deps: Deps) -> Result<CaptureHandle> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sov_platform::{AppInfo, CaptureFormat, MicHolder, PlatformError};
+    use sov_platform::{AppInfo, CaptureFormat, MicHolder, PlatformError, SoundOutput};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     const T0: UnixMillis = 1_796_666_400_000;
     const DEVICE_RATE: u32 = 48_000;
     const VSCODE: &str = "com.microsoft.VSCode";
+    const SAFARI: &str = "com.apple.Safari";
 
     #[derive(Default)]
     struct Mic {
@@ -556,7 +582,21 @@ mod tests {
                 process_bundle_id: Some(format!("{app}.helper")),
                 executable: None,
             }],
+            output: None,
         }
+    }
+
+    /// The same moment with the sound on headphones, or on speakers.
+    fn on(mut snapshot: MicSnapshot, headphones: bool) -> MicSnapshot {
+        snapshot.output = Some(SoundOutput { id: "out".into(), name: "Out".into(), headphones });
+        snapshot
+    }
+
+    fn asked_for_meetings() -> Rig {
+        let mut rig = rig();
+        rig.engine.command(Command::UpdateSettings(Box::new(|s| s.record_meetings = true)), T0);
+        *rig.front.0.lock().unwrap() = Some(SAFARI.into());
+        rig
     }
 
     fn nobody() -> MicSnapshot {
@@ -679,6 +719,74 @@ mod tests {
             assert_eq!(rig.rows(), 0);
             assert!(rig.paths.clips_dir().read_dir().unwrap().next().is_none());
         }
+    }
+
+    #[test]
+    fn a_meeting_on_headphones_becomes_a_clip_of_ones_own_side_when_asked_for() {
+        let mut rig = asked_for_meetings();
+
+        rig.engine.set_holders(on(holder(SAFARI), true), T0);
+        rig.hear(&[(false, 400), (true, 1_500), (false, 400)], T0 + 2_300);
+        rig.engine.set_holders(on(nobody(), true), T0 + 2_300);
+
+        assert_eq!(rig.statuses(), [Status::Idle, Status::Meeting { app: SAFARI.into() }, Status::Idle]);
+        let saved = rig.saved();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].bundle_id.as_deref(), Some(SAFARI));
+    }
+
+    #[test]
+    fn a_meeting_is_not_recorded_unasked_or_on_speakers_and_a_private_call_never() {
+        // Not asked for, on headphones.
+        let mut rig = rig();
+        *rig.front.0.lock().unwrap() = Some(SAFARI.into());
+        rig.engine.set_holders(on(holder(SAFARI), true), T0);
+        rig.hear(&[(true, 2_000)], T0 + 2_000);
+        assert_eq!(rig.statuses().last(), Some(&Status::Blocked { by: SAFARI.into() }));
+        assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 0);
+
+        // Asked for: on speakers, with no output known, and in a private call on headphones.
+        for (moment, status) in [
+            (on(holder(SAFARI), false), Status::Speakers { by: SAFARI.into() }),
+            (holder(SAFARI), Status::Speakers { by: SAFARI.into() }),
+            (on(holder("com.apple.FaceTime"), true), Status::Blocked { by: "com.apple.FaceTime".into() }),
+        ] {
+            let mut rig = asked_for_meetings();
+            rig.engine.set_holders(moment, T0);
+            rig.hear(&[(true, 2_000)], T0 + 2_000);
+            assert_eq!(rig.statuses().last(), Some(&status));
+            assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 0, "{status:?}: the microphone is never opened");
+            assert_eq!(rig.rows(), 0);
+        }
+    }
+
+    #[test]
+    fn taking_the_headphones_off_in_a_meeting_ends_the_recording_there() {
+        let mut rig = asked_for_meetings();
+        rig.engine.set_holders(on(holder(SAFARI), true), T0);
+        rig.hear(&[(false, 300), (true, 1_500), (false, 300)], T0 + 2_100);
+
+        rig.engine.set_holders(on(holder(SAFARI), false), T0 + 2_100);
+        assert!(!rig.mic.open.load(Ordering::SeqCst), "the others would be heard from here on");
+        assert_eq!(rig.statuses().last(), Some(&Status::Speakers { by: SAFARI.into() }));
+        assert_eq!(rig.saved().len(), 1, "what was said on headphones is kept");
+
+        // Back on, the rest of the meeting is recorded again.
+        rig.engine.set_holders(on(holder(SAFARI), true), T0 + 5_000);
+        assert!(rig.mic.open.load(Ordering::SeqCst));
+        assert_eq!(rig.statuses().last(), Some(&Status::Meeting { app: SAFARI.into() }));
+    }
+
+    #[test]
+    fn turning_meetings_off_in_a_meeting_ends_the_recording_there() {
+        let mut rig = asked_for_meetings();
+        rig.engine.set_holders(on(holder(SAFARI), true), T0);
+        rig.hear(&[(true, 1_500)], T0 + 1_500);
+
+        rig.engine.command(Command::UpdateSettings(Box::new(|s| s.record_meetings = false)), T0 + 1_500);
+        assert!(!rig.mic.open.load(Ordering::SeqCst));
+        assert_eq!(rig.statuses().last(), Some(&Status::Blocked { by: SAFARI.into() }));
+        assert_eq!(rig.saved().len(), 1);
     }
 
     #[test]

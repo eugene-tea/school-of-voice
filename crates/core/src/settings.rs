@@ -1,8 +1,9 @@
 //! What a person can change. Stored as one JSON value in `coach.db`.
 
 use serde::{Deserialize, Serialize};
+use sov_platform::SoundOutput;
 
-use crate::policy::AppRules;
+use crate::policy::{AppRules, Meetings};
 use crate::{MAX_RETENTION_DAYS, UnixMillis};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -30,6 +31,15 @@ pub struct Settings {
     pub whisper_model: String,
     /// How many words the report puts forward for a day.
     pub report_words: u32,
+    /// Whether a person's own side of meetings is recorded, in the places the rules name
+    /// and only while the sound is on headphones. Off until asked for.
+    pub record_meetings: bool,
+    /// Outputs the person said are headphones, by ID, where the system cannot tell (a USB
+    /// headset looks like USB loudspeakers).
+    pub headphones: Vec<String>,
+    /// Outputs the person said are not, where the system takes them for headphones (a
+    /// Bluetooth loudspeaker).
+    pub speakers: Vec<String>,
 }
 
 impl Default for Settings {
@@ -45,6 +55,9 @@ impl Default for Settings {
             ignore_words: Vec::new(),
             whisper_model: "large-v3-turbo".into(),
             report_words: 10,
+            record_meetings: false,
+            headphones: Vec::new(),
+            speakers: Vec::new(),
         }
     }
 }
@@ -64,6 +77,36 @@ impl Settings {
             self.nightly_at = Settings::default().nightly_at;
         }
         self
+    }
+
+    /// Whether `output` is worn on the ears: what the person said about it, else what the
+    /// system knows.
+    pub fn is_headphones(&self, output: &SoundOutput) -> bool {
+        let said = |list: &[String]| list.contains(&output.id);
+        !said(&self.speakers) && (output.headphones || said(&self.headphones))
+    }
+
+    /// Keeps what the person said about `output`. Nothing is kept where they agree with
+    /// the system.
+    pub fn say_headphones(&mut self, output: &SoundOutput, headphones: bool) {
+        self.headphones.retain(|id| *id != output.id);
+        self.speakers.retain(|id| *id != output.id);
+        match (headphones, output.headphones) {
+            (true, false) => self.headphones.push(output.id.clone()),
+            (false, true) => self.speakers.push(output.id.clone()),
+            _ => {}
+        }
+    }
+
+    /// Whether a meeting may be recorded while the sound goes to `output`. With no output
+    /// known it may not: the rule is that the others are not heard, not that they probably
+    /// are not.
+    pub fn meetings(&self, output: Option<&SoundOutput>) -> Meetings {
+        match output {
+            _ if !self.record_meetings => Meetings::Off,
+            Some(output) if self.is_headphones(output) => Meetings::Headphones,
+            _ => Meetings::Speakers,
+        }
     }
 }
 
@@ -115,6 +158,53 @@ mod tests {
         assert_eq!(settings.retention_days, 1);
         let settings = Settings { retention_days: 3, ..Settings::default() }.sanitized();
         assert_eq!(settings.retention_days, 3);
+    }
+
+    fn output(id: &str, headphones: bool) -> SoundOutput {
+        SoundOutput { id: id.into(), name: id.into(), headphones }
+    }
+
+    #[test]
+    fn meetings_are_off_until_asked_for_and_then_need_headphones() {
+        let (airpods, display) = (output("airpods", true), output("display", false));
+        let settings = Settings::default();
+        assert_eq!(settings.meetings(Some(&airpods)), Meetings::Off);
+
+        let settings = Settings { record_meetings: true, ..Settings::default() };
+        assert_eq!(settings.meetings(Some(&airpods)), Meetings::Headphones);
+        assert_eq!(settings.meetings(Some(&display)), Meetings::Speakers);
+        assert_eq!(settings.meetings(None), Meetings::Speakers, "no output known is not headphones");
+    }
+
+    #[test]
+    fn what_a_person_says_about_an_output_wins_over_what_the_system_knows() {
+        let (headset, boombox) = (output("usb-headset", false), output("bt-boombox", true));
+        let mut settings = Settings { record_meetings: true, ..Settings::default() };
+
+        settings.say_headphones(&headset, true);
+        settings.say_headphones(&boombox, false);
+        assert_eq!(settings.meetings(Some(&headset)), Meetings::Headphones);
+        assert_eq!(settings.meetings(Some(&boombox)), Meetings::Speakers);
+        assert_eq!((settings.headphones.len(), settings.speakers.len()), (1, 1));
+
+        // Taking it back leaves nothing behind, and saying what the system knows keeps nothing.
+        settings.say_headphones(&headset, false);
+        settings.say_headphones(&boombox, true);
+        settings.say_headphones(&boombox, true);
+        assert_eq!(settings.meetings(Some(&headset)), Meetings::Speakers);
+        assert_eq!(settings.meetings(Some(&boombox)), Meetings::Headphones);
+        assert!(settings.headphones.is_empty() && settings.speakers.is_empty());
+    }
+
+    #[test]
+    fn settings_stored_before_meetings_existed_still_load() {
+        let stored = r#"{"nightly_at":"03:00","rules":{"allow":["a"],"dictation":[],"block":["com.apple.Safari*"]}}"#;
+        let settings: Settings = serde_json::from_str(stored).unwrap();
+        assert!(!settings.record_meetings);
+        assert_eq!(settings.nightly_at, "03:00");
+        assert_eq!(settings.rules.allow, ["a"]);
+        // The places for meetings come with the defaults, and the stored block still holds.
+        assert!(settings.rules.is_meeting_place("com.apple.Safari") && settings.rules.blocks("com.apple.Safari"));
     }
 
     #[test]

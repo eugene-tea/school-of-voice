@@ -15,7 +15,7 @@ use sov_core::policy::Verdict;
 use sov_core::{DataPaths, Db, Settings, audio, now_ms, retention};
 use sov_platform::cpal_capture::{CpalCapture, input_devices};
 use sov_platform::{FrontmostApp, MicActivity, MicSnapshot};
-use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, log_dir};
+use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, log_dir, sound_output};
 
 pub const HELP: &str = "\
 School of Voice
@@ -39,7 +39,7 @@ The nightly run and the report:
   school-of-voice practice WORD      hear WORD, say it, and have the try scored and played back
 
 Looking closer:
-  school-of-voice devices            the input devices
+  school-of-voice devices            the input devices, and where the sound goes
   school-of-voice paths              where the data and the logs are
   school-of-voice glyph DIR          draw the menu bar glyph's three forms into DIR, large
   school-of-voice window FILE [ROW]  draw the report window into FILE (PNG), on ROW of its list
@@ -104,11 +104,17 @@ fn settings() -> Settings {
 
 fn mic() -> Outcome {
     let mic = MacMicActivity::new().map_err(text)?;
-    let rules = settings().rules;
+    let settings = settings();
     let show = move |snapshot: MicSnapshot| {
         let now = clock(now_ms());
+        let meetings = settings.meetings(snapshot.output.as_ref());
+        let sound = match &snapshot.output {
+            Some(output) if settings.is_headphones(output) => format!("{} (headphones)", output.name),
+            Some(output) => format!("{} (speakers, or not known to be headphones)", output.name),
+            None => "no output".into(),
+        };
         if snapshot.holders.is_empty() {
-            println!("{now}  nobody has the microphone");
+            println!("{now}  nobody has the microphone; the sound goes to {sound}");
             return;
         }
         let front = MacFrontmost.frontmost().and_then(|app| app.bundle_id);
@@ -122,12 +128,20 @@ fn mic() -> Outcome {
             );
         }
         println!("          in front: {}", front.as_deref().unwrap_or("nothing"));
-        let verdict = match rules.evaluate(&snapshot.holders, front.as_deref()) {
+        println!("          sound: {sound}");
+        let verdict = match settings.rules.evaluate(&snapshot.holders, front.as_deref(), meetings) {
             Verdict::Idle => return,
             Verdict::Record { app, trigger } => {
                 format!("would record, for {} (because of {trigger})", app.as_deref().unwrap_or("no app"))
             }
+            Verdict::Meeting { app, .. } => format!("would record your side of a meeting in {app}"),
+            Verdict::Blocked { by } if settings.rules.is_meeting_place(&by) => {
+                format!("would not record: {by} is a place for meetings, and recording them is off")
+            }
             Verdict::Blocked { by } => format!("would not record: {by} is on the block list"),
+            Verdict::Speakers { by } => {
+                format!("would not record the meeting in {by}: the sound is not on headphones")
+            }
             Verdict::NotAllowed => "would not record: nobody here is on the allow or dictation list".into(),
         };
         println!("          {verdict}");
@@ -156,6 +170,10 @@ fn describe(event: &Event) -> String {
         Event::Status { status: Status::Paused { until: Some(at) } } => format!("paused until {}", clock(*at)),
         Event::Status { status: Status::Paused { until: None } } => "paused".into(),
         Event::Status { status: Status::Blocked { by } } => format!("not recording: {by} is on the block list"),
+        Event::Status { status: Status::Meeting { app } } => format!("recording your side of a meeting in {app}"),
+        Event::Status { status: Status::Speakers { by } } => {
+            format!("not recording the meeting in {by}: the sound is not on headphones")
+        }
         Event::ClipSaved { clip } => format!(
             "clip {} kept: {:.1} s, for {}, {}",
             clip.id,
@@ -462,6 +480,15 @@ fn window(args: &[String]) -> Outcome {
 fn devices() -> Outcome {
     for device in input_devices().map_err(text)? {
         println!("{} {}  [{}]", if device.is_default { "*" } else { " " }, device.name, device.id);
+    }
+    // Where the sound goes decides whether a meeting is recorded; its ID is what the
+    // settings keep when a person says it is headphones.
+    match sound_output() {
+        Some(output) => {
+            let kind = if settings().is_headphones(&output) { "headphones" } else { "not known to be headphones" };
+            println!("sound goes to: {}  [{}]  ({kind})", output.name, output.id);
+        }
+        None => println!("sound goes to: no output"),
     }
     Ok(())
 }

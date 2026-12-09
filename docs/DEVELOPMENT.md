@@ -35,12 +35,12 @@ cargo run -p school-of-voice -- mic
 
 | | |
 |---|---|
-| `mic` | Who has the microphone now and on every change, the app in front, and whether that moment would be recorded and why. Records nothing, needs no permission. |
+| `mic` | Who has the microphone now and on every change, the app in front, where the sound goes, and whether that moment would be recorded and why. Records nothing, needs no permission. |
 | `capture` | Runs the capture service in the terminal and prints what it does. Records under the terminal's microphone permission. |
 | `clips [N]` | The newest clips: ID, start, length, status, app, file. |
 | `export ID FILE` | A clip as a WAV file. |
 | `purge` | Removes what is older than the retention, now. |
-| `devices` | The input devices. |
+| `devices` | The input devices, and where the sound goes: its name, its ID (what the settings keep when a person says it is headphones) and whether it counts as headphones. |
 | `paths` | Where the data and the logs are. |
 | `engines` | Whether the transcriber and the scoring engine are installed, and their versions. `engines install` installs them (about 1.9 GB) from `scoring/uv.lock`. |
 | `nightly` | Transcribes and scores the clips that are waiting, now. `nightly --again` forgets every transcript and score first and does all the clips again: for after the model or an engine changed. |
@@ -90,6 +90,10 @@ dictation tool holds a microphone; the capture service, in a folder of its own a
 record from the loopback only, records alongside it. The test passes when one clip is kept
 and it is the sentence that was spoken: the same length of speech, the same loudness
 contour, 200 ms of silence kept before it.
+
+Then the same tool stands in for a meeting, twice. The test folder's settings make every
+app a place for meetings and say what the output in use counts as: as headphones the
+meeting has to become a clip, as speakers it must not. The Mac's sound is not touched.
 
 It needs BlackHole and sox (`brew install blackhole-2ch sox`), and a terminal that has
 microphone access and is on the allow list. It refuses to run while the app is running: the
@@ -149,6 +153,14 @@ What the tests cannot cover is the real microphone and real dictation. With a si
       `clips` shows it; `export` plays back what was said, without the silence around it.
 - [ ] A Zoom or FaceTime call produces no clips; the menu says "Not recording while … is in
       use" and the glyph is five dots.
+- [ ] With **Record My Side of Meetings** ticked and a Bluetooth headset on, a meeting in a
+      browser is recorded: the menu says "Recording your side of a meeting in …", and the
+      clip has one voice in it.
+- [ ] Taking the headset off in the meeting ends the recording; the menu says "Not
+      recording in … while the sound is on speakers". Putting it back on starts the next.
+- [ ] Headphones in the Mac's own jack are known by themselves: **Treat “…” as
+      Headphones** is ticked without anyone ticking it.
+- [ ] A FaceTime call is not recorded with the entry ticked and the headset on.
 - [ ] Each clip row has its file, start, length and bundle ID.
 - [ ] `purge` deletes a clip file dated more than 7 days back (`touch -t`).
 - [ ] CPU time does not grow while the microphone is unused (`ps -o time -p <pid>`).

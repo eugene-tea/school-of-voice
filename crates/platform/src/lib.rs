@@ -59,10 +59,25 @@ impl MicHolder {
     }
 }
 
-/// Who has the microphone open, this process left out.
+/// Where the system's sound goes: what decides whether a microphone hears the other side of
+/// a call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SoundOutput {
+    /// Stable across restarts; what the settings store.
+    pub id: String,
+    pub name: String,
+    /// The system knows it as something worn on the ears: the headphone jack, a Bluetooth
+    /// headset. `false` for speakers, and for everything the system cannot tell from
+    /// speakers (a USB headset looks like a USB loudspeaker).
+    pub headphones: bool,
+}
+
+/// Who has the microphone open, this process left out, and where the sound goes meanwhile.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct MicSnapshot {
     pub holders: Vec<MicHolder>,
+    /// `None` when the system has no output, or cannot say.
+    pub output: Option<SoundOutput>,
 }
 
 pub type MicSink = Box<dyn Fn(MicSnapshot) + Send + Sync + 'static>;
@@ -75,8 +90,9 @@ pub type MicSink = Box<dyn Fn(MicSnapshot) + Send + Sync + 'static>;
 pub trait MicActivity: Send + Sync {
     fn snapshot(&self) -> Result<MicSnapshot>;
 
-    /// Calls `sink` with a fresh snapshot whenever the set of holders changes. Costs nothing
-    /// while nothing changes. Dropping the [`Subscription`] ends it.
+    /// Calls `sink` with a fresh snapshot whenever the set of holders changes, or the sound
+    /// goes somewhere else. Costs nothing while nothing changes. Dropping the
+    /// [`Subscription`] ends it.
     fn subscribe(&self, sink: MicSink) -> Result<Subscription>;
 }
 

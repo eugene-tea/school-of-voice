@@ -5,8 +5,9 @@
 ## What it is
 
 School of Voice is a menu bar app for people who talk to their Mac: dictation in a code
-editor, in a terminal, to Claude. During the day it keeps a recording of what you dictate.
-At night it scores how the words were pronounced. In the morning there is a short report:
+editor, in a terminal, to Claude. During the day it keeps a recording of what you dictate
+and, if you ask for it, of your own side of meetings. At night it scores how the words were
+pronounced. In the morning there is a short report:
 the words worth practising and the sounds that keep coming back. Practice is optional.
 
 It never interrupts. Nothing is shown, played or asked while you work.
@@ -60,9 +61,16 @@ folder removes them.
   The one exception is the Practice button, which you press.
 - **Only for apps on its list:** code editors, terminals, Claude, and dictation that types
   into any app (the system's, and tools like it).
-- **Never during a call.** While Zoom, Teams, FaceTime, Slack, Discord or another call app
-  has the microphone, or is in front, nothing is recorded. Browsers are off as well, since a
-  meeting in a browser looks like any other tab.
+- **Never the other side of a call.** While FaceTime, Zoom, Teams, Slack, Discord or
+  another call app has the microphone, or is in front, nothing is recorded. Browsers count
+  as call apps, since a meeting in a browser looks like any other tab.
+- **Your own side of meetings, if you ask for it.** **Record My Side of Meetings** in the
+  menu is off until you tick it. With it on, a meeting in a browser, Zoom, Teams, Webex or
+  Slack is recorded from your microphone, and only while the sound is on headphones. On
+  speakers the microphone would hear the others, so nothing is recorded and the menu says
+  why. The Mac knows its own headphone jack and Bluetooth headsets; for anything else (a
+  USB headset) the menu has **Treat “…” as Headphones**. Private calls (FaceTime, the
+  phone, WhatsApp, Signal and the like) are never recorded, whatever is ticked.
 - **Silence is cut.** A recording with no speech in it is not kept at all.
 - **7 days at most.** Clips, their transcripts, scores and reports are deleted after 7
   days. Settings can shorten that, never extend it. What stays longer is averages by sound,
@@ -82,7 +90,7 @@ Clips are in `~/Library/Application Support/School of Voice`, as Opus files, one
 | Five dots | Not recording: paused, or a call is on |
 
 The menu says the same in words, counts the day's clips, and has **Pause for an Hour**,
-**Pause Until Tomorrow**, **Pause** and **Open Report…**.
+**Pause Until Tomorrow**, **Pause**, **Record My Side of Meetings** and **Open Report…**.
 
 ## First launch
 

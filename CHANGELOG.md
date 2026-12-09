@@ -4,6 +4,13 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+- **Your own side of meetings, if you ask for it.** **Record My Side of Meetings** in the
+  menu (off until ticked) records your microphone during a meeting in a browser, Zoom,
+  Teams, Webex or Slack, and only while the sound is on headphones, so that nobody else is
+  in the recording. On speakers nothing is recorded, and the menu says why. The Mac's
+  headphone jack and Bluetooth headsets are known as headphones; for another device (a USB
+  headset) the menu has **Treat “…” as Headphones**. Private calls (FaceTime, the phone,
+  WhatsApp, Signal and the like) are never recorded.
 - **Practice is stricter and says more.** A try gets a score out of 100 and one of three
   grades: clean (80 or more, with every sound in place), close (a listener would follow,
   but something is off) or not yet. The sounds to work on are named and marked, and the
@@ -45,8 +52,9 @@ What changed, for someone who uses the app. Newest first.
 - Recording alongside dictation. While an app on the allow list (code editors, terminals,
   Claude) or a dictation tool (the system's, and tools like it) has the microphone open,
   School of Voice records too, and stops when the app does.
-- Never during a call. While a call app (Zoom, Teams, FaceTime, Slack, Discord and others) or
-  a browser has the microphone, or is in front while anything has it, nothing is recorded.
+- Never the other side of a call. While a call app (Zoom, Teams, FaceTime, Slack, Discord
+  and others) or a browser has the microphone, or is in front while anything has it,
+  nothing is recorded.
 - Clips: the silence before, after and inside the speech is cut, and what is left is kept as
   an Opus file (mono, 16 kHz) with the app it was for, when it started and how long it is. A
   recording with no speech, or less than 0.4 s of it, is not kept.

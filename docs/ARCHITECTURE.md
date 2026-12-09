@@ -26,7 +26,9 @@
   kept out of backups, and deleted rows are overwritten (`secure_delete`), not left in the
   database file's free pages.
 - **Other people are not recorded.** Call apps and browsers are blocked by default, by who
-  holds the microphone and by what is in front.
+  holds the microphone and by what is in front. A person's own side of a meeting is
+  recorded only when they asked for it, and only while the sound is on headphones, where
+  the microphone hears nobody else.
 - **Upstream engines, not forks.** Pronunciation engines are pinned upstream packages behind
   a `Scorer` trait. Their scoring logic is never ported or copied.
 - **Portable core.** Everything that is the same on every OS is in `crates/core`, written
@@ -95,20 +97,41 @@ starts or changes; the listener wakes a thread that reads the new state. While a
 is running the holders are also asked for outright twice a second, in case a notice was
 lost: recording past the end of dictation is the one thing that must not happen.
 
+The same watch says where the sound goes: the default output device, and whether it is
+worn on the ears. The system knows that of two kinds only: its own jack with headphones in
+it (the output's source is `hdpn`) and sound over Bluetooth, which is taken for a headset.
+A USB headset looks like a display's loudspeakers, so everything else counts as speakers
+until a person says otherwise; what they said is kept by the output's ID, in both
+directions (a Bluetooth loudspeaker can be unticked). Listeners on the default output and
+on its source bring a change in at once: headphones coming off in a meeting end the
+recording there. Asking Bluetooth what kind of device it is would settle the loudspeaker
+case, and needs a permission the app does not ask for.
+
 ### The verdict (`policy.rs`)
 
-Three lists of bundle IDs (a pattern ending in `*` matches by prefix):
+Four lists of bundle IDs (a pattern ending in `*` matches by prefix):
 
 1. **block** (calls, browsers): a blocked holder, or a blocked app in front while anyone
-   holds the microphone, stops everything. Wins over the other two.
+   holds the microphone, stops everything. Wins over the next two.
 2. **allow** (editors, terminals, Claude): an allowed holder starts a recording, and the
    words are for its app.
 3. **dictation** (the system's dictation, and tools that type into any app): a dictation
    holder starts a recording, and the words are for the app in front.
+4. **meetings** (the meeting apps and the browsers, all of them blocked): the places where
+   the block can give way to a person's own side of a meeting.
 
 A holder nothing could be found out about counts as the app in front. Every other holder
 neither starts nor stops anything: a level meter, or a voice assistant listening for its
 name, must not keep dictation from being recorded.
+
+The verdict takes one more fact, in three states. **Off:** the person has not asked for
+meetings, and a meeting place is a call like any other. **Headphones:** asked for, and the
+sound is on headphones; a meeting place stops nothing, and as a holder it starts a
+recording of its own kind (the menu calls it a meeting, the clip carries the place's
+bundle ID). **Speakers:** asked for, and the sound is on speakers or nowhere known; a
+meeting place stops everything, and the verdict says that this is why, so the menu can. An
+app for private calls is on no meetings list: it stops everything in all three states, a
+meeting beside it included.
 
 ### From a recording to a clip (`capture.rs`, `audio/`)
 

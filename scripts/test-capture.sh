@@ -4,6 +4,11 @@
 # holds a microphone, and the capture service records alongside it. Passes when one clip is
 # kept and it is the sentence that was spoken.
 #
+# Then the same "tool" stands in for a meeting, twice: with the sound's output said to be
+# headphones, where the meeting has to be recorded, and said to be speakers, where it must
+# not be. Nothing about the Mac's sound is changed: the test folder's settings say what
+# the output in use counts as.
+#
 # Needs a loopback device (BlackHole 2ch by default; LOOPBACK names another), sox, and a
 # terminal that has microphone access and is on the allow list (Terminal, iTerm, an editor's
 # terminal, Claude). Nothing is played aloud and nothing is recorded from the real microphone:
@@ -39,25 +44,39 @@ export SCHOOL_OF_VOICE_HOME="$WORK"
 # Ends the capture service the way Ctrl-C does, so it keeps what it has.
 stop_capture() { kill -INT "$CAP" 2>/dev/null || true; wait "$CAP" 2>/dev/null || true; CAP=""; }
 
-# A first run makes the database; then the folder's settings: the loopback as the input.
+# The folder's settings: the loopback as the input, and the rest as given (JSON).
+settings() {
+  python3 - "$WORK/coach.db" "$DEVICE_ID" "$1" <<'SETTINGS'
+import json, sqlite3, sys
+db, device, rest = sys.argv[1:]
+value = json.dumps({"input_device": device, **json.loads(rest)})
+with sqlite3.connect(db) as conn:
+    conn.execute("INSERT INTO settings (key, value) VALUES ('settings', ?1) "
+                 "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (value,))
+SETTINGS
+}
+
+# One spoken sentence with the capture service running; what the service printed goes to $1.
+spoken() {
+  "$BIN" capture > "$1" 2>&1 & CAP=$!
+  sleep 1.5
+  # The "tool": opens the input and holds it for 11 s, discarding what it hears.
+  sox -q -t coreaudio "$DEVICE" -n trim 0 11 2>/dev/null & TOOL=$!
+  sleep 2
+  # `say` plays through an output-only path. (A player that opens the device for both
+  # directions, as sox does, would itself count as using the microphone.)
+  say -a "$DEVICE" "$TEXT"
+  wait "$TOOL" || true
+  sleep 1.5; stop_capture
+  sed "s|$WORK|<test folder>|" "$1"
+}
+
+# A first run makes the database.
 "$BIN" capture >/dev/null 2>&1 & CAP=$!
 sleep 1.5; stop_capture
-sqlite3 "$WORK/coach.db" "INSERT INTO settings (key, value)
-  VALUES ('settings', json_object('input_device', '$DEVICE_ID', 'rules', json_object('block', json_array())))
-  ON CONFLICT (key) DO UPDATE SET value = excluded.value"
 
-"$BIN" capture > "$WORK/capture.txt" 2>&1 & CAP=$!
-sleep 1.5
-# The "tool": opens the input and holds it for 11 s, discarding what it hears.
-sox -q -t coreaudio "$DEVICE" -n trim 0 11 2>/dev/null & TOOL=$!
-sleep 2
-# `say` plays through an output-only path. (A player that opens the device for both
-# directions, as sox does, would itself count as using the microphone.)
-say -a "$DEVICE" "$TEXT"
-wait "$TOOL" || true
-sleep 1.5; stop_capture
-
-sed "s|$WORK|<test folder>|" "$WORK/capture.txt"
+settings '{"rules": {"block": []}}'
+spoken "$WORK/capture.txt"
 if ! grep -q "clip 1 kept" "$WORK/capture.txt"; then
   echo "FAILED: no clip was kept. school-of-voice mic shows who holds the microphone and why a moment is not recorded." >&2
   exit 1
@@ -97,3 +116,33 @@ ok = abs(spoken - expected) < 0.3 and best > 0.9 and 100 <= lag * 10 <= 300
 print("PASSED" if ok else "FAILED: the clip is not the sentence that was spoken")
 sys.exit(0 if ok else 1)
 PY
+
+# A meeting. Every app is a place for meetings here, this shell's with them, so the "tool"
+# is one; what the output in use counts as is the one thing that differs between the two.
+OUTPUT_ID="$("$BIN" devices | sed -n 's/^sound goes to: .*  \[\(.*\)\]  (.*)$/\1/p')"
+if [ -z "$OUTPUT_ID" ]; then
+  echo "The Mac has no sound output: the meeting half of the test is left out."
+  exit 0
+fi
+meeting() {
+  python3 -c 'import json, sys
+print(json.dumps({"record_meetings": True, sys.argv[1]: [sys.argv[2]],
+                  "rules": {"allow": [], "dictation": [], "block": ["*"], "meetings": ["*"]}}))' "$1" "$OUTPUT_ID"
+}
+
+echo; echo "A meeting, the output counted as headphones:"
+settings "$(meeting headphones)"
+spoken "$WORK/headphones.txt"
+if ! grep -q "recording your side of a meeting" "$WORK/headphones.txt" || ! grep -q "clip 2 kept" "$WORK/headphones.txt"; then
+  echo "FAILED: a meeting on headphones was not recorded." >&2
+  exit 1
+fi
+
+echo; echo "A meeting, the output counted as speakers:"
+settings "$(meeting speakers)"
+spoken "$WORK/speakers.txt"
+if ! grep -q "the sound is not on headphones" "$WORK/speakers.txt" || grep -q "kept" "$WORK/speakers.txt"; then
+  echo "FAILED: a meeting on speakers was recorded, or was not seen as one." >&2
+  exit 1
+fi
+echo "PASSED"

@@ -24,6 +24,13 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] FaceTime and Zoom calls: the holder is named and blocked.
 - [ ] AirPods: that our recording does not hold the headset in its call mode after the
       tool lets go.
+- [ ] **A real meeting.** Record My Side of Meetings was run on 12-08 with a stand-in for
+      a meeting through the loopback device (`make test-capture`): recorded with the
+      output counted as headphones, not recorded with it counted as speakers. Not done
+      yet: a meeting in a browser on a Bluetooth headset, headphones in the Mac's own jack
+      (known by the jack's source, which could not be read with nothing plugged in), and
+      whether a browser keeps the microphone while one is muted in the meeting. If it does,
+      what is said to someone in the room is recorded too.
 
 ## 2. What the first real data left open
 
@@ -67,14 +74,29 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] Channels are averaged to mono, so a microphone on one input of a two-input interface
       is recorded 6 dB down. Take the loudest channel instead?
 - [ ] A browser tab that keeps the microphone open blocks every recording for as long as
-      it stays open (seen 12-07 with Safari). The menu says so; is that enough?
+      it stays open (seen 12-07 and 12-08 with Safari). The menu says so; is that enough?
+      With meetings recorded and headphones on, the tab no longer stops dictation.
+- [ ] **Meetings on speakers.** Nothing is recorded, because the microphone hears the
+      others. A desk with a display's loudspeakers and a close microphone is such a setup,
+      and a common one. Two ways in: the system's echo canceller on our own stream, or
+      keeping only the stretches where one voice is far above the rest. Either has to be
+      shown to leave nobody else in a clip before it is allowed to record.
+- [ ] **Sound over Bluetooth is taken for a headset.** A Bluetooth loudspeaker has to be
+      unticked by hand. The system knows the kind of each Bluetooth device, and asking it
+      needs the Bluetooth permission.
+- [ ] **A long recording is cut where it reaches five minutes,** in the middle of a word if
+      it must be. Rare in dictation; in an hour's meeting it happens a dozen times. Cut at
+      a pause.
+- [ ] **A day with meetings is far more speech than a day of dictation.** How long the
+      nightly run takes then, and whether the report's levels hold when most words come
+      from conversation, is not known.
 - [ ] A model-based speech detector behind `SpeechDetector`.
 
 ## 4. Settings and setup
 
-- [ ] The settings window: the three lists of apps, the input device, retention (1 to 7
-      days), the nightly hour, the transcriber's model, the words to leave out. Standard
-      controls, a toolbar of panes.
+- [ ] The settings window: the four lists of apps, which outputs are headphones, the
+      input device, retention (1 to 7 days), the nightly hour, the transcriber's model, the
+      words to leave out. Standard controls, a toolbar of panes.
 - [ ] Launch at login.
 - [ ] The first-launch window: what will be downloaded and how big it is, one click. Today
       the report window's Install button does it without showing progress in bytes.

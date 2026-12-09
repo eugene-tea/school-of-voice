@@ -9,6 +9,9 @@
 //! starts or stops recording, when a process attaches or goes away, and when the input
 //! device starts or changes. The listener only wakes a thread, which reads the new state.
 //! Reading these properties needs no microphone permission.
+//!
+//! The same watch says where the sound goes ([`sound_output`]): with it on speakers a
+//! microphone hears the other side of a call, with it on headphones it does not.
 
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -19,14 +22,17 @@ use std::time::Duration;
 
 use objc2_core_audio::{
     AudioObjectAddPropertyListener, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize,
-    AudioObjectHasProperty, AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertySelector,
-    AudioObjectRemovePropertyListener, kAudioDevicePropertyDeviceIsRunningSomewhere,
-    kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyProcessObjectList,
-    kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
+    AudioObjectHasProperty, AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyScope,
+    AudioObjectPropertySelector, AudioObjectRemovePropertyListener, kAudioDevicePropertyDataSource,
+    kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioDevicePropertyDeviceUID, kAudioDevicePropertyTransportType,
+    kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE, kAudioDeviceTransportTypeBuiltIn,
+    kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyElementMain, kAudioObjectPropertyName,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
     kAudioProcessPropertyBundleID, kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyPID,
 };
 use objc2_core_foundation::{CFRetained, CFString};
-use sov_platform::{MicActivity, MicHolder, MicSink, MicSnapshot, PlatformError, Result, Subscription};
+use sov_platform::{MicActivity, MicHolder, MicSink, MicSnapshot, PlatformError, Result, SoundOutput, Subscription};
 
 use crate::process;
 
@@ -35,17 +41,29 @@ const SYSTEM: AudioObjectID = kAudioObjectSystemObject as AudioObjectID;
 /// it started a moment before the process behind it says so.
 const SETTLE: Duration = Duration::from_millis(150);
 
+/// What the Mac's own jack reports as its source while headphones are in it.
+const HEADPHONE_JACK: u32 = u32::from_be_bytes(*b"hdpn");
+
+fn address_in(selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress { mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain }
+}
+
 fn address(selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress {
-        mSelector: selector,
-        mScope: kAudioObjectPropertyScopeGlobal,
-        mElement: kAudioObjectPropertyElementMain,
-    }
+    address_in(selector, kAudioObjectPropertyScopeGlobal)
 }
 
 /// A property whose value is one plain `T`.
 fn read<T: Copy>(object: AudioObjectID, selector: AudioObjectPropertySelector) -> Option<T> {
-    let address = address(selector);
+    read_in(object, selector, kAudioObjectPropertyScopeGlobal)
+}
+
+/// The same, for a property that belongs to one side of a device.
+fn read_in<T: Copy>(
+    object: AudioObjectID,
+    selector: AudioObjectPropertySelector,
+    scope: AudioObjectPropertyScope,
+) -> Option<T> {
+    let address = address_in(selector, scope);
     let mut value = std::mem::MaybeUninit::<T>::zeroed();
     let mut size = size_of::<T>() as u32;
     // SAFETY: the address and size outlive the call; `value` has room for the `size` bytes
@@ -136,6 +154,38 @@ fn holders() -> Vec<MicHolder> {
     holders
 }
 
+/// Whether the system knows an output as worn on the ears, from how it is connected and,
+/// for the Mac's own output, what is plugged in. Sound over Bluetooth is taken for a
+/// headset, which it nearly always is; a person can say otherwise for a device, and has to
+/// say so for a USB headset, which the system cannot tell from USB loudspeakers.
+fn worn(transport: Option<u32>, source: Option<u32>) -> bool {
+    match transport {
+        Some(kind) if kind == kAudioDeviceTransportTypeBluetooth || kind == kAudioDeviceTransportTypeBluetoothLE => {
+            true
+        }
+        Some(kind) if kind == kAudioDeviceTransportTypeBuiltIn => source == Some(HEADPHONE_JACK),
+        _ => false,
+    }
+}
+
+/// Where the system's sound goes right now.
+pub fn sound_output() -> Option<SoundOutput> {
+    let device = read::<AudioObjectID>(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice).filter(|&id| id != 0)?;
+    let id = read_string(device, kAudioDevicePropertyDeviceUID)?;
+    Some(SoundOutput {
+        name: read_string(device, kAudioObjectPropertyName).unwrap_or_else(|| id.clone()),
+        headphones: worn(
+            read(device, kAudioDevicePropertyTransportType),
+            read_in(device, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput),
+        ),
+        id,
+    })
+}
+
+fn snapshot() -> MicSnapshot {
+    MicSnapshot { holders: holders(), output: sound_output() }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct MacMicActivity(());
 
@@ -180,24 +230,41 @@ unsafe impl Send for Client {}
 
 impl Client {
     fn listen(self, object: AudioObjectID, selector: AudioObjectPropertySelector) -> bool {
-        let address = address(selector);
+        self.listen_in(object, selector, kAudioObjectPropertyScopeGlobal)
+    }
+
+    fn listen_in(
+        self,
+        object: AudioObjectID,
+        selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope,
+    ) -> bool {
+        let address = address_in(selector, scope);
         // SAFETY: the address outlives the call; the listener and its client data stay valid
         // for the life of the process.
         unsafe { AudioObjectAddPropertyListener(object, NonNull::from(&address), Some(changed), self.0) == 0 }
     }
 
     fn unlisten(self, object: AudioObjectID, selector: AudioObjectPropertySelector) {
-        let address = address(selector);
-        // SAFETY: as for `listen`. Fails harmlessly for an object that is gone.
+        self.unlisten_in(object, selector, kAudioObjectPropertyScopeGlobal);
+    }
+
+    fn unlisten_in(self, object: AudioObjectID, selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope) {
+        let address = address_in(selector, scope);
+        // SAFETY: as for `listen_in`. Fails harmlessly for an object that is gone.
         unsafe { AudioObjectRemovePropertyListener(object, NonNull::from(&address), Some(changed), self.0) };
     }
 }
 
-/// The listeners in place: one on every process object, one on the default input device.
+/// The listeners in place: one on every process object, one on the default input device,
+/// one on the default output device.
 #[derive(Default)]
 struct Listeners {
     processes: HashSet<AudioObjectID>,
     device: Option<AudioObjectID>,
+    /// For what is plugged into it: on a Mac whose jack shares a device with its speakers,
+    /// headphones going in or out changes the device's source and not the device.
+    output: Option<AudioObjectID>,
 }
 
 impl Listeners {
@@ -220,6 +287,16 @@ impl Listeners {
             }
             self.device = device.filter(|&new| client.listen(new, kAudioDevicePropertyDeviceIsRunningSomewhere));
         }
+
+        let output = read::<AudioObjectID>(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice).filter(|&id| id != 0);
+        if output != self.output {
+            if let Some(old) = self.output.take() {
+                client.unlisten_in(old, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput);
+            }
+            self.output = output.filter(|&new| {
+                client.listen_in(new, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput)
+            });
+        }
     }
 
     fn clear(&mut self, client: Client) {
@@ -229,12 +306,15 @@ impl Listeners {
         if let Some(device) = self.device.take() {
             client.unlisten(device, kAudioDevicePropertyDeviceIsRunningSomewhere);
         }
+        if let Some(output) = self.output.take() {
+            client.unlisten_in(output, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput);
+        }
     }
 }
 
 impl MicActivity for MacMicActivity {
     fn snapshot(&self) -> Result<MicSnapshot> {
-        Ok(MicSnapshot { holders: holders() })
+        Ok(snapshot())
     }
 
     fn subscribe(&self, sink: MicSink) -> Result<Subscription> {
@@ -248,13 +328,14 @@ impl MicActivity for MacMicActivity {
             return Err(PlatformError::Audio("Core Audio refused the listener for its process list".into()));
         }
         client.listen(SYSTEM, kAudioHardwarePropertyDefaultInputDevice);
+        client.listen(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice);
 
         let thread = std::thread::Builder::new()
             .name("mic-watch".into())
             .spawn(move || {
                 let mut listeners = Listeners::default();
                 listeners.sync(client);
-                let mut last = MicSnapshot { holders: holders() };
+                let mut last = snapshot();
                 let mut settled = true;
                 loop {
                     let wake = if settled {
@@ -268,7 +349,7 @@ impl MicActivity for MacMicActivity {
                         Ok(Wake::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                     }
                     listeners.sync(client);
-                    let now = MicSnapshot { holders: holders() };
+                    let now = snapshot();
                     if now != last {
                         last = now.clone();
                         sink(now);
@@ -277,6 +358,7 @@ impl MicActivity for MacMicActivity {
                 listeners.clear(client);
                 client.unlisten(SYSTEM, kAudioHardwarePropertyProcessObjectList);
                 client.unlisten(SYSTEM, kAudioHardwarePropertyDefaultInputDevice);
+                client.unlisten(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice);
             })
             .map_err(|err| PlatformError::Other(format!("mic-watch thread: {err}")))?;
 
@@ -305,7 +387,28 @@ mod tests {
         assert!(!is_own(&holder(None), None), "an unnamed holder is never taken for ours");
     }
 
+    #[test]
+    fn only_the_jack_and_bluetooth_are_known_as_worn_on_the_ears() {
+        let speakers = u32::from_be_bytes(*b"ispk");
+        assert!(worn(Some(kAudioDeviceTransportTypeBluetooth), None));
+        assert!(worn(Some(kAudioDeviceTransportTypeBluetoothLE), None));
+        assert!(worn(Some(kAudioDeviceTransportTypeBuiltIn), Some(HEADPHONE_JACK)));
+        assert!(!worn(Some(kAudioDeviceTransportTypeBuiltIn), Some(speakers)));
+        assert!(!worn(Some(kAudioDeviceTransportTypeBuiltIn), None));
+        // A USB headset and a display's loudspeakers look the same: not known, so not worn.
+        assert!(!worn(Some(u32::from_be_bytes(*b"usb ")), None));
+        assert!(!worn(Some(u32::from_be_bytes(*b"hdmi")), None));
+        assert!(!worn(None, Some(HEADPHONE_JACK)));
+    }
+
     // These read the real audio system (no microphone is opened, no permission is needed).
+
+    #[test]
+    fn the_sound_output_has_an_id_and_a_name_when_there_is_one() {
+        if let Some(output) = sound_output() {
+            assert!(!output.id.is_empty() && !output.name.is_empty());
+        }
+    }
 
     #[test]
     fn the_process_list_is_there_and_this_process_is_never_a_holder() {

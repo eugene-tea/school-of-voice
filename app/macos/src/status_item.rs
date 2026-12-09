@@ -12,7 +12,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSColor, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+    NSColor, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar,
+    NSStatusItem, NSVariableStatusItemLength,
 };
 use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSString};
 use sov_core::UnixMillis;
@@ -31,6 +32,10 @@ pub enum MenuAction {
     PauseUntilTomorrow,
     Pause,
     Resume,
+    /// Start or stop recording one's own side of meetings.
+    ToggleMeetings,
+    /// Say that where the sound goes now is headphones, or that it is not.
+    ToggleHeadphones,
     /// Have macOS ask for microphone access.
     AllowMicrophone,
     /// Open System Settings where microphone access is given.
@@ -107,6 +112,16 @@ define_class!(
             dispatch(MenuAction::Resume);
         }
 
+        #[unsafe(method(toggleMeetings:))]
+        fn toggle_meetings(&self, _sender: Option<&AnyObject>) {
+            dispatch(MenuAction::ToggleMeetings);
+        }
+
+        #[unsafe(method(toggleHeadphones:))]
+        fn toggle_headphones(&self, _sender: Option<&AnyObject>) {
+            dispatch(MenuAction::ToggleHeadphones);
+        }
+
         #[unsafe(method(allowMicrophone:))]
         fn allow_microphone(&self, _sender: Option<&AnyObject>) {
             dispatch(MenuAction::AllowMicrophone);
@@ -142,6 +157,14 @@ impl MenuTarget {
     }
 }
 
+/// Where the sound goes, as the menu shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Output {
+    pub name: String,
+    /// Worn on the ears: what the person said about it, else what the system knows.
+    pub headphones: bool,
+}
+
 /// What the menu shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuState {
@@ -151,6 +174,9 @@ pub struct MenuState {
     /// The last thing that went wrong, in words for a person. Gone with the next clip kept.
     pub problem: Option<String>,
     pub mic_access: MicAccess,
+    /// Whether one's own side of meetings is recorded.
+    pub meetings: bool,
+    pub output: Option<Output>,
 }
 
 /// One entry of the menu. Each exists once; [`items`] says which show.
@@ -163,6 +189,8 @@ pub enum Item {
     PauseUntilTomorrow,
     Pause,
     Resume,
+    Meetings,
+    Headphones,
     Problem,
     MicrophoneOff,
     AllowMicrophone,
@@ -184,6 +212,9 @@ fn all_items() -> Vec<Item> {
         Pause,
         Resume,
         Separator(1),
+        Meetings,
+        Headphones,
+        Separator(4),
         Problem,
         MicrophoneOff,
         AllowMicrophone,
@@ -205,7 +236,12 @@ pub fn items(state: &MenuState) -> Vec<Item> {
     } else {
         out.extend([PauseForAnHour, PauseUntilTomorrow, Pause]);
     }
-    out.push(Separator(1));
+    out.extend([Separator(1), Meetings]);
+    // Which output counts as headphones only matters once meetings are recorded.
+    if state.meetings && state.output.is_some() {
+        out.push(Headphones);
+    }
+    out.push(Separator(4));
 
     let before = out.len();
     if state.problem.is_some() {
@@ -225,6 +261,17 @@ pub fn items(state: &MenuState) -> Vec<Item> {
 
 pub const MICROPHONE_OFF_LINE: &str = "Microphone access is off";
 
+const MEETINGS_TIP: &str = "Your microphone only, in a browser, Zoom, Teams, Webex or Slack, and only while \
+                            the sound is on headphones. On speakers the microphone would hear the others, \
+                            and nothing is recorded.";
+const HEADPHONES_TIP: &str = "Tick this for something you wear on your ears. A meeting is recorded only \
+                              while the sound goes there.";
+
+/// The entry that says whether the output in use counts as headphones.
+pub fn headphones_line(name: &str) -> String {
+    format!("Treat “{name}” as Headphones")
+}
+
 /// The menu's first line. `name_of` turns a bundle ID into an app's name, `clock` an instant
 /// into a time of day as the person's Mac writes it.
 pub fn status_line(
@@ -238,12 +285,16 @@ pub fn status_line(
         Some(Status::Idle) => "Waiting for dictation".into(),
         Some(Status::Recording { app: Some(app) }) => format!("Recording dictation in {}", name_of(app)),
         Some(Status::Recording { app: None }) => "Recording dictation".into(),
+        Some(Status::Meeting { app }) => format!("Recording your side of a meeting in {}", name_of(app)),
         Some(Status::Paused { until: None }) => "Paused".into(),
         Some(Status::Paused { until: Some(at) }) if local_date(*at) == local_date(now) => {
             format!("Paused until {}", clock(*at))
         }
         Some(Status::Paused { until: Some(_) }) => "Paused until tomorrow".into(),
         Some(Status::Blocked { by }) => format!("Not recording while {} is in use", name_of(by)),
+        Some(Status::Speakers { by }) => {
+            format!("Not recording in {} while the sound is on speakers", name_of(by))
+        }
     }
 }
 
@@ -269,8 +320,8 @@ pub fn problem_line(message: &str) -> String {
 pub fn glyph_for(status: Option<&Status>) -> Glyph {
     match status {
         Some(Status::Idle) => Glyph::Waiting,
-        Some(Status::Recording { .. }) => Glyph::Recording,
-        Some(Status::Paused { .. } | Status::Blocked { .. }) | None => Glyph::Off,
+        Some(Status::Recording { .. } | Status::Meeting { .. }) => Glyph::Recording,
+        Some(Status::Paused { .. } | Status::Blocked { .. } | Status::Speakers { .. }) | None => Glyph::Off,
     }
 }
 
@@ -323,6 +374,16 @@ fn entry(mtm: MainThreadMarker, which: Item, target: &MenuTarget) -> Retained<NS
         Item::PauseUntilTomorrow => item(mtm, "Pause Until Tomorrow", Some(sel!(pauseUntilTomorrow:)), "", target),
         Item::Pause => item(mtm, "Pause", Some(sel!(pause:)), "", target),
         Item::Resume => item(mtm, "Resume", Some(sel!(resume:)), "", target),
+        Item::Meetings => {
+            let entry = item(mtm, "Record My Side of Meetings", Some(sel!(toggleMeetings:)), "", target);
+            entry.setToolTip(Some(&NSString::from_str(MEETINGS_TIP)));
+            entry
+        }
+        Item::Headphones => {
+            let entry = item(mtm, "", Some(sel!(toggleHeadphones:)), "", target);
+            entry.setToolTip(Some(&NSString::from_str(HEADPHONES_TIP)));
+            entry
+        }
         Item::AllowMicrophone => item(mtm, "Allow Microphone Access…", Some(sel!(allowMicrophone:)), "", target),
         Item::OpenMicrophoneSettings => {
             item(mtm, "Open Microphone Settings…", Some(sel!(openMicrophoneSettings:)), "", target)
@@ -368,9 +429,23 @@ impl StatusItem {
     ) {
         let status = status_line(state.status.as_ref(), now, name_of, clock);
         let shown = items(state);
+        let tick = |on: bool| if on { NSControlStateValueOn } else { NSControlStateValueOff };
         for (which, entry) in &self.entries {
             entry.setHidden(!shown.contains(which));
             match which {
+                // A tick is the whole display of these two, and VoiceOver reads it. Without
+                // the capture service there is nobody to keep the answer.
+                Item::Meetings => {
+                    entry.setState(tick(state.meetings));
+                    entry.setEnabled(state.status.is_some());
+                }
+                Item::Headphones => {
+                    if let Some(output) = &state.output {
+                        entry.setTitle(&NSString::from_str(&headphones_line(&output.name)));
+                        entry.setState(tick(output.headphones));
+                    }
+                    entry.setEnabled(state.status.is_some());
+                }
                 Item::StatusLine => entry.setTitle(&NSString::from_str(&status)),
                 Item::Today => entry.setTitle(&NSString::from_str(&today_line(state.clips_today))),
                 Item::Problem => {
@@ -416,8 +491,37 @@ mod tests {
     fn the_menu_while_waiting_offers_the_three_pauses() {
         assert_eq!(
             items(&state(Status::Idle)),
-            [StatusLine, Today, Separator(0), PauseForAnHour, PauseUntilTomorrow, Pause, Separator(1), OpenReport, ShowClips, Separator(3), Quit]
+            [
+                StatusLine,
+                Today,
+                Separator(0),
+                PauseForAnHour,
+                PauseUntilTomorrow,
+                Pause,
+                Separator(1),
+                Meetings,
+                Separator(4),
+                OpenReport,
+                ShowClips,
+                Separator(3),
+                Quit
+            ]
         );
+    }
+
+    #[test]
+    fn which_output_is_headphones_is_asked_only_once_meetings_are_recorded() {
+        let output = Some(Output { name: "Desk Headset".into(), headphones: false });
+        let off = MenuState { output: output.clone(), ..state(Status::Idle) };
+        assert!(items(&off).contains(&Meetings) && !items(&off).contains(&Headphones));
+
+        let on = MenuState { meetings: true, output, ..state(Status::Idle) };
+        assert!(items(&on).windows(3).any(|three| three == [Meetings, Headphones, Separator(4)]));
+        assert_eq!(headphones_line("Desk Headset"), "Treat “Desk Headset” as Headphones");
+
+        // With no output there is nothing to ask about.
+        let silent = MenuState { meetings: true, ..state(Status::Idle) };
+        assert!(!items(&silent).contains(&Headphones));
     }
 
     #[test]
@@ -447,7 +551,14 @@ mod tests {
         let all = all_items();
         for status in [Status::Idle, Status::Paused { until: None }, Status::Recording { app: None }] {
             for mic_access in [MicAccess::Allowed, MicAccess::NotAsked, MicAccess::Denied] {
-                let state = MenuState { status: Some(status.clone()), mic_access, problem: Some("x".into()), clips_today: 0 };
+                let state = MenuState {
+                    status: Some(status.clone()),
+                    mic_access,
+                    problem: Some("x".into()),
+                    clips_today: 0,
+                    meetings: true,
+                    output: Some(Output { name: "x".into(), headphones: true }),
+                };
                 let shown = items(&state);
                 // In the menu's own order, so hiding the rest gives exactly this list.
                 let in_menu: Vec<Item> = all.iter().copied().filter(|which| shown.contains(which)).collect();
@@ -472,6 +583,14 @@ mod tests {
         assert_eq!(line(Status::Paused { until: Some(now + 3_600_000) }, now), format!("Paused until @{}", now + 3_600_000));
         assert_eq!(line(Status::Paused { until: Some(now + 10 * 3_600_000) }, now), "Paused until tomorrow");
         assert_eq!(line(Status::Blocked { by: "us.zoom.xos".into() }, now), "Not recording while <us.zoom.xos> is in use");
+        assert_eq!(
+            line(Status::Meeting { app: "com.apple.Safari".into() }, now),
+            "Recording your side of a meeting in <com.apple.Safari>"
+        );
+        assert_eq!(
+            line(Status::Speakers { by: "com.apple.Safari".into() }, now),
+            "Not recording in <com.apple.Safari> while the sound is on speakers"
+        );
         assert_eq!(status_line(None, now, |id| id.into(), |_| String::new()), "Not running");
     }
 
@@ -497,6 +616,8 @@ mod tests {
         assert_eq!(glyph_for(Some(&Status::Recording { app: None })), Glyph::Recording);
         assert_eq!(glyph_for(Some(&Status::Paused { until: None })), Glyph::Off);
         assert_eq!(glyph_for(Some(&Status::Blocked { by: "us.zoom.xos".into() })), Glyph::Off);
+        assert_eq!(glyph_for(Some(&Status::Meeting { app: "com.apple.Safari".into() })), Glyph::Recording);
+        assert_eq!(glyph_for(Some(&Status::Speakers { by: "com.apple.Safari".into() })), Glyph::Off);
         assert_eq!(glyph_for(None), Glyph::Off);
     }
 

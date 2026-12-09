@@ -26,8 +26,9 @@ use sov_core::capture::{self, CaptureHandle, Deps, Event};
 use sov_core::paths::local_date;
 use sov_core::settings::Pause;
 use sov_core::{DataPaths, Db, UnixMillis, now_ms, retention};
+use sov_platform::SoundOutput;
 use sov_platform::cpal_capture::CpalCapture;
-use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, exclude_from_backup, log_dir};
+use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, exclude_from_backup, log_dir, sound_output};
 
 use crate::mic_access::{self, MicAccess};
 use crate::names::app_name;
@@ -44,6 +45,8 @@ struct App {
     paths: DataPaths,
     /// For reading only: the capture service is the one writer.
     db: Option<Db>,
+    /// Where the sound went when the menu last opened: what "headphones" in it is about.
+    sound: Option<SoundOutput>,
     /// Held for as long as the app runs: one copy at a time per data folder.
     _lock: File,
 }
@@ -131,6 +134,26 @@ impl App {
         }
     }
 
+    /// Brings what the menu says about meetings in line with the settings and with where
+    /// the sound goes now.
+    fn read_meetings(&mut self) {
+        let Some(settings) = self.db.as_ref().and_then(|db| db.load_settings().ok()) else { return };
+        self.sound = sound_output();
+        self.state.meetings = settings.record_meetings;
+        self.state.output = self.sound.as_ref().map(|output| status_item::Output {
+            name: output.name.clone(),
+            headphones: settings.is_headphones(output),
+        });
+    }
+
+    /// Changes the settings through the capture service, their one writer, which acts on
+    /// the change at once: a meeting going on is recorded from here, or no longer.
+    fn change_settings(&self, change: impl FnOnce(&mut sov_core::Settings) + Send + 'static) {
+        if let Some(capture) = &self.capture {
+            capture.send(capture::Command::UpdateSettings(Box::new(change)));
+        }
+    }
+
     fn on_event(&mut self, event: Event) {
         match event {
             Event::Status { status } => {
@@ -173,6 +196,7 @@ impl App {
                 // day may have turned.
                 self.state.mic_access = mic_access::status();
                 self.count_today();
+                self.read_meetings();
                 self.refresh();
             }
             MenuAction::PauseForAnHour => pause(self, Pause::Until { at: now_ms() + 3_600_000 }),
@@ -183,6 +207,21 @@ impl App {
             MenuAction::Resume => {
                 if let Some(capture) = &self.capture {
                     capture.resume();
+                }
+            }
+            MenuAction::ToggleMeetings => {
+                let on = !self.state.meetings;
+                tracing::info!(on, "recording one's own side of meetings");
+                self.state.meetings = on;
+                self.change_settings(move |settings| settings.record_meetings = on);
+            }
+            MenuAction::ToggleHeadphones => {
+                if let (Some(output), Some(shown)) = (self.sound.clone(), self.state.output.as_mut()) {
+                    // The log says that it was said, not of which device.
+                    shown.headphones = !shown.headphones;
+                    let headphones = shown.headphones;
+                    tracing::info!(headphones, "the output in use was said to be headphones, or not");
+                    self.change_settings(move |settings| settings.say_headphones(&output, headphones));
                 }
             }
             MenuAction::AllowMicrophone => ask_for_microphone(),
@@ -395,10 +434,12 @@ pub fn run() -> ExitCode {
         state,
         capture,
         db: Db::open(&paths.db()).ok(),
+        sound: None,
         paths,
         _lock: lock,
     };
     this.count_today();
+    this.read_meetings();
     this.refresh();
     let ask = this.state.mic_access == MicAccess::NotAsked && std::env::var_os(NO_PROMPT).is_none();
     APP.with(|slot| *slot.borrow_mut() = Some(this));
