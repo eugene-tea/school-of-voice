@@ -290,12 +290,14 @@ mod tests {
                     [id],
                 )
                 .unwrap();
+            fx.db.skip_clip(id, "openpronounce", "too noisy").unwrap();
         }
 
         purge(&fx.db, &fx.paths, NOW, 7).unwrap();
 
         assert_eq!(fx.count("transcripts"), 1);
         assert_eq!(fx.count("word_scores"), 1);
+        assert_eq!(fx.count("clip_skips"), 1);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sov_platform::SoundOutput;
 
+use crate::engine::ScorerKind;
 use crate::policy::{AppRules, Meetings};
 use crate::{MAX_RETENTION_DAYS, UnixMillis};
 
@@ -29,6 +30,10 @@ pub struct Settings {
     /// was said by the transcriber, and a smaller model's mishearings ("Opus" as "operas")
     /// come back as mispronunciations that never happened.
     pub whisper_model: String,
+    /// The engine that scores the night's clips and the practice tries. A value this build
+    /// does not know reads as the first engine.
+    #[serde(deserialize_with = "known_scorer")]
+    pub scorer: ScorerKind,
     /// How many words the report puts forward for a day.
     pub report_words: u32,
     /// Whether a person's own side of meetings is recorded, in the places the rules name
@@ -54,12 +59,18 @@ impl Default for Settings {
             max_clip_secs: 300,
             ignore_words: Vec::new(),
             whisper_model: "large-v3-turbo".into(),
+            scorer: ScorerKind::default(),
             report_words: 10,
             record_meetings: false,
             headphones: Vec::new(),
             speakers: Vec::new(),
         }
     }
+}
+
+fn known_scorer<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<ScorerKind, D::Error> {
+    let id = String::deserialize(deserializer)?;
+    Ok(ScorerKind::from_id(&id).unwrap_or_default())
 }
 
 impl Settings {
@@ -194,6 +205,21 @@ mod tests {
         assert_eq!(settings.meetings(Some(&headset)), Meetings::Speakers);
         assert_eq!(settings.meetings(Some(&boombox)), Meetings::Headphones);
         assert!(settings.headphones.is_empty() && settings.speakers.is_empty());
+    }
+
+    #[test]
+    fn the_first_engine_scores_until_another_is_chosen_and_an_unknown_one_reads_as_the_first() {
+        let stored: Settings = serde_json::from_str(r#"{"nightly_at":"03:00"}"#).unwrap();
+        assert_eq!(stored.scorer, ScorerKind::Pronunciada);
+
+        let chosen = Settings { scorer: ScorerKind::OpenPronounce, ..Settings::default() };
+        let json = serde_json::to_string(&chosen).unwrap();
+        assert!(json.contains(r#""scorer":"openpronounce""#), "{json}");
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap().scorer, ScorerKind::OpenPronounce);
+
+        // Written by a build with a third engine: the rest of the settings must still load.
+        let newer: Settings = serde_json::from_str(r#"{"scorer":"another","retention_days":3}"#).unwrap();
+        assert_eq!((newer.scorer, newer.retention_days), (ScorerKind::Pronunciada, 3));
     }
 
     #[test]

@@ -33,6 +33,40 @@ pub fn encode(pcm: &[f32]) -> Vec<u8> {
     bytes
 }
 
+/// Reads a file of the kind [`write`] makes: 16-bit mono at the clip rate, with whatever
+/// other chunks a tool put around the samples.
+pub fn read(path: &Path) -> Result<Vec<f32>> {
+    let bytes = std::fs::read(path).at(path)?;
+    let invalid = |what: &str| crate::Error::Invalid(format!("{}: {what}", path.display()));
+    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err(invalid("not a WAV file"));
+    }
+    let u16_at = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let u32_at = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    let mut format = None;
+    let mut at = 12;
+    while at + 8 <= bytes.len() {
+        let (id, len) = (&bytes[at..at + 4], u32_at(at + 4) as usize);
+        let body = at + 8;
+        // A tool that streams its output leaves the length of the last chunk open.
+        let end = body.saturating_add(len).min(bytes.len());
+        match id {
+            b"fmt " if end - body >= 16 => format = Some((u16_at(body), u16_at(body + 2), u32_at(body + 4), u16_at(body + 14))),
+            b"data" => {
+                if format != Some((1, 1, CLIP_RATE, 16)) {
+                    return Err(invalid("expected 16-bit mono at 16 kHz"));
+                }
+                let (samples, _) = bytes[body..end].as_chunks::<2>();
+                return Ok(samples.iter().map(|sample| f32::from(i16::from_le_bytes(*sample)) / 32_768.0).collect());
+            }
+            _ => {}
+        }
+        // Chunks are padded to an even length.
+        at = end + (len & 1);
+    }
+    Err(invalid("no samples in it"))
+}
+
 /// The same, in a file only its owner can read: for speech that stays inside the data folder.
 pub fn write_private(path: &Path, pcm: &[f32]) -> Result<()> {
     crate::paths::create_private(path).at(path)?;
@@ -54,5 +88,26 @@ mod tests {
         assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), CLIP_RATE);
         assert_eq!(i16::from_le_bytes([bytes[46], bytes[47]]), 32_767);
         assert_eq!(i16::from_le_bytes([bytes[50], bytes[51]]), 32_767, "clipped, not wrapped");
+    }
+
+    #[test]
+    fn a_file_reads_back_and_one_of_another_kind_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.wav");
+        write(&path, &[0.0, 0.5, -0.5]).unwrap();
+        let pcm = read(&path).unwrap();
+        assert_eq!(pcm.len(), 3);
+        assert!((pcm[1] - 0.5).abs() < 1e-3 && (pcm[2] + 0.5).abs() < 1e-3);
+
+        // Another tool's file: a chunk before the samples, and stereo.
+        let mut other = encode(&[0.25, 0.25]);
+        other.splice(36..36, *b"LIST\x02\x00\x00\x00ab");
+        std::fs::write(&path, &other).unwrap();
+        assert_eq!(read(&path).unwrap().len(), 2, "a chunk it does not know is stepped over");
+        other[22] = 2;
+        std::fs::write(&path, &other).unwrap();
+        assert!(read(&path).is_err(), "two channels are not what the engines are given");
+        std::fs::write(&path, b"not sound").unwrap();
+        assert!(read(&path).is_err());
     }
 }

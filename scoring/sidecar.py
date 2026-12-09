@@ -235,6 +235,10 @@ def score(request):
             if not is_vowel(phone["ipa"]):
                 phone["distinct"] = result.contrast(wi, pi)["prob"]
     out["engine"] = "pronunciada " + version("pronunciada")
+    # The engine's grade of the whole recording, on the raters' scale. Its probabilities are
+    # verdicts (would a listener accept this?) and sit near 1 for any word that passes; its
+    # authors say to decide with those and to show this.
+    out["rating"] = (out.get("scores") or {}).get("accuracy")
     return out
 
 

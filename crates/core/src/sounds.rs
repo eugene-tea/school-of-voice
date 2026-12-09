@@ -1,9 +1,12 @@
-//! The sounds of English as the scoring engine counts them, with what a person needs to
-//! work on one: how it is usually spelled, a word that has it, and how it is made.
+//! The sounds of English as the first scoring engine counts them, with what a person needs
+//! to work on one: how it is usually spelled, a word that has it, and how it is made.
 //!
-//! The engine says which sound of a word was weak. It does not say what was said instead:
-//! its authors measured that guess and found it right half the time. So the advice here is
-//! about the sound the word calls for, written once per sound, and never "you said X".
+//! An engine says which sound of a word was weak. The advice here is about the sound the
+//! word calls for, written once per sound, and never "you said X": the first engine does not
+//! say what was said instead, and the second one's hearing is right nine times in ten.
+//!
+//! The second engine writes a few of the sounds in its own way and joins a vowel to the r
+//! after it; [`lookup`] reads those as the sounds listed here.
 
 /// What kind of sound it is; decides the wording around it and the order in a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -35,7 +38,25 @@ impl Sound {
 }
 
 pub fn lookup(ipa: &str) -> Option<&'static Sound> {
+    let ipa = listed(ipa);
     ENGLISH.iter().find(|sound| sound.ipa == ipa)
+}
+
+/// The symbol of the list for one the second engine writes differently. A vowel it joins to
+/// its r is read as the vowel: the r has an entry of its own.
+fn listed(ipa: &str) -> &str {
+    match ipa {
+        "ɚ" => "ɜ˞",
+        "ɡ" => "g",
+        "ʌ" => "ə",
+        "əl" => "l̴",
+        "ɑɹ" => "ɑ",
+        "oɹ" => "ɔ",
+        "ɛɹ" => "ɛ",
+        "ɪɹ" => "ɪ",
+        "ʊɹ" => "ʊ",
+        other => other,
+    }
 }
 
 /// A label for any symbol, known or not.
@@ -320,6 +341,19 @@ mod tests {
         assert_eq!(engine.len(), 40);
         assert_eq!(ours.len(), ENGLISH.len(), "a sound is listed twice");
         assert_eq!(ours, engine);
+    }
+
+    /// Every symbol the second engine gave for a twenty-fifth of its dictionary (version 1.1.0).
+    const SECOND_INVENTORY: &str = "aɪ aʊ b d dʒ eɪ f h i j k l m n oɹ oʊ p s t tʃ u v w z æ ð ŋ ɑ ɑɹ ɔɪ ə əl ɚ ɛ ɛɹ ɡ ɪ ɪɹ \
+                                    ɹ ʃ ʊ ʊɹ ʌ ʒ θ";
+
+    #[test]
+    fn every_sound_of_the_second_engine_is_read_as_one_of_the_list() {
+        for ipa in SECOND_INVENTORY.split(' ') {
+            assert!(lookup(ipa).is_some(), "/{ipa}/ has no advice");
+        }
+        assert_eq!(label("ɚ"), label("ɜ˞"));
+        assert_eq!(label("ɡ"), "g as in go");
     }
 
     #[test]

@@ -31,7 +31,8 @@ use objc2_foundation::{
 use sov_core::nightly::Progress;
 use sov_core::paths::local_date;
 use sov_core::report::{self, Report};
-use sov_core::{DataPaths, Db, Settings, audio, engine, now_ms};
+use sov_core::engine::ScorerKind;
+use sov_core::{DataPaths, Db, Settings, audio, now_ms};
 use sov_platform_macos::data_dir;
 
 use crate::engines;
@@ -255,10 +256,10 @@ define_class!(
 
         #[unsafe(method(footAction:))]
         fn foot_action(&self, _sender: Option<&AnyObject>) {
-            let installed = with_state(|state| engines::installed(&state.settings).is_some());
-            match installed {
-                Some(true) => score_now(self.mtm()),
-                Some(false) => install(self.mtm()),
+            let missing = with_state(|state| engines::missing(&state.settings).is_some());
+            match missing {
+                Some(false) => score_now(self.mtm()),
+                Some(true) => install(self.mtm()),
                 None => {}
             }
         }
@@ -539,18 +540,8 @@ fn show_page(mtm: MainThreadMarker) {
 fn show_foot() {
     let Some((views, _)) = views() else { return };
     let shown = with_state(|state| {
-        let installed = engines::installed(&state.settings).is_some();
-        let waiting = state
-            .db
-            .as_ref()
-            .map(|db| {
-                ["captured", "transcribed", "failed"]
-                    .iter()
-                    .map(|status| db.count_clips_with_status(status).unwrap_or(0))
-                    .sum()
-            })
-            .unwrap_or(0);
-        report_model::footer(&state.work, installed, waiting, state.problem.as_deref())
+        let waiting = state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings));
+        report_model::footer(&state.work, engines::missing(&state.settings), waiting, state.problem.as_deref())
     });
     let Some((line, action)) = shown else { return };
     views.foot.setStringValue(&ns(&line));
@@ -565,7 +556,8 @@ fn show_foot() {
 fn load(mtm: MainThreadMarker, date: Option<String>) {
     let Some((views, _)) = views() else { return };
     let shown = with_state(|state| {
-        state.dates = state.db.as_ref().and_then(|db| db.scored_dates(engine::SCORER).ok()).unwrap_or_default();
+        let scorer = state.settings.scorer.id();
+        state.dates = state.db.as_ref().and_then(|db| db.scored_dates(scorer).ok()).unwrap_or_default();
         let date = date.filter(|date| state.dates.contains(date)).or_else(|| state.dates.first().cloned());
         state.report = match (&state.db, &date) {
             (Some(db), Some(date)) => report::load(db, date, &state.settings).ok(),
@@ -614,8 +606,9 @@ fn practise(mtm: MainThreadMarker) {
         }
         let word = state.page.practice.clone()?;
         state.player.stop();
-        if engines::installed(&state.settings).is_none() {
-            state.attempt = Some((word, Outcome::Failed("the scoring engine is not installed".into())));
+        if !engines::scorer_installed(state.settings.scorer, &state.settings) {
+            let why = format!("{} is not installed", state.settings.scorer.name());
+            state.attempt = Some((word, Outcome::Failed(why)));
             return None;
         }
         let said = word.clone();
@@ -624,8 +617,7 @@ fn practise(mtm: MainThreadMarker) {
             word,
             state.settings.input_device.clone(),
             state.paths.clone(),
-            engines::engine_paths(),
-            engines::launch(&state.settings, false, false),
+            engines::judge(&state.settings),
             state.engine.clone(),
             move |outcome| {
                 DispatchQueue::main().exec_async(move || {
@@ -715,16 +707,10 @@ fn install(_mtm: MainThreadMarker) {
     work(
         Work::Installing("Python and the engines".into()),
         move || {
-            let uv = engines::find_uv().ok_or(
-                "uv is needed to install the engines and was not found. It is at docs.astral.sh/uv; install it and \
-                 try again.",
-            )?;
-            let launch = engines::launch(&settings, false, false);
-            engine::install(&engines::engine_paths(), &uv, &launch, &mut |step| {
+            engines::install_missing(&settings, false, &mut |step| {
                 let step = step.to_owned();
                 progress(move |work| *work = Work::Installing(step));
             })
-            .map_err(|err| err.to_string())
         },
         |_, result| {
             if let Err(why) = &result {
@@ -733,6 +719,32 @@ fn install(_mtm: MainThreadMarker) {
             with_state(|state| state.problem = result.err());
         },
     );
+}
+
+/// Another scoring engine was chosen in Settings: the open window shows that engine's days
+/// and words, and its practice goes to that engine.
+pub fn set_scorer(mtm: MainThreadMarker, scorer: ScorerKind) {
+    let changed = with_state(|state| {
+        if state.settings.scorer == scorer {
+            return false;
+        }
+        state.settings.scorer = scorer;
+        // The process that is running is the other engine's, and so is the last try.
+        *state.engine.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        state.recording = None;
+        state.attempt = None;
+        state.problem = None;
+        true
+    });
+    if changed == Some(true) {
+        load(mtm, None);
+    }
+}
+
+/// Something was installed, or is being installed, from elsewhere: the foot of an open
+/// window says what is still needed.
+pub fn engines_changed() {
+    show_foot();
 }
 
 /// Opens the window, or brings it forward.

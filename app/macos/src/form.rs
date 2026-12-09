@@ -16,7 +16,8 @@ use objc2::runtime::{AnyObject, Sel};
 use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSColor, NSControl, NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSFont,
-    NSLineBreakMode, NSMenuItem, NSPopUpButton, NSSwitch, NSTextField, NSView,
+    NSLineBreakMode, NSMenuItem, NSPopUpButton, NSProgressIndicator, NSProgressIndicatorStyle, NSSwitch, NSTextField,
+    NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 
@@ -126,6 +127,30 @@ pub fn switch(mtm: MainThreadMarker, on: bool, target: &ActionTarget, tag: isize
     switch.sizeToFit();
     wire(&switch, target, tag);
     switch
+}
+
+/// A push button.
+pub fn button(mtm: MainThreadMarker, title: &str, target: &ActionTarget, tag: isize) -> Retained<NSButton> {
+    // SAFETY: the target outlives the window's controls (the window's owner keeps both) and
+    // answers the action.
+    let button = unsafe {
+        NSButton::buttonWithTitle_target_action(&NSString::from_str(title), Some(target), Some(ActionTarget::action()), mtm)
+    };
+    button.setTag(tag);
+    button.sizeToFit();
+    button
+}
+
+/// The system's small spinner, turning: something is going on and its end is not known.
+pub fn spinner(mtm: MainThreadMarker) -> Retained<NSProgressIndicator> {
+    let spinner = NSProgressIndicator::new(mtm);
+    spinner.setStyle(NSProgressIndicatorStyle::Spinning);
+    spinner.setControlSize(NSControlSize::Small);
+    spinner.setIndeterminate(true);
+    spinner.sizeToFit();
+    // SAFETY: the sender is optional and not used by the indicator.
+    unsafe { spinner.startAnimation(None) };
+    spinner
 }
 
 pub fn is_on(switch: &NSSwitch) -> bool {

@@ -42,10 +42,11 @@ cargo run -p school-of-voice -- mic
 | `purge` | Removes what is older than the retention, now. |
 | `devices` | The input devices, and where the sound goes: its name, its ID (what the settings keep when a person says it is headphones) and whether it counts as headphones. |
 | `paths` | Where the data and the logs are. |
-| `engines` | Whether the transcriber and the scoring engine are installed, and their versions. `engines install` installs them (about 1.9 GB) from `scoring/uv.lock`. |
+| `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. |
 | `nightly` | Transcribes and scores the clips that are waiting, now. `nightly --again` forgets every transcript and score first and does all the clips again: for after the model or an engine changed. |
 | `report [DATE]` | What to work on, for the newest day with scores or `DATE`. |
-| `practice WORD` | Says `WORD`, records you saying it, prints the verdict and plays the try back. |
+| `practice WORD [ENGINE]` | Says `WORD`, records you saying it, prints the verdict and plays the try back. `ENGINE` (`pronunciada`, `openpronounce`) names an engine other than the one chosen in Settings, for this try. |
+| `score FILE WORD [ENGINE]` | Scores a recording (a 16 kHz mono WAV, the kind `export` writes) as a try of `WORD` and prints the verdict. Nothing is kept. Run once for each engine, it puts the same recording before both. |
 | `glyph DIR` | Draws the menu bar glyph's three forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
 | `window FILE [ROW]` | Draws the report window into `FILE` as a PNG without showing it, on row `ROW` of its list. The picture holds a person's own words: keep it out of the repository. |
 | `settings FILE [PANE]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general` or `meetings`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
@@ -121,7 +122,15 @@ device, in a folder of their own and muted:
   SCHOOL_OF_VOICE_MUTE=1 school-of-voice practice think`, and `say -a "BlackHole 2ch" think`
   two and a half seconds later. "think" is clean; "sink" is only close, and the th is named.
   "directory" is clean; "tirectory", "directly" and "dilectoly" are not.
+- **A word from a file,** with no microphone and no loopback: `say -o sink.wav
+  --data-format=LEI16@16000 sink`, then `school-of-voice score sink.wav think pronunciada`
+  and the same with `openpronounce`. The first says close and names the th; the second
+  says close, names the th and that it heard an s.
 - **The nightly run** works on whatever clips the folder has: `nightly`, then `report`.
+- **Changing the engine:** in a folder that has scored clips, set `"scorer"` in its
+  settings to the other engine and run `nightly` again. Nothing is transcribed, every clip
+  is scored once more, `report` is the other engine's, and a third `nightly` finds nothing
+  to do.
 
 What this taught on 12-07, on the first four real clips:
 
@@ -141,8 +150,15 @@ What this taught on 12-07, on the first four real clips:
 - [ ] A word's page: the sound to work on is heavier and underlined; Hear It says the word;
       Hear Yourself plays the word from the clip; a sentence's button plays the sentence.
 - [ ] Practice: the button turns to Stop, ends by itself after the word, and the verdict
-      appears: a score, a grade, the sounds to work on, and the word's sounds with those
-      marked. Hear That Try plays it back. Nothing is recorded as a clip meanwhile.
+      appears: the engine's name, a rating, a grade, what a fluent voice gets, the sounds
+      to work on, and the word's sounds with those marked. Hear That Try plays it back.
+      Nothing is recorded as a clip meanwhile.
+- [ ] With an engine chosen that is not installed, Settings shows a row under it with
+      Install; pressed, the row names the steps beside a spinner and goes away when the
+      engine is there. Without uv the row says so in red and offers Try Again.
+- [ ] With the other engine chosen in Settings while the report is open: the list becomes
+      that engine's (empty until it has scored), the foot offers Install or Score Now, and
+      the next practice try carries the other engine's name.
 - [ ] Hear Yourself and Hear That Try are as loud as Hear It.
 - [ ] ⌘W closes the window, ⌘Q quits, text on the page can be selected and copied.
 - [ ] With VoiceOver every button says what it does.

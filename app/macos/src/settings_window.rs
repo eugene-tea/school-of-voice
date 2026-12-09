@@ -3,7 +3,7 @@
 //! (`form.rs`).
 //!
 //! - **General:** the microphone, how long recordings are kept, when the day's speech is
-//!   scored.
+//!   scored, and by which engine.
 //! - **Meetings:** whether a person's own side of meetings is recorded, and whether where
 //!   the sound goes now counts as headphones.
 //!
@@ -32,10 +32,12 @@ use objc2_foundation::{
     MainThreadMarker, NSArray, NSDate, NSDictionary, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString,
     NSTimeZone,
 };
+use sov_core::engine::ScorerKind;
 use sov_core::settings::parse_clock;
 use sov_core::{MAX_RETENTION_DAYS, Settings};
 use sov_platform::SoundOutput;
 
+use crate::engines::{Missing, install_note};
 use crate::form::{self, ActionTarget, Form, Row};
 
 /// The window's width (every pane's).
@@ -118,18 +120,33 @@ pub struct SettingsValues {
     pub retention_days: u32,
     /// When the nightly run starts: hour and minute.
     pub nightly_at: (u32, u32),
+    /// The scoring engine chosen.
+    pub scorer: ScorerKind,
+    /// What has to be installed before anything is scored, and how its install is going.
+    pub missing: Option<Missing>,
+    pub install: Install,
     pub meetings: bool,
     pub output: Option<Output>,
 }
 
 impl SettingsValues {
-    pub fn new(settings: &Settings, running: bool, microphones: Vec<Microphone>, output: Option<&SoundOutput>) -> Self {
+    pub fn new(
+        settings: &Settings,
+        running: bool,
+        microphones: Vec<Microphone>,
+        output: Option<&SoundOutput>,
+        missing: Option<Missing>,
+        install: Install,
+    ) -> Self {
         Self {
             running,
             microphones,
             microphone: settings.input_device.clone(),
             retention_days: settings.retention_days,
             nightly_at: parse_clock(&settings.nightly_at).unwrap_or((2, 0)),
+            scorer: settings.scorer,
+            missing,
+            install,
             meetings: settings.record_meetings,
             output: output
                 .map(|output| Output { name: output.name.clone(), headphones: settings.is_headphones(output) }),
@@ -138,10 +155,64 @@ impl SettingsValues {
 
     /// What decides the panes' rows and their words: a change here rebuilds them, anything
     /// else changes the controls in place.
-    fn shape(&self) -> (bool, Vec<String>, Option<&str>) {
+    fn shape(&self) -> (bool, Vec<String>, Option<&str>, ScorerKind, Option<InstallRow>) {
         let microphones = microphone_items(&self.microphones, self.microphone.as_deref()).0;
-        (self.running, microphones, self.output.as_ref().map(|output| output.name.as_str()))
+        let output = self.output.as_ref().map(|output| output.name.as_str());
+        (self.running, microphones, output, self.scorer, install_row(self))
     }
+}
+
+/// How an install started from the window is going.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Install {
+    #[default]
+    Idle,
+    /// The step it is at.
+    Running(String),
+    /// Why it did not finish.
+    Failed(String),
+}
+
+/// The row under the scoring engine while something is not installed: its words, and
+/// whether it has a button (and the button's title) or a spinner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallRow {
+    pub title: String,
+    pub detail: String,
+    /// Something went wrong: the detail is the reason.
+    pub failed: bool,
+    /// `None` while the install runs.
+    pub button: Option<&'static str>,
+}
+
+/// The install row for `values`; `None` when everything the engine chosen needs is there.
+pub fn install_row(values: &SettingsValues) -> Option<InstallRow> {
+    let missing = values.missing?;
+    let what = match missing {
+        Missing::Engines => "the engines".to_owned(),
+        Missing::Scorer(kind) => kind.name().to_owned(),
+    };
+    let capital = |text: &str| text[..1].to_uppercase() + &text[1..];
+    Some(match &values.install {
+        Install::Idle => InstallRow {
+            title: format!("{} {} not installed", capital(&what), if missing == Missing::Engines { "are" } else { "is" }),
+            detail: format!("Nothing is scored until then. {}", install_note(missing, values.scorer)),
+            failed: false,
+            button: Some("Install"),
+        },
+        Install::Running(step) => InstallRow {
+            title: format!("Installing {what}"),
+            detail: format!("{}… This takes a few minutes. The window can be closed meanwhile.", capital(step)),
+            failed: false,
+            button: None,
+        },
+        Install::Failed(why) => InstallRow {
+            title: format!("{} could not be installed", capital(&what)),
+            detail: why.clone(),
+            failed: true,
+            button: Some("Try Again"),
+        },
+    })
 }
 
 /// A change a person made.
@@ -152,6 +223,9 @@ pub enum Change {
     Microphone(Option<String>),
     RetentionDays(u32),
     NightlyAt(u32, u32),
+    Scorer(ScorerKind),
+    /// Install what the engine chosen needs. Changes no setting.
+    Install,
     Meetings(bool),
     /// Where the sound goes now is headphones, or is not.
     Headphones(bool),
@@ -165,6 +239,8 @@ impl Change {
             Change::Microphone(_) => "microphone",
             Change::RetentionDays(_) => "retention",
             Change::NightlyAt(..) => "nightly time",
+            Change::Scorer(_) => "scoring engine",
+            Change::Install => "install",
             Change::Meetings(_) => "meetings",
             Change::Headphones(_) => "headphones",
         }
@@ -174,10 +250,11 @@ impl Change {
     /// what "headphones" was said of.
     pub fn apply_to(&self, settings: &mut Settings, output: Option<&SoundOutput>) {
         match self {
-            Change::Looked => {}
+            Change::Looked | Change::Install => {}
             Change::Microphone(id) => settings.input_device = id.clone(),
             Change::RetentionDays(days) => settings.retention_days = *days,
             Change::NightlyAt(hour, minute) => settings.nightly_at = format!("{hour:02}:{minute:02}"),
+            Change::Scorer(scorer) => settings.scorer = *scorer,
             Change::Meetings(on) => settings.record_meetings = *on,
             Change::Headphones(headphones) => {
                 if let Some(output) = output {
@@ -194,6 +271,8 @@ mod tag {
     pub const NIGHTLY: isize = 3;
     pub const MEETINGS: isize = 4;
     pub const HEADPHONES: isize = 5;
+    pub const SCORER: isize = 6;
+    pub const INSTALL: isize = 7;
     /// The toolbar items: `PANE + n` for the nth pane.
     pub const PANE: isize = 100;
 }
@@ -231,6 +310,22 @@ pub fn microphone_at(microphones: &[Microphone], chosen: Option<&str>, index: us
 
 fn microphone_missing(values: &SettingsValues) -> bool {
     values.microphone.as_deref().is_some_and(|id| values.microphones.iter().all(|microphone| microphone.id != id))
+}
+
+/// What the row of the scoring engine says under its title.
+pub fn scorer_detail(scorer: ScorerKind) -> &'static str {
+    match scorer {
+        ScorerKind::OpenPronounce => {
+            "Names the sound it heard in place of one it would not accept, and is strict about the ends of words. \
+             Each engine keeps its own scores: the clips still kept are scored by the one chosen at the next run, \
+             or with Score Now in the report."
+        }
+        ScorerKind::Pronunciada => {
+            "Comes with the transcriber. Judges whether a listener would take each word and sound. Each engine \
+             keeps its own scores: the clips still kept are scored by the one chosen at the next run, or with \
+             Score Now in the report."
+        }
+    }
 }
 
 pub fn retention_title(days: u32) -> String {
@@ -283,6 +378,7 @@ struct Controls {
     microphone: Retained<NSPopUpButton>,
     retention: Retained<NSPopUpButton>,
     nightly: Retained<NSDatePicker>,
+    scorer: Retained<NSPopUpButton>,
     meetings: Retained<NSSwitch>,
     /// Absent while the Mac has no sound output.
     headphones: Option<Retained<NSSwitch>>,
@@ -418,6 +514,8 @@ fn change_for(open: &Open, tag: isize) -> Option<Change> {
             let (hour, minute) = clock_of(controls.nightly.dateValue().timeIntervalSince1970());
             Change::NightlyAt(hour, minute)
         }
+        tag::SCORER => Change::Scorer(*ScorerKind::ALL.get(index(&controls.scorer))?),
+        tag::INSTALL => Change::Install,
         tag::MEETINGS => Change::Meetings(form::is_on(&controls.meetings)),
         tag::HEADPHONES => Change::Headphones(form::is_on(controls.headphones.as_ref()?)),
         _ => return None,
@@ -457,11 +555,14 @@ fn time_field(mtm: MainThreadMarker, at: (u32, u32), target: &ActionTarget) -> R
     field
 }
 
-fn general(
-    mtm: MainThreadMarker,
-    values: &SettingsValues,
-    target: &ActionTarget,
-) -> (Form, Retained<NSPopUpButton>, Retained<NSPopUpButton>, Retained<NSDatePicker>) {
+/// The General pane and its controls: the microphone, the retention, the time and the engine.
+type General = (Form, Retained<NSPopUpButton>, Retained<NSPopUpButton>, Retained<NSDatePicker>, Retained<NSPopUpButton>);
+
+fn scorer_index(scorer: ScorerKind) -> usize {
+    ScorerKind::ALL.iter().position(|kind| *kind == scorer).unwrap_or(0)
+}
+
+fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> General {
     let mut form = Form::new(mtm, WIDTH);
     let (items, selected) = microphone_items(&values.microphones, values.microphone.as_deref());
     let microphone = form::popup(mtm, &items, selected, target, tag::MICROPHONE);
@@ -469,7 +570,9 @@ fn general(
     let kept = values.retention_days.clamp(1, MAX_RETENTION_DAYS) as usize - 1;
     let retention = form::popup(mtm, &days, kept, target, tag::RETENTION);
     let nightly = time_field(mtm, values.nightly_at, target);
-    for control in [&**microphone as &objc2_app_kit::NSControl, &**retention, &**nightly] {
+    let engines: Vec<String> = ScorerKind::ALL.iter().map(|kind| kind.name().to_owned()).collect();
+    let scorer = form::popup(mtm, &engines, scorer_index(values.scorer), target, tag::SCORER);
+    for control in [&**microphone as &objc2_app_kit::NSControl, &**retention, &**nightly, &**scorer] {
         control.setEnabled(values.running);
     }
 
@@ -497,9 +600,22 @@ fn general(
              them when it wakes.",
         ),
     ]);
+    rows.push(Row::new("Scoring engine", Some(view(&scorer))).detail(scorer_detail(values.scorer)));
+    if let Some(install) = install_row(values) {
+        // An install needs nothing of the capture service, so the button works without it.
+        let trailing = match install.button {
+            Some(title) => view(&form::button(mtm, title, target, tag::INSTALL)),
+            None => view(&form::spinner(mtm)),
+        };
+        let mut row = Row::new(&install.title, Some(trailing)).detail(install.detail);
+        if install.failed {
+            row.detail_color = Some(NSColor::systemRedColor());
+        }
+        rows.push(row);
+    }
     form.group(rows);
     form.footnote("Everything stays on this Mac.", None);
-    (form, microphone, retention, nightly)
+    (form, microphone, retention, nightly, scorer)
 }
 
 fn meetings(
@@ -537,10 +653,10 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
         let (view, height) = form.finish();
         PaneView { pane, view: view.into_super(), height }
     };
-    let (general_form, microphone, retention, nightly) = general(mtm, values, target);
+    let (general_form, microphone, retention, nightly, scorer) = general(mtm, values, target);
     let (meetings_form, meetings, headphones, now) = meetings(mtm, values, target);
     let panes = vec![pane(Pane::General, general_form), pane(Pane::Meetings, meetings_form)];
-    (panes, Controls { microphone, retention, nightly, meetings, headphones, now })
+    (panes, Controls { microphone, retention, nightly, scorer, meetings, headphones, now })
 }
 
 /// Opens the window (or brings it to the front) with `values`; each change a person makes
@@ -670,6 +786,7 @@ pub fn apply(values: SettingsValues) {
         if clock_of(controls.nightly.dateValue().timeIntervalSince1970()) != values.nightly_at {
             controls.nightly.setDateValue(&NSDate::dateWithTimeIntervalSince1970(seconds_of(values.nightly_at)));
         }
+        controls.scorer.selectItemAtIndex(scorer_index(values.scorer) as isize);
         form::set_switch(&controls.meetings, values.meetings);
         if let (Some(headphones), Some(output)) = (&controls.headphones, &values.output) {
             form::set_switch(headphones, output.headphones);
@@ -737,6 +854,8 @@ mod tests {
             true,
             vec![microphone("a", "Desk", true), microphone("b", "Built-in", false)],
             Some(&SoundOutput { id: "out".into(), name: "Display".into(), headphones: false }),
+            None,
+            Install::Idle,
         )
     }
 
@@ -748,7 +867,16 @@ mod tests {
         }
         assert_eq!(Pane::from_id("nowhere"), None);
         // No control's tag is taken for a pane.
-        for control in [tag::MICROPHONE, tag::RETENTION, tag::NIGHTLY, tag::MEETINGS, tag::HEADPHONES] {
+        let controls = [
+            tag::MICROPHONE,
+            tag::RETENTION,
+            tag::NIGHTLY,
+            tag::MEETINGS,
+            tag::HEADPHONES,
+            tag::SCORER,
+            tag::INSTALL,
+        ];
+        for control in controls {
             assert_eq!(Pane::of_item_tag(control), None);
         }
     }
@@ -828,6 +956,8 @@ mod tests {
         Change::NightlyAt(4, 5).apply_to(&mut settings, None);
         Change::Meetings(true).apply_to(&mut settings, None);
         Change::Headphones(true).apply_to(&mut settings, Some(&display));
+        Change::Scorer(ScorerKind::OpenPronounce).apply_to(&mut settings, None);
+        assert_eq!(settings.scorer, ScorerKind::OpenPronounce);
         assert_eq!(settings.input_device.as_deref(), Some("b"));
         assert_eq!(settings.retention_days, 3);
         assert_eq!(settings.nightly_at, "04:05");
@@ -845,10 +975,40 @@ mod tests {
         let display = SoundOutput { id: "display".into(), name: "Display".into(), headphones: false };
         let mut settings = Settings { nightly_at: "03:30".into(), retention_days: 5, ..Settings::default() };
         settings.say_headphones(&display, true);
-        let values = SettingsValues::new(&settings, true, Vec::new(), Some(&display));
+        let values = SettingsValues::new(&settings, true, Vec::new(), Some(&display), None, Install::Idle);
         assert_eq!((values.nightly_at, values.retention_days, values.meetings), ((3, 30), 5, false));
+        assert_eq!((values.scorer, values.missing), (ScorerKind::Pronunciada, None));
         assert_eq!(values.output, Some(Output { name: "Display".into(), headphones: true }));
-        assert_eq!(SettingsValues::new(&settings, true, Vec::new(), None).output, None);
+        assert_eq!(SettingsValues::new(&settings, true, Vec::new(), None, None, Install::Idle).output, None);
+    }
+
+    #[test]
+    fn what_is_not_installed_can_be_installed_from_the_window() {
+        let second = Some(Missing::Scorer(ScorerKind::OpenPronounce));
+        let chosen = SettingsValues { scorer: ScorerKind::OpenPronounce, missing: second, ..values() };
+        assert_eq!(install_row(&values()), None, "nothing to install, no row");
+
+        let row = install_row(&chosen).unwrap();
+        assert_eq!((row.title.as_str(), row.button, row.failed), ("OpenPronounce is not installed", Some("Install"), false));
+        assert!(row.detail.contains("2.3 GB"), "{}", row.detail);
+
+        let running = install_row(&SettingsValues { install: Install::Running("the model".into()), ..chosen.clone() }).unwrap();
+        assert_eq!((running.title.as_str(), running.button), ("Installing OpenPronounce", None), "a spinner, no second start");
+        assert!(running.detail.starts_with("The model… "), "{}", running.detail);
+
+        let failed = install_row(&SettingsValues { install: Install::Failed("uv was not found.".into()), ..chosen }).unwrap();
+        assert_eq!((failed.title.as_str(), failed.detail.as_str()), ("OpenPronounce could not be installed", "uv was not found."));
+        assert_eq!((failed.button, failed.failed), (Some("Try Again"), true));
+
+        // Nothing at all installed: the one button installs what the engine chosen needs.
+        let nothing = SettingsValues { missing: Some(Missing::Engines), ..values() };
+        let row = install_row(&nothing).unwrap();
+        assert_eq!(row.title, "The engines are not installed");
+        assert!(row.detail.contains("1.9 GB"), "{}", row.detail);
+        // It changes no setting.
+        let mut settings = Settings::default();
+        Change::Install.apply_to(&mut settings, None);
+        assert_eq!(settings, Settings::default());
     }
 
     #[test]
@@ -868,6 +1028,12 @@ mod tests {
         assert_ne!(shown.shape(), unplugged.shape());
         let stopped = SettingsValues { running: false, ..shown.clone() };
         assert_ne!(shown.shape(), stopped.shape());
+        let other = SettingsValues { scorer: ScorerKind::OpenPronounce, ..shown.clone() };
+        assert_ne!(shown.shape(), other.shape(), "the row says what the engine chosen does");
+        let missing = SettingsValues { missing: Some(Missing::Scorer(ScorerKind::OpenPronounce)), ..other.clone() };
+        assert_ne!(other.shape(), missing.shape(), "a row with a button appears when it is not installed");
+        let running = SettingsValues { install: Install::Running("the model".into()), ..missing.clone() };
+        assert_ne!(missing.shape(), running.shape(), "and says each step of the install");
         let gone = SettingsValues { microphone: Some("gone".into()), ..shown.clone() };
         assert!(microphone_missing(&gone) && !microphone_missing(&shown));
         assert_ne!(shown.shape(), gone.shape(), "the row says that it is not connected");

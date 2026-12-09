@@ -18,8 +18,8 @@ Early, and the whole loop runs: capture during the day, scoring at night, the re
 practice.
 
 - **Works now:** the menu bar item, recording alongside dictation, the nightly run, the
-  report window with playback and practice, the Settings window, and the purge after 7
-  days.
+  report window with playback and practice, two scoring engines to choose between, the
+  Settings window, and the purge after 7 days.
 - **Not yet:** launch at login, a first-launch setup, and choosing in Settings which apps
   are recorded. [PLAN.md](PLAN.md) has the order, and what has not been checked by a person
   yet.
@@ -44,17 +44,51 @@ speaker's words down by chance. So the list is short and sorted by evidence, in 
 You start at the lowest level that has anything in it; the rest waits. A word's page marks
 the sound to work on, says how that sound is made, and has three buttons: **Hear It** (the
 Mac's voice), **Hear Yourself** (the word cut out of your own clip) and **Practice** (say it
-again and have it graded on the spot: a score out of 100, clean, close or not yet, and the
+again and have it graded on the spot: a rating out of 100, clean, close or not yet, and the
 sounds to work on).
 
 ## The engines
 
-Transcribing is done by Whisper (through faster-whisper, MIT) and scoring by
-[Pronunciada](https://github.com/moglearn/Pronunciada) (Apache-2.0; its speech model, ZIPA,
-is CC BY 4.0). They are not part of the app: **Install…** in the report window puts them,
-with a Python of their own, into the data folder (about 1.9 GB) from a lock file that pins
-the version and checksum of every package. Both run on the Mac. Deleting the `engines`
-folder removes them.
+Transcribing is done by Whisper (through faster-whisper, MIT). Scoring is done by one of two
+engines, chosen in Settings:
+
+- **[Pronunciada](https://github.com/moglearn/Pronunciada)** (Apache-2.0; its speech model,
+  ZIPA, is CC BY 4.0), the one that is there first. It judges whether a listener would take
+  each word and each sound, and whether a consonant came out as itself or as its nearest
+  twin ("sink" for "think").
+- **[OpenPronounce](https://github.com/OpenPronounce/OpenPronounce)** (AGPL-3.0). It
+  recognises the sounds that were said, and names the one it heard in place of a sound it
+  would not accept ("th: the engine heard s"). It is strict about the ends of words, with
+  fluent speakers too, and its hearing is wrong about one sound in ten by its authors' own
+  count.
+
+Each engine keeps its own scores. After another is chosen, the clips still kept are scored
+by it at the next run (or with **Score Now**), and the report shows that engine's words, so
+the same days can be looked at through both.
+
+Neither is part of the app. **Install**, in Settings or at the foot of the report window,
+puts the transcriber and Pronunciada, with a Python of their own, into the data folder
+(about 1.9 GB) from a lock file that pins the version and checksum of every package.
+OpenPronounce is a second download of about 2.3 GB, offered the same way once it is chosen. Because it is under the
+AGPL it is never built into the app or shipped with it: it comes from the Python package
+index to your Mac and runs there as a program of its own. Everything runs on the Mac, and
+OpenPronounce's own reference voice, which would send your words to a service on the
+network, is never used. Deleting the `engines` folder removes all of it.
+
+### What a score means
+
+Both engines learned from people rating learners of English, and both give two kinds of
+number.
+
+- **A verdict:** the probability that a listener would accept a word or a sound. It is near
+  100% for anything a listener can follow, with an accent or without. The night's report is
+  built from verdicts: it lists what a listener would stumble on.
+- **A rating:** how accurately a recording was said, out of 100, on the raters' scale. This
+  is what a practice try shows. Nobody gets 100: a fluent voice gets about 90 from
+  Pronunciada and about 80 from OpenPronounce, and the line under a try says so.
+
+Neither engine measures an accent as such. An accent that listeners follow passes the
+verdict and shows in the rating.
 
 ## What is recorded, and what is not
 
@@ -79,7 +113,7 @@ folder removes them.
   days. Settings can shorten that, never extend it. What stays longer is averages by sound,
   with no audio, word, sentence, app or time.
 - **Nothing leaves the Mac.** The app goes online for one thing: downloading the engines
-  and their models, once, when you ask. The nightly run and practice are started with the
+  and their models, once each, when you ask. The nightly run and practice are started with the
   network forbidden. The data folder is kept out of Time Machine and other backups.
 
 Clips are in `~/Library/Application Support/School of Voice`, as Opus files, one folder a day.
@@ -104,7 +138,8 @@ The menu says the same in words, counts the day's clips, and has **Pause for an 
 panes.
 
 - **General:** the microphone (the system's default unless you choose one), how long
-  recordings are kept (1 to 7 days), and when the day's speech is scored.
+  recordings are kept (1 to 7 days), when the day's speech is scored, and by which engine.
+  When the engine chosen is not on the Mac, a row under it says so and has **Install**.
 - **Meetings:** **Record my side of meetings**, and whether where the sound goes now counts
   as headphones. A line under them says what would happen to a meeting held now.
 

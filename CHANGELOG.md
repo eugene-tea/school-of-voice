@@ -4,6 +4,23 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+- **A practice try shows a rating, where it showed a verdict.** The number was the engine's
+  probability that a listener would accept the word, which is 99 for almost any word that
+  can be understood, with an accent or without. It is now the engine's rating of how
+  accurately the word was said, on which a fluent voice gets about 90 and the line under
+  the try says so. A try is clean from 85 up with every sound in place. The scores kept of
+  earlier tries were on the old scale and are gone.
+- **A second scoring engine, OpenPronounce, and a choice between the two** (Settings,
+  General, **Scoring engine**). It names the sound it heard in place of one it would not
+  accept ("th as in think (the engine heard s as in see)") and is strict about the ends of
+  words. It is a download of its own, about 2.3 GB: once it is chosen, Settings has an
+  **Install** button under it and shows the install's steps, and so does the foot of the
+  report window. Each engine keeps its own scores: after a change, the clips still kept are
+  scored by the engine chosen at the next run, and the report and practice are that
+  engine's. A practice try says which engine judged it.
+- When an engine doubts a recording (too short, or not the word asked for), a practice try
+  says so and asks for one more.
+
 - **A Settings window** (**Settings…** in the menu, or ⌘, while a window of the app is in
   front), with two panes. General: the microphone, how long recordings are kept (1 to 7
   days), and when the day's speech is scored. Meetings: **Record my side of meetings**,

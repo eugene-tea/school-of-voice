@@ -11,9 +11,15 @@ Everything below was run on 12-07 with the Mac's own voice through a loopback de
 the first four real clips. None of it has been heard by a person yet.
 
 - [ ] **The report window in use.** First use, 12-08: Hear Yourself was far quieter than
-      Hear It, and Practice accepted every way of saying "directory". Both are changed
-      (playback at the voice's level; three grades and a higher bar) and both are to be
-      tried again by ear. Still open: the window with VoiceOver and in light mode.
+      Hear It, and Practice accepted every way of saying "directory". Second use, 12-09:
+      words said with an accent that the person could hear got 99 most of the time. All
+      three are changed (playback at the voice's level; three grades; the rating shown in
+      place of the verdict) and are to be tried again by ear. Still open: the window with
+      VoiceOver and in light mode.
+- [ ] **The two engines side by side, by a person.** On 12-09 both were run on files: the
+      Mac's voice saying words right and as near misses, and words cut out of real clips.
+      Not done yet: a person practising the same words with each engine and saying which
+      verdicts match what they hear. That is what the choice in Settings is for.
 - [ ] **The nightly run by itself.** It started on its own at 02:01 on 12-08 with nothing
       waiting. Not seen yet: a morning with the day's clips scored, and nothing felt while
       it ran.
@@ -43,11 +49,25 @@ the first four real clips. None of it has been heard by a person yet.
 
 ## 2. What the first real data left open
 
-- [ ] **The bar of a clean try** (`practice.rs`: 0.8) comes from one word and one person:
-      careful 0.97, careless 0.61 to 0.77. Said right by the Mac's best voice, 5 words of
-      46 fell under it, and 7 with the check of each sound. Said wrong on purpose,
-      "directly" reached 0.79 through the loopback. A week of tries will say where it
-      belongs, and whether the night's bar (0.5) lets too much pass as well.
+- [ ] **The bar of a clean try** (`ScorerKind::clean_rating`: 0.85 and 0.7) comes from one
+      voice of the Mac saying 59 words: it is where the lowest tenth of them began. No
+      person's careful tries have been measured against it. Of 17 right words by that
+      voice the first engine refused 2 and the second 5; of 18 near misses the first let
+      3 pass and the second 1. A week of tries will say where the bars belong.
+- [ ] **Neither engine measures an accent word by word.** Both learned from raters of
+      learners, who accept an accent they can follow. The first engine gives a whole
+      recording a probability that the speaker sounds native (0.07 to 0.38 on the first
+      person's clips), which it says is not for ranking learners and which jumps about on
+      single words (0.01 for the Mac's own voice saying "these"). Shown per day it could
+      be the number that moves as an accent does; not used yet.
+- [ ] **The night's bar and the first engine's strictness.** The night counts a word weak
+      under a verdict of 0.5 at the engine's default strictness, where 3% of the first
+      person's words fall. At full strictness it is 7%, and the sounds that fall most are
+      the oʊ of "go", z, the th of "this", and v. A setting, or the stricter one for good?
+- [ ] **The second engine and the ends of words.** It hears an s for the z at the end of
+      "these" and "those" said by the Mac's voice, and a d for the t of "right": 19 of 24
+      z's of the first person's clips were weak by it. Is a final z worth a habit of its
+      own in the report, or is it the engine's?
 - [ ] **The same recording scores differently by the path it took:** "dilectoly" for
       "directory" was 0.15 from a file and 0.63 through the loopback device. How much a
       score moves between two tries by the same person is still not measured.
@@ -104,7 +124,8 @@ the first four real clips. None of it has been heard by a person yet.
 ## 4. Settings and setup
 
 - [ ] **More in the Settings window.** It has the microphone, retention, the time of the
-      nightly run, meetings, and whether the output in use is headphones. Still to come:
+      nightly run, the scoring engine, meetings, and whether the output in use is
+      headphones. Still to come:
       the four lists of apps, every output a person has said something about (today only
       the one in use, while it is in use), the transcriber's model, the words to leave out.
 - [ ] A shorter retention takes effect at the next purge, up to six hours later. Should it
@@ -116,7 +137,10 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] Downloads that resume, and "load from a folder" for a Mac that cannot reach Hugging
       Face. (Checksums are there: the lock file's for the packages, the engine's own for its
       model.)
-- [ ] A way to remove the engines from the app (today: delete the `engines` folder).
+- [ ] A way to remove the engines from the app (today: delete the `engines` folder, or
+      `engines/openpronounce` for the second one alone).
+- [ ] The install's progress in bytes, and a way to stop it. Today the Settings window and
+      the report window name its steps.
 - [ ] The app icon.
 
 ## 5. The report and practice
@@ -133,8 +157,8 @@ the first four real clips. None of it has been heard by a person yet.
 
 ## 6. Release
 
-- [ ] OpenPronounce as a second engine (downloaded, run as a separate process; AGPL-3.0, so
-      never bundled).
+- [ ] Both engines on one try in practice, side by side, in place of changing the setting
+      between tries.
 - [ ] Tips from a local model through Ollama.
 - [ ] Third-party notices; a notarized DMG; the Homebrew cask; `master` with one commit per
       release.

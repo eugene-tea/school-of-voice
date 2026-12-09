@@ -32,7 +32,7 @@ use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, exclude_from_ba
 
 use crate::mic_access::{self, MicAccess};
 use crate::names::app_name;
-use crate::settings_window::{self, Change, Microphone, SettingsValues};
+use crate::settings_window::{self, Change, Install, Microphone, SettingsValues};
 use crate::status_item::{self, MenuAction, MenuState, StatusItem};
 
 /// Set (to anything) to keep a launch from asking for microphone access: test runs.
@@ -54,6 +54,8 @@ struct App {
     /// Where the sound goes: what "headphones" in the Settings window is said of.
     sound: Option<SoundOutput>,
     microphones: Vec<Microphone>,
+    /// How an install started from the Settings window is going.
+    install: Install,
     /// Held for as long as the app runs: one copy at a time per data folder.
     _lock: File,
 }
@@ -179,20 +181,60 @@ impl App {
     }
 
     fn settings_values(&self) -> SettingsValues {
-        SettingsValues::new(&self.settings, self.capture.is_some(), self.microphones.clone(), self.sound.as_ref())
+        SettingsValues::new(
+            &self.settings,
+            self.capture.is_some(),
+            self.microphones.clone(),
+            self.sound.as_ref(),
+            crate::engines::missing(&self.settings),
+            self.install.clone(),
+        )
+    }
+
+    /// Installs what the engine chosen needs, on a thread of its own; each step and the end
+    /// are shown in the Settings window.
+    fn install_engines(&mut self) {
+        if matches!(self.install, Install::Running(_)) {
+            return;
+        }
+        self.install = Install::Running("starting".into());
+        let settings = self.settings.clone();
+        let show = |install: Install| {
+            on_main(move |app| {
+                app.install = install;
+                settings_window::apply(app.settings_values());
+                crate::report_window::engines_changed();
+            });
+        };
+        let spawned = std::thread::Builder::new().name("install".into()).spawn(move || {
+            let result = crate::engines::install_missing(&settings, false, &mut |step| show(Install::Running(step.to_owned())));
+            if let Err(why) = &result {
+                tracing::warn!("installing the engines: {why}");
+            }
+            show(result.map_or_else(Install::Failed, |()| Install::Idle));
+        });
+        if let Err(err) = spawned {
+            self.install = Install::Failed(err.to_string());
+        }
     }
 
     /// What a change made in the Settings window does: it is kept, acted on, and shown.
     fn on_settings_change(&mut self, change: Change) {
         if change == Change::Looked {
             self.look();
+        } else if change == Change::Install {
+            tracing::info!("an install was asked for in Settings");
+            self.install_engines();
         } else if self.capture.is_some() {
             // The log says that it was changed, not to which device.
             tracing::info!(what = change.kind(), "a setting was changed");
             change.apply_to(&mut self.settings, self.sound.as_ref());
             self.settings = self.settings.clone().sanitized();
-            if let Change::NightlyAt(hour, minute) = change {
-                schedule_nightly((hour, minute));
+            match change {
+                Change::NightlyAt(hour, minute) => schedule_nightly((hour, minute)),
+                // An open report is of the engine that was chosen before.
+                Change::Scorer(scorer) => crate::report_window::set_scorer(self.mtm, scorer),
+                _ => {}
             }
             let sound = self.sound.clone();
             self.change_settings(move |settings| change.apply_to(settings, sound.as_ref()));
@@ -511,6 +553,7 @@ pub fn run() -> ExitCode {
         settings,
         sound: None,
         microphones: Vec::new(),
+        install: Install::Idle,
         paths,
         _lock: lock,
     };

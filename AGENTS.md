@@ -32,6 +32,10 @@ Notes for anyone changing this code, people and coding agents alike.
 - **The core stays portable.** `crates/core` reaches the OS only through the traits of
   `crates/platform`. No `cfg(target_os)` in the core.
 - **Upstream engines, not forks.** Scoring logic is never ported or copied into this repo.
+- **The AGPL engine stays outside.** OpenPronounce is never bundled, linked, or put into the
+  first install (`scoring/uv.lock`). It has its own project (`scoring/openpronounce/`), is
+  downloaded only when a person asks, and runs only as its own process. It is never asked
+  for anything that would send speech or text off the machine.
 - **`make check` is clean** before every commit: unit tests and clippy.
 - **Nothing private in the repo:** no clips, transcripts, logs or screenshots of someone's
   screen. The log says what the app did, never what was said. Test runs use

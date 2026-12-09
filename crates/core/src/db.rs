@@ -9,7 +9,8 @@ use crate::settings::Settings;
 use crate::{Result, UnixMillis};
 
 /// One entry per schema version, applied in order; `PRAGMA user_version` is how many ran.
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("schema_2.sql")];
+const MIGRATIONS: &[&str] =
+    &[include_str!("schema.sql"), include_str!("schema_2.sql"), include_str!("schema_3.sql")];
 
 pub struct Db {
     conn: Connection,
@@ -77,6 +78,9 @@ pub struct StoredPhone {
     /// nearest to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distinct: Option<f64>,
+    /// The sound an engine heard in its place, when it names one; empty when it heard none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heard: Option<String>,
 }
 
 impl StoredPhone {
@@ -84,6 +88,12 @@ impl StoredPhone {
     /// came out as another sound.
     pub fn is_weak(&self, bar: f64) -> bool {
         self.prob < bar || self.distinct.is_some_and(|distinct| distinct < bar)
+    }
+
+    /// Whether an engine says the sound came out as another one: by its second question,
+    /// or by naming what it heard in place of a sound it would not accept.
+    pub fn is_another(&self, bar: f64) -> bool {
+        self.distinct.is_some_and(|distinct| distinct < bar) || (self.heard.is_some() && self.prob < bar)
     }
 }
 
@@ -156,6 +166,11 @@ pub struct ClipTotals {
     pub duration_ms: i64,
     pub oldest_started_at: Option<UnixMillis>,
 }
+
+/// The clips an engine (`?1`) has still to score.
+const TO_SCORE: &str = "status = 'transcribed' OR (status = 'scored'
+    AND NOT EXISTS (SELECT 1 FROM word_scores w WHERE w.clip_id = clips.id AND w.engine = ?1)
+    AND NOT EXISTS (SELECT 1 FROM clip_skips s WHERE s.clip_id = clips.id AND s.engine = ?1))";
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
@@ -276,6 +291,32 @@ impl Db {
         Ok(self.conn.query_row("SELECT COUNT(*) FROM clips WHERE status = ?1", [status], |row| row.get(0))?)
     }
 
+    /// The clips `engine` has still to score, the oldest first: the ones just transcribed,
+    /// and the ones only another engine has scored (after the engine was changed).
+    pub fn clips_to_score(&self, engine: &str) -> Result<Vec<Clip>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id, path, started_at, local_date, duration_ms, bundle_id, frontmost_bundle_id, trigger, status
+             FROM clips WHERE {TO_SCORE} ORDER BY started_at, id"
+        ))?;
+        let rows = stmt.query_map([engine], Self::clip_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Notes that `engine` looked at a clip another engine has scored and found nothing it
+    /// would judge, so that it does not look again.
+    pub fn skip_clip(&self, clip_id: i64, engine: &str, reason: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO clip_skips (clip_id, engine, reason) VALUES (?1, ?2, ?3)
+             ON CONFLICT (clip_id, engine) DO UPDATE SET reason = excluded.reason",
+            params![clip_id, engine, reason],
+        )?;
+        Ok(())
+    }
+
+    pub fn count_clips_to_score(&self, engine: &str) -> Result<i64> {
+        Ok(self.conn.query_row(&format!("SELECT COUNT(*) FROM clips WHERE {TO_SCORE}"), [engine], |row| row.get(0))?)
+    }
+
     pub fn set_clip_status(&self, id: i64, status: &str, drop_reason: Option<&str>) -> Result<()> {
         self.conn.execute(
             "UPDATE clips SET status = ?2, drop_reason = ?3 WHERE id = ?1",
@@ -302,6 +343,7 @@ impl Db {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM transcripts", [])?;
         tx.execute("DELETE FROM word_scores", [])?;
+        tx.execute("DELETE FROM clip_skips", [])?;
         tx.execute("DELETE FROM daily_reports", [])?;
         let clips = tx.execute("UPDATE clips SET status = 'captured', drop_reason = NULL WHERE status != 'captured'", [])?;
         tx.commit()?;
@@ -573,6 +615,7 @@ mod tests {
         assert_eq!(
             tables,
             [
+                "clip_skips",
                 "clips",
                 "daily_reports",
                 "practice_attempts",
@@ -657,7 +700,7 @@ mod tests {
             heard: Some(0.97),
             in_dictionary: true,
             stress: None,
-            phones: vec![StoredPhone { ipa: "θ".into(), prob: 0.2, start_ms: 420, end_ms: 480, distinct: Some(0.1) }],
+            phones: vec![StoredPhone { ipa: "θ".into(), prob: 0.2, start_ms: 420, end_ms: 480, distinct: Some(0.1), heard: None }],
         }
     }
 
@@ -674,6 +717,12 @@ mod tests {
                 [],
             )
             .unwrap();
+            conn.execute(
+                "INSERT INTO practice_attempts (date, word, engine, score, attempted_at)
+                 VALUES ('2026-12-07', 'never', 'pronunciada', 0.99, 1)",
+                [],
+            )
+            .unwrap();
         }
         let mut db = Db::open(&path).unwrap();
         let clips = db.recent_clips(10).unwrap();
@@ -681,6 +730,40 @@ mod tests {
         db.save_transcript(&transcript(clips[0].id), 10).unwrap();
         db.save_word_scores(clips[0].id, "pronunciada", &[word(0, "think", 0.2)]).unwrap();
         assert_eq!(db.scored_words("pronunciada", "2026-12-07", "2026-12-07").unwrap().len(), 1);
+        // A try kept as a probability is not put next to one kept as a rating.
+        assert_eq!(db.last_practice_attempt("never", "pronunciada").unwrap(), None);
+    }
+
+    #[test]
+    fn a_clip_waits_for_each_engine_that_has_not_scored_it() {
+        let mut db = Db::open_in_memory().unwrap();
+        let id = clip(&db, 1);
+        assert_eq!(db.count_clips_to_score("pronunciada").unwrap(), 0, "not before it has a transcript");
+        db.save_transcript(&transcript(id), 10).unwrap();
+        assert_eq!(db.count_clips_to_score("pronunciada").unwrap(), 1);
+        assert_eq!(db.count_clips_to_score("openpronounce").unwrap(), 1);
+
+        db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.2)]).unwrap();
+        assert_eq!(db.count_clips_to_score("pronunciada").unwrap(), 0);
+        assert_eq!(db.clips_to_score("openpronounce").unwrap().iter().map(|clip| clip.id).collect::<Vec<_>>(), [id]);
+
+        db.save_word_scores(id, "openpronounce", &[word(0, "think", 0.7)]).unwrap();
+        assert_eq!(db.count_clips_to_score("openpronounce").unwrap(), 0);
+
+        // A clip an engine would not judge waits for it no longer, and still waits for another.
+        db.conn().execute("DELETE FROM word_scores WHERE engine = 'openpronounce'", []).unwrap();
+        db.skip_clip(id, "openpronounce", "the recording does not match the sentence").unwrap();
+        assert_eq!(db.count_clips_to_score("openpronounce").unwrap(), 0);
+        assert_eq!(db.count_clips_to_score("another").unwrap(), 1);
+        assert_eq!(db.forget_processing().unwrap(), 1);
+        let skips: i64 = db.conn().query_row("SELECT COUNT(*) FROM clip_skips", [], |row| row.get(0)).unwrap();
+        assert_eq!(skips, 0, "doing every clip again forgets who would not judge it");
+        db.save_transcript(&transcript(id), 10).unwrap();
+        db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.2)]).unwrap();
+
+        // A clip that was dropped is nobody's to score.
+        db.set_clip_status(id, "dropped", Some("not English")).unwrap();
+        assert_eq!(db.count_clips_to_score("another").unwrap(), 0);
     }
 
     #[test]

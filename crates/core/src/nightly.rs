@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::audio::{self, CLIP_RATE};
 use crate::db::{Clip, NewWordScore, StoredPhone, StoredSegment, StoredTranscript, StoredWord};
-use crate::engine::{self, Scored, Scorer, Segment, Transcriber};
+use crate::engine::{Scored, Scorer, Segment, Transcriber};
 use crate::{DataPaths, Db, Error, IoContext, Result, Settings, UnixMillis, report};
 
 /// A segment the transcriber gave a mean token probability below e^-0.8 (0.45) is a guess.
@@ -95,14 +95,15 @@ pub fn run(night: Night<'_>, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(P
         }
     }
 
-    let waiting = db.clips_with_status("transcribed")?;
+    let engine = settings.scorer.id();
+    let waiting = db.clips_to_score(engine)?;
     for (index, clip) in waiting.iter().enumerate() {
         if stop() {
             summary.stopped = true;
             break;
         }
         progress(Progress { stage: Stage::Scoring, done: index as u32, of: waiting.len() as u32 });
-        match score(db, paths, &work, scorer, clip) {
+        match score(db, paths, &work, scorer, clip, engine) {
             Ok(Ok(words)) => {
                 summary.scored += 1;
                 summary.words += words;
@@ -111,7 +112,13 @@ pub fn run(night: Night<'_>, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(P
                 }
             }
             Ok(Err(reason)) => {
-                db.set_clip_status(clip.id, "dropped", Some(&reason))?;
+                // What another engine made of the clip stays, with a note that this one
+                // has looked.
+                if clip.status == "scored" {
+                    db.skip_clip(clip.id, engine, &reason)?;
+                } else {
+                    db.set_clip_status(clip.id, "dropped", Some(&reason))?;
+                }
                 summary.dropped += 1;
             }
             Err(err) => fail(db, clip, err, &mut summary)?,
@@ -210,6 +217,7 @@ fn score(
     work: &Work,
     scorer: &mut dyn Scorer,
     clip: &Clip,
+    engine: &str,
 ) -> Result<std::result::Result<u32, String>> {
     let Some(transcript) = db.transcript(clip.id)? else {
         return Err(Error::Invalid("the clip is marked transcribed and has no transcript".into()));
@@ -261,7 +269,7 @@ fn score(
         return Ok(Err(if issues.is_empty() { "nothing to score".into() } else { issues.join("; ") }));
     }
     let count = words.len() as u32;
-    db.save_word_scores(clip.id, engine::SCORER, &words)?;
+    db.save_word_scores(clip.id, engine, &words)?;
     Ok(Ok(count))
 }
 
@@ -375,6 +383,7 @@ fn words_of(
                         start_ms: ms(phone.start),
                         end_ms: ms(phone.end),
                         distinct: phone.distinct,
+                        heard: phone.heard.clone(),
                     })
                     .collect(),
                 word: key,
@@ -430,7 +439,9 @@ mod tests {
 
     use super::*;
     use crate::NewClip;
-    use crate::engine::{AudioCheck, HeardWord, ScoredPhone, ScoredSyllable, ScoredWord, Transcript};
+    use crate::engine::{AudioCheck, HeardWord, ScoredPhone, ScoredSyllable, ScoredWord, ScorerKind, Transcript};
+
+    const FIRST: &str = "pronunciada";
 
     /// A transcriber that answers from a script, one answer per call.
     struct Heard(Vec<Result<Transcript>>);
@@ -449,6 +460,8 @@ mod tests {
         audio: Option<AudioCheck>,
         warnings: Vec<String>,
         fail: Option<fn() -> Error>,
+        /// The sound it says it heard in place of every th.
+        hears: Option<String>,
     }
 
     impl Scorer for Judge {
@@ -468,7 +481,14 @@ mod tests {
                     end: 0.5 + index as f64 * 0.3,
                     omitted: false,
                     stress_prob: Some(0.4),
-                    phones: vec![ScoredPhone { ipa: "θ".into(), prob: 0.1, start: 0.25, end: 0.3, distinct: Some(0.2) }],
+                    phones: vec![ScoredPhone {
+                        ipa: "θ".into(),
+                        prob: 0.1,
+                        start: 0.25,
+                        end: 0.3,
+                        distinct: Some(0.2),
+                        heard: self.hears.clone(),
+                    }],
                     syllables: vec![
                         ScoredSyllable { stress_expected: Some(1), stress_prob: Some(0.4) };
                         if text == "pronunciation" { 5 } else { 1 }
@@ -478,7 +498,7 @@ mod tests {
                 .collect();
             Ok(Scored {
                 engine: "judge 1".into(),
-                prob: 0.5,
+                rating: Some(0.5),
                 words,
                 warnings: self.warnings.clone(),
                 audio: self.audio.clone(),
@@ -547,13 +567,18 @@ mod tests {
     }
 
     fn night(home: &mut Home, heard: Vec<Result<Transcript>>, judge: &mut Judge) -> Result<Summary> {
+        night_of(home, heard, judge, ScorerKind::Pronunciada)
+    }
+
+    /// A run with `scorer` as the engine chosen in the settings.
+    fn night_of(home: &mut Home, heard: Vec<Result<Transcript>>, judge: &mut Judge, scorer: ScorerKind) -> Result<Summary> {
         run(
             Night {
                 db: &mut home.db,
                 paths: &home.paths,
                 transcriber: &mut Heard(heard),
                 scorer: judge,
-                settings: &Settings::default(),
+                settings: &Settings { scorer, ..Settings::default() },
                 now: 1_796_700_000_000,
             },
             &|| false,
@@ -580,7 +605,7 @@ mod tests {
         assert_eq!(summary.dates, [crate::paths::local_date(NOON)]);
         assert_eq!(status(&home, id).0, "scored");
         let date = crate::paths::local_date(NOON);
-        let words = home.db.scored_words(engine::SCORER, &date, &date).unwrap();
+        let words = home.db.scored_words(FIRST, &date, &date).unwrap();
         let said: Vec<&str> = words.iter().map(|w| w.word.as_str()).collect();
         assert_eq!(said, ["i", "think", "we", "frobnicate", "the", "pronunciation"]);
 
@@ -677,7 +702,7 @@ mod tests {
         assert!(asked.iter().all(|(_, seconds)| *seconds <= 15.6), "{asked:?}");
 
         let date = crate::paths::local_date(NOON);
-        let words = home.db.scored_words(engine::SCORER, &date, &date).unwrap();
+        let words = home.db.scored_words(FIRST, &date, &date).unwrap();
         assert_eq!(words.iter().map(|w| w.position).collect::<Vec<_>>(), (0..12).collect::<Vec<_>>());
         // "seven" is the first word of the second stretch, which was cut 250 ms before its segment.
         assert_eq!((words[6].word.as_str(), words[6].segment, words[6].start_ms), ("seven", 2, 18_000));
@@ -730,6 +755,52 @@ mod tests {
         let summary = night(&mut home, vec![english(vec![segment(0.2, "hmm")])], &mut judge).unwrap();
         assert_eq!(summary.dropped, 1);
         assert_eq!(status(&home, id), ("dropped".into(), Some("ValueError: no scorable sounds".into())));
+    }
+
+    #[test]
+    fn a_clip_scored_by_one_engine_is_scored_again_by_the_other_once_it_is_chosen() {
+        let mut home = home();
+        let id = clip(&home, NOON, 3.0);
+        let date = crate::paths::local_date(NOON);
+        night(&mut home, vec![english(vec![segment(0.2, "I think so")])], &mut Judge::default()).unwrap();
+        assert_eq!(home.db.count_clips_to_score(FIRST).unwrap(), 0);
+        assert_eq!(home.db.count_clips_to_score("openpronounce").unwrap(), 1, "the other engine has not seen it");
+
+        // No transcriber answer is scripted: the transcript of the first night is used again.
+        let mut second = Judge { hears: Some("s".into()), ..Judge::default() };
+        let summary = night_of(&mut home, vec![], &mut second, ScorerKind::OpenPronounce).unwrap();
+
+        assert_eq!((summary.transcribed, summary.scored, summary.words), (0, 1, 3));
+        assert_eq!(summary.dates, std::slice::from_ref(&date), "the day gets a report of the second engine");
+        let words = home.db.scored_words("openpronounce", &date, &date).unwrap();
+        assert_eq!(words[1].phones[0].heard.as_deref(), Some("s"), "what it heard in place of a sound is kept");
+        assert_eq!(home.db.scored_words(FIRST, &date, &date).unwrap().len(), 3, "the first engine's scores stay");
+        assert!(home.db.daily_report(&date, "openpronounce").unwrap().is_some());
+        assert_eq!(status(&home, id).0, "scored");
+
+        // Chosen again, each engine finds nothing left to do.
+        let summary = night_of(&mut home, vec![], &mut Judge::default(), ScorerKind::OpenPronounce).unwrap();
+        assert_eq!((summary.scored, summary.dropped), (0, 0));
+    }
+
+    #[test]
+    fn a_clip_the_second_engine_would_not_judge_keeps_what_the_first_made_of_it() {
+        let mut home = home();
+        let id = clip(&home, NOON, 3.0);
+        let date = crate::paths::local_date(NOON);
+        night(&mut home, vec![english(vec![segment(0.2, "I think so")])], &mut Judge::default()).unwrap();
+
+        let poor = AudioCheck { issues: vec!["the recording does not match the sentence".into()], retry_recommended: true };
+        let mut second = Judge { audio: Some(poor), ..Judge::default() };
+        let summary = night_of(&mut home, vec![], &mut second, ScorerKind::OpenPronounce).unwrap();
+
+        assert_eq!((summary.scored, summary.dropped), (0, 1));
+        assert_eq!(status(&home, id), ("scored".into(), None));
+        assert_eq!(home.db.scored_words(FIRST, &date, &date).unwrap().len(), 3);
+        // And it does not look again the next night.
+        assert_eq!(home.db.count_clips_to_score("openpronounce").unwrap(), 0);
+        let summary = night_of(&mut home, vec![], &mut Judge::default(), ScorerKind::OpenPronounce).unwrap();
+        assert_eq!((summary.scored, summary.dropped), (0, 0));
     }
 
     #[test]

@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use objc2_core_foundation::CFRunLoop;
 use sov_core::capture::{self, Deps, Event, Status};
+use sov_core::engine::ScorerKind;
 use sov_core::paths::local_time;
 use sov_core::policy::Verdict;
 use sov_core::{DataPaths, Db, Settings, audio, now_ms, retention};
@@ -31,12 +32,21 @@ Looking at what it does:
   school-of-voice purge              remove what is older than the retention, now
 
 The nightly run and the report:
-  school-of-voice engines            whether the transcriber and the scoring engine are installed
-  school-of-voice engines install    install them into the data folder (downloads; needs uv)
+  school-of-voice engines            whether the transcriber and the scoring engines are installed
+  school-of-voice engines install    install the transcriber and the first scoring engine into
+                                     the data folder (downloads; needs uv)
+  school-of-voice engines install openpronounce
+                                     install the second scoring engine beside them
   school-of-voice nightly            transcribe and score the clips that are waiting, now
   school-of-voice nightly --again    the same for every clip, forgetting earlier results
   school-of-voice report [DATE]      what to work on, for the newest day with scores or DATE
-  school-of-voice practice WORD      hear WORD, say it, and have the try scored and played back
+  school-of-voice practice WORD [ENGINE]
+                                     hear WORD, say it, and have the try scored and played back
+  school-of-voice score FILE WORD [ENGINE]
+                                     score a recording (16 kHz mono WAV) as a try of WORD
+
+The nightly run, the report and practice use the scoring engine chosen in Settings; ENGINE
+(pronunciada, openpronounce) names the other one for a single try.
 
 Looking closer:
   school-of-voice devices            the input devices, and where the sound goes
@@ -68,6 +78,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "nightly" => nightly(args),
         "report" => report(args),
         "practice" => practice(args),
+        "score" => score(args),
         "devices" => devices(),
         "glyph" => glyph(args),
         "window" => window(args),
@@ -276,6 +287,7 @@ fn megabytes(bytes: u64) -> String {
 fn engines(args: &[String]) -> Outcome {
     let settings = settings();
     let paths = crate::engines::engine_paths();
+    let second = paths.scorer(ScorerKind::OpenPronounce);
     let describe = |installed: &sov_core::engine::Installed| {
         println!("  Pronunciada {} (scoring), its model {}", installed.pronunciada, megabytes(installed.scorer_bytes));
         println!(
@@ -286,8 +298,17 @@ fn engines(args: &[String]) -> Outcome {
         );
         println!("  Python {}", installed.python);
     };
-    match args.first().map(String::as_str) {
-        None => {
+    let describe_second = |installed: &sov_core::engine::InstalledScorer| {
+        println!("  OpenPronounce {} (scoring), its model {}", installed.version, megabytes(installed.scorer_bytes));
+    };
+    let uv = || {
+        crate::engines::find_uv().ok_or(
+            "uv is needed to install the engines and was not found (https://docs.astral.sh/uv/; \
+             SCHOOL_OF_VOICE_UV names it)",
+        )
+    };
+    match args {
+        [] => {
             match crate::engines::installed(&settings) {
                 Some(installed) => {
                     println!("Installed in {}", paths.root().display());
@@ -295,13 +316,21 @@ fn engines(args: &[String]) -> Outcome {
                 }
                 None => println!("Not installed. `school-of-voice engines install` puts them in {}", paths.root().display()),
             }
+            match second.installed_scorer() {
+                Some(installed) => {
+                    println!("Installed in {}", second.root().display());
+                    describe_second(&installed);
+                }
+                None => println!(
+                    "OpenPronounce is not installed. `school-of-voice engines install openpronounce` puts it in {}",
+                    second.root().display()
+                ),
+            }
+            println!("Scoring with {}", settings.scorer.name());
             Ok(())
         }
-        Some("install") => {
-            let uv = crate::engines::find_uv().ok_or(
-                "uv is needed to install the engines and was not found (https://docs.astral.sh/uv/; \
-                 SCHOOL_OF_VOICE_UV names it)",
-            )?;
+        [install] if install == "install" => {
+            let uv = uv()?;
             println!("Installing into {} with {}", paths.root().display(), uv.display());
             let launch = crate::engines::launch(&settings, false, true);
             let installed =
@@ -310,7 +339,17 @@ fn engines(args: &[String]) -> Outcome {
             describe(&installed);
             Ok(())
         }
-        Some(other) => Err(format!("unknown: engines {other}")),
+        [install, engine] if install == "install" && engine == ScorerKind::OpenPronounce.id() => {
+            // The way the windows install it: whatever that engine still needs, the
+            // transcriber included.
+            let chosen = Settings { scorer: ScorerKind::OpenPronounce, ..settings };
+            println!("Installing into {}", second.root().display());
+            crate::engines::install_missing(&chosen, true, &mut |step| println!("... {step}"))?;
+            println!("Installed:");
+            second.installed_scorer().as_ref().map(describe_second).ok_or("the install left nothing behind")?;
+            Ok(())
+        }
+        _ => Err(format!("unknown: engines {}", args.join(" "))),
     }
 }
 
@@ -355,7 +394,9 @@ fn report(args: &[String]) -> Outcome {
     let settings = db.load_settings().map_err(text)?;
     let date = match args.first() {
         Some(date) => date.clone(),
-        None => report::latest_date(&db).map_err(text)?.ok_or("nothing has been scored yet: school-of-voice nightly")?,
+        None => report::latest_date(&db, &settings)
+            .map_err(text)?
+            .ok_or_else(|| format!("{} has scored nothing yet: school-of-voice nightly", settings.scorer.name()))?,
     };
     let report = report::load(&db, &date, &settings).map_err(text)?;
     let Some(overall) = report.overall() else {
@@ -427,15 +468,60 @@ fn wait_until(done: impl Fn() -> bool) {
     }
 }
 
-fn practice(args: &[String]) -> Outcome {
+/// The settings with the scoring engine named on the command line, if one was.
+fn settings_with(engine: Option<&String>) -> Result<Settings, String> {
+    let mut settings = settings();
+    if let Some(id) = engine {
+        settings.scorer = ScorerKind::from_id(id).ok_or_else(|| format!("no engine is called {id}: {}", engine_ids()))?;
+    }
+    if !crate::engines::scorer_installed(settings.scorer, &settings) {
+        return Err(format!("{} is not installed: school-of-voice engines install", settings.scorer.name()));
+    }
+    Ok(settings)
+}
+
+fn engine_ids() -> String {
+    ScorerKind::ALL.map(ScorerKind::id).join(", ")
+}
+
+fn print_try(attempt: &crate::practice::Attempt) {
+    println!("{}", crate::report_model::attempt_text(attempt));
+    println!("{}", crate::report_model::attempt_sounds(attempt).0);
+}
+
+/// Scores a recording as a try of a word, by the engine chosen or named: the way to put the
+/// same recording before both engines.
+fn score(args: &[String]) -> Outcome {
     use crate::practice::{self, Outcome as Try};
-    let [word] = args else { return Err("usage: school-of-voice practice WORD".into()) };
+    let (file, word, engine) = match args {
+        [file, word] => (file, word, None),
+        [file, word, engine] => (file, word, Some(engine)),
+        _ => return Err(format!("usage: school-of-voice score FILE WORD [ENGINE]   (16 kHz mono WAV; {})", engine_ids())),
+    };
+    let settings = settings_with(engine)?;
     let paths = DataPaths::new(data_dir());
     paths.ensure().map_err(text)?;
-    let settings = settings();
-    if crate::engines::installed(&settings).is_none() {
-        return Err("the engines are not installed: school-of-voice engines install".into());
+    let pcm = audio::wav::read(std::path::Path::new(file)).map_err(text)?;
+    match practice::judge(word, pcm, &paths, &crate::engines::judge(&settings), &Default::default(), false) {
+        Try::Scored(attempt) => {
+            print_try(&attempt);
+            Ok(())
+        }
+        Try::NothingHeard => Err("the engine did not find the word in the recording".into()),
+        Try::Failed(why) => Err(why),
     }
+}
+
+fn practice(args: &[String]) -> Outcome {
+    use crate::practice::{self, Outcome as Try};
+    let (word, engine) = match args {
+        [word] => (word, None),
+        [word, engine] => (word, Some(engine)),
+        _ => return Err(format!("usage: school-of-voice practice WORD [ENGINE]   ({})", engine_ids())),
+    };
+    let paths = DataPaths::new(data_dir());
+    paths.ensure().map_err(text)?;
+    let settings = settings_with(engine)?;
     let mut player = crate::sound::Player::new();
     println!("Listen.");
     player.say(word);
@@ -447,8 +533,7 @@ fn practice(args: &[String]) -> Outcome {
         word.clone(),
         settings.input_device.clone(),
         paths,
-        crate::engines::engine_paths(),
-        crate::engines::launch(&settings, false, false),
+        crate::engines::judge(&settings),
         Default::default(),
         move |outcome| {
             let _ = tx.send(outcome);
@@ -458,8 +543,7 @@ fn practice(args: &[String]) -> Outcome {
     drop(recording);
     match outcome {
         Try::Scored(attempt) => {
-            println!("{}", crate::report_model::attempt_text(&attempt));
-            println!("{}", crate::report_model::attempt_sounds(&attempt).0);
+            print_try(&attempt);
             println!("This is how it sounded:");
             player.play(&attempt.pcm);
             wait_until(|| !player.is_busy());
@@ -497,7 +581,9 @@ fn settings_window(args: &[String]) -> Outcome {
         .into_iter()
         .map(|device| Microphone { id: device.id, name: device.name, is_default: device.is_default })
         .collect();
-    let values = SettingsValues::new(&settings(), true, microphones, sound_output().as_ref());
+    let settings = settings();
+    let missing = crate::engines::missing(&settings);
+    let values = SettingsValues::new(&settings, true, microphones, sound_output().as_ref(), missing, Default::default());
     let png = picture(mtm, values, pane).ok_or("the window could not be drawn")?;
     std::fs::write(file, png).map_err(text)?;
     println!("{file}");

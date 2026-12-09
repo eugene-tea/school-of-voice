@@ -8,6 +8,7 @@ use sov_core::nightly::{Progress, Stage};
 use sov_core::report::{FocusWord, Occurrence, Report, STRESS, SoundHabit, Trouble};
 use sov_core::sounds;
 
+use crate::engines::Missing;
 use crate::practice::{Attempt, Grade};
 
 /// One line of the list on the left.
@@ -196,7 +197,18 @@ fn word_summary(word: &FocusWord) -> String {
     } else {
         format!("Weak {} of the {} times you said it this week.", word.weak, word.said)
     };
-    format!("Level {}, {}. {evidence}", word.level, level_name(word.level))
+    let heard = match (&word.trouble, &word.heard) {
+        (Trouble::Sound { ipa, .. }, Some(heard)) => {
+            format!(" In place of the {}, the engine heard {}.", sound_name(ipa), heard_name(heard))
+        }
+        _ => String::new(),
+    };
+    format!("Level {}, {}. {evidence}{heard}", word.level, level_name(word.level))
+}
+
+/// A sound an engine says it heard in place of another: its name, or "nothing".
+pub fn heard_name(heard: &str) -> String {
+    if heard.is_empty() { "nothing".into() } else { sound_name(heard) }
 }
 
 /// A word's sounds between slashes, and where the `marked` one is in UTF-16 units.
@@ -286,6 +298,21 @@ pub fn sound_page(habit: &SoundHabit) -> Page {
     if !habit.words.is_empty() {
         sections.push(section("Your words with it", habit.words.join(", ")));
     }
+    if !habit.heard.is_empty() {
+        let heard: Vec<String> = habit
+            .heard
+            .iter()
+            .map(|(heard, count)| format!("{}, {}", heard_name(heard), if *count == 1 { "once".into() } else { format!("{count} times") }))
+            .collect();
+        sections.push(section(
+            "What the engine heard in its place",
+            format!(
+                "{}. This is the engine's hearing: by its authors' count it mishears about one sound in ten, of a \
+                 fluent speaker too.",
+                heard.join("; ")
+            ),
+        ));
+    }
     Page {
         title: sound_name(&habit.ipa),
         sounds: known.map(|sound| (format!("/{}/", sound.ipa), Vec::new())),
@@ -319,21 +346,32 @@ pub fn empty_page() -> Page {
 /// The verdict on a practice try: the score out of 100, the grade, the sounds to work on,
 /// and the try before it to measure against.
 pub fn attempt_text(attempt: &Attempt) -> String {
-    let score = |prob: f64| (prob * 100.0).round() as i64;
-    let mut text = match attempt.grade {
+    let score = |rating: f64| (rating * 100.0).round() as i64;
+    let mut text = format!("{}: ", attempt.scorer.name());
+    text.push_str(&match attempt.grade {
         Grade::Clean => format!("✓ {} of 100. Clean.", score(attempt.score)),
         Grade::Close => format!("≈ {} of 100. Close: a listener would follow, but it is not clean yet.", score(attempt.score)),
         Grade::NotYet => format!("✗ {} of 100. Not yet: a listener would not take it for the word.", score(attempt.score)),
-    };
+    });
+    // The scale has no 100 on it for anyone: without this, 80 reads as a fifth missing.
+    if attempt.grade != Grade::Clean {
+        text.push_str(&format!(" A fluent voice gets about {}.", score(attempt.scorer.fluent_rating())));
+    }
     let mut names: Vec<String> = Vec::new();
     for sound in attempt.sounds.iter().filter(|sound| sound.weak) {
-        let name = sound_name(&sound.ipa);
+        let name = match sound.heard.as_deref() {
+            Some(heard) => format!("{} (the engine heard {})", sound_name(&sound.ipa), heard_name(heard)),
+            None => sound_name(&sound.ipa),
+        };
         if !names.contains(&name) {
             names.push(name);
         }
     }
     if !names.is_empty() {
         text.push_str(&format!(" Work on: {}.", names.join(", ")));
+    }
+    if let Some(doubt) = &attempt.doubt {
+        text.push_str(&format!(" The engine is not sure of this recording ({doubt}): try once more."));
     }
     if let Some(previous) = attempt.previous {
         text.push_str(&format!(" The try before: {}.", score(previous)));
@@ -358,7 +396,13 @@ pub enum Work {
 }
 
 /// The line at the foot of the list, and the title of the button beside it (if one shows).
-pub fn footer(work: &Work, installed: bool, waiting: i64, problem: Option<&str>) -> (String, Option<&'static str>) {
+pub fn footer(
+    work: &Work,
+    missing: Option<Missing>,
+    waiting: i64,
+    problem: Option<&str>,
+) -> (String, Option<&'static str>) {
+    let installed = missing.is_none();
     match work {
         Work::Installing(step) => (format!("Installing: {step}…"), None),
         Work::Scoring(None) => ("Starting the engines…".into(), None),
@@ -367,13 +411,20 @@ pub fn footer(work: &Work, installed: bool, waiting: i64, problem: Option<&str>)
             (format!("{what} clip {} of {}…", progress.done + 1, progress.of), None)
         }
         Work::Idle => match (problem, installed, waiting) {
-            (Some(problem), false, _) => (problem.to_owned(), Some("Install…")),
+            (Some(problem), false, _) => (problem.to_owned(), Some("Install")),
             (Some(problem), true, _) => (problem.to_owned(), (waiting > 0).then_some("Score Now")),
             (None, false, _) => (
-                "The transcriber and the scoring engine are not installed. They take about 1.9 GB and run only on \
-                 this Mac."
-                    .into(),
-                Some("Install…"),
+                match missing {
+                    Some(Missing::Scorer(kind)) => format!(
+                        "{} is chosen in Settings and is not installed. It takes about 2.3 GB and runs only on this \
+                         Mac.",
+                        kind.name()
+                    ),
+                    _ => "The transcriber and the scoring engine are not installed. They take about 1.9 GB and run \
+                          only on this Mac."
+                        .into(),
+                },
+                Some("Install"),
             ),
             (None, true, 0) => (String::new(), None),
             (None, true, 1) => ("1 clip is waiting to be scored.".into(), Some("Score Now")),
@@ -386,6 +437,7 @@ pub fn footer(work: &Work, installed: bool, waiting: i64, problem: Option<&str>)
 mod tests {
     use super::*;
     use sov_core::db::{StoredSegment, StoredWord};
+    use sov_core::engine::ScorerKind;
     use sov_core::report::ACCEPT;
 
     use crate::practice::TriedSound;
@@ -414,6 +466,7 @@ mod tests {
             weak_today: 1,
             phones: ["θ", "ɪ", "ŋ", "k"].map(String::from).to_vec(),
             weak_phones: vec![5, 0, 0, 0],
+            heard: None,
             trouble,
             occurrences: vec![occurrence(0.2), occurrence(0.9)],
         }
@@ -436,7 +489,14 @@ mod tests {
     }
 
     fn habit() -> SoundHabit {
-        SoundHabit { ipa: "θ".into(), level: 1, said: 40, weak: 30, words: vec!["think".into(), "method".into()] }
+        SoundHabit {
+            ipa: "θ".into(),
+            level: 1,
+            said: 40,
+            weak: 30,
+            words: vec!["think".into(), "method".into()],
+            heard: Vec::new(),
+        }
     }
 
     #[test]
@@ -517,6 +577,15 @@ mod tests {
         assert_eq!((sentence.start_ms, sentence.end_ms), (2_000, 3_500));
         assert_eq!((sentence.word_start_ms, sentence.word_end_ms), (2_400, 2_900));
 
+        // The second engine's hearing of the sound to work on is part of the summary.
+        let heard = FocusWord { heard: Some("s".into()), ..focus("think", 1, th()) };
+        let page = word_page(&heard, |_| None, |_| String::new(), |_| String::new());
+        assert_eq!(
+            page.summary,
+            "Level 1, every time. Weak 5 of the 7 times you said it this week. In place of the th as in think, the \
+             engine heard s as in see."
+        );
+
         let once = FocusWord { said: 1, weak: 1, level: 4, ..focus("already", 4, Trouble::Whole) };
         let page = word_page(&once, |_| None, |_| String::new(), |_| String::new());
         assert_eq!(page.summary, "Level 4, once. Said once this week, and it came out weak.");
@@ -535,6 +604,14 @@ mod tests {
         assert_eq!(page.say.as_deref(), Some("think"));
         assert_eq!(page.practice, None);
         assert_eq!(page.sections[1], section("Your words with it", "think, method"));
+        assert_eq!(page.sections.len(), 2, "the first engine names nothing in its place");
+
+        // The second engine's symbol for a sound is read as the sound, and what it heard is listed.
+        let z = SoundHabit { ipa: "ɚ".into(), heard: vec![("a".into(), 12), (String::new(), 1)], ..habit() };
+        let page = sound_page(&z);
+        assert_eq!(page.title, "er as in bird");
+        assert_eq!(page.sections[2].heading, "What the engine heard in its place");
+        assert!(page.sections[2].text.starts_with("/a/, 12 times; nothing, once. This is the engine's hearing"), "{}", page.sections[2].text);
 
         let stress = sound_page(&SoundHabit { ipa: STRESS.into(), words: vec![], ..habit() });
         assert_eq!(stress.title, "word stress");
@@ -563,40 +640,70 @@ mod tests {
     #[test]
     fn a_try_is_judged_against_the_bar_and_not_against_the_last_try() {
         let tried = |score: f64, grade: Grade, sounds: &[(&str, bool)], previous: Option<f64>| Attempt {
+            scorer: ScorerKind::Pronunciada,
             score,
             grade,
-            sounds: sounds.iter().map(|(ipa, weak)| TriedSound { ipa: (*ipa).into(), weak: *weak }).collect(),
+            doubt: None,
+            sounds: sounds.iter().map(|(ipa, weak)| TriedSound { ipa: (*ipa).into(), weak: *weak, heard: None }).collect(),
             previous,
             pcm: Vec::new(),
         };
-        let clean = tried(0.965, Grade::Clean, &[("θ", false), ("ɪ", false)], None);
-        assert_eq!(attempt_text(&clean), "✓ 97 of 100. Clean.");
+        let clean = tried(0.915, Grade::Clean, &[("θ", false), ("ɪ", false)], None);
+        assert_eq!(attempt_text(&clean), "Pronunciada: ✓ 92 of 100. Clean.");
 
-        let close = tried(0.61, Grade::Close, &[("θ", true), ("ɪ", false), ("θ", true)], Some(0.965));
+        let close = tried(0.77, Grade::Close, &[("θ", true), ("ɪ", false), ("θ", true)], Some(0.915));
         assert_eq!(
             attempt_text(&close),
-            "≈ 61 of 100. Close: a listener would follow, but it is not clean yet. Work on: th as in think. The try before: 97."
+            "Pronunciada: ≈ 77 of 100. Close: a listener would follow, but it is not clean yet. A fluent voice gets \
+             about 90. Work on: th as in think. The try before: 92."
         );
         assert_eq!(attempt_sounds(&close), ("/θ ɪ θ/".into(), vec![(1, 1), (5, 1)]));
 
-        let not_yet = tried(0.15, Grade::NotYet, &[("θ", true), ("ɪ", true)], None);
+        let not_yet = tried(0.45, Grade::NotYet, &[("θ", true), ("ɪ", true)], None);
         assert_eq!(
             attempt_text(&not_yet),
-            "✗ 15 of 100. Not yet: a listener would not take it for the word. Work on: th as in think, i as in sit."
+            "Pronunciada: ✗ 45 of 100. Not yet: a listener would not take it for the word. A fluent voice gets about \
+             90. Work on: th as in think, i as in sit."
+        );
+    }
+
+    #[test]
+    fn the_second_engine_says_what_it_heard_and_when_it_doubts_the_recording() {
+        let heard = |ipa: &str, heard: Option<&str>| TriedSound { ipa: ipa.into(), weak: heard.is_some(), heard: heard.map(str::to_owned) };
+        let doze = Attempt {
+            scorer: ScorerKind::OpenPronounce,
+            score: 0.62,
+            grade: Grade::Close,
+            doubt: Some("recording too short".into()),
+            sounds: vec![heard("ð", Some("d")), heard("oʊ", None), heard("z", Some(""))],
+            previous: None,
+            pcm: Vec::new(),
+        };
+        assert_eq!(
+            attempt_text(&doze),
+            "OpenPronounce: ≈ 62 of 100. Close: a listener would follow, but it is not clean yet. A fluent voice gets \
+             about 80. Work on: th as in this (the engine heard d as in day), z as in zoo (the engine heard \
+             nothing). The engine is not sure of this recording (recording too short): try once more."
         );
     }
 
     #[test]
     fn the_foot_of_the_list_says_what_is_needed_or_going_on() {
         let idle = Work::Idle;
-        assert_eq!(footer(&idle, true, 0, None), (String::new(), None));
-        assert_eq!(footer(&idle, true, 1, None), ("1 clip is waiting to be scored.".into(), Some("Score Now")));
-        assert_eq!(footer(&idle, true, 12, None).0, "12 clips are waiting to be scored.");
-        assert_eq!(footer(&idle, false, 12, None).1, Some("Install…"));
-        assert_eq!(footer(&idle, true, 3, Some("It stopped.")), ("It stopped.".into(), Some("Score Now")));
-        assert_eq!(footer(&Work::Installing("the models".into()), false, 0, None), ("Installing: the models…".into(), None));
+        assert_eq!(footer(&idle, None, 0, None), (String::new(), None));
+        assert_eq!(footer(&idle, None, 1, None), ("1 clip is waiting to be scored.".into(), Some("Score Now")));
+        assert_eq!(footer(&idle, None, 12, None).0, "12 clips are waiting to be scored.");
+        assert_eq!(footer(&idle, Some(Missing::Engines), 12, None).1, Some("Install"));
+        let second = footer(&idle, Some(Missing::Scorer(ScorerKind::OpenPronounce)), 12, None);
+        assert!(second.0.starts_with("OpenPronounce is chosen in Settings and is not installed."), "{}", second.0);
+        assert_eq!(second.1, Some("Install"));
+        assert_eq!(footer(&idle, None, 3, Some("It stopped.")), ("It stopped.".into(), Some("Score Now")));
+        assert_eq!(
+            footer(&Work::Installing("the models".into()), Some(Missing::Engines), 0, None),
+            ("Installing: the models…".into(), None)
+        );
         let progress = Progress { stage: Stage::Scoring, done: 2, of: 12 };
-        assert_eq!(footer(&Work::Scoring(Some(progress)), true, 12, None).0, "Scoring clip 3 of 12…");
-        assert_eq!(footer(&Work::Scoring(None), true, 12, None).0, "Starting the engines…");
+        assert_eq!(footer(&Work::Scoring(Some(progress)), None, 12, None).0, "Scoring clip 3 of 12…");
+        assert_eq!(footer(&Work::Scoring(None), None, 12, None).0, "Starting the engines…");
     }
 }

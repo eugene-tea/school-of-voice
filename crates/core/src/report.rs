@@ -23,15 +23,20 @@
 //! and, for a consonant, the probability that it came out as itself and not as the sound
 //! nearest to it. The first lets a near twin pass ("sink" for "think" scores 0.89); the
 //! second does not (0.03). A word is weak when either says so. Which sound was said instead
-//! is not reported: the engine's authors measured that guess and found it right half the
+//! is not asked of that engine: its authors measured that guess and found it right half the
 //! time.
+//!
+//! The second engine has no second question. It names the sound its recogniser heard in
+//! place of one it would not accept, and a word with such a sound is weak in the same way.
+//! Its recogniser mishears about one sound in ten of a native reading, by its authors'
+//! count, so what it heard is shown as the engine's hearing and never as a fact.
 
 use std::collections::HashMap;
 
 use serde::Serialize;
 
 use crate::db::{DailyReport, WordRow};
-use crate::{Db, Result, Settings, UnixMillis, engine};
+use crate::{Db, Result, Settings, UnixMillis};
 
 /// The engine's bar: below it a listener would probably not accept the word or the sound.
 pub const ACCEPT: f64 = 0.5;
@@ -99,6 +104,9 @@ pub struct SoundHabit {
     pub weak: u32,
     /// The person's own words in which it was weak, the most often said first.
     pub words: Vec<String>,
+    /// What an engine that names it heard in its place, and how often, the most often
+    /// first; empty for "nothing". The engine's hearing, not a fact.
+    pub heard: Vec<(String, u32)>,
 }
 
 /// What to work on in a word.
@@ -126,6 +134,8 @@ pub struct FocusWord {
     pub phones: Vec<String>,
     pub weak_phones: Vec<u32>,
     pub trouble: Trouble,
+    /// What an engine that names it heard most often in place of the sound to work on.
+    pub heard: Option<String>,
     /// Where it was said on the day of the report, the weak ones first.
     pub occurrences: Vec<Occurrence>,
 }
@@ -166,10 +176,17 @@ fn level_of_share(share: f64) -> Option<u8> {
     }
 }
 
+/// What was counted, the most often first.
+fn most_often<'a>(counts: &HashMap<&'a str, u32>) -> Vec<(&'a str, u32)> {
+    let mut counted: Vec<(&str, u32)> = counts.iter().map(|(what, count)| (*what, *count)).collect();
+    counted.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    counted
+}
+
 /// Whether a word that counts is something to work on: a listener would not accept it, or
 /// one of its consonants came out as another sound.
 fn is_weak(row: &WordRow) -> bool {
-    row.score < ACCEPT || row.phones.iter().any(|phone| phone.distinct.is_some_and(|distinct| distinct < ACCEPT))
+    row.score < ACCEPT || row.phones.iter().any(|phone| phone.is_another(ACCEPT))
 }
 
 /// Whether a scored word is evidence of anything: it was said, the transcriber was sure of
@@ -194,13 +211,13 @@ pub fn window_start(date: &str) -> String {
 
 /// The report of `date` from the words scored in the days up to it.
 pub fn load(db: &Db, date: &str, settings: &Settings) -> Result<Report> {
-    let rows = db.scored_words(engine::SCORER, &window_start(date), date)?;
+    let rows = db.scored_words(settings.scorer.id(), &window_start(date), date)?;
     Ok(build(&rows, date, &settings.ignore_words))
 }
 
-/// The newest day that has scores, if any.
-pub fn latest_date(db: &Db) -> Result<Option<String>> {
-    Ok(db.scored_dates(engine::SCORER)?.into_iter().next())
+/// The newest day the chosen engine has scores of, if any.
+pub fn latest_date(db: &Db, settings: &Settings) -> Result<Option<String>> {
+    Ok(db.scored_dates(settings.scorer.id())?.into_iter().next())
 }
 
 pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
@@ -213,6 +230,7 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
         said: u32,
         weak: u32,
         words: HashMap<&'a str, u32>,
+        heard: HashMap<&'a str, u32>,
     }
     let mut sounds: HashMap<&str, Sound> = HashMap::new();
     for row in &rows {
@@ -222,6 +240,9 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
             if phone.is_weak(ACCEPT) {
                 sound.weak += 1;
                 *sound.words.entry(row.word.as_str()).or_default() += 1;
+                if let Some(heard) = &phone.heard {
+                    *sound.heard.entry(heard.as_str()).or_default() += 1;
+                }
             }
         }
         if let Some(stress) = row.stress {
@@ -250,6 +271,7 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
                 said: sound.said,
                 weak: sound.weak,
                 words: words.into_iter().take(8).map(|(word, _)| word.to_owned()).collect(),
+                heard: most_often(&sound.heard).into_iter().take(3).map(|(heard, count)| (heard.to_owned(), count)).collect(),
             })
         })
         .collect();
@@ -276,12 +298,16 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
             }
             let phones = readings.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))?.0;
             let mut weak_phones = vec![0u32; phones.len()];
+            let mut heard_at: Vec<HashMap<&str, u32>> = vec![HashMap::new(); phones.len()];
             let mut lowest = vec![1.0f64; phones.len()];
             let mut weak_stress = 0;
             for row in &said {
                 if row.phones.len() == phones.len() && row.phones.iter().zip(&phones).all(|(a, b)| a.ipa == *b) {
                     for (index, phone) in row.phones.iter().enumerate() {
                         weak_phones[index] += u32::from(phone.is_weak(ACCEPT));
+                        if let Some(heard) = phone.heard.as_deref().filter(|_| phone.is_weak(ACCEPT)) {
+                            *heard_at[index].entry(heard).or_default() += 1;
+                        }
                         lowest[index] = lowest[index].min(phone.prob).min(phone.distinct.unwrap_or(1.0));
                     }
                 }
@@ -336,6 +362,10 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
                 weak_today,
                 phones: phones.into_iter().map(str::to_owned).collect(),
                 weak_phones,
+                heard: match &trouble {
+                    Trouble::Sound { index, .. } => most_often(&heard_at[*index]).first().map(|(heard, _)| (*heard).to_owned()),
+                    _ => None,
+                },
                 trouble,
                 occurrences,
             })
@@ -367,7 +397,8 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
 /// Renews what is kept of a day after its clips were scored: the day's summary, which goes
 /// with the day, and its averages by sound, which stay. The averages name no word.
 pub fn save_day(db: &mut Db, date: &str, settings: &Settings, now: UnixMillis) -> Result<()> {
-    let rows = db.scored_words(engine::SCORER, &window_start(date), date)?;
+    let engine = settings.scorer.id();
+    let rows = db.scored_words(engine, &window_start(date), date)?;
     let report = build(&rows, date, &settings.ignore_words);
 
     #[derive(Serialize)]
@@ -384,7 +415,7 @@ pub fn save_day(db: &mut Db, date: &str, settings: &Settings, now: UnixMillis) -
         .collect();
     db.save_daily_report(&DailyReport {
         date: date.to_owned(),
-        engine: engine::SCORER.to_owned(),
+        engine: engine.to_owned(),
         overall_score: report.overall(),
         top_words: serde_json::to_string(&top)?,
         problem_sounds: serde_json::to_string(&report.sounds)?,
@@ -403,7 +434,7 @@ pub fn save_day(db: &mut Db, date: &str, settings: &Settings, now: UnixMillis) -
     let mut averages: Vec<(String, f64, i64)> =
         sounds.into_iter().map(|(ipa, (sum, count))| (ipa.to_owned(), sum / count as f64, count)).collect();
     averages.sort_by(|a, b| a.0.cmp(&b.0));
-    db.save_sound_progress(date, engine::SCORER, &averages)
+    db.save_sound_progress(date, engine, &averages)
 }
 
 #[cfg(test)]
@@ -434,7 +465,14 @@ mod tests {
             stress: None,
             phones: phones
                 .iter()
-                .map(|(ipa, prob)| StoredPhone { ipa: (*ipa).into(), prob: *prob, start_ms: 100, end_ms: 150, distinct: None })
+                .map(|(ipa, prob)| StoredPhone {
+                    ipa: (*ipa).into(),
+                    prob: *prob,
+                    start_ms: 100,
+                    end_ms: 150,
+                    distinct: None,
+                    heard: None,
+                })
                 .collect(),
         }
     }
@@ -548,6 +586,39 @@ mod tests {
     }
 
     #[test]
+    fn a_sound_the_second_engine_heard_as_another_makes_the_word_weak_whatever_its_score() {
+        // "though" said as "dough": the word passes, and the engine would not accept the th,
+        // in place of which it heard a d.
+        let though = |th: f64, heard: Option<&str>| {
+            let mut row = said(TODAY, "though", &[("ð", th), ("oʊ", 0.9)]);
+            row.score = 0.93;
+            row.phones[0].heard = heard.map(str::to_owned);
+            row
+        };
+
+        let report = build(&[though(0.3, Some("d")), though(0.8, None)], TODAY, &[]);
+
+        let word = word(&report, "though");
+        assert_eq!((word.said, word.weak), (2, 1));
+        assert_eq!(word.trouble, Trouble::Sound { index: 0, ipa: "ð".into() });
+        assert_eq!(word.heard.as_deref(), Some("d"), "what it heard in place of the sound to work on");
+        assert_eq!((report.words, report.accepted), (2, 1));
+
+        // Said that way most of the time, the sound is a habit, with what was heard in its place.
+        let mut rows: Vec<WordRow> = (0..8).map(|_| though(0.3, Some("d"))).collect();
+        rows.extend((0..3).map(|_| though(0.2, Some(""))));
+        rows.push(though(0.9, None));
+        let report = build(&rows, TODAY, &[]);
+        let habit = report.sounds.iter().find(|sound| sound.ipa == "ð").expect("the th is a habit");
+        assert_eq!((habit.said, habit.weak), (12, 11));
+        assert_eq!(habit.heard, [("d".to_owned(), 8), (String::new(), 3)]);
+
+        // A sound it heard as another and accepted all the same is its recogniser's doubt, not the speaker's.
+        let report = build(&[though(0.8, Some("d"))], TODAY, &[]);
+        assert!(report.focus.is_empty());
+    }
+
+    #[test]
     fn words_that_are_no_evidence_are_left_out() {
         let weak = |word: &str| said(TODAY, word, &[("θ", 0.1), ("ɪ", 0.9)]);
         let rows = vec![
@@ -621,13 +692,17 @@ mod tests {
             heard: Some(0.9),
             in_dictionary: true,
             stress: None,
-            phones: vec![StoredPhone { ipa: "θ".into(), prob: th, start_ms: 0, end_ms: 50, distinct: None }],
+            phones: vec![StoredPhone { ipa: "θ".into(), prob: th, start_ms: 0, end_ms: 50, distinct: None, heard: None }],
         };
-        db.save_word_scores(clip, engine::SCORER, &[row(0, 0.2), row(1, 0.4)]).unwrap();
+        db.save_word_scores(clip, "pronunciada", &[row(0, 0.2), row(1, 0.4)]).unwrap();
 
         save_day(&mut db, &date, &Settings::default(), 5).unwrap();
 
-        let kept = db.daily_report(&date, engine::SCORER).unwrap().unwrap();
+        let kept = db.daily_report(&date, "pronunciada").unwrap().unwrap();
+        assert_eq!(latest_date(&db, &Settings::default()).unwrap(), Some(date.clone()));
+        let other = Settings { scorer: crate::engine::ScorerKind::OpenPronounce, ..Settings::default() };
+        assert_eq!(latest_date(&db, &other).unwrap(), None, "the other engine has scored nothing yet");
+        assert_eq!(load(&db, &date, &other).unwrap().words, 0);
         assert_eq!((kept.overall_score, kept.clip_count), (Some(0.0), 1));
         assert!(kept.top_words.contains("\"think\""), "{}", kept.top_words);
         let (average, count): (f64, i64) = db

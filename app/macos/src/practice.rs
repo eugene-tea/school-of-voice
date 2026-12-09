@@ -12,7 +12,7 @@ use sov_core::audio::resample::Resampler;
 use sov_core::audio::vad::{EnergyVad, SpeechDetector, trim};
 use sov_core::audio::{self, CLIP_RATE, ms_to_samples};
 use sov_core::db::PracticeAttempt;
-use sov_core::engine::{Launch, Scored, Scorer, Sidecar};
+use sov_core::engine::{Launch, Scored, Scorer, ScorerKind, Sidecar};
 use sov_core::paths::local_date;
 use sov_core::report::ACCEPT;
 use sov_core::{DataPaths, Db, engine, now_ms};
@@ -27,19 +27,23 @@ const POLL: Duration = Duration::from_millis(40);
 /// process.
 pub type SharedEngine = Arc<Mutex<Option<Sidecar>>>;
 
-/// A try is clean from here up, with every sound in place.
+/// How a try is judged.
 ///
-/// The bar of the nightly run ([`ACCEPT`]) asks whether a listener would take the word at
-/// all, and that is too little to practise against: with it, "directly" and "tirectory"
-/// passed as "directory" (0.66 and 0.60), and so did every careless try of the first person
-/// to use this (0.61 to 0.77, next to 0.97 for a careful one). Said right in the Mac's own
-/// voices the word scored 0.82 to 0.95. The price of the higher bar: about one right word in
-/// seven of the Mac's best voice lands under it, and is asked for once more.
-pub const CLEAN: f64 = 0.8;
-
+/// An engine gives two kinds of number. Its probabilities are verdicts: would a listener
+/// take this word, this sound? They sit near 1 for anything a listener would take, an
+/// accent included, so they say "not yet" and little else. Its rating is the grade: how
+/// accurately the recording was said, on the scale of the people the engine learned from,
+/// where a fluent voice gets about [`ScorerKind::fluent_rating`] and never 1. The rating is
+/// the number shown, and a try is clean from [`ScorerKind::clean_rating`] up with every
+/// sound in place.
+///
+/// Measured on 2026-12-09 with a voice of the Mac saying 17 words right and 18 near misses
+/// of them ("sink" for "think", "directly" for "directory"): the first engine called 15 of
+/// the right ones clean and 3 of the near misses; the second 12 and 1. A right word is asked
+/// for once more that often.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grade {
-    /// [`CLEAN`] or better, and no sound under the bar.
+    /// The engine's clean rating or better, and no sound under the bar.
     Clean,
     /// A listener would take it, and would hear that something is off.
     Close,
@@ -53,13 +57,20 @@ pub struct TriedSound {
     pub ipa: String,
     /// The one to work on: under the bar, or the lowest of a try that was not clean.
     pub weak: bool,
+    /// What the engine heard in its place, when it would not accept the sound and names
+    /// one; empty when it heard none. The engine's hearing, not a fact.
+    pub heard: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attempt {
-    /// The probability that a listener would accept the word.
+    /// The engine that judged it.
+    pub scorer: ScorerKind,
+    /// The engine's rating of the try, 0 to 1: the number shown.
     pub score: f64,
     pub grade: Grade,
+    /// Why the engine doubts its own answer about this recording, when it does.
+    pub doubt: Option<String>,
     /// The word's sounds, in order.
     pub sounds: Vec<TriedSound>,
     /// The score of the try before this one, on any day still remembered.
@@ -93,13 +104,20 @@ impl Drop for Recording {
     }
 }
 
+/// The engine a try is scored by: which one, where its environment is, how it is started.
+#[derive(Debug, Clone)]
+pub struct Judge {
+    pub scorer: ScorerKind,
+    pub engines: engine::EnginePaths,
+    pub launch: Launch,
+}
+
 /// Starts recording `word` from `device`. `done` gets the outcome on the recording's thread.
 pub fn start(
     word: String,
     device: Option<String>,
     paths: DataPaths,
-    engines: engine::EnginePaths,
-    launch: Launch,
+    by: Judge,
     shared: SharedEngine,
     done: impl FnOnce(Outcome) + Send + 'static,
 ) -> Recording {
@@ -107,7 +125,7 @@ pub fn start(
     let asked = stop.clone();
     let spawned = std::thread::Builder::new().name("practice".into()).spawn(move || {
         let outcome = match record(device.as_deref(), &asked) {
-            Ok(Some(pcm)) => judge(&word, pcm, &paths, &engines, &launch, &shared),
+            Ok(Some(pcm)) => judge(&word, pcm, &paths, &by, &shared, true),
             Ok(None) => Outcome::NothingHeard,
             Err(why) => Outcome::Failed(why),
         };
@@ -146,14 +164,9 @@ fn record(device: Option<&str>, stop: &AtomicBool) -> Result<Option<Vec<f32>>, S
     Ok(trim(&pcm, &speech, ms_to_samples(200), ms_to_samples(300)).map(|trimmed| trimmed.pcm))
 }
 
-fn judge(
-    word: &str,
-    pcm: Vec<f32>,
-    paths: &DataPaths,
-    engines: &engine::EnginePaths,
-    launch: &Launch,
-    shared: &SharedEngine,
-) -> Outcome {
+/// Has `pcm` (16 kHz) scored as a try of `word`. `note`: the try is kept, to measure the
+/// next one against; a recording scored from a terminal is not a try of the person's.
+pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &SharedEngine, note: bool) -> Outcome {
     let text = |err: sov_core::Error| Outcome::Failed(err.to_string());
     let dir = paths.work_dir().join(format!("practice-{}", std::process::id()));
     if let Err(err) = std::fs::create_dir_all(&dir) {
@@ -167,7 +180,7 @@ fn judge(
         let mut engine = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let started = match engine.as_mut() {
             Some(sidecar) => Ok(sidecar),
-            None => Sidecar::start(engines, launch).map(|sidecar| engine.insert(sidecar)),
+            None => Sidecar::start(&by.engines, &by.launch).map(|sidecar| engine.insert(sidecar)),
         };
         let scored = started.and_then(|sidecar| sidecar.score(&wav, word));
         if matches!(scored, Err(sov_core::Error::EngineDown(_))) {
@@ -181,34 +194,40 @@ fn judge(
         Ok(scored) => scored,
         Err(err) => return text(err),
     };
-    let Some((score, grade, sounds)) = grade(&scored) else {
+    let Some((score, grade, sounds)) = grade(&scored, by.scorer) else {
         return Outcome::NothingHeard;
     };
-    let previous = remember(word, score, paths);
-    Outcome::Scored(Attempt { score, grade, sounds, previous, pcm })
+    let doubt = scored
+        .audio
+        .filter(|check| check.retry_recommended)
+        .map(|check| if check.issues.is_empty() { "a poor recording".into() } else { check.issues.join(", ").replace('_', " ") });
+    let previous = if note { remember(word, score, by.scorer, paths) } else { None };
+    Outcome::Scored(Attempt { scorer: by.scorer, score, grade, doubt, sounds, previous, pcm })
 }
 
-/// The score, the grade and the sounds of a try. `None`: the engine did not find the word
+/// The rating, the grade and the sounds of a try. `None`: the engine did not find the word
 /// in the recording.
-pub fn grade(scored: &Scored) -> Option<(f64, Grade, Vec<TriedSound>)> {
+pub fn grade(scored: &Scored, scorer: ScorerKind) -> Option<(f64, Grade, Vec<TriedSound>)> {
     if scored.words.iter().any(|word| word.omitted) {
         return None;
     }
     // One word was asked for; a word the engine cut in two is judged by its weakest part.
-    let score = scored.words.iter().map(|word| word.prob).min_by(f64::total_cmp)?;
+    let accepted = scored.words.iter().map(|word| word.prob).min_by(f64::total_cmp)?;
+    // An engine that gives no rating is shown by its verdict.
+    let score = scored.rating.unwrap_or(accepted);
     let phones: Vec<_> = scored.words.iter().flat_map(|word| &word.phones).collect();
     // A near twin of a sound passes the first question and not the second: "sink" for "think".
     let mut sounds: Vec<TriedSound> = phones
         .iter()
-        .map(|phone| TriedSound {
-            ipa: phone.ipa.clone(),
-            weak: phone.prob < ACCEPT || phone.distinct.is_some_and(|distinct| distinct < ACCEPT),
+        .map(|phone| {
+            let weak = phone.prob < ACCEPT || phone.distinct.is_some_and(|distinct| distinct < ACCEPT);
+            TriedSound { ipa: phone.ipa.clone(), weak, heard: phone.heard.clone().filter(|_| weak) }
         })
         .collect();
     let in_place = !sounds.iter().any(|sound| sound.weak);
     let grade = match score {
-        score if score < ACCEPT => Grade::NotYet,
-        score if score >= CLEAN && in_place => Grade::Clean,
+        _ if accepted < ACCEPT => Grade::NotYet,
+        score if score >= scorer.clean_rating() && in_place => Grade::Clean,
         _ => Grade::Close,
     };
     // A try that is not clean always says where to look: with no sound under the bar, at
@@ -222,16 +241,17 @@ pub fn grade(scored: &Scored) -> Option<(f64, Grade, Vec<TriedSound>)> {
     Some((score, grade, sounds))
 }
 
-/// Notes the try (the word and its score, never the sound), with a connection of this
-/// thread's own, and gives the score of the try before it.
-fn remember(word: &str, score: f64, paths: &DataPaths) -> Option<f64> {
+/// Notes the try (the word and its rating, never the sound), with a connection of this
+/// thread's own, and gives the rating of the try before it by the same engine: the two
+/// engines' ratings are on different scales.
+fn remember(word: &str, score: f64, scorer: ScorerKind, paths: &DataPaths) -> Option<f64> {
     let now = now_ms();
     let noted = Db::open(&paths.db()).and_then(|db| {
-        let previous = db.last_practice_attempt(word, engine::SCORER)?.map(|attempt| attempt.score);
+        let previous = db.last_practice_attempt(word, scorer.id())?.map(|attempt| attempt.score);
         db.insert_practice_attempt(&PracticeAttempt {
             date: local_date(now),
             word: word.to_owned(),
-            engine: engine::SCORER.to_owned(),
+            engine: scorer.id().to_owned(),
             score,
             previous_score: previous,
             attempted_at: now,
@@ -297,15 +317,25 @@ mod tests {
 
     use super::*;
 
-    /// A try of one word: its score, and each sound with its two probabilities.
-    fn tried(prob: f64, phones: &[(&str, f64, Option<f64>)]) -> Scored {
+    use ScorerKind::{OpenPronounce, Pronunciada};
+
+    /// A try of one word: the engine's rating of it, its verdict on the word, and each
+    /// sound with its two probabilities.
+    fn tried(rating: f64, prob: f64, phones: &[(&str, f64, Option<f64>)]) -> Scored {
         let phones = phones
             .iter()
-            .map(|(ipa, prob, distinct)| ScoredPhone { ipa: (*ipa).into(), prob: *prob, start: 0.0, end: 0.0, distinct: *distinct })
+            .map(|(ipa, prob, distinct)| ScoredPhone {
+                ipa: (*ipa).into(),
+                prob: *prob,
+                start: 0.0,
+                end: 0.0,
+                distinct: *distinct,
+                heard: None,
+            })
             .collect();
         let word =
             ScoredWord { text: "word".into(), prob, start: 0.0, end: 0.5, omitted: false, stress_prob: None, phones, syllables: vec![] };
-        Scored { engine: "test".into(), prob, words: vec![word], warnings: vec![], audio: None }
+        Scored { engine: "test".into(), rating: Some(rating), words: vec![word], warnings: vec![], audio: None }
     }
 
     fn weak(sounds: &[TriedSound]) -> Vec<&str> {
@@ -314,42 +344,77 @@ mod tests {
 
     #[test]
     fn a_careful_try_is_clean_and_a_careless_one_is_only_close() {
-        // The scores of the engine for "directory" said right, and said as "tirectory".
-        let right = tried(0.95, &[("d", 0.61, Some(0.95)), ("ɜ˞", 0.97, None), ("k", 0.98, Some(1.0))]);
-        let (score, grade_of, sounds) = grade(&right).unwrap();
-        assert_eq!((score, grade_of), (0.95, Grade::Clean));
+        // What the first engine gave "directory" said right by a voice of the Mac, and said
+        // as "tirectory".
+        let right = tried(0.89, 0.94, &[("d", 0.62, Some(0.95)), ("ɜ˞", 0.97, None), ("k", 0.98, Some(1.0))]);
+        let (score, grade_of, sounds) = grade(&right, Pronunciada).unwrap();
+        assert_eq!((score, grade_of), (0.89, Grade::Clean), "the number shown is the rating");
         assert!(weak(&sounds).is_empty());
 
-        let off = tried(0.60, &[("d", 0.26, Some(0.82)), ("ɜ˞", 0.37, None), ("k", 0.94, Some(1.0))]);
-        let (_, grade_of, sounds) = grade(&off).unwrap();
-        assert_eq!(grade_of, Grade::Close, "the nightly bar would have let it pass");
+        let off = tried(0.84, 0.61, &[("d", 0.26, Some(0.82)), ("ɜ˞", 0.37, None), ("k", 0.94, Some(1.0))]);
+        let (_, grade_of, sounds) = grade(&off, Pronunciada).unwrap();
+        assert_eq!(grade_of, Grade::Close, "a listener would take it, and it is not clean");
         assert_eq!(weak(&sounds), ["d", "ɜ˞"]);
     }
 
     #[test]
-    fn a_try_under_the_clean_bar_with_no_sound_under_its_own_names_the_lowest_sound() {
-        let (_, grade_of, sounds) = grade(&tried(0.72, &[("d", 0.71, Some(0.9)), ("ɜ˞", 0.58, None), ("i", 0.9, None)])).unwrap();
-        assert_eq!(grade_of, Grade::Close);
-        assert_eq!(weak(&sounds), ["ɜ˞"]);
+    fn a_word_a_listener_would_take_is_not_clean_for_that_alone() {
+        // Said with an accent: the verdict is near 1 on the word and on every sound, and the
+        // rating is where the first person's own words were (0.77 in the middle).
+        let accented = tried(0.77, 0.99, &[("n", 0.99, Some(1.0)), ("ɛ", 0.98, None), ("v", 0.97, Some(0.9)), ("ɜ˞", 0.71, None)]);
+        let (score, grade_of, sounds) = grade(&accented, Pronunciada).unwrap();
+        assert_eq!((score, grade_of), (0.77, Grade::Close));
+        assert_eq!(weak(&sounds), ["ɜ˞"], "with no sound under the bar, the lowest is the one to look at");
+    }
+
+    #[test]
+    fn each_engine_has_a_bar_of_its_own() {
+        // The second engine gives a fluent voice about 0.8: 0.78 is clean by it and not by the first.
+        let sounds = [("w", 0.99, None), ("ɚ", 0.98, None), ("k", 0.99, None)];
+        assert_eq!(grade(&tried(0.78, 1.0, &sounds), OpenPronounce).unwrap().1, Grade::Clean);
+        assert_eq!(grade(&tried(0.78, 1.0, &sounds), Pronunciada).unwrap().1, Grade::Close);
     }
 
     #[test]
     fn a_near_twin_is_not_clean_however_high_the_word_scores() {
-        // "sink" for "think": the word passes, the th did not come out as itself.
-        let (_, grade_of, sounds) = grade(&tried(0.89, &[("θ", 0.7, Some(0.03)), ("ɪ", 0.9, None), ("k", 0.9, Some(1.0))])).unwrap();
+        // "sink" for "think" by the first engine: the word passes, the th did not come out as itself.
+        let (_, grade_of, sounds) =
+            grade(&tried(0.88, 0.89, &[("θ", 0.58, Some(0.03)), ("ɪ", 0.9, None), ("k", 0.9, Some(1.0))]), Pronunciada).unwrap();
         assert_eq!(grade_of, Grade::Close);
         assert_eq!(weak(&sounds), ["θ"]);
     }
 
     #[test]
+    fn what_the_second_engine_heard_is_kept_for_the_sounds_it_would_not_accept() {
+        // "doze" for "those": the word passes; it heard a d for the th and an s for the z.
+        let mut doze = tried(0.62, 0.82, &[("ð", 0.48, None), ("oʊ", 0.93, None), ("z", 0.40, None)]);
+        doze.words[0].phones[0].heard = Some("d".into());
+        doze.words[0].phones[1].heard = Some("o".into());
+        doze.words[0].phones[2].heard = Some("s".into());
+        let (score, grade_of, sounds) = grade(&doze, OpenPronounce).unwrap();
+        assert_eq!((score, grade_of), (0.62, Grade::Close));
+        let heard: Vec<_> = sounds.iter().map(|sound| sound.heard.as_deref()).collect();
+        assert_eq!(heard, [Some("d"), None, Some("s")], "a sound it accepted is not second-guessed");
+    }
+
+    #[test]
+    fn an_engine_without_a_rating_is_shown_by_its_verdict() {
+        let mut plain = tried(0.0, 0.93, &[("d", 0.9, None)]);
+        plain.rating = None;
+        assert_eq!(grade(&plain, Pronunciada).unwrap().0, 0.93);
+    }
+
+    #[test]
     fn a_word_a_listener_would_not_take_is_not_yet_and_a_word_not_found_is_no_try() {
-        let (_, grade_of, _) = grade(&tried(0.15, &[("d", 0.42, Some(0.8)), ("ɜ˞", 0.25, None)])).unwrap();
+        // A rating that would be close does not save a word the engine would not accept.
+        let (_, grade_of, _) = grade(&tried(0.63, 0.24, &[("θ", 0.20, Some(0.28)), ("ɹ", 0.9, Some(1.0))]), Pronunciada).unwrap();
         assert_eq!(grade_of, Grade::NotYet);
 
-        let mut missing = tried(0.0, &[("d", 0.1, None)]);
+        let mut missing = tried(0.0, 0.0, &[("d", 0.1, None)]);
         missing.words[0].omitted = true;
-        assert_eq!(grade(&missing), None);
-        assert_eq!(grade(&Scored { engine: "test".into(), prob: 0.0, words: vec![], warnings: vec![], audio: None }), None);
+        assert_eq!(grade(&missing, Pronunciada), None);
+        let empty = Scored { engine: "test".into(), rating: None, words: vec![], warnings: vec![], audio: None };
+        assert_eq!(grade(&empty, Pronunciada), None);
     }
 
     fn tone(ms: u32, level: f32) -> Vec<f32> {

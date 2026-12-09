@@ -30,7 +30,8 @@
   recorded only when they asked for it, and only while the sound is on headphones, where
   the microphone hears nobody else.
 - **Upstream engines, not forks.** Pronunciation engines are pinned upstream packages behind
-  a `Scorer` trait. Their scoring logic is never ported or copied.
+  a `Scorer` trait. Their scoring logic is never ported or copied. The one under the AGPL
+  is never bundled either: a person downloads it, and it runs as a process of its own.
 - **Portable core.** Everything that is the same on every OS is in `crates/core`, written
   against the traits of `crates/platform`. An OS adds implementations of those traits and an
   app of its own with a native UI; it does not touch the core.
@@ -170,8 +171,56 @@ nothing. It is started without the network unless the install is running, so a m
 model is an error and never a download. An answer says whether a failure is this
 recording's (the run goes on) or the setup's (the run ends, and the clips wait).
 
-The core sees two traits, `Transcriber` and `Scorer`. A second engine, or one that runs in
+The core sees two traits, `Transcriber` and `Scorer`. Another engine, or one that runs in
 the app's own process, is a new implementation of a trait.
+
+### Two scorers (`ScorerKind`)
+
+The settings name the scorer: Pronunciada, or OpenPronounce. The second is under the AGPL,
+so it is kept apart in every way. It has a project of its own (`scoring/openpronounce/`,
+with its own lock file), an environment of its own (`engines/openpronounce/` in the data
+folder, sharing only the Python that uv installed), is downloaded only when a person has
+chosen it and asks for the install, and runs only as a process of its own, started from a
+script of this repository that speaks the same lines of JSON. Nothing of it is in the app
+or in the first install, and a test holds that.
+
+Its script asks for less than the engine offers. By default OpenPronounce compares a
+recording with a synthetic reading of the sentence, and its default voice for that is a
+service on the network, which would be sent the words that were said: that part is turned
+off, and so is its own transcription, which the app has done already. What is left is its
+sound recogniser and the models that score what it heard.
+
+Both answer in one shape (`Scored`):
+
+- **A rating** of the whole recording, 0 to 1: how accurately it was said, on the scale of
+  the people whose ratings the engine learned from. A fluent voice gets about 0.9 from the
+  first engine and 0.8 from the second (`ScorerKind::fluent_rating`), never 1.
+- **A verdict** on each word and each sound: the probability that a listener (the first
+  engine) or a rater (the second) would accept it. It is near 1 for anything that can be
+  followed, an accent included.
+- From the first engine, for each consonant, the probability that it **came out as itself**
+  and not as its nearest twin. From the second, the sound it **heard in place** of one.
+
+Each engine's scores are kept under its name, and the nightly run scores for the engine
+chosen every clip that has a transcript and no scores of that engine: the ones just
+transcribed, and after a change the ones only the other engine has scored. Transcripts are
+made once and serve both. A clip one engine scored and the other will not judge stays as it
+is, with a note (`clip_skips`) that the other has looked.
+
+Measured on 2026-12-09, on twelve clips of the first person to use the app and on a voice of
+the Mac (59 single words, then 17 words said right and 18 near misses of them):
+
+- The verdict does not tell an accent from none: the middle word of the person's dictation
+  got 0.96 from the first engine, and the second reported 2 words of 213.
+- The rating does: single words of the person's got 0.77 in the middle from the first
+  engine, the Mac's voice 0.92 (0.87 at its lowest tenth).
+- Of the 18 near misses ("sink" for "think", "light" for "right") the first engine let 3
+  pass as clean ("this" for "these", "problems" for "problem", "becows" for "because") and
+  the second 1 ("virgin" for "version"). Of the 17 right words the first engine refused 2
+  and the second 5, all five for a z or a t at the end of the word.
+- What the second engine heard in place of a sound was the sound that was said in most of
+  the near misses (s for th, w for v, l for r, d for th). It also hears an s for the z at
+  the end of "these" said by the Mac's own voice.
 
 ## The nightly run (`nightly.rs`)
 
@@ -211,7 +260,10 @@ down by chance. The report's work is to keep the list short and in the right ord
   words of grammar (fluent speakers shorten those, and the engine hears a shortened word as
   a weak one), not on the person's list of words to leave out.
 - **What is weak.** A word a listener would probably not accept (below 0.5, the bar the
-  engine's authors set), or one with a consonant that came out as another sound.
+  first engine's authors set), or one with a consonant that came out as another sound. For
+  the second engine that is a sound it would not accept and heard as another; what it
+  heard most often is kept with the word and with the sound, and shown as the engine's
+  hearing.
 - **The levels.** By how often, at the low end of what the count supports (three weak of
   three is 0.75; one of one is 0.5): 1, every time; 2, often; 3, sometimes; 4, once. A
   sound said ten times or more gets a level of its own, and a word takes the level of the
@@ -239,14 +291,18 @@ the one to work on marked, how that sound is made, and the sentences it was said
 - **Practice** records a word (`practice.rs`), ends when the word is over, and has it scored
   at once by an engine process that lives as long as the window. The recording is kept in
   memory, to be heard back.
-- **A try has three grades**, and its bar is higher than the night's. The night asks whether
-  a listener would take the word at all (0.5), which keeps the morning's list short; held
-  to that, practice accepted every careless try. A try is *clean* at 0.8 or more with every
-  sound over its own bar and every consonant come out as itself, *close* between the two
-  bars, and *not yet* under the lower one. A try that is not clean names the sounds under
-  the bar, or the lowest one when none is. The grade is against the bar; the score of the
-  try before is shown next to it and decides nothing, because the same recording can score
-  differently through two microphones.
+- **A try shows the engine's rating, and has three grades.** The night asks whether a
+  listener would take a word at all (a verdict of 0.5), which keeps the morning's list
+  short; a verdict is near 1 for any word that passes, so it is no number to practise
+  against. A try is *not yet* when the engine would not accept the word, *clean* when its
+  rating reaches the engine's bar (0.85 and 0.7, where the lowest tenth of a fluent voice's
+  words began) with every sound accepted and every consonant come out as itself, and
+  *close* otherwise. A try that is not clean names the sounds the engine would not accept,
+  with what the second engine heard in their place, or the lowest sound when it accepted
+  all of them, and says what a fluent voice gets. When the engine doubts the recording
+  itself, the try says so. The grade is against the bar; the rating of the try before, by
+  the same engine, is shown next to it and decides nothing, because the same recording can
+  score differently through two microphones.
 
 What the window says is decided in `report_model.rs`, as plain data, and tested there; the
 window lays it out. `school-of-voice window` draws it into a PNG without showing it.
@@ -257,7 +313,11 @@ In the shape of a Mac app's Settings: a toolbar of panes, one shown at a time, t
 titled after it and as tall as it. A pane is a column of rows: a title, a grey line that
 says what the setting does, and a standard control at the trailing edge.
 
-- **General:** the microphone, the days recordings are kept, the time of the nightly run.
+- **General:** the microphone, the days recordings are kept, the time of the nightly run,
+  and the scoring engine. While what the engine chosen needs is not installed, a row under
+  it says so and has an Install button; during the install the row names each step beside
+  a spinner, and a failure is shown there with its reason. The app runs the install
+  (`engines::install_missing`, one at a time whoever asks) and the window only shows it.
 - **Meetings:** whether a person's own side of meetings is recorded, whether where the
   sound goes now counts as headphones, and a line that says what would happen to a meeting
   held now.
@@ -322,13 +382,15 @@ is purged with everything else.
 | clips | path, start, duration, the app, status | 7 days |
 | transcripts | text, the segments with their words, times and confidence | 7 days |
 | word_scores | word, where it is in the clip, score, its sounds, engine | 7 days |
+| clip_skips | a clip an engine would not judge, and its reason | with the clip |
 | daily_reports | overall score, top words, problem sounds, engine | 7 days |
-| practice_attempts | word, score, the score before | 7 days |
+| practice_attempts | word, rating, the rating before, engine | 7 days |
 | progress_stats | date, sound, average score, count | for good |
 | settings | one JSON value | |
 
 `engine` is in the keys of everything scored, so two engines can score the same day side by
-side.
+side. A sound's row in `word_scores` holds what the second engine heard in its place, and
+goes with the word.
 
 ## Calls outside the SDK
 
@@ -351,9 +413,9 @@ process tree.
 - **Speech detection without a model, for now.** Silero through ONNX Runtime would add
   about 20 MB to a 5 MB app for a job the level threshold does. whisper.cpp, which the
   nightly run needs anyway, has Silero built in: that is the plan for it.
-- **OpenPronounce's license.** Its repository says AGPL-3.0, not MIT as the plan had it. It
-  can still be an optional engine the person downloads and that runs as a separate process,
-  but it cannot be bundled or linked into an MIT app. Pronunciada (Apache-2.0) stays the
+- **OpenPronounce's license.** Its repository says AGPL-3.0 from version 1.0 on, not MIT
+  as the plan had it. So it is an engine the person downloads and that runs as a separate
+  process, never bundled or linked into an MIT app. Pronunciada (Apache-2.0) stays the
   default.
 - **Per-word statistics are not anonymous.** A list of the words someone says is content.
   The plan kept per-word averages for good; here only averages by sound are kept.
