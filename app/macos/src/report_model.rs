@@ -4,6 +4,7 @@
 use chrono::NaiveDate;
 use sov_core::UnixMillis;
 use sov_core::db::StoredTranscript;
+use sov_core::engine::ScorerKind;
 use sov_core::nightly::{Progress, Stage};
 use sov_core::report::{FocusWord, Occurrence, Report, STRESS, SoundHabit, Trouble};
 use sov_core::sounds;
@@ -132,6 +133,17 @@ pub struct Sentence {
     /// The word in its clip.
     pub word_start_ms: i64,
     pub word_end_ms: i64,
+}
+
+/// The line under the window's title: how much there is to work on, and whose judgment it is.
+pub fn subtitle(report: Option<&Report>, scorer: ScorerKind) -> String {
+    let count = match report.map(|report| report.focus.len()) {
+        None => return format!("Nothing scored by {} yet", scorer.name()),
+        Some(0) => "Nothing to work on".to_owned(),
+        Some(1) => "1 word to work on".to_owned(),
+        Some(count) => format!("{count} words to work on"),
+    };
+    format!("{count} · scored by {}", scorer.name())
 }
 
 /// The day as a whole.
@@ -437,7 +449,6 @@ pub fn footer(
 mod tests {
     use super::*;
     use sov_core::db::{StoredSegment, StoredWord};
-    use sov_core::engine::ScorerKind;
     use sov_core::report::ACCEPT;
 
     use crate::practice::TriedSound;
@@ -685,6 +696,16 @@ mod tests {
              about 80. Work on: th as in this (the engine heard d as in day), z as in zoo (the engine heard \
              nothing). The engine is not sure of this recording (recording too short): try once more."
         );
+    }
+
+    #[test]
+    fn the_line_under_the_title_counts_the_words_and_names_the_engine() {
+        assert_eq!(subtitle(None, ScorerKind::OpenPronounce), "Nothing scored by OpenPronounce yet");
+        let day = |words: Vec<FocusWord>| report(words, vec![]);
+        assert_eq!(subtitle(Some(&day(vec![])), ScorerKind::Pronunciada), "Nothing to work on · scored by Pronunciada");
+        assert_eq!(subtitle(Some(&day(vec![focus("think", 1, th())])), ScorerKind::Pronunciada), "1 word to work on · scored by Pronunciada");
+        let two = day(vec![focus("think", 1, th()), focus("three", 2, th())]);
+        assert_eq!(subtitle(Some(&two), ScorerKind::OpenPronounce), "2 words to work on · scored by OpenPronounce");
     }
 
     #[test]

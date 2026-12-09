@@ -29,7 +29,8 @@ There is no download yet. It builds from source (below).
 ## The report
 
 **Open Report…** in the menu (or opening the app again) shows the day in the manner of the
-Dictionary app: a list of words on the left, a word's page on the right.
+Dictionary app: a sidebar of words, a word's page beside it set like a dictionary entry,
+and the day and the length of the list in the toolbar.
 
 A day of dictation is thousands of words, and any scoring engine marks some of a fluent
 speaker's words down by chance. So the list is short and sorted by evidence, in four levels:

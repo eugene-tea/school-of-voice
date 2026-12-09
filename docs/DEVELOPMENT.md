@@ -145,8 +145,9 @@ What this taught on 12-07, on the first four real clips:
 
 ## Checking the report by hand
 
-- [ ] **Open Report…** shows the newest day; the list is the day, the words under their
-      levels, then the sounds. Opening the app again from the Finder shows the same window.
+- [ ] **Open Report…** shows the newest day; the sidebar is the day, the words under their
+      levels, then the sounds, and can be dragged wider; the toolbar has the day and Top
+      10 or 20 at its trailing edge, and under the title the count of words and the engine. Opening the app again from the Finder shows the same window.
 - [ ] A word's page: the sound to work on is heavier and underlined; Hear It says the word;
       Hear Yourself plays the word from the clip; a sentence's button plays the sentence.
 - [ ] Practice: the button turns to Stop, ends by itself after the word, and the verdict

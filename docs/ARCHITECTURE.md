@@ -276,8 +276,15 @@ the leave-out list is gone from it at once.
 
 ## The report window (`report_window.rs`, `report_model.rs`)
 
-In the manner of the Dictionary app: a list on the left (the day, the words under their
-levels, the sounds that are habits), a page on the right. A word's page has its sounds with
+In the manner of the Dictionary app: a sidebar (the day, the words under their levels, the
+sounds that are habits), a page beside it, and a toolbar with the day and the length of the
+list. The window is AppKit's split view controller with a sidebar item, so the sidebar's
+material, its full height under the title bar and the line beside it are the system's in
+every appearance; the list is a table in the source-list style. The title has a subtitle
+that counts the words to work on and names the engine. The page is set as a dictionary sets
+an entry: the system's serif face for what is read (the headword heavy, its sounds grey
+beside it, a person's own sentences in italics), the plain face for labels, a hairline
+under each label, and a column no wider than reads well. A word's page has its sounds with
 the one to work on marked, how that sound is made, and the sentences it was said in.
 
 - **Hear It** is the Mac's voice (`AVSpeechSynthesizer`): the best American English voice

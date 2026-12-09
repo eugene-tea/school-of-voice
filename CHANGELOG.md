@@ -4,6 +4,13 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+- **The report window looks like the Dictionary app.** The list of words is a sidebar of
+  the Mac's own kind, grey and the full height of the window. The day and the number of
+  words to list are in the toolbar, beside the title and a line that counts the words to
+  work on and names the engine that scored them. A word's page is set like a dictionary
+  entry: the word heavy and in the serif face with its sounds beside it, what is to be
+  read in the serif face, small spaced labels over a hairline for each part, and your own
+  sentences in italics with a round play button.
 - **A practice try shows a rating, where it showed a verdict.** The number was the engine's
   probability that a listener would accept the word, which is 99 for almost any word that
   can be understood, with an accent or without. It is now the engine's rating of how

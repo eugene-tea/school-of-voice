@@ -14,8 +14,10 @@ the first four real clips. None of it has been heard by a person yet.
       Hear It, and Practice accepted every way of saying "directory". Second use, 12-09:
       words said with an accent that the person could hear got 99 most of the time. All
       three are changed (playback at the voice's level; three grades; the rating shown in
-      place of the verdict) and are to be tried again by ear. Still open: the window with
-      VoiceOver and in light mode.
+      place of the verdict) and are to be tried again by ear. The window's look was made
+      over on 12-09 after the Dictionary app and seen on screen in light and dark, in a
+      copy that was not in front. Still open: the window in front and in use by a person,
+      at its narrowest, and with VoiceOver.
 - [ ] **The two engines side by side, by a person.** On 12-09 both were run on files: the
       Mac's voice saying words right and as near misses, and words cut out of real clips.
       Not done yet: a person practising the same words with each engine and saying which
