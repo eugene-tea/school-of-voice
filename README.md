@@ -18,9 +18,11 @@ Early, and the whole loop runs: capture during the day, scoring at night, the re
 practice.
 
 - **Works now:** the menu bar item, recording alongside dictation, the nightly run, the
-  report window with playback and practice, and the purge after 7 days.
-- **Not yet:** a settings window, launch at login, a first-launch setup. [PLAN.md](PLAN.md)
-  has the order, and what has not been checked by a person yet.
+  report window with playback and practice, the Settings window, and the purge after 7
+  days.
+- **Not yet:** launch at login, a first-launch setup, and choosing in Settings which apps
+  are recorded. [PLAN.md](PLAN.md) has the order, and what has not been checked by a person
+  yet.
 
 There is no download yet. It builds from source (below).
 
@@ -64,13 +66,14 @@ folder removes them.
 - **Never the other side of a call.** While FaceTime, Zoom, Teams, Slack, Discord or
   another call app has the microphone, or is in front, nothing is recorded. Browsers count
   as call apps, since a meeting in a browser looks like any other tab.
-- **Your own side of meetings, if you ask for it.** **Record My Side of Meetings** in the
-  menu is off until you tick it. With it on, a meeting in a browser, Zoom, Teams, Webex or
-  Slack is recorded from your microphone, and only while the sound is on headphones. On
-  speakers the microphone would hear the others, so nothing is recorded and the menu says
-  why. The Mac knows its own headphone jack and Bluetooth headsets; for anything else (a
-  USB headset) the menu has **Treat “…” as Headphones**. Private calls (FaceTime, the
-  phone, WhatsApp, Signal and the like) are never recorded, whatever is ticked.
+- **Your own side of meetings, if you ask for it.** **Record my side of meetings** in
+  Settings is off until you turn it on. With it on, a meeting in a browser, Zoom, Teams,
+  Webex or Slack is recorded from your microphone, and only while the sound is on
+  headphones. On speakers the microphone would hear the others, so nothing is recorded and
+  the menu says why. The Mac knows its own headphone jack and Bluetooth headsets; for
+  anything else (a USB headset) Settings has **Treat “…” as headphones**. Private calls
+  (FaceTime, the phone, WhatsApp, Signal and the like) are never recorded, whatever is
+  turned on.
 - **Silence is cut.** A recording with no speech in it is not kept at all.
 - **7 days at most.** Clips, their transcripts, scores and reports are deleted after 7
   days. Settings can shorten that, never extend it. What stays longer is averages by sound,
@@ -86,11 +89,24 @@ Clips are in `~/Library/Application Support/School of Voice`, as Opus files, one
 | | |
 |---|---|
 | Five bars | Waiting for dictation |
-| A red dot between two bars | Recording |
+| A dot between two bars | Recording |
 | Five dots | Not recording: paused, or a call is on |
 
+It has the colour of the items beside it in every state, light or dark by what is behind
+the menu bar.
+
 The menu says the same in words, counts the day's clips, and has **Pause for an Hour**,
-**Pause Until Tomorrow**, **Pause**, **Record My Side of Meetings** and **Open Report…**.
+**Pause Until Tomorrow**, **Pause**, **Open Report…** and **Settings…**.
+
+## Settings
+
+**Settings…** in the menu (⌘, while a window of the app is in front) opens a window of two
+panes.
+
+- **General:** the microphone (the system's default unless you choose one), how long
+  recordings are kept (1 to 7 days), and when the day's speech is scored.
+- **Meetings:** **Record my side of meetings**, and whether where the sound goes now counts
+  as headphones. A line under them says what would happen to a meeting held now.
 
 ## First launch
 

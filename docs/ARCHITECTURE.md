@@ -48,6 +48,8 @@ app/macos            the macOS app: AppKit through objc2, and the subcommands
   app.rs               NSApplication, the capture service's handle, the nightly timer
   report_window.rs     the report window: the list, a word's page, the buttons
   report_model.rs      what the window says, as plain data and plain words
+  settings_window.rs   the Settings window: a toolbar of panes
+  form.rs              that window's rows: a title, an explanation, a control
   sound.rs             playing a stretch of a clip; the Mac's voice
   practice.rs          a practice try: record a word, score it
   engines.rs           where the engines are on this Mac, and starting the nightly run
@@ -248,6 +250,45 @@ the one to work on marked, how that sound is made, and the sentences it was said
 
 What the window says is decided in `report_model.rs`, as plain data, and tested there; the
 window lays it out. `school-of-voice window` draws it into a PNG without showing it.
+
+## The Settings window (`settings_window.rs`, `form.rs`)
+
+In the shape of a Mac app's Settings: a toolbar of panes, one shown at a time, the window
+titled after it and as tall as it. A pane is a column of rows: a title, a grey line that
+says what the setting does, and a standard control at the trailing edge.
+
+- **General:** the microphone, the days recordings are kept, the time of the nightly run.
+- **Meetings:** whether a person's own side of meetings is recorded, whether where the
+  sound goes now counts as headphones, and a line that says what would happen to a meeting
+  held now.
+
+The window writes nothing. It shows `SettingsValues` and reports each change a person makes
+as a `Change`. The app makes the change in its own copy of the settings, sends the same
+change to the capture service (the one writer, which acts on it at once: a meeting going on
+is recorded from there, or no longer), and hands the window fresh values. A switch or a
+pop-up is brought up to date in place; the rows are built again only when their words
+change (the sound goes to another output, a microphone is plugged in).
+
+- **Where the sound goes** reaches the window while it is open: the capture service says so
+  when it changes (`Event::Output`), on the same notice from Core Audio that it acts on
+  itself. Which microphones there are is read when the window comes to the front.
+- **A change of the nightly run's time** schedules the run again. A timer cannot be taken
+  back, so each scheduling has a number, and a timer that fires with an old one does
+  nothing.
+- **Without the capture service** nothing can be kept, so every control is off and the pane
+  says why.
+
+What is set once is in this window. The menu says what is happening and holds what is done
+in the moment: the pauses, the report, the clips. `school-of-voice settings` draws the
+window into a PNG without showing it.
+
+## The menu bar item (`status_item.rs`, `glyph.rs`)
+
+Three forms in one box, told apart by shape: five bars while waiting, a dot between two
+bars while recording, five dots while nothing is recorded. The image is a template with no
+tint in any state, so the menu bar gives it the colour of the items beside it. A tint is not
+drawn as its colour there: red came out black over a wallpaper that makes the other items
+white (seen 12-08).
 
 ## Threads
 

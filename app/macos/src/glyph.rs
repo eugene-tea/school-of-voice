@@ -1,13 +1,14 @@
 //! The menu bar glyph: a voice as five level bars.
 //!
 //! Original artwork drawn in code (no SF Symbol, no Apple image), as a template image, so the
-//! menu bar tints it for light, dark and highlighted states. It has three forms in one box,
-//! so the items beside it never move when it changes:
+//! menu bar gives it the colour of the items beside it: light or dark by what is behind the
+//! bar, and highlighted when its menu is open. It has no colour of its own in any state. A
+//! tint on a menu bar item is not drawn in that colour: over a wallpaper that makes the
+//! other items white, a red one comes out black. It has three forms in one box, so the items
+//! beside it never move when it changes, and the state reads by shape:
 //!
 //! - waiting: the bars at the heights of a spoken syllable;
-//! - recording: the middle three bars become one solid dot, the record mark, and the item is
-//!   tinted red (`status_item.rs`). The shape changes with the colour, so the state reads
-//!   without colour too;
+//! - recording: the middle three bars become one solid dot, the record mark;
 //! - off (paused, or a call in progress): every bar down to a dot. Nothing is heard.
 //!
 //! Proportions follow the SF Symbols beside it at the menu bar's default size: ink 12 pt

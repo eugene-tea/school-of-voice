@@ -43,6 +43,9 @@ Looking closer:
   school-of-voice paths              where the data and the logs are
   school-of-voice glyph DIR          draw the menu bar glyph's three forms into DIR, large
   school-of-voice window FILE [ROW]  draw the report window into FILE (PNG), on ROW of its list
+  school-of-voice settings FILE [PANE]
+                                     draw the Settings window into FILE (PNG), on PANE
+                                     (general, meetings)
 
 SCHOOL_OF_VOICE_HOME=<folder> keeps data and logs in <folder> instead.
 ";
@@ -68,6 +71,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "devices" => devices(),
         "glyph" => glyph(args),
         "window" => window(args),
+        "settings" => settings_window(args),
         "paths" => {
             println!("data  {}", data_dir().display());
             println!("logs  {}", log_dir().display());
@@ -185,6 +189,8 @@ fn describe(event: &Event) -> String {
             format!("recording of {:.1} s not kept: {reason:?}", *recorded_ms as f64 / 1000.0)
         }
         Event::Purged { report } => format!("purged {} clips, {} files", report.clips, report.files),
+        Event::Output { output: Some(output) } => format!("the sound goes to {}", output.name),
+        Event::Output { output: None } => "the sound goes nowhere".into(),
         Event::Problem { message } => format!("problem: {message}"),
     }
 }
@@ -472,6 +478,27 @@ fn window(args: &[String]) -> Outcome {
     };
     let mtm = objc2_foundation::MainThreadMarker::new().ok_or("not on the main thread")?;
     let png = crate::report_window::picture(mtm, row).ok_or("the window could not be drawn")?;
+    std::fs::write(file, png).map_err(text)?;
+    println!("{file}");
+    Ok(())
+}
+
+fn settings_window(args: &[String]) -> Outcome {
+    use crate::settings_window::{Microphone, Pane, SettingsValues, picture};
+    const USAGE: &str = "usage: school-of-voice settings FILE [general|meetings]";
+    let (file, pane) = match args {
+        [file] => (file, Pane::default()),
+        [file, pane] => (file, Pane::from_id(pane).ok_or(USAGE)?),
+        _ => return Err(USAGE.into()),
+    };
+    let mtm = objc2_foundation::MainThreadMarker::new().ok_or("not on the main thread")?;
+    let microphones = input_devices()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|device| Microphone { id: device.id, name: device.name, is_default: device.is_default })
+        .collect();
+    let values = SettingsValues::new(&settings(), true, microphones, sound_output().as_ref());
+    let png = picture(mtm, values, pane).ok_or("the window could not be drawn")?;
     std::fs::write(file, png).map_err(text)?;
     println!("{file}");
     Ok(())

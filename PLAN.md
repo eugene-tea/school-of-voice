@@ -24,7 +24,16 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] FaceTime and Zoom calls: the holder is named and blocked.
 - [ ] AirPods: that our recording does not hold the headset in its call mode after the
       tool lets go.
-- [ ] **A real meeting.** Record My Side of Meetings was run on 12-08 with a stand-in for
+- [ ] **The Settings window by hand.** On 12-08 both panes were drawn into pictures and
+      looked at (dark mode), and every control was pressed in a window that was not shown:
+      each reported its change, the toolbar changed panes, and the rows were built again
+      when the sound moved. Not done yet: a person clicking in the window of the running
+      app and seeing the setting kept after a restart, light mode, VoiceOver, and Full
+      Keyboard Access.
+- [ ] **The menu bar glyph over other wallpapers.** Seen 12-08 over a red one that makes
+      the menu bar's items white: the glyph is white in the waiting and the recording form.
+      Not seen: over a light wallpaper, and with Reduce Transparency on.
+- [ ] **A real meeting.** Record my side of meetings was run on 12-08 with a stand-in for
       a meeting through the loopback device (`make test-capture`): recorded with the
       output counted as headphones, not recorded with it counted as speakers. Not done
       yet: a meeting in a browser on a Bluetooth headset, headphones in the Mac's own jack
@@ -82,8 +91,8 @@ the first four real clips. None of it has been heard by a person yet.
       keeping only the stretches where one voice is far above the rest. Either has to be
       shown to leave nobody else in a clip before it is allowed to record.
 - [ ] **Sound over Bluetooth is taken for a headset.** A Bluetooth loudspeaker has to be
-      unticked by hand. The system knows the kind of each Bluetooth device, and asking it
-      needs the Bluetooth permission.
+      turned off by hand in Settings. The system knows the kind of each Bluetooth device,
+      and asking it needs the Bluetooth permission.
 - [ ] **A long recording is cut where it reaches five minutes,** in the middle of a word if
       it must be. Rare in dictation; in an hour's meeting it happens a dozen times. Cut at
       a pause.
@@ -94,9 +103,12 @@ the first four real clips. None of it has been heard by a person yet.
 
 ## 4. Settings and setup
 
-- [ ] The settings window: the four lists of apps, which outputs are headphones, the
-      input device, retention (1 to 7 days), the nightly hour, the transcriber's model, the
-      words to leave out. Standard controls, a toolbar of panes.
+- [ ] **More in the Settings window.** It has the microphone, retention, the time of the
+      nightly run, meetings, and whether the output in use is headphones. Still to come:
+      the four lists of apps, every output a person has said something about (today only
+      the one in use, while it is in use), the transcriber's model, the words to leave out.
+- [ ] A shorter retention takes effect at the next purge, up to six hours later. Should it
+      ask and purge at once?
 - [ ] Launch at login.
 - [ ] The first-launch window: what will be downloaded and how big it is, one click. Today
       the report window's Install button does it without showing progress in bytes.

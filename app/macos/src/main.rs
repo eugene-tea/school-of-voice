@@ -9,6 +9,7 @@ compile_error!("this is the macOS app; other systems get an app of their own on 
 mod app;
 mod cli;
 mod engines;
+mod form;
 mod glyph;
 mod log;
 mod mic_access;
@@ -16,6 +17,7 @@ mod names;
 mod practice;
 mod report_model;
 mod report_window;
+mod settings_window;
 mod sound;
 mod status_item;
 

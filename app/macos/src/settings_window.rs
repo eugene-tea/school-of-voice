@@ -1,0 +1,875 @@
+//! The Settings window, in the shape of a Mac app's Settings (Safari, Mail, Xcode): a toolbar
+//! of panes, one shown at a time, the window titled after it. Each pane is a plain form
+//! (`form.rs`).
+//!
+//! - **General:** the microphone, how long recordings are kept, when the day's speech is
+//!   scored.
+//! - **Meetings:** whether a person's own side of meetings is recorded, and whether where
+//!   the sound goes now counts as headphones.
+//!
+//! The toolbar is built by hand (an `NSToolbar` with a delegate, the panes swapped as the
+//! window's content view): every pane is built once and kept, so [`apply`] brings the hidden
+//! one up to date too, and the height animates to each pane with the top-left edge kept.
+//!
+//! The window shows [`SettingsValues`] and reports each change a person makes as a
+//! [`Change`] to the closure it was opened with. The caller has it saved and calls [`apply`]
+//! with fresh values; what changes elsewhere (the sound moving to headphones) arrives the
+//! same way. Main thread only.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use dispatch2::DispatchQueue;
+use objc2::rc::Retained;
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
+use objc2_app_kit::{
+    NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSColor, NSDatePicker, NSDatePickerElementFlags,
+    NSDatePickerStyle, NSImage, NSPopUpButton, NSSwitch, NSTextField, NSToolbar, NSToolbarDelegate,
+    NSToolbarDisplayMode, NSToolbarItem, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
+};
+use objc2_foundation::{
+    MainThreadMarker, NSArray, NSDate, NSDictionary, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString,
+    NSTimeZone,
+};
+use sov_core::settings::parse_clock;
+use sov_core::{MAX_RETENTION_DAYS, Settings};
+use sov_platform::SoundOutput;
+
+use crate::form::{self, ActionTarget, Form, Row};
+
+/// The window's width (every pane's).
+const WIDTH: f64 = 560.0;
+
+/// One pane of the window, in toolbar order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Pane {
+    #[default]
+    General,
+    Meetings,
+}
+
+impl Pane {
+    pub const ALL: [Pane; 2] = [Pane::General, Pane::Meetings];
+
+    /// Its toolbar item identifier.
+    pub fn id(self) -> &'static str {
+        match self {
+            Pane::General => "general",
+            Pane::Meetings => "meetings",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Pane> {
+        Pane::ALL.into_iter().find(|pane| pane.id() == id)
+    }
+
+    /// Its toolbar label, also the window's title while it shows.
+    pub fn title(self) -> &'static str {
+        match self {
+            Pane::General => "General",
+            Pane::Meetings => "Meetings",
+        }
+    }
+
+    /// Its toolbar symbol (SF Symbols, both on macOS 14).
+    fn symbol(self) -> &'static str {
+        match self {
+            Pane::General => "gearshape",
+            Pane::Meetings => "headphones",
+        }
+    }
+
+    fn item_tag(self) -> isize {
+        tag::PANE + Pane::ALL.iter().position(|pane| *pane == self).unwrap_or(0) as isize
+    }
+
+    fn of_item_tag(tag: isize) -> Option<Pane> {
+        usize::try_from(tag - tag::PANE).ok().and_then(|index| Pane::ALL.get(index).copied())
+    }
+}
+
+/// A microphone the Mac has now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Microphone {
+    pub id: String,
+    pub name: String,
+    /// The one the system records from by default.
+    pub is_default: bool,
+}
+
+/// Where the sound goes now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Output {
+    pub name: String,
+    /// Worn on the ears: what the person said about it, else what the system knows.
+    pub headphones: bool,
+}
+
+/// What the window shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsValues {
+    /// Whether the capture service runs. It is the one writer of the settings: without it
+    /// nothing can be changed.
+    pub running: bool,
+    pub microphones: Vec<Microphone>,
+    /// The microphone chosen, by ID; `None` follows the system's default.
+    pub microphone: Option<String>,
+    pub retention_days: u32,
+    /// When the nightly run starts: hour and minute.
+    pub nightly_at: (u32, u32),
+    pub meetings: bool,
+    pub output: Option<Output>,
+}
+
+impl SettingsValues {
+    pub fn new(settings: &Settings, running: bool, microphones: Vec<Microphone>, output: Option<&SoundOutput>) -> Self {
+        Self {
+            running,
+            microphones,
+            microphone: settings.input_device.clone(),
+            retention_days: settings.retention_days,
+            nightly_at: parse_clock(&settings.nightly_at).unwrap_or((2, 0)),
+            meetings: settings.record_meetings,
+            output: output
+                .map(|output| Output { name: output.name.clone(), headphones: settings.is_headphones(output) }),
+        }
+    }
+
+    /// What decides the panes' rows and their words: a change here rebuilds them, anything
+    /// else changes the controls in place.
+    fn shape(&self) -> (bool, Vec<String>, Option<&str>) {
+        let microphones = microphone_items(&self.microphones, self.microphone.as_deref()).0;
+        (self.running, microphones, self.output.as_ref().map(|output| output.name.as_str()))
+    }
+}
+
+/// A change a person made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// The window came to the front: time to bring it up to date.
+    Looked,
+    Microphone(Option<String>),
+    RetentionDays(u32),
+    NightlyAt(u32, u32),
+    Meetings(bool),
+    /// Where the sound goes now is headphones, or is not.
+    Headphones(bool),
+}
+
+impl Change {
+    /// The change without what it was changed to: for the log, which names no device.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Change::Looked => "looked",
+            Change::Microphone(_) => "microphone",
+            Change::RetentionDays(_) => "retention",
+            Change::NightlyAt(..) => "nightly time",
+            Change::Meetings(_) => "meetings",
+            Change::Headphones(_) => "headphones",
+        }
+    }
+
+    /// Makes the change in `settings`. `output` is where the sound went when it was made:
+    /// what "headphones" was said of.
+    pub fn apply_to(&self, settings: &mut Settings, output: Option<&SoundOutput>) {
+        match self {
+            Change::Looked => {}
+            Change::Microphone(id) => settings.input_device = id.clone(),
+            Change::RetentionDays(days) => settings.retention_days = *days,
+            Change::NightlyAt(hour, minute) => settings.nightly_at = format!("{hour:02}:{minute:02}"),
+            Change::Meetings(on) => settings.record_meetings = *on,
+            Change::Headphones(headphones) => {
+                if let Some(output) = output {
+                    settings.say_headphones(output, *headphones);
+                }
+            }
+        }
+    }
+}
+
+mod tag {
+    pub const MICROPHONE: isize = 1;
+    pub const RETENTION: isize = 2;
+    pub const NIGHTLY: isize = 3;
+    pub const MEETINGS: isize = 4;
+    pub const HEADPHONES: isize = 5;
+    /// The toolbar items: `PANE + n` for the nth pane.
+    pub const PANE: isize = 100;
+}
+
+/// The microphone pop-up's entries and which is chosen: the system's default first, then
+/// every microphone the Mac has, then the chosen one when it is not among them.
+pub fn microphone_items(microphones: &[Microphone], chosen: Option<&str>) -> (Vec<String>, usize) {
+    let follow = match microphones.iter().find(|microphone| microphone.is_default) {
+        Some(default) => format!("System Default ({})", default.name),
+        None => "System Default".to_owned(),
+    };
+    let mut items = vec![follow];
+    items.extend(microphones.iter().map(|microphone| microphone.name.clone()));
+    let selected = match chosen {
+        None => 0,
+        Some(id) => match microphones.iter().position(|microphone| microphone.id == id) {
+            Some(index) => index + 1,
+            None => {
+                items.push("Not Connected".to_owned());
+                items.len() - 1
+            }
+        },
+    };
+    (items, selected)
+}
+
+/// The microphone that entry `index` of [`microphone_items`] stands for. The entry of a
+/// microphone that is not connected stands for that one still.
+pub fn microphone_at(microphones: &[Microphone], chosen: Option<&str>, index: usize) -> Option<String> {
+    match index {
+        0 => None,
+        n => microphones.get(n - 1).map(|microphone| microphone.id.clone()).or_else(|| chosen.map(str::to_owned)),
+    }
+}
+
+fn microphone_missing(values: &SettingsValues) -> bool {
+    values.microphone.as_deref().is_some_and(|id| values.microphones.iter().all(|microphone| microphone.id != id))
+}
+
+pub fn retention_title(days: u32) -> String {
+    if days == 1 { "1 day".to_owned() } else { format!("{days} days") }
+}
+
+/// A time of day as seconds into a day, which is how the time field holds it.
+pub fn seconds_of(at: (u32, u32)) -> f64 {
+    f64::from(at.0 * 3600 + at.1 * 60)
+}
+
+/// The time of day at `seconds` into a day, or into any day after.
+pub fn clock_of(seconds: f64) -> (u32, u32) {
+    let seconds = (seconds.round() as i64).rem_euclid(86_400);
+    ((seconds / 3600) as u32, (seconds % 3600 / 60) as u32)
+}
+
+const MEETINGS_DETAIL: &str = "Your microphone only, in a browser, Zoom, Teams, Webex or Slack, and only while the \
+                               sound is on headphones: on speakers the microphone would hear the others. FaceTime, \
+                               phone calls and calls in messengers are never recorded.";
+const HEADPHONES_DETAIL: &str = "The sound goes there now. Turn this on for something worn on the ears that macOS \
+                                 does not know as headphones, such as a USB headset, and off for a Bluetooth \
+                                 loudspeaker.";
+
+/// Every line [`now_line`] can say; the longest decides the room the line gets.
+const NOW_LINES: [&str; 4] = [
+    "Meetings are not recorded.",
+    "A meeting now would be recorded: the sound is on headphones.",
+    "A meeting now would not be recorded: the sound is on speakers.",
+    "A meeting now would not be recorded: the Mac has no sound output.",
+];
+
+/// What would happen to a meeting held now.
+pub fn now_line(meetings: bool, output: Option<&Output>) -> &'static str {
+    match (meetings, output) {
+        (false, _) => NOW_LINES[0],
+        (true, Some(output)) if output.headphones => NOW_LINES[1],
+        (true, Some(_)) => NOW_LINES[2],
+        (true, None) => NOW_LINES[3],
+    }
+}
+
+/// The row that says what "headphones" is asked of.
+pub fn headphones_title(name: &str) -> String {
+    format!("Treat “{name}” as headphones")
+}
+
+/// The controls whose state is read and brought up to date, on both panes.
+struct Controls {
+    microphone: Retained<NSPopUpButton>,
+    retention: Retained<NSPopUpButton>,
+    nightly: Retained<NSDatePicker>,
+    meetings: Retained<NSSwitch>,
+    /// Absent while the Mac has no sound output.
+    headphones: Option<Retained<NSSwitch>>,
+    now: Retained<NSTextField>,
+}
+
+/// One built pane: the view set as the window's content, and its height.
+struct PaneView {
+    pane: Pane,
+    view: Retained<NSView>,
+    height: f64,
+}
+
+struct Open {
+    window: Retained<NSWindow>,
+    toolbar: Retained<NSToolbar>,
+    _delegate: Retained<Delegate>,
+    target: Retained<ActionTarget>,
+    panes: Vec<PaneView>,
+    pane: Pane,
+    controls: Controls,
+    shown: SettingsValues,
+}
+
+type ChangeFn = Rc<dyn Fn(Change)>;
+
+thread_local! {
+    static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
+    static HANDLER: RefCell<Option<ChangeFn>> = const { RefCell::new(None) };
+}
+
+fn deliver(change: Change) {
+    let handler = HANDLER.with(|handler| handler.borrow().clone());
+    if let Some(handler) = handler {
+        handler(change);
+    }
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements; the ivar is plain Rust data and the
+    // class does not implement Drop.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SOVSettingsDelegate"]
+    #[ivars = Retained<ActionTarget>]
+    struct Delegate;
+
+    // SAFETY: NSObjectProtocol has no safety requirements.
+    unsafe impl NSObjectProtocol for Delegate {}
+
+    // SAFETY: the methods below match NSToolbarDelegate's signatures.
+    unsafe impl NSToolbarDelegate for Delegate {
+        #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
+        fn item_for(&self, _toolbar: &NSToolbar, id: &NSString, _inserted: bool) -> Option<Retained<NSToolbarItem>> {
+            Pane::from_id(&id.to_string()).map(|pane| toolbar_item(self.mtm(), pane, self.ivars()))
+        }
+
+        #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
+        fn default_ids(&self, _toolbar: &NSToolbar) -> Retained<NSArray<NSString>> {
+            pane_ids()
+        }
+
+        #[unsafe(method_id(toolbarAllowedItemIdentifiers:))]
+        fn allowed_ids(&self, _toolbar: &NSToolbar) -> Retained<NSArray<NSString>> {
+            pane_ids()
+        }
+
+        #[unsafe(method_id(toolbarSelectableItemIdentifiers:))]
+        fn selectable_ids(&self, _toolbar: &NSToolbar) -> Retained<NSArray<NSString>> {
+            pane_ids()
+        }
+    }
+
+    // SAFETY: the one method implemented has the signature the protocol declares.
+    unsafe impl NSWindowDelegate for Delegate {
+        /// Where the sound goes, and which microphones there are, may have changed while the
+        /// window was behind another.
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn did_become_key(&self, _notification: &NSNotification) {
+            // A moment later: the window becomes key inside the call that opens it.
+            DispatchQueue::main().exec_async(|| deliver(Change::Looked));
+        }
+    }
+);
+
+impl Delegate {
+    fn new(mtm: MainThreadMarker, target: Retained<ActionTarget>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(target);
+        // SAFETY: NSObject's init on a freshly allocated instance.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+fn pane_ids() -> Retained<NSArray<NSString>> {
+    let ids: Vec<Retained<NSString>> = Pane::ALL.iter().map(|pane| NSString::from_str(pane.id())).collect();
+    NSArray::from_retained_slice(&ids)
+}
+
+/// A pane's toolbar item: its symbol and label; a click goes to `target` with its tag.
+fn toolbar_item(mtm: MainThreadMarker, pane: Pane, target: &ActionTarget) -> Retained<NSToolbarItem> {
+    let item = NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(mtm), &NSString::from_str(pane.id()));
+    let label = NSString::from_str(pane.title());
+    item.setLabel(&label);
+    item.setPaletteLabel(&label);
+    let image =
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(pane.symbol()), Some(&label));
+    item.setImage(image.as_deref());
+    item.setTag(pane.item_tag());
+    // SAFETY: the target outlives the toolbar (the open window keeps both); `act:` is its action.
+    unsafe {
+        item.setTarget(Some(target));
+        item.setAction(Some(ActionTarget::action()));
+    }
+    item
+}
+
+fn view<T: AsRef<NSView>>(of: &T) -> Retained<NSView> {
+    of.as_ref().retain()
+}
+
+/// The change the control with `tag` reports, read from its state.
+fn change_for(open: &Open, tag: isize) -> Option<Change> {
+    let controls = &open.controls;
+    let index = |popup: &NSPopUpButton| popup.indexOfSelectedItem().max(0) as usize;
+    Some(match tag {
+        tag::MICROPHONE => Change::Microphone(microphone_at(
+            &open.shown.microphones,
+            open.shown.microphone.as_deref(),
+            index(&controls.microphone),
+        )),
+        tag::RETENTION => Change::RetentionDays(index(&controls.retention) as u32 + 1),
+        tag::NIGHTLY => {
+            let (hour, minute) = clock_of(controls.nightly.dateValue().timeIntervalSince1970());
+            Change::NightlyAt(hour, minute)
+        }
+        tag::MEETINGS => Change::Meetings(form::is_on(&controls.meetings)),
+        tag::HEADPHONES => Change::Headphones(form::is_on(controls.headphones.as_ref()?)),
+        _ => return None,
+    })
+}
+
+fn clicked(tag: isize) {
+    if let Some(pane) = Pane::of_item_tag(tag) {
+        // After the click, outside every borrow: an animated resize runs the event loop.
+        DispatchQueue::main().exec_async(move || select(pane, true));
+        return;
+    }
+    let change = OPEN.with(|open| open.borrow().as_ref().and_then(|open| change_for(open, tag)));
+    if let Some(change) = change {
+        deliver(change);
+    }
+}
+
+/// The first row of each pane while nothing can be changed.
+fn stopped_row() -> Row {
+    let mut row = Row::new("Nothing can be changed now", None)
+        .detail("School of Voice is not watching the microphone. Quit it and open it again.");
+    row.detail_color = Some(NSColor::systemRedColor());
+    row
+}
+
+fn time_field(mtm: MainThreadMarker, at: (u32, u32), target: &ActionTarget) -> Retained<NSDatePicker> {
+    let field = NSDatePicker::new(mtm);
+    field.setDatePickerStyle(NSDatePickerStyle::TextFieldAndStepper);
+    field.setDatePickerElements(NSDatePickerElementFlags::HourMinute);
+    // In UTC a time of day is the same instant every day: no day on which the clock skips
+    // the hour shown.
+    field.setTimeZone(Some(&NSTimeZone::timeZoneForSecondsFromGMT(0)));
+    field.setDateValue(&NSDate::dateWithTimeIntervalSince1970(seconds_of(at)));
+    field.sizeToFit();
+    form::wire(&field, target, tag::NIGHTLY);
+    field
+}
+
+fn general(
+    mtm: MainThreadMarker,
+    values: &SettingsValues,
+    target: &ActionTarget,
+) -> (Form, Retained<NSPopUpButton>, Retained<NSPopUpButton>, Retained<NSDatePicker>) {
+    let mut form = Form::new(mtm, WIDTH);
+    let (items, selected) = microphone_items(&values.microphones, values.microphone.as_deref());
+    let microphone = form::popup(mtm, &items, selected, target, tag::MICROPHONE);
+    let days: Vec<String> = (1..=MAX_RETENTION_DAYS).map(retention_title).collect();
+    let kept = values.retention_days.clamp(1, MAX_RETENTION_DAYS) as usize - 1;
+    let retention = form::popup(mtm, &days, kept, target, tag::RETENTION);
+    let nightly = time_field(mtm, values.nightly_at, target);
+    for control in [&**microphone as &objc2_app_kit::NSControl, &**retention, &**nightly] {
+        control.setEnabled(values.running);
+    }
+
+    let mut microphone_row = Row::new("Microphone", Some(view(&microphone)));
+    if microphone_missing(values) {
+        microphone_row = microphone_row
+            .detail("The microphone chosen is not connected. Nothing is recorded until it is, or another is chosen.");
+        microphone_row.detail_color = Some(NSColor::systemRedColor());
+    } else {
+        microphone_row = microphone_row
+            .detail("Follow the system's default unless your dictation tool is set to another microphone.");
+    }
+    let mut rows = Vec::new();
+    if !values.running {
+        rows.push(stopped_row());
+    }
+    rows.extend([
+        microphone_row,
+        Row::new("Keep recordings for", Some(view(&retention))).detail(
+            "Clips, what was said in them and how each word scored are removed after this. Seven days is the \
+             longest. A shorter time takes effect within six hours.",
+        ),
+        Row::new("Score each day's speech at", Some(view(&nightly))).detail(
+            "The transcriber and the scoring engine run then, at low priority. A Mac asleep at that time runs \
+             them when it wakes.",
+        ),
+    ]);
+    form.group(rows);
+    form.footnote("Everything stays on this Mac.", None);
+    (form, microphone, retention, nightly)
+}
+
+fn meetings(
+    mtm: MainThreadMarker,
+    values: &SettingsValues,
+    target: &ActionTarget,
+) -> (Form, Retained<NSSwitch>, Option<Retained<NSSwitch>>, Retained<NSTextField>) {
+    let mut form = Form::new(mtm, WIDTH);
+    let meetings = form::switch(mtm, values.meetings, target, tag::MEETINGS);
+    meetings.setEnabled(values.running);
+    let mut rows = Vec::new();
+    if !values.running {
+        rows.push(stopped_row());
+    }
+    rows.push(Row::new("Record my side of meetings", Some(view(&meetings))).detail(MEETINGS_DETAIL));
+    let headphones = values.output.as_ref().map(|output| {
+        let headphones = form::switch(mtm, output.headphones, target, tag::HEADPHONES);
+        // Which output counts as headphones only matters once meetings are recorded.
+        headphones.setEnabled(values.running && values.meetings);
+        rows.push(Row::new(&headphones_title(&output.name), Some(view(&headphones))).detail(HEADPHONES_DETAIL));
+        headphones
+    });
+    if values.output.is_none() {
+        rows.push(Row::new("No sound output", None).detail("The Mac has nowhere to play sound now."));
+    }
+    form.group(rows);
+    let longest = NOW_LINES.iter().max_by_key(|line| line.len()).copied();
+    let now = form.footnote(now_line(values.meetings, values.output.as_ref()), longest);
+    (form, meetings, headphones, now)
+}
+
+/// Builds both panes for `values`; returns them and their controls.
+fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> (Vec<PaneView>, Controls) {
+    let pane = |pane: Pane, form: Form| {
+        let (view, height) = form.finish();
+        PaneView { pane, view: view.into_super(), height }
+    };
+    let (general_form, microphone, retention, nightly) = general(mtm, values, target);
+    let (meetings_form, meetings, headphones, now) = meetings(mtm, values, target);
+    let panes = vec![pane(Pane::General, general_form), pane(Pane::Meetings, meetings_form)];
+    (panes, Controls { microphone, retention, nightly, meetings, headphones, now })
+}
+
+/// Opens the window (or brings it to the front) with `values`; each change a person makes
+/// goes to `on_change`.
+pub fn show(mtm: MainThreadMarker, values: SettingsValues, on_change: impl Fn(Change) + 'static) {
+    HANDLER.with(|handler| *handler.borrow_mut() = Some(Rc::new(on_change)));
+    let existing = OPEN.with(|open| open.borrow().as_ref().map(|open| open.window.clone()));
+    let window = match existing {
+        Some(window) => {
+            apply(values);
+            window
+        }
+        None => {
+            let window = create(mtm, values, Pane::default());
+            window.center();
+            window
+        }
+    };
+    #[allow(deprecated)] // An accessory app is not brought forward by the cooperative call.
+    NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+    window.makeKeyAndOrderFront(None);
+}
+
+/// Whether the window is on screen.
+pub fn is_open() -> bool {
+    OPEN.with(|open| open.borrow().as_ref().is_some_and(|open| open.window.isVisible()))
+}
+
+/// Creates the window (not shown) on `pane` and makes it the open one.
+fn create(mtm: MainThreadMarker, values: SettingsValues, pane: Pane) -> Retained<NSWindow> {
+    let target = ActionTarget::new(mtm, clicked);
+    let (panes, controls) = build(mtm, &values, &target);
+    let height = panes.iter().find(|built| built.pane == pane).map_or(300.0, |built| built.height);
+    // SAFETY: a fresh allocation, a valid frame and style; released only by us.
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, height)),
+            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    // SAFETY: the window is owned by OPEN until the app quits; AppKit must not release it on close.
+    unsafe { window.setReleasedWhenClosed(false) };
+    window.setTabbingMode(objc2_app_kit::NSWindowTabbingMode::Disallowed);
+    // It never reopens by itself when macOS reopens the app at login.
+    window.setRestorable(false);
+    let delegate = Delegate::new(mtm, target.clone());
+    let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), &NSString::from_str("SchoolOfVoiceSettings"));
+    toolbar.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    toolbar.setDisplayMode(NSToolbarDisplayMode::IconAndLabel);
+    toolbar.setAllowsUserCustomization(false);
+    toolbar.setAutosavesConfiguration(false);
+    window.setToolbar(Some(&toolbar));
+    window.setToolbarStyle(NSWindowToolbarStyle::Preference);
+    window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    // Full Keyboard Access: Tab reaches every control of the pane shown, as panes swap.
+    window.setAutorecalculatesKeyViewLoop(true);
+    OPEN.with(|open| {
+        *open.borrow_mut() = Some(Open {
+            window: window.clone(),
+            toolbar,
+            _delegate: delegate,
+            target,
+            panes,
+            pane,
+            controls,
+            shown: values,
+        })
+    });
+    install_pane(pane, false);
+    window
+}
+
+/// Shows `pane` (a toolbar click).
+fn select(pane: Pane, animate: bool) {
+    let same = OPEN.with(|open| open.borrow().as_ref().is_none_or(|open| open.pane == pane));
+    if !same {
+        install_pane(pane, animate);
+    }
+}
+
+/// Makes `pane` the window's content: its title, the toolbar's selection, its view and its
+/// height, the top-left edge kept. The resize runs outside the window's borrow (an animated
+/// one runs the event loop).
+fn install_pane(pane: Pane, animate: bool) {
+    let Some((window, toolbar, content, height)) = OPEN.with(|open| {
+        let mut open = open.borrow_mut();
+        let open = open.as_mut()?;
+        let built = open.panes.iter().find(|built| built.pane == pane)?;
+        open.pane = pane;
+        Some((open.window.clone(), open.toolbar.clone(), built.view.clone(), built.height))
+    }) else {
+        return;
+    };
+    window.setTitle(&NSString::from_str(pane.title()));
+    toolbar.setSelectedItemIdentifier(Some(&NSString::from_str(pane.id())));
+    let frame = window.frame();
+    let grow = height - window.contentRectForFrameRect(frame).size.height;
+    let target = NSRect::new(
+        NSPoint::new(frame.origin.x, frame.origin.y - grow),
+        NSSize::new(frame.size.width, frame.size.height + grow),
+    );
+    window.setContentView(Some(&content));
+    if grow.abs() >= 0.5 {
+        window.setFrame_display_animate(target, true, animate && window.isVisible());
+    }
+}
+
+/// Shows fresh values on both panes: the controls change in place, or the panes are rebuilt
+/// when their rows or words change. Values equal to the ones shown still set the controls:
+/// a click whose change could not be kept moved a control away from them.
+pub fn apply(values: SettingsValues) {
+    let rebuild = OPEN.with(|open| {
+        let mut open = open.borrow_mut();
+        let Some(open) = open.as_mut() else { return false };
+        if open.shown.shape() != values.shape() {
+            open.shown = values;
+            return true;
+        }
+        let controls = &open.controls;
+        let selected = microphone_items(&values.microphones, values.microphone.as_deref()).1;
+        controls.microphone.selectItemAtIndex(selected as isize);
+        controls.retention.selectItemAtIndex(values.retention_days.clamp(1, MAX_RETENTION_DAYS) as isize - 1);
+        // Left alone while it says the same: a time being typed is not put back to its start.
+        if clock_of(controls.nightly.dateValue().timeIntervalSince1970()) != values.nightly_at {
+            controls.nightly.setDateValue(&NSDate::dateWithTimeIntervalSince1970(seconds_of(values.nightly_at)));
+        }
+        form::set_switch(&controls.meetings, values.meetings);
+        if let (Some(headphones), Some(output)) = (&controls.headphones, &values.output) {
+            form::set_switch(headphones, output.headphones);
+            headphones.setEnabled(values.running && values.meetings);
+        }
+        controls.now.setStringValue(&NSString::from_str(now_line(values.meetings, values.output.as_ref())));
+        open.shown = values;
+        false
+    });
+    if rebuild {
+        // After the current event: the control that sent it is still on the stack.
+        DispatchQueue::main().exec_async(|| {
+            if let Some(mtm) = MainThreadMarker::new() {
+                rebuild_now(mtm);
+            }
+        });
+    }
+}
+
+fn rebuild_now(mtm: MainThreadMarker) {
+    let pane = OPEN.with(|open| {
+        let mut open = open.borrow_mut();
+        let open = open.as_mut()?;
+        let (panes, controls) = build(mtm, &open.shown, &open.target);
+        // The old views go after the current event: a control of theirs may be sending.
+        let old = std::mem::replace(&mut open.panes, panes);
+        form::release_later(old.into_iter().map(|built| built.view).collect::<Vec<_>>());
+        open.controls = controls;
+        Some(open.pane)
+    });
+    if let Some(pane) = pane {
+        install_pane(pane, false);
+    }
+}
+
+/// The window as a PNG on `pane`, without showing it: for looking at it from a terminal
+/// (`school-of-voice settings`).
+pub fn picture(mtm: MainThreadMarker, values: SettingsValues, pane: Pane) -> Option<Vec<u8>> {
+    let window = create(mtm, values, pane);
+    // The window's frame view: the title bar and the toolbar, with the content in it.
+    let content = window.contentView()?;
+    // SAFETY: the content view is in a window, whose frame view is its superview.
+    let frame = unsafe { content.superview() }.unwrap_or(content);
+    frame.layoutSubtreeIfNeeded();
+    frame.displayIfNeeded();
+    let bounds = frame.bounds();
+    let rep = frame.bitmapImageRepForCachingDisplayInRect(bounds)?;
+    frame.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);
+    // SAFETY: PNG takes no properties; an empty dictionary is valid.
+    let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
+    Some(data.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn microphone(id: &str, name: &str, is_default: bool) -> Microphone {
+        Microphone { id: id.into(), name: name.into(), is_default }
+    }
+
+    fn values() -> SettingsValues {
+        SettingsValues::new(
+            &Settings::default(),
+            true,
+            vec![microphone("a", "Desk", true), microphone("b", "Built-in", false)],
+            Some(&SoundOutput { id: "out".into(), name: "Display".into(), headphones: false }),
+        )
+    }
+
+    #[test]
+    fn every_pane_is_found_by_its_identifier_and_its_toolbar_item() {
+        for pane in Pane::ALL {
+            assert_eq!(Pane::from_id(pane.id()), Some(pane));
+            assert_eq!(Pane::of_item_tag(pane.item_tag()), Some(pane));
+        }
+        assert_eq!(Pane::from_id("nowhere"), None);
+        // No control's tag is taken for a pane.
+        for control in [tag::MICROPHONE, tag::RETENTION, tag::NIGHTLY, tag::MEETINGS, tag::HEADPHONES] {
+            assert_eq!(Pane::of_item_tag(control), None);
+        }
+    }
+
+    #[test]
+    fn the_microphone_list_starts_with_the_systems_default_and_names_it() {
+        let microphones = [microphone("a", "Desk", true), microphone("b", "Built-in", false)];
+        let (items, selected) = microphone_items(&microphones, None);
+        assert_eq!(items, ["System Default (Desk)", "Desk", "Built-in"]);
+        assert_eq!(selected, 0);
+        assert_eq!(microphone_items(&microphones, Some("b")).1, 2);
+        assert_eq!(microphone_items(&[], None).0, ["System Default"]);
+
+        assert_eq!(microphone_at(&microphones, Some("b"), 0), None);
+        assert_eq!(microphone_at(&microphones, None, 1), Some("a".into()));
+        assert_eq!(microphone_at(&microphones, None, 2), Some("b".into()));
+    }
+
+    #[test]
+    fn a_chosen_microphone_that_is_not_connected_keeps_its_place() {
+        let microphones = [microphone("a", "Desk", true)];
+        let (items, selected) = microphone_items(&microphones, Some("gone"));
+        assert_eq!(items, ["System Default (Desk)", "Desk", "Not Connected"]);
+        assert_eq!(selected, 2);
+        // Choosing its entry again changes nothing.
+        assert_eq!(microphone_at(&microphones, Some("gone"), 2), Some("gone".into()));
+    }
+
+    #[test]
+    fn two_microphones_of_one_name_are_two_entries() {
+        let microphones = [microphone("a", "USB Mic", false), microphone("b", "USB Mic", true)];
+        let (items, selected) = microphone_items(&microphones, Some("b"));
+        assert_eq!(items, ["System Default (USB Mic)", "USB Mic", "USB Mic"]);
+        assert_eq!(selected, 2);
+        assert_eq!(microphone_at(&microphones, None, 1), Some("a".into()));
+    }
+
+    #[test]
+    fn a_time_of_day_goes_into_the_time_field_and_comes_back() {
+        for at in [(0, 0), (2, 0), (2, 30), (13, 5), (23, 59)] {
+            assert_eq!(clock_of(seconds_of(at)), at);
+        }
+        // The field may hand back the time on another day.
+        assert_eq!(clock_of(seconds_of((2, 30)) + 3.0 * 86_400.0), (2, 30));
+        assert_eq!(clock_of(seconds_of((2, 30)) - 86_400.0), (2, 30));
+    }
+
+    #[test]
+    fn retention_reads_as_days() {
+        assert_eq!(retention_title(1), "1 day");
+        assert_eq!(retention_title(7), "7 days");
+    }
+
+    #[test]
+    fn the_line_under_meetings_says_what_would_happen_now() {
+        let output = |headphones| Output { name: "Out".into(), headphones };
+        assert_eq!(now_line(false, Some(&output(true))), "Meetings are not recorded.");
+        assert!(now_line(true, Some(&output(true))).starts_with("A meeting now would be recorded"));
+        assert!(now_line(true, Some(&output(false))).ends_with("the sound is on speakers."));
+        assert!(now_line(true, None).ends_with("the Mac has no sound output."));
+        for line in [now_line(false, None), now_line(true, None)] {
+            assert!(NOW_LINES.contains(&line), "room is kept for every line");
+        }
+    }
+
+    #[test]
+    fn a_change_is_made_in_the_settings_it_names_and_no_other() {
+        let display = SoundOutput { id: "display".into(), name: "Display".into(), headphones: false };
+        let mut settings = Settings::default();
+        let before = settings.clone();
+
+        Change::Looked.apply_to(&mut settings, Some(&display));
+        assert_eq!(settings, before);
+
+        Change::Microphone(Some("b".into())).apply_to(&mut settings, None);
+        Change::RetentionDays(3).apply_to(&mut settings, None);
+        Change::NightlyAt(4, 5).apply_to(&mut settings, None);
+        Change::Meetings(true).apply_to(&mut settings, None);
+        Change::Headphones(true).apply_to(&mut settings, Some(&display));
+        assert_eq!(settings.input_device.as_deref(), Some("b"));
+        assert_eq!(settings.retention_days, 3);
+        assert_eq!(settings.nightly_at, "04:05");
+        assert!(settings.record_meetings && settings.is_headphones(&display));
+        assert_eq!(settings.rules, before.rules, "who is recorded is not the window's to change");
+
+        // With no sound output there is nothing to say it of.
+        let mut settings = Settings::default();
+        Change::Headphones(true).apply_to(&mut settings, None);
+        assert_eq!(settings, before);
+    }
+
+    #[test]
+    fn the_window_shows_the_settings_and_what_was_said_of_the_output() {
+        let display = SoundOutput { id: "display".into(), name: "Display".into(), headphones: false };
+        let mut settings = Settings { nightly_at: "03:30".into(), retention_days: 5, ..Settings::default() };
+        settings.say_headphones(&display, true);
+        let values = SettingsValues::new(&settings, true, Vec::new(), Some(&display));
+        assert_eq!((values.nightly_at, values.retention_days, values.meetings), ((3, 30), 5, false));
+        assert_eq!(values.output, Some(Output { name: "Display".into(), headphones: true }));
+        assert_eq!(SettingsValues::new(&settings, true, Vec::new(), None).output, None);
+    }
+
+    #[test]
+    fn the_rows_are_rebuilt_only_when_their_words_change() {
+        let shown = values();
+        let flipped = SettingsValues { meetings: true, retention_days: 2, nightly_at: (5, 0), ..shown.clone() };
+        assert_eq!(shown.shape(), flipped.shape(), "a switch, a pop-up and the time change in place");
+        let chosen = SettingsValues { microphone: Some("b".into()), ..shown.clone() };
+        assert_eq!(shown.shape(), chosen.shape(), "another microphone of the list is a selection");
+
+        let moved = SettingsValues {
+            output: Some(Output { name: "AirPods".into(), headphones: true }),
+            ..shown.clone()
+        };
+        assert_ne!(shown.shape(), moved.shape(), "the row names the output");
+        let unplugged = SettingsValues { microphones: shown.microphones[..1].to_vec(), ..shown.clone() };
+        assert_ne!(shown.shape(), unplugged.shape());
+        let stopped = SettingsValues { running: false, ..shown.clone() };
+        assert_ne!(shown.shape(), stopped.shape());
+        let gone = SettingsValues { microphone: Some("gone".into()), ..shown.clone() };
+        assert!(microphone_missing(&gone) && !microphone_missing(&shown));
+        assert_ne!(shown.shape(), gone.shape(), "the row says that it is not connected");
+    }
+}

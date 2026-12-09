@@ -12,7 +12,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use serde::Serialize;
-use sov_platform::{AudioCapture, FrontmostApp, MicActivity, MicSnapshot};
+use sov_platform::{AudioCapture, FrontmostApp, MicActivity, MicSnapshot, SoundOutput};
 
 use crate::audio::resample::Resampler;
 use crate::audio::vad::{EnergyVad, SpeechDetector, trim};
@@ -69,6 +69,8 @@ pub enum Event {
     ClipSaved { clip: Clip },
     ClipDiscarded { reason: Discard, recorded_ms: i64 },
     Purged { report: PurgeReport },
+    /// The sound goes somewhere else now, or nowhere.
+    Output { output: Option<SoundOutput> },
     /// Something a person should know, in words for them.
     Problem { message: String },
 }
@@ -147,7 +149,11 @@ impl Engine {
 
     /// The microphone's holders changed, or where the sound goes.
     pub fn set_holders(&mut self, holders: MicSnapshot, now: UnixMillis) {
+        let moved = holders.output != self.holders.output;
         self.holders = holders;
+        if moved {
+            (self.events)(Event::Output { output: self.holders.output.clone() });
+        }
         self.reconcile(now);
     }
 
@@ -491,7 +497,7 @@ pub fn spawn(deps: Deps) -> Result<CaptureHandle> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sov_platform::{AppInfo, CaptureFormat, MicHolder, PlatformError, SoundOutput};
+    use sov_platform::{AppInfo, CaptureFormat, MicHolder, PlatformError};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -775,6 +781,33 @@ mod tests {
         rig.engine.set_holders(on(holder(SAFARI), true), T0 + 5_000);
         assert!(rig.mic.open.load(Ordering::SeqCst));
         assert_eq!(rig.statuses().last(), Some(&Status::Meeting { app: SAFARI.into() }));
+    }
+
+    #[test]
+    fn the_app_is_told_when_the_sound_goes_somewhere_else_and_only_then() {
+        let mut rig = rig();
+        let outputs = |rig: &Rig| -> Vec<Option<bool>> {
+            let events = rig.events.lock().unwrap();
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    Event::Output { output } => Some(output.as_ref().map(|output| output.headphones)),
+                    _ => None,
+                })
+                .collect()
+        };
+        rig.engine.set_holders(MicSnapshot::default(), T0);
+        assert_eq!(outputs(&rig), [], "no output before, none now");
+
+        rig.engine.set_holders(on(MicSnapshot::default(), false), T0);
+        // Someone takes the microphone and lets go of it: the sound has not moved.
+        rig.engine.set_holders(on(holder(VSCODE), false), T0 + 100);
+        rig.engine.set_holders(on(MicSnapshot::default(), false), T0 + 200);
+        assert_eq!(outputs(&rig), [Some(false)]);
+
+        rig.engine.set_holders(on(MicSnapshot::default(), true), T0 + 300);
+        rig.engine.set_holders(MicSnapshot::default(), T0 + 400);
+        assert_eq!(outputs(&rig), [Some(false), Some(true), None]);
     }
 
     #[test]

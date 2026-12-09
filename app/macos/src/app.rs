@@ -5,7 +5,7 @@
 //! runs on its own (`sov_core::capture`) and tells the main thread what happened through
 //! GCD; the main thread tells it what to do through its handle. Nothing else is shared.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
@@ -25,13 +25,14 @@ use objc2_foundation::{
 use sov_core::capture::{self, CaptureHandle, Deps, Event};
 use sov_core::paths::local_date;
 use sov_core::settings::Pause;
-use sov_core::{DataPaths, Db, UnixMillis, now_ms, retention};
+use sov_core::{DataPaths, Db, Settings, UnixMillis, now_ms, retention};
 use sov_platform::SoundOutput;
-use sov_platform::cpal_capture::CpalCapture;
+use sov_platform::cpal_capture::{CpalCapture, input_devices};
 use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, exclude_from_backup, log_dir, sound_output};
 
 use crate::mic_access::{self, MicAccess};
 use crate::names::app_name;
+use crate::settings_window::{self, Change, Microphone, SettingsValues};
 use crate::status_item::{self, MenuAction, MenuState, StatusItem};
 
 /// Set (to anything) to keep a launch from asking for microphone access: test runs.
@@ -45,8 +46,14 @@ struct App {
     paths: DataPaths,
     /// For reading only: the capture service is the one writer.
     db: Option<Db>,
-    /// Where the sound went when the menu last opened: what "headphones" in it is about.
+    /// The settings as the Settings window shows them: read once at launch, and changed
+    /// here in the moment a change goes to their one writer. Never read again: the writer
+    /// keeps a change a moment after it is made, and a read in between would put a switch
+    /// back to where it was.
+    settings: Settings,
+    /// Where the sound goes: what "headphones" in the Settings window is said of.
     sound: Option<SoundOutput>,
+    microphones: Vec<Microphone>,
     /// Held for as long as the app runs: one copy at a time per data folder.
     _lock: File,
 }
@@ -54,6 +61,9 @@ struct App {
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static DELEGATE: RefCell<Option<Retained<AppDelegate>>> = const { RefCell::new(None) };
+    /// Which scheduling of the nightly run is the one in force: a timer cannot be taken
+    /// back, so one from before the hour was changed finds itself out of date and does nothing.
+    static NIGHTLY: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Runs `f` with the app. Skipped when the app is busy higher up the stack: nothing here
@@ -101,6 +111,33 @@ define_class!(
     }
 );
 
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements; MainMenuTarget does not implement Drop.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SOVMainMenuTarget"]
+    struct MainMenuTarget;
+
+    // SAFETY: NSObjectProtocol has no safety requirements.
+    unsafe impl NSObjectProtocol for MainMenuTarget {}
+
+    impl MainMenuTarget {
+        // SAFETY: action signature `- (void)name:(id)sender`.
+        #[unsafe(method(openSettings:))]
+        fn open_settings(&self, _sender: Option<&objc2::runtime::AnyObject>) {
+            with_app(|app| app.on_action(MenuAction::OpenSettings));
+        }
+    }
+);
+
+impl MainMenuTarget {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        // SAFETY: NSObject's init on a freshly allocated instance.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
 impl AppDelegate {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(());
@@ -134,21 +171,38 @@ impl App {
         }
     }
 
-    /// Brings what the menu says about meetings in line with the settings and with where
-    /// the sound goes now.
-    fn read_meetings(&mut self) {
-        let Some(settings) = self.db.as_ref().and_then(|db| db.load_settings().ok()) else { return };
+    /// Reads what the Settings window shows of the Mac: which microphones it has, and
+    /// where its sound goes (which the capture service also says, while it runs).
+    fn look(&mut self) {
+        self.microphones = microphones();
         self.sound = sound_output();
-        self.state.meetings = settings.record_meetings;
-        self.state.output = self.sound.as_ref().map(|output| status_item::Output {
-            name: output.name.clone(),
-            headphones: settings.is_headphones(output),
-        });
+    }
+
+    fn settings_values(&self) -> SettingsValues {
+        SettingsValues::new(&self.settings, self.capture.is_some(), self.microphones.clone(), self.sound.as_ref())
+    }
+
+    /// What a change made in the Settings window does: it is kept, acted on, and shown.
+    fn on_settings_change(&mut self, change: Change) {
+        if change == Change::Looked {
+            self.look();
+        } else if self.capture.is_some() {
+            // The log says that it was changed, not to which device.
+            tracing::info!(what = change.kind(), "a setting was changed");
+            change.apply_to(&mut self.settings, self.sound.as_ref());
+            self.settings = self.settings.clone().sanitized();
+            if let Change::NightlyAt(hour, minute) = change {
+                schedule_nightly((hour, minute));
+            }
+            let sound = self.sound.clone();
+            self.change_settings(move |settings| change.apply_to(settings, sound.as_ref()));
+        }
+        settings_window::apply(self.settings_values());
     }
 
     /// Changes the settings through the capture service, their one writer, which acts on
     /// the change at once: a meeting going on is recorded from here, or no longer.
-    fn change_settings(&self, change: impl FnOnce(&mut sov_core::Settings) + Send + 'static) {
+    fn change_settings(&self, change: impl FnOnce(&mut Settings) + Send + 'static) {
         if let Some(capture) = &self.capture {
             capture.send(capture::Command::UpdateSettings(Box::new(change)));
         }
@@ -177,6 +231,12 @@ impl App {
                 retention::purge_files_older_than(&log_dir(), cutoff);
                 self.count_today();
             }
+            Event::Output { output } => {
+                self.sound = output;
+                if settings_window::is_open() {
+                    settings_window::apply(self.settings_values());
+                }
+            }
             Event::Problem { message } => self.state.problem = Some(message),
         }
         self.refresh();
@@ -196,7 +256,6 @@ impl App {
                 // day may have turned.
                 self.state.mic_access = mic_access::status();
                 self.count_today();
-                self.read_meetings();
                 self.refresh();
             }
             MenuAction::PauseForAnHour => pause(self, Pause::Until { at: now_ms() + 3_600_000 }),
@@ -209,27 +268,12 @@ impl App {
                     capture.resume();
                 }
             }
-            MenuAction::ToggleMeetings => {
-                let on = !self.state.meetings;
-                tracing::info!(on, "recording one's own side of meetings");
-                self.state.meetings = on;
-                self.change_settings(move |settings| settings.record_meetings = on);
-            }
-            MenuAction::ToggleHeadphones => {
-                if let (Some(output), Some(shown)) = (self.sound.clone(), self.state.output.as_mut()) {
-                    // The log says that it was said, not of which device.
-                    shown.headphones = !shown.headphones;
-                    let headphones = shown.headphones;
-                    tracing::info!(headphones, "the output in use was said to be headphones, or not");
-                    self.change_settings(move |settings| settings.say_headphones(&output, headphones));
-                }
-            }
             MenuAction::AllowMicrophone => ask_for_microphone(),
             MenuAction::OpenMicrophoneSettings => mic_access::open_settings(),
             MenuAction::OpenReport => {
                 // A change made in the window goes to the capture service, the one writer of
                 // the settings.
-                let save = |change: Box<dyn FnOnce(&mut sov_core::Settings) + Send>| {
+                let save = |change: Box<dyn FnOnce(&mut Settings) + Send>| {
                     with_app(|app| {
                         if let Some(capture) = &app.capture {
                             capture.send(capture::Command::UpdateSettings(change));
@@ -243,6 +287,12 @@ impl App {
                     NSWorkspace::sharedWorkspace().openURL(&NSURL::fileURLWithPath(&NSString::from_str(path)));
                 }
             }
+            MenuAction::OpenSettings => {
+                self.look();
+                settings_window::show(self.mtm, self.settings_values(), |change| {
+                    with_app(|app| app.on_settings_change(change));
+                });
+            }
             MenuAction::Quit => return true,
         }
         false
@@ -251,7 +301,7 @@ impl App {
 
 /// An accessory app shows no menu bar, but its main menu's key equivalents work while one
 /// of its windows is key: close, minimize, quit, and copying text out of the report.
-fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication) {
+fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, target: &MainMenuTarget) {
     let entry = |title: &str, action: objc2::runtime::Sel, key: &str| {
         // SAFETY: a valid title, a standard action found through the responder chain, a
         // plain key equivalent.
@@ -274,30 +324,42 @@ fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication) {
         holder.setSubmenu(Some(&menu));
         bar.addItem(&holder);
     };
-    add("School of Voice", &[entry("Quit School of Voice", sel!(terminate:), "q")]);
+    let settings = entry("Settings…", sel!(openSettings:), ",");
+    // SAFETY: the target implements the action and lives as long as the app.
+    unsafe { settings.setTarget(Some(target)) };
+    add("School of Voice", &[settings, NSMenuItem::separatorItem(mtm), entry("Quit School of Voice", sel!(terminate:), "q")]);
     add("File", &[entry("Close", sel!(performClose:), "w")]);
     add("Edit", &[entry("Copy", sel!(copy:), "c"), entry("Select All", sel!(selectAll:), "a")]);
     add("Window", &[entry("Minimize", sel!(performMiniaturize:), "m")]);
     app.setMainMenu(Some(&bar));
 }
 
-/// Starts the nightly run at the next time the clock shows the hour set for it, and again
-/// every day after. The timer follows the clock on the wall: a Mac that slept through the
-/// hour starts the run when it wakes.
-fn schedule_nightly() {
-    let at = Db::open(&DataPaths::new(data_dir()).db())
+/// When the nightly run starts, as the settings have it.
+fn nightly_time() -> (u32, u32) {
+    Db::open(&DataPaths::new(data_dir()).db())
         .and_then(|db| db.load_settings())
         .ok()
         .and_then(|settings| sov_core::settings::parse_clock(&settings.nightly_at))
-        .unwrap_or((2, 0));
+        .unwrap_or((2, 0))
+}
+
+/// Starts the nightly run the next time the clock shows `at`, and again every day after at
+/// the time the settings then have. The timer follows the clock on the wall: a Mac that
+/// slept through the hour starts the run when it wakes. Scheduling again (the hour was
+/// changed) puts every earlier scheduling out of force. Main thread.
+fn schedule_nightly(at: (u32, u32)) {
+    let mine = NIGHTLY.get() + 1;
+    NIGHTLY.set(mine);
     let when = crate::engines::next_run(chrono::Local::now(), at);
     let time = libc::timespec { tv_sec: when.timestamp() as libc::time_t, tv_nsec: 0 };
     // SAFETY: a valid timespec that lives through the call.
     let deadline = unsafe { dispatch2::DispatchTime::walltime(&time, 0) };
     tracing::info!(at = %when.format("%Y-%m-%d %H:%M"), "nightly run scheduled");
-    let scheduled = DispatchQueue::main().after(deadline, || {
-        run_nightly();
-        schedule_nightly();
+    let scheduled = DispatchQueue::main().after(deadline, move || {
+        if NIGHTLY.get() == mine {
+            run_nightly();
+            schedule_nightly(nightly_time());
+        }
     });
     if scheduled.is_err() {
         tracing::warn!("the nightly run could not be scheduled");
@@ -323,6 +385,15 @@ fn run_nightly() {
     if let Err(err) = spawned {
         tracing::warn!("the nightly thread did not start: {err}");
     }
+}
+
+/// The microphones the Mac has now, for the Settings window.
+fn microphones() -> Vec<Microphone> {
+    input_devices()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|device| Microphone { id: device.id, name: device.name, is_default: device.is_default })
+        .collect()
 }
 
 fn ask_for_microphone() {
@@ -406,7 +477,8 @@ pub fn run() -> ExitCode {
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let delegate = AppDelegate::new(mtm);
     app.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*delegate)));
-    install_main_menu(mtm, &app);
+    let main_menu_target = MainMenuTarget::new(mtm);
+    install_main_menu(mtm, &app, &main_menu_target);
     DELEGATE.with(|slot| *slot.borrow_mut() = Some(delegate));
 
     let mut state = MenuState { mic_access: mic_access::status(), ..MenuState::default() };
@@ -428,18 +500,21 @@ pub fn run() -> ExitCode {
         }
     };
 
+    let db = Db::open(&paths.db()).ok();
+    let settings = db.as_ref().and_then(|db| db.load_settings().ok()).unwrap_or_default();
     let mut this = App {
         mtm,
         status_item: StatusItem::new(mtm),
         state,
         capture,
-        db: Db::open(&paths.db()).ok(),
+        db,
+        settings,
         sound: None,
+        microphones: Vec::new(),
         paths,
         _lock: lock,
     };
     this.count_today();
-    this.read_meetings();
     this.refresh();
     let ask = this.state.mic_access == MicAccess::NotAsked && std::env::var_os(NO_PROMPT).is_none();
     APP.with(|slot| *slot.borrow_mut() = Some(this));
@@ -452,8 +527,10 @@ pub fn run() -> ExitCode {
     if ask {
         ask_for_microphone();
     }
-    schedule_nightly();
+    schedule_nightly(nightly_time());
 
     app.run();
+    // Kept to here: the main menu's Settings entry calls it.
+    drop(main_menu_target);
     ExitCode::SUCCESS
 }

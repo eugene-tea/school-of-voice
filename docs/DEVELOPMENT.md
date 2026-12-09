@@ -48,6 +48,7 @@ cargo run -p school-of-voice -- mic
 | `practice WORD` | Says `WORD`, records you saying it, prints the verdict and plays the try back. |
 | `glyph DIR` | Draws the menu bar glyph's three forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
 | `window FILE [ROW]` | Draws the report window into `FILE` as a PNG without showing it, on row `ROW` of its list. The picture holds a person's own words: keep it out of the repository. |
+| `settings FILE [PANE]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general` or `meetings`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
 
 ## Environment
 
@@ -75,7 +76,9 @@ cargo run -p school-of-voice -- mic
 - **platform-macos**: reads the real audio system's process list (no microphone is opened)
   and traces processes back to apps.
 - **app**: the menu's contents and wording for every state, the glyph's geometry, what the
-  report window's list and pages say (`report_model.rs`), and when a practice word is over.
+  report window's list and pages say (`report_model.rs`), when a practice word is over, and
+  the Settings window: what each control changes in the settings, the microphone list, when
+  its rows are built again, and where a row's parts go (`form.rs`).
 
 ## A live test without a voice
 
@@ -144,6 +147,20 @@ What this taught on 12-07, on the first four real clips:
 - [ ] ⌘W closes the window, ⌘Q quits, text on the page can be selected and copied.
 - [ ] With VoiceOver every button says what it does.
 
+## Checking Settings by hand
+
+- [ ] **Settings…** in the menu opens the window on General; ⌘, does the same while the
+      report is in front. The toolbar changes panes, and the window takes each pane's
+      height with its top edge where it was.
+- [ ] A switch, a pop-up and the time each keep what they were set to after the window is
+      closed and opened again, and after the app is quit and opened again.
+- [ ] A new time for the nightly run: the log says "nightly run scheduled" with it.
+- [ ] A Bluetooth headset put on while the Meetings pane shows: the row names the headset,
+      its switch is on, and the line under it says a meeting would be recorded.
+- [ ] The menu bar glyph has the colour of the items beside it in all three forms, over a
+      light wallpaper and over a dark one.
+- [ ] With VoiceOver each control reads its row's title, and the row's grey line as help.
+
 ## Checking capture by hand
 
 What the tests cannot cover is the real microphone and real dictation. With a signed build
@@ -153,14 +170,14 @@ What the tests cannot cover is the real microphone and real dictation. With a si
       `clips` shows it; `export` plays back what was said, without the silence around it.
 - [ ] A Zoom or FaceTime call produces no clips; the menu says "Not recording while … is in
       use" and the glyph is five dots.
-- [ ] With **Record My Side of Meetings** ticked and a Bluetooth headset on, a meeting in a
-      browser is recorded: the menu says "Recording your side of a meeting in …", and the
-      clip has one voice in it.
+- [ ] With **Record my side of meetings** on (Settings, Meetings) and a Bluetooth headset
+      on, a meeting in a browser is recorded: the menu says "Recording your side of a
+      meeting in …", and the clip has one voice in it.
 - [ ] Taking the headset off in the meeting ends the recording; the menu says "Not
       recording in … while the sound is on speakers". Putting it back on starts the next.
 - [ ] Headphones in the Mac's own jack are known by themselves: **Treat “…” as
-      Headphones** is ticked without anyone ticking it.
-- [ ] A FaceTime call is not recorded with the entry ticked and the headset on.
+      headphones** is on without anyone turning it on.
+- [ ] A FaceTime call is not recorded with meetings on and the headset on.
 - [ ] Each clip row has its file, start, length and bundle ID.
 - [ ] `purge` deletes a clip file dated more than 7 days back (`touch -t`).
 - [ ] CPU time does not grow while the microphone is unused (`ps -o time -p <pid>`).

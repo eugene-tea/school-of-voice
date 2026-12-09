@@ -4,13 +4,22 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
-- **Your own side of meetings, if you ask for it.** **Record My Side of Meetings** in the
-  menu (off until ticked) records your microphone during a meeting in a browser, Zoom,
-  Teams, Webex or Slack, and only while the sound is on headphones, so that nobody else is
-  in the recording. On speakers nothing is recorded, and the menu says why. The Mac's
-  headphone jack and Bluetooth headsets are known as headphones; for another device (a USB
-  headset) the menu has **Treat “…” as Headphones**. Private calls (FaceTime, the phone,
-  WhatsApp, Signal and the like) are never recorded.
+- **A Settings window** (**Settings…** in the menu, or ⌘, while a window of the app is in
+  front), with two panes. General: the microphone, how long recordings are kept (1 to 7
+  days), and when the day's speech is scored. Meetings: **Record my side of meetings**,
+  **Treat “…” as headphones**, and a line that says what would happen to a meeting held
+  now. The menu keeps what is done in the moment: the pauses, the report, the clips.
+- **The menu bar item matches the menu bar in every state.** While recording it was tinted
+  red, which the menu bar drew as black over a wallpaper that makes the other items white.
+  It now takes the colour of the items beside it; recording shows as a dot between two
+  bars.
+- **Your own side of meetings, if you ask for it.** **Record my side of meetings** in
+  Settings (off until turned on) records your microphone during a meeting in a browser,
+  Zoom, Teams, Webex or Slack, and only while the sound is on headphones, so that nobody
+  else is in the recording. On speakers nothing is recorded, and the menu says why. The
+  Mac's headphone jack and Bluetooth headsets are known as headphones; for another device
+  (a USB headset) Settings has **Treat “…” as headphones**. Private calls (FaceTime, the
+  phone, WhatsApp, Signal and the like) are never recorded.
 - **Practice is stricter and says more.** A try gets a score out of 100 and one of three
   grades: clean (80 or more, with every sound in place), close (a listener would follow,
   but something is off) or not yet. The sounds to work on are named and marked, and the
