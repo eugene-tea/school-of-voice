@@ -4,6 +4,25 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+- **Progress over weeks.** The app now keeps a history of the words you work on: for each
+  word that gave trouble or that you practised, the day, how often it was said and weak in
+  your speech, and how its practice went. **Progress**, at the top of the report's sidebar,
+  shows today's words against a daily goal, the days in a row on which the goal was met,
+  how many words are mastered, getting better or slipping, and charts of the last 30 days:
+  the rating in practice, the words practised, and the share of your speech a listener
+  would accept. A word's page has **Your history**: its stage, its practice by the day as a
+  chart, and whether it came out right in your speech after practice. The sidebar lists
+  words to **practise again**. A try that beats every earlier one of the word says so.
+  Nothing reminds you; the count is in the report. The history is numbers only (no
+  recording, no sentence) and stays until you clear it: Settings, Progress, has the daily
+  goal, **Keep a history of words** and **Clear…**. Until now nothing that names a word
+  was kept longer than 7 days; recordings, transcripts and sentences still are not.
+- **A copy of the history in iCloud Drive, if you ask for it** (Settings, Progress, **Keep a
+  copy in iCloud Drive**; off until turned on). One file, `School of Voice/history.json`,
+  which another Mac with the app takes in. No recording goes there.
+- **Show in the Dock** (Settings, General). With it on the app has a Dock icon that opens
+  the report, and its menus show in the menu bar; the menu bar item stays.
+
 - **The report window looks like the Dictionary app.** The list of words is a sidebar of
   the Mac's own kind, grey and the full height of the window. The day and the number of
   words to list are in the toolbar, beside the title and a line that counts the words to

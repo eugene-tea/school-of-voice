@@ -1,5 +1,6 @@
-//! The app: NSApplication as an accessory (no Dock icon), the menu bar item, the capture
-//! service behind it, and the report window when it is asked for.
+//! The app: NSApplication as an accessory (no Dock icon) or, when the person asks for it,
+//! in the Dock as well; the menu bar item, the capture service behind it, and the report
+//! window when it is asked for.
 //!
 //! Two threads matter. The main thread runs AppKit and owns [`App`]. The capture service
 //! runs on its own (`sov_core::capture`) and tells the main thread what happened through
@@ -32,7 +33,7 @@ use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, exclude_from_ba
 
 use crate::mic_access::{self, MicAccess};
 use crate::names::app_name;
-use crate::settings_window::{self, Change, Install, Microphone, SettingsValues};
+use crate::settings_window::{self, Change, Drive, Install, Microphone, SettingsValues};
 use crate::status_item::{self, MenuAction, MenuState, StatusItem};
 
 /// Set (to anything) to keep a launch from asking for microphone access: test runs.
@@ -56,6 +57,8 @@ struct App {
     microphones: Vec<Microphone>,
     /// How an install started from the Settings window is going.
     install: Install,
+    /// What stands between the history and its copy in iCloud Drive.
+    drive: Drive,
     /// Held for as long as the app runs: one copy at a time per data folder.
     _lock: File,
 }
@@ -129,6 +132,12 @@ define_class!(
         fn open_settings(&self, _sender: Option<&objc2::runtime::AnyObject>) {
             with_app(|app| app.on_action(MenuAction::OpenSettings));
         }
+
+        // SAFETY: action signature `- (void)name:(id)sender`.
+        #[unsafe(method(openReport:))]
+        fn open_report(&self, _sender: Option<&objc2::runtime::AnyObject>) {
+            with_app(|app| app.on_action(MenuAction::OpenReport));
+        }
     }
 );
 
@@ -188,7 +197,43 @@ impl App {
             self.sound.as_ref(),
             crate::engines::missing(&self.settings),
             self.install.clone(),
+            self.drive.clone(),
         )
+    }
+
+    /// Brings the history's copy up to date on a thread of its own, when one is kept, and
+    /// shows in the Settings window how it went.
+    fn copy_history(&self) {
+        crate::history_copy::sync_later(&self.settings, |result| {
+            on_main(move |app| {
+                app.drive = match result {
+                    Ok(_) => crate::history_copy::drive(),
+                    Err(why) => Drive::Problem(why),
+                };
+                if settings_window::is_open() {
+                    settings_window::apply(app.settings_values());
+                }
+            });
+        });
+    }
+
+    /// Forgets the history, on a thread of its own, and shows the report without it.
+    fn clear_history(&self) {
+        let settings = self.settings.clone();
+        let spawned = std::thread::Builder::new().name("clear history".into()).spawn(move || {
+            let result = crate::history_copy::clear(&settings);
+            on_main(move |app| {
+                if let Err(why) = result {
+                    tracing::warn!("clearing the history: {why}");
+                    app.drive = Drive::Problem(why);
+                }
+                settings_window::apply(app.settings_values());
+                crate::report_window::settings_changed(app.mtm, &app.settings);
+            });
+        });
+        if let Err(err) = spawned {
+            tracing::warn!("the thread that clears the history did not start: {err}");
+        }
     }
 
     /// Installs what the engine chosen needs, on a thread of its own; each step and the end
@@ -225,6 +270,9 @@ impl App {
         } else if change == Change::Install {
             tracing::info!("an install was asked for in Settings");
             self.install_engines();
+        } else if change == Change::ClearHistory {
+            tracing::info!("the history was cleared in Settings");
+            self.clear_history();
         } else if self.capture.is_some() {
             // The log says that it was changed, not to which device.
             tracing::info!(what = change.kind(), "a setting was changed");
@@ -234,6 +282,12 @@ impl App {
                 Change::NightlyAt(hour, minute) => schedule_nightly((hour, minute)),
                 // An open report is of the engine that was chosen before.
                 Change::Scorer(scorer) => crate::report_window::set_scorer(self.mtm, scorer),
+                Change::Dock(on) => show_in_dock(self.mtm, on),
+                Change::Goal(_) | Change::History(_) => crate::report_window::settings_changed(self.mtm, &self.settings),
+                Change::Copy(true) => {
+                    self.drive = crate::history_copy::drive();
+                    self.copy_history();
+                }
                 _ => {}
             }
             let sound = self.sound.clone();
@@ -341,6 +395,22 @@ impl App {
     }
 }
 
+/// Puts the app in the Dock, or takes it out. In the Dock it is an app like any other: its
+/// icon opens the report (the delegate's reopen) and its menus show in the menu bar. Out of
+/// it, it is the menu bar item alone.
+fn show_in_dock(mtm: MainThreadMarker, on: bool) {
+    let app = NSApplication::sharedApplication(mtm);
+    let policy = if on { NSApplicationActivationPolicy::Regular } else { NSApplicationActivationPolicy::Accessory };
+    if app.activationPolicy() == policy {
+        return;
+    }
+    app.setActivationPolicy(policy);
+    // Leaving the Dock puts the app's windows behind the others, the Settings window that
+    // was just clicked among them: bring it back.
+    #[allow(deprecated)] // An accessory app is not brought forward by the cooperative call.
+    app.activateIgnoringOtherApps(true);
+}
+
 /// An accessory app shows no menu bar, but its main menu's key equivalents work while one
 /// of its windows is key: close, minimize, quit, and copying text out of the report.
 fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, target: &MainMenuTarget) {
@@ -372,7 +442,11 @@ fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, target: &MainMe
     add("School of Voice", &[settings, NSMenuItem::separatorItem(mtm), entry("Quit School of Voice", sel!(terminate:), "q")]);
     add("File", &[entry("Close", sel!(performClose:), "w")]);
     add("Edit", &[entry("Copy", sel!(copy:), "c"), entry("Select All", sel!(selectAll:), "a")]);
-    add("Window", &[entry("Minimize", sel!(performMiniaturize:), "m")]);
+    // In the Dock the menus show, and the report is what the app is for: a way back to it.
+    let report = entry("Report", sel!(openReport:), "0");
+    // SAFETY: the target implements the action and lives as long as the app.
+    unsafe { report.setTarget(Some(target)) };
+    add("Window", &[entry("Minimize", sel!(performMiniaturize:), "m"), NSMenuItem::separatorItem(mtm), report]);
     app.setMainMenu(Some(&bar));
 }
 
@@ -413,14 +487,18 @@ fn schedule_nightly(at: (u32, u32)) {
 fn run_nightly() {
     let spawned = std::thread::Builder::new().name("nightly".into()).spawn(|| {
         match crate::engines::run_nightly(true, false, &|| false, &mut |_| {}) {
-            Ok(summary) => tracing::info!(
-                transcribed = summary.transcribed,
-                scored = summary.scored,
-                words = summary.words,
-                dropped = summary.dropped,
-                failed = summary.failed,
-                "nightly run"
-            ),
+            Ok(summary) => {
+                tracing::info!(
+                    transcribed = summary.transcribed,
+                    scored = summary.scored,
+                    words = summary.words,
+                    dropped = summary.dropped,
+                    failed = summary.failed,
+                    "nightly run"
+                );
+                // The night's words are in the history now: the copy follows.
+                on_main(|app| app.copy_history());
+            }
             Err(why) => tracing::info!("nightly run not done: {why}"),
         }
     });
@@ -516,6 +594,7 @@ pub fn run() -> ExitCode {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "launched");
 
     let app = NSApplication::sharedApplication(mtm);
+    // An accessory until the settings are read: the menu bar item alone, or in the Dock too.
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     let delegate = AppDelegate::new(mtm);
     app.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*delegate)));
@@ -554,9 +633,11 @@ pub fn run() -> ExitCode {
         sound: None,
         microphones: Vec::new(),
         install: Install::Idle,
+        drive: crate::history_copy::drive(),
         paths,
         _lock: lock,
     };
+    show_in_dock(mtm, this.settings.show_in_dock);
     this.count_today();
     this.refresh();
     let ask = this.state.mic_access == MicAccess::NotAsked && std::env::var_os(NO_PROMPT).is_none();
@@ -571,6 +652,15 @@ pub fn run() -> ExitCode {
         ask_for_microphone();
     }
     schedule_nightly(nightly_time());
+    // Once, at the start: the days scored before there was a history join it, then the
+    // copy (when one is kept) and the history are brought to the same state.
+    let started = std::thread::Builder::new().name("history".into()).spawn(|| {
+        crate::history_copy::catch_up();
+        on_main(|app| app.copy_history());
+    });
+    if let Err(err) = started {
+        tracing::warn!("the history thread did not start: {err}");
+    }
 
     app.run();
     // Kept to here: the main menu's Settings entry calls it.

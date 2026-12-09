@@ -9,6 +9,7 @@ pub mod audio;
 pub mod capture;
 pub mod db;
 pub mod engine;
+pub mod history;
 pub mod nightly;
 pub mod paths;
 pub mod policy;

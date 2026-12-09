@@ -16,12 +16,15 @@
   dictation is going on the app sleeps: it does not poll. The engines run at night at
   background priority, and during the day only while a person practises.
 - **Delayed review.** All analysis runs at night; practice is optional.
-- **Fully local.** Audio, transcripts and scores never leave the Mac. The network is for
+- **Fully local.** Audio, transcripts and sentences never leave the Mac. The network is for
   downloading engines and models, on request, and for nothing else: the engine process is
-  started with the network forbidden for every run but the install.
+  started with the network forbidden for every run but the install. The one thing that can
+  leave is the history's copy, a file of words and numbers that the app writes into the
+  person's iCloud Drive once they turn that on; the app makes no connection for it.
 - **Short retention.** Clips, transcripts, word scores, daily reports and practice attempts
   are deleted after 7 days at most (`sov_core::MAX_RETENTION_DAYS`); settings shorten that,
-  never extend it. Only `progress_stats` stays: averages by sound, which name no word. The files are the ground truth: a clip file
+  never extend it. What stays is the history (below): numbers, kept until the person clears
+  them. The files are the ground truth: a clip file
   older than the retention goes whether or not the database knows it. The data folder is
   kept out of backups, and deleted rows are overwritten (`secure_delete`), not left in the
   database file's free pages.
@@ -274,11 +277,70 @@ down by chance. The report's work is to keep the list short and in the right ord
 The report is worked out from the stored words each time it is shown, so a word added to
 the leave-out list is gone from it at once.
 
+## The history (`history.rs`)
+
+A clip lives a week; a word takes longer than that to change. What outlives the week is
+numbers, in three tables:
+
+- **`word_days`**: a word, a day, an engine. From the day's speech: times said and counted,
+  times weak. From the day's practice: the tries, the sum of their ratings, the best, the
+  last. A word gets a row for a day when it was weak that day, when it was practised that
+  day, or when it already has a row. A word that never gave trouble and was never practised
+  is never listed, so the table is the words a person works on and not the words they say.
+- **`day_totals`**: a day, an engine, the words that counted and how many a listener would
+  accept. It names no word, and is kept whether or not a history of words is.
+- **`progress_stats`**: the averages by sound.
+
+The nightly run writes a day's speech when it saves the day (`report::save_day`); doing a
+day again replaces its speech and leaves its practice. A practice try joins its day as it
+is made (`history::record_try`). The days scored before there was a history join it at the
+app's start (`history::catch_up`).
+
+Two measures are kept apart: **speech** (weak 2 of 5, by the engine's verdict) and
+**practice** (the engine's rating of a try). A day's practice of a word is the average of
+that day's tries, so one lucky try does not make a day. Each engine has a history of its
+own: their ratings are on different scales.
+
+From the rows comes a `Standing`, which is plain data and can be written as JSON
+(`school-of-voice progress --json`): every day from the first kept to today as a point
+(tries, words tried, average rating, the day's two counts), the run of days on which the
+goal was met, each word with its days and its stage, and the words to practise next.
+
+| Stage | Rule |
+|---|---|
+| to start | weak in speech, never practised |
+| in the works | practised, and none of the below |
+| getting better | the last day's practice is better than the average of up to five practised days before it by 3 points or more; or the word came out right in speech after practice where it was weak before |
+| slipping | worse by 3 points or more; or clean in practice and weak in speech on a later day |
+| mastered | clean in practice on the last two days it was practised, and not weak in speech since |
+
+Speech after practice has the last word: a word that is clean in the report window and weak
+in a meeting the next day is slipping, whatever its ratings. Speech on the same day as the
+practice decides nothing, because which came first is not kept. The 3 points are a guess at
+how much an engine's rating of the same word wobbles between tries, and are to be measured.
+
+A day counts towards the run of days when the goal's number of words were practised on it
+(a setting, 10). Today does not break a run until it is over. Nothing in the app reminds
+anyone of a goal or a run: the rule that nothing shows during the day holds, and the count
+is on a page a person opens.
+
+**The copy.** `history::sync` reads `history.json` from a folder, takes in the rows the
+database does not have, and writes the file again, whole or not at all. Where both have the
+same word on the same day, the row with more behind it (times said plus tries) stays: two
+Macs that both heard a day cannot be added up, since neither knows what the other counted.
+A file of a newer format is left alone. The core knows only a folder; on a Mac the app
+gives it `School of Voice` in iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs`),
+an ordinary folder that macOS carries. That needs no entitlement, which a build signed with
+a local certificate could not have. The copy is brought up to date at the app's start,
+after a nightly run and when the report window closes, never on a timer, and only while
+the setting is on. Clearing the history removes the file too, or the history would come
+back at the next start.
+
 ## The report window (`report_window.rs`, `report_model.rs`)
 
-In the manner of the Dictionary app: a sidebar (the day, the words under their levels, the
-sounds that are habits), a page beside it, and a toolbar with the day and the length of the
-list. The window is AppKit's split view controller with a sidebar item, so the sidebar's
+In the manner of the Dictionary app: a sidebar (progress, the day, the words under their
+levels, the words of the history to practise again, the sounds that are habits), a page
+beside it, and a toolbar with the day and the length of the list. The window is AppKit's split view controller with a sidebar item, so the sidebar's
 material, its full height under the title bar and the line beside it are the system's in
 every appearance; the list is a table in the source-list style. The title has a subtitle
 that counts the words to work on and names the engine. The page is set as a dictionary sets
@@ -311,6 +373,21 @@ the one to work on marked, how that sound is made, and the sentences it was said
   the same engine, is shown next to it and decides nothing, because the same recording can
   score differently through two microphones.
 
+- **Progress** is a page of the `Standing`: four numbers (today's words against the goal
+  with the system's round gauge, the days in a row, the words mastered, the words getting
+  better), three charts of the newest 30 days, and the words that moved, each with what
+  moved it ("report: 71 → 84", "weak again in your speech on 11 Dec"). A word's page ends
+  with its history: its stage, its practice by the day as a chart, and what speech said
+  after the last practice. A word of the history that is not in the day's list has a page
+  of its own, with Hear It and Practice.
+- **The words to practise again** are fixed when a day is opened: a word practised a
+  moment ago would otherwise leave the list under the person who is on its page.
+- **A chart** (`chart.rs`) is a view that draws plain data: a line with a dot at each day
+  that has a value, or bars; a day with nothing breaks the line. It reads without colour:
+  the scale's two ends, the level to reach (dashed) and the newest value are written as
+  numbers, and VoiceOver gets the chart as one sentence. It is drawn in the accent colour
+  and the label colours, so light and dark are AppKit's.
+
 What the window says is decided in `report_model.rs`, as plain data, and tested there; the
 window lays it out. `school-of-voice window` draws it into a PNG without showing it.
 
@@ -321,13 +398,16 @@ titled after it and as tall as it. A pane is a column of rows: a title, a grey l
 says what the setting does, and a standard control at the trailing edge.
 
 - **General:** the microphone, the days recordings are kept, the time of the nightly run,
-  and the scoring engine. While what the engine chosen needs is not installed, a row under
+  the scoring engine, and whether the app is in the Dock. While what the engine chosen needs is not installed, a row under
   it says so and has an Install button; during the install the row names each step beside
   a spinner, and a failure is shown there with its reason. The app runs the install
   (`engines::install_missing`, one at a time whoever asks) and the window only shows it.
 - **Meetings:** whether a person's own side of meetings is recorded, whether where the
   sound goes now counts as headphones, and a line that says what would happen to a meeting
   held now.
+- **Progress:** the daily goal, whether a history of words is kept, whether a copy of it
+  goes to iCloud Drive (the row says where the file is, or that iCloud Drive is off, or in
+  red why the last copy failed), and a button that clears the history after asking.
 
 The window writes nothing. It shows `SettingsValues` and reports each change a person makes
 as a `Change`. The app makes the change in its own copy of the settings, sends the same
@@ -351,6 +431,12 @@ window into a PNG without showing it.
 
 ## The menu bar item (`status_item.rs`, `glyph.rs`)
 
+The app is an accessory: the menu bar item and no Dock icon. With **Show in the Dock** on
+it takes the regular activation policy instead, at launch and when the switch is flipped,
+so it has a Dock icon (a click opens the report, through the delegate's reopen) and its
+menus show. The bundle stays `LSUIElement`, so nothing flashes in the Dock at launch for a
+person who has it off.
+
 Three forms in one box, told apart by shape: five bars while waiting, a dot between two
 bars while recording, five dots while nothing is recorded. The image is a template with no
 tint in any state, so the menu bar gives it the colour of the items beside it. A tint is not
@@ -368,6 +454,9 @@ white (seen 12-08).
   window. Writes transcripts and scores through a connection of its own, and holds
   `nightly.lock` so that two runs never overlap.
 - **practice**: one per try. Opens the microphone, records a word, has it scored.
+- **history**, **history copy**, **clear history**: short-lived, each with a connection of
+  its own: taking scored days into the history at the start, bringing the copy up to date,
+  clearing.
 - **engine-answers**: reads the engine process's answers, so that a call can give up on a
   process that hangs.
 - **mic-watch**: woken by Core Audio's listeners, reads who holds the microphone, hands
@@ -392,7 +481,9 @@ is purged with everything else.
 | clip_skips | a clip an engine would not judge, and its reason | with the clip |
 | daily_reports | overall score, top words, problem sounds, engine | 7 days |
 | practice_attempts | word, rating, the rating before, engine | 7 days |
-| progress_stats | date, sound, average score, count | for good |
+| progress_stats | date, sound, average score, count | until cleared |
+| day_totals | date, engine, words counted, words accepted | until cleared |
+| word_days | date, engine, word, said, weak, tries, sum of ratings, best, last | until cleared; written only while a history is kept |
 | settings | one JSON value | |
 
 `engine` is in the keys of everything scored, so two engines can score the same day side by
@@ -425,7 +516,11 @@ process tree.
   process, never bundled or linked into an MIT app. Pronunciada (Apache-2.0) stays the
   default.
 - **Per-word statistics are not anonymous.** A list of the words someone says is content.
-  The plan kept per-word averages for good; here only averages by sound are kept.
+  The plan kept per-word averages for good. For a while only averages by sound were kept;
+  then the person using it asked to see words get better over weeks, which cannot be shown
+  from a week. So a history of words is kept after all, cut down to what that needs: only
+  the words that gave trouble or were practised, numbers only, a setting to turn it off,
+  and a button to clear it.
 - **Transcribing in the engine process, not in the app.** The plan had whisper.cpp built
   into the app. Python is needed for the scorer anyway, so the transcriber runs in the same
   environment: one install, one lock file, and no C++ toolchain in the app's build.

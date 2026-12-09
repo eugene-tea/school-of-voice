@@ -45,16 +45,18 @@ cargo run -p school-of-voice -- mic
 | `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. |
 | `nightly` | Transcribes and scores the clips that are waiting, now. `nightly --again` forgets every transcript and score first and does all the clips again: for after the model or an engine changed. |
 | `report [DATE]` | What to work on, for the newest day with scores or `DATE`. |
+| `progress [ENGINE] [--json]` | Where the person stands over the weeks, from the history: today's words against the goal, the days in a row, the words to practise next, and each word's stage and numbers. `--json` prints the whole model (`history::Standing`), the same data the Progress page is laid out from. |
 | `practice WORD [ENGINE]` | Says `WORD`, records you saying it, prints the verdict and plays the try back. `ENGINE` (`pronunciada`, `openpronounce`) names an engine other than the one chosen in Settings, for this try. |
 | `score FILE WORD [ENGINE]` | Scores a recording (a 16 kHz mono WAV, the kind `export` writes) as a try of `WORD` and prints the verdict. Nothing is kept. Run once for each engine, it puts the same recording before both. |
 | `glyph DIR` | Draws the menu bar glyph's three forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
 | `window FILE [ROW]` | Draws the report window into `FILE` as a PNG without showing it, on row `ROW` of its list. The picture holds a person's own words: keep it out of the repository. |
-| `settings FILE [PANE]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general` or `meetings`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
+| `settings FILE [PANE]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general`, `meetings` or `progress`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
 
 ## Environment
 
-- `SCHOOL_OF_VOICE_HOME=<folder>`: data in `<folder>`, logs in `<folder>/logs`. Use it for
-  every test run, so a person's real clips are never touched.
+- `SCHOOL_OF_VOICE_HOME=<folder>`: data in `<folder>`, logs in `<folder>/logs`, and the
+  history's copy in `<folder>/copy` in place of iCloud Drive. Use it for every test run, so
+  a person's real clips and their iCloud Drive are never touched.
 - `SCHOOL_OF_VOICE_ENGINES=<folder>`: the engines are in `<folder>`, so that a test folder
   need not install 1.9 GB of its own.
 - `SCHOOL_OF_VOICE_UV=<file>`: the uv binary, when it is not on the PATH or in a usual place.
@@ -160,6 +162,13 @@ What this taught on 12-07, on the first four real clips:
 - [ ] With the other engine chosen in Settings while the report is open: the list becomes
       that engine's (empty until it has scored), the foot offers Install or Score Now, and
       the next practice try carries the other engine's name.
+- [ ] **Progress**, at the top of the sidebar: today's count goes up by one with the first
+      try of a new word, and the gauge with it; the three charts show a point or a bar for
+      today; in dark mode nothing is drawn in black on dark.
+- [ ] A word practised on two days has **Your history** at the foot of its page, with a
+      chart; a try that beats the word's best says so.
+- [ ] A word under **Practise again** opens a page with Hear It and Practice, and stays in
+      the list after it is practised.
 - [ ] Hear Yourself and Hear That Try are as loud as Hear It.
 - [ ] ⌘W closes the window, ⌘Q quits, text on the page can be selected and copied.
 - [ ] With VoiceOver every button says what it does.
@@ -176,6 +185,12 @@ What this taught on 12-07, on the first four real clips:
       its switch is on, and the line under it says a meeting would be recorded.
 - [ ] The menu bar glyph has the colour of the items beside it in all three forms, over a
       light wallpaper and over a dark one.
+- [ ] **Show in the Dock**: the icon appears at once and the Settings window stays in
+      front; a click on the icon opens the report; turned off, the icon goes and the
+      Settings window is still in front. After a quit and a launch the Dock is as it was set.
+- [ ] **Keep a copy in iCloud Drive**: macOS may ask once for iCloud Drive; then
+      `School of Voice/history.json` is there in the Finder. Refused, the row says in red
+      where to allow it. **Clear…** asks first, and with a copy kept removes the file too.
 - [ ] With VoiceOver each control reads its row's title, and the row's grey line as help.
 
 ## Checking capture by hand

@@ -23,10 +23,21 @@ Notes for anyone changing this code, people and coding agents alike.
 
 - **Zero interference.** Nothing new may show, play or ask anything during the day, and
   nothing may run while no dictation is going on. No polling while idle.
-- **Fully local.** No network connection outside the downloads of engines and models, which
-  a person starts.
+- **Fully local.** The app makes no network connection outside the downloads of engines and
+  models, which a person starts. No recording, transcript or sentence is ever written
+  outside the data folder. The one thing that may be is the history's copy
+  (`history.json`, numbers and words), into the person's own iCloud Drive, and only while
+  they have turned it on.
 - **Seven days.** Anything derived from what someone said gets a row in the purge
-  (`crates/core/src/retention.rs`) and a test there, in the same change that adds it.
+  (`crates/core/src/retention.rs`) and a test there, in the same change that adds it. The
+  history (`crates/core/src/history.rs`) is the one exception, and stays one: a word, a
+  day and numbers, never audio, a sentence, an app or a time of day; only for words that
+  gave trouble or were practised; only while the person keeps a history; and cleared by
+  them whole. Anything new that is to outlive the week goes through it, with a test that
+  clearing takes it.
+- **Other UIs will follow.** Where a person stands (the report, the history's `Standing`)
+  is worked out in `crates/core` as plain data that can be written as JSON; a UI words it
+  and lays it out, and decides nothing.
 - **Other people are not recorded.** A change to the lists or to the verdict
   (`crates/core/src/policy.rs`) comes with a test for the call case.
 - **The core stays portable.** `crates/core` reaches the OS only through the traits of

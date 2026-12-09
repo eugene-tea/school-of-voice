@@ -7,10 +7,12 @@
 compile_error!("this is the macOS app; other systems get an app of their own on the same core");
 
 mod app;
+mod chart;
 mod cli;
 mod engines;
 mod form;
 mod glyph;
+mod history_copy;
 mod log;
 mod mic_access;
 mod names;

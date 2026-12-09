@@ -10,7 +10,7 @@ use crate::{Result, UnixMillis};
 
 /// One entry per schema version, applied in order; `PRAGMA user_version` is how many ran.
 const MIGRATIONS: &[&str] =
-    &[include_str!("schema.sql"), include_str!("schema_2.sql"), include_str!("schema_3.sql")];
+    &[include_str!("schema.sql"), include_str!("schema_2.sql"), include_str!("schema_3.sql"), include_str!("schema_4.sql")];
 
 pub struct Db {
     conn: Connection,
@@ -208,6 +208,11 @@ impl Db {
 
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// For a change of several rows that happens whole or not at all.
+    pub fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
     }
 
     pub fn insert_clip(&self, clip: &NewClip<'_>) -> Result<i64> {
@@ -618,10 +623,12 @@ mod tests {
                 "clip_skips",
                 "clips",
                 "daily_reports",
+                "day_totals",
                 "practice_attempts",
                 "progress_stats",
                 "settings",
                 "transcripts",
+                "word_days",
                 "word_scores"
             ]
         );
@@ -732,6 +739,37 @@ mod tests {
         assert_eq!(db.scored_words("pronunciada", "2026-12-07", "2026-12-07").unwrap().len(), 1);
         // A try kept as a probability is not put next to one kept as a rating.
         assert_eq!(db.last_practice_attempt("never", "pronunciada").unwrap(), None);
+    }
+
+    #[test]
+    fn the_tries_kept_become_the_first_days_of_the_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("coach.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..3] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 3).unwrap();
+            for (date, word, engine, score, at) in [
+                ("2026-12-08", "never", "pronunciada", 0.74, 1),
+                ("2026-12-09", "never", "pronunciada", 0.80, 3),
+                ("2026-12-09", "never", "pronunciada", 0.77, 4),
+                ("2026-12-09", "never", "openpronounce", 0.60, 5),
+            ] {
+                conn.execute(
+                    "INSERT INTO practice_attempts (date, word, engine, score, attempted_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![date, word, engine, score, at],
+                )
+                .unwrap();
+            }
+        }
+        let db = Db::open(&path).unwrap();
+        let days = crate::history::word_days(&db, Some("pronunciada")).unwrap();
+        assert_eq!(days.len(), 2);
+        assert_eq!((days[1].tries, days[1].best, days[1].last), (2, Some(0.80), Some(0.77)));
+        assert!((days[1].rating_sum - 1.57).abs() < 1e-9);
+        assert_eq!(crate::history::word_days(&db, Some("openpronounce")).unwrap().len(), 1);
     }
 
     #[test]

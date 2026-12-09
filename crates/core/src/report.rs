@@ -394,8 +394,35 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
     }
 }
 
+/// A day's speech counted for the history: the words that count, how many of them a
+/// listener would accept, and each word with the times it was said and the times weak.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Tally {
+    pub counted: u32,
+    pub accepted: u32,
+    pub words: Vec<(String, u32, u32)>,
+}
+
+/// Counts the words of `date` among `rows` the way the report does.
+pub fn tally(rows: &[WordRow], date: &str, ignore: &[String]) -> Tally {
+    let mut words: std::collections::BTreeMap<&str, (u32, u32)> = std::collections::BTreeMap::new();
+    let mut tally = Tally::default();
+    for row in rows.iter().filter(|row| row.local_date == date && counts(row, ignore)) {
+        let weak = is_weak(row);
+        tally.counted += 1;
+        tally.accepted += u32::from(!weak);
+        let word = words.entry(row.word.as_str()).or_default();
+        word.0 += 1;
+        word.1 += u32::from(weak);
+    }
+    tally.words = words.into_iter().map(|(word, (said, weak))| (word.to_owned(), said, weak)).collect();
+    tally
+}
+
 /// Renews what is kept of a day after its clips were scored: the day's summary, which goes
-/// with the day, and its averages by sound, which stay. The averages name no word.
+/// with the day, and what stays: its averages by sound and its two counts, which name no
+/// word, and, while a history is kept, the day of each word that gave trouble or is being
+/// practised (`history.rs`).
 pub fn save_day(db: &mut Db, date: &str, settings: &Settings, now: UnixMillis) -> Result<()> {
     let engine = settings.scorer.id();
     let rows = db.scored_words(engine, &window_start(date), date)?;
@@ -434,7 +461,9 @@ pub fn save_day(db: &mut Db, date: &str, settings: &Settings, now: UnixMillis) -
     let mut averages: Vec<(String, f64, i64)> =
         sounds.into_iter().map(|(ipa, (sum, count))| (ipa.to_owned(), sum / count as f64, count)).collect();
     averages.sort_by(|a, b| a.0.cmp(&b.0));
-    db.save_sound_progress(date, engine, &averages)
+    db.save_sound_progress(date, engine, &averages)?;
+    let tally = tally(&rows, date, &settings.ignore_words);
+    crate::history::record_speech(db, date, engine, &tally.words, tally.counted, tally.accepted, settings.keep_history)
 }
 
 #[cfg(test)]
@@ -715,6 +744,18 @@ mod tests {
         assert_eq!(count, 2);
         let words: i64 =
             db.conn().query_row("SELECT COUNT(*) FROM progress_stats WHERE kind = 'word'", [], |r| r.get(0)).unwrap();
-        assert_eq!(words, 0, "what stays for good names no word");
+        assert_eq!(words, 0, "the averages name no word");
+
+        // The history: the day's two counts, and the day of the word that gave trouble.
+        let totals = crate::history::day_totals(&db, Some("pronunciada")).unwrap();
+        assert_eq!((totals[0].words, totals[0].accepted), (2, 0));
+        let days = crate::history::word_days(&db, Some("pronunciada")).unwrap();
+        assert_eq!((days[0].word.as_str(), days[0].said, days[0].weak), ("think", 2, 2));
+
+        // With no history kept, the counts are renewed and no word is added.
+        crate::history::clear(&mut db).unwrap();
+        save_day(&mut db, &date, &Settings { keep_history: false, ..Settings::default() }, 6).unwrap();
+        assert_eq!(crate::history::day_totals(&db, None).unwrap().len(), 1);
+        assert!(crate::history::word_days(&db, None).unwrap().is_empty());
     }
 }

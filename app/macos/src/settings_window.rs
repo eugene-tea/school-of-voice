@@ -3,9 +3,11 @@
 //! (`form.rs`).
 //!
 //! - **General:** the microphone, how long recordings are kept, when the day's speech is
-//!   scored, and by which engine.
+//!   scored and by which engine, and whether the app is in the Dock.
 //! - **Meetings:** whether a person's own side of meetings is recorded, and whether where
 //!   the sound goes now counts as headphones.
+//! - **Progress:** the day's goal, whether a history of words is kept, whether a copy of it
+//!   goes to iCloud Drive, and clearing it.
 //!
 //! The toolbar is built by hand (an `NSToolbar` with a delegate, the panes swapped as the
 //! window's content view): every pane is built once and kept, so [`apply`] brings the hidden
@@ -24,7 +26,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSColor, NSDatePicker, NSDatePickerElementFlags,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSColor, NSDatePicker, NSDatePickerElementFlags,
     NSDatePickerStyle, NSImage, NSPopUpButton, NSSwitch, NSTextField, NSToolbar, NSToolbarDelegate,
     NSToolbarDisplayMode, NSToolbarItem, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
 };
@@ -49,16 +51,18 @@ pub enum Pane {
     #[default]
     General,
     Meetings,
+    Progress,
 }
 
 impl Pane {
-    pub const ALL: [Pane; 2] = [Pane::General, Pane::Meetings];
+    pub const ALL: [Pane; 3] = [Pane::General, Pane::Meetings, Pane::Progress];
 
     /// Its toolbar item identifier.
     pub fn id(self) -> &'static str {
         match self {
             Pane::General => "general",
             Pane::Meetings => "meetings",
+            Pane::Progress => "progress",
         }
     }
 
@@ -71,14 +75,16 @@ impl Pane {
         match self {
             Pane::General => "General",
             Pane::Meetings => "Meetings",
+            Pane::Progress => "Progress",
         }
     }
 
-    /// Its toolbar symbol (SF Symbols, both on macOS 14).
+    /// Its toolbar symbol (SF Symbols, all on macOS 14).
     fn symbol(self) -> &'static str {
         match self {
             Pane::General => "gearshape",
             Pane::Meetings => "headphones",
+            Pane::Progress => "chart.line.uptrend.xyaxis",
         }
     }
 
@@ -127,7 +133,43 @@ pub struct SettingsValues {
     pub install: Install,
     pub meetings: bool,
     pub output: Option<Output>,
+    /// Whether the app is in the Dock too.
+    pub dock: bool,
+    /// Words to practise in a day.
+    pub goal: u32,
+    /// Whether a history of words is kept, and whether a copy of it goes to iCloud Drive.
+    pub history: bool,
+    pub copy: bool,
+    pub drive: Drive,
 }
+
+/// The rows of the panes and their words, as far as the values decide them.
+#[derive(Debug, PartialEq)]
+struct Shape<'a> {
+    running: bool,
+    microphones: Vec<String>,
+    output: Option<&'a str>,
+    scorer: ScorerKind,
+    install: Option<InstallRow>,
+    drive: &'a Drive,
+    copy: bool,
+    goals: Vec<String>,
+}
+
+/// What stands between the history and its copy in iCloud Drive.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Drive {
+    /// Nothing: the folder is there.
+    #[default]
+    Ready,
+    /// iCloud Drive is not turned on on this Mac.
+    Off,
+    /// The last copy could not be made, and why.
+    Problem(String),
+}
+
+/// The goals the pop-up offers, in words a day.
+pub const GOALS: [u32; 4] = [5, 10, 15, 20];
 
 impl SettingsValues {
     pub fn new(
@@ -137,6 +179,7 @@ impl SettingsValues {
         output: Option<&SoundOutput>,
         missing: Option<Missing>,
         install: Install,
+        drive: Drive,
     ) -> Self {
         Self {
             running,
@@ -150,15 +193,27 @@ impl SettingsValues {
             meetings: settings.record_meetings,
             output: output
                 .map(|output| Output { name: output.name.clone(), headphones: settings.is_headphones(output) }),
+            dock: settings.show_in_dock,
+            goal: settings.daily_goal,
+            history: settings.keep_history,
+            copy: settings.history_copy,
+            drive,
         }
     }
 
     /// What decides the panes' rows and their words: a change here rebuilds them, anything
     /// else changes the controls in place.
-    fn shape(&self) -> (bool, Vec<String>, Option<&str>, ScorerKind, Option<InstallRow>) {
-        let microphones = microphone_items(&self.microphones, self.microphone.as_deref()).0;
-        let output = self.output.as_ref().map(|output| output.name.as_str());
-        (self.running, microphones, output, self.scorer, install_row(self))
+    fn shape(&self) -> Shape<'_> {
+        Shape {
+            running: self.running,
+            microphones: microphone_items(&self.microphones, self.microphone.as_deref()).0,
+            output: self.output.as_ref().map(|output| output.name.as_str()),
+            scorer: self.scorer,
+            install: install_row(self),
+            drive: &self.drive,
+            copy: self.copy,
+            goals: goal_items(self.goal).0,
+        }
     }
 }
 
@@ -229,6 +284,13 @@ pub enum Change {
     Meetings(bool),
     /// Where the sound goes now is headphones, or is not.
     Headphones(bool),
+    Dock(bool),
+    Goal(u32),
+    History(bool),
+    /// Keep a copy of the history in iCloud Drive, or stop keeping one.
+    Copy(bool),
+    /// Forget the history, here and in the copy. Changes no setting.
+    ClearHistory,
 }
 
 impl Change {
@@ -243,6 +305,11 @@ impl Change {
             Change::Install => "install",
             Change::Meetings(_) => "meetings",
             Change::Headphones(_) => "headphones",
+            Change::Dock(_) => "dock",
+            Change::Goal(_) => "daily goal",
+            Change::History(_) => "history",
+            Change::Copy(_) => "history copy",
+            Change::ClearHistory => "clear history",
         }
     }
 
@@ -250,7 +317,15 @@ impl Change {
     /// what "headphones" was said of.
     pub fn apply_to(&self, settings: &mut Settings, output: Option<&SoundOutput>) {
         match self {
-            Change::Looked | Change::Install => {}
+            Change::Looked | Change::Install | Change::ClearHistory => {}
+            Change::Dock(on) => settings.show_in_dock = *on,
+            Change::Goal(words) => settings.daily_goal = *words,
+            Change::History(on) => {
+                settings.keep_history = *on;
+                // No copy of a history that is not kept.
+                settings.history_copy &= *on;
+            }
+            Change::Copy(on) => settings.history_copy = *on && settings.keep_history,
             Change::Microphone(id) => settings.input_device = id.clone(),
             Change::RetentionDays(days) => settings.retention_days = *days,
             Change::NightlyAt(hour, minute) => settings.nightly_at = format!("{hour:02}:{minute:02}"),
@@ -273,6 +348,11 @@ mod tag {
     pub const HEADPHONES: isize = 5;
     pub const SCORER: isize = 6;
     pub const INSTALL: isize = 7;
+    pub const DOCK: isize = 8;
+    pub const GOAL: isize = 9;
+    pub const HISTORY: isize = 10;
+    pub const COPY: isize = 11;
+    pub const CLEAR: isize = 12;
     /// The toolbar items: `PANE + n` for the nth pane.
     pub const PANE: isize = 100;
 }
@@ -313,6 +393,46 @@ fn microphone_missing(values: &SettingsValues) -> bool {
 }
 
 /// What the row of the scoring engine says under its title.
+/// The goal pop-up's entries and which is chosen: the goals offered, and the one set when
+/// it is none of them.
+pub fn goal_items(goal: u32) -> (Vec<String>, usize) {
+    let mut goals = GOALS.to_vec();
+    if !goals.contains(&goal) {
+        goals.push(goal);
+        goals.sort_unstable();
+    }
+    let titles = goals.iter().map(|words| if *words == 1 { "1 word a day".to_owned() } else { format!("{words} words a day") }).collect();
+    (titles, goals.iter().position(|words| *words == goal).unwrap_or(0))
+}
+
+/// The goal at `index` of the pop-up built for `goal`.
+pub fn goal_at(goal: u32, index: usize) -> u32 {
+    let mut goals = GOALS.to_vec();
+    if !goals.contains(&goal) {
+        goals.push(goal);
+        goals.sort_unstable();
+    }
+    goals.get(index).copied().unwrap_or(goal)
+}
+
+const HISTORY_DETAIL: &str = "For each word that gave trouble or was practised: the day, how often it was said and how \
+                              often weak, and its practice ratings. No recording and no sentence. Everything else goes \
+                              after seven days; this stays until you clear it.";
+
+/// The line under the iCloud switch, and whether it says that something is wrong.
+pub fn copy_detail(drive: &Drive) -> (String, bool) {
+    match drive {
+        Drive::Ready => (
+            "The history as one file, School of Voice/history.json in your iCloud Drive, so that it outlives this \
+             Mac and reaches another. macOS carries it; the app makes no connection. Recordings never go there."
+                .into(),
+            false,
+        ),
+        Drive::Off => ("iCloud Drive is not turned on on this Mac.".into(), false),
+        Drive::Problem(why) => (why.clone(), true),
+    }
+}
+
 pub fn scorer_detail(scorer: ScorerKind) -> &'static str {
     match scorer {
         ScorerKind::OpenPronounce => {
@@ -383,6 +503,10 @@ struct Controls {
     /// Absent while the Mac has no sound output.
     headphones: Option<Retained<NSSwitch>>,
     now: Retained<NSTextField>,
+    dock: Retained<NSSwitch>,
+    goal: Retained<NSPopUpButton>,
+    history: Retained<NSSwitch>,
+    copy: Retained<NSSwitch>,
 }
 
 /// One built pane: the view set as the window's content, and its height.
@@ -518,6 +642,11 @@ fn change_for(open: &Open, tag: isize) -> Option<Change> {
         tag::INSTALL => Change::Install,
         tag::MEETINGS => Change::Meetings(form::is_on(&controls.meetings)),
         tag::HEADPHONES => Change::Headphones(form::is_on(controls.headphones.as_ref()?)),
+        tag::DOCK => Change::Dock(form::is_on(&controls.dock)),
+        tag::GOAL => Change::Goal(goal_at(open.shown.goal, index(&controls.goal))),
+        tag::HISTORY => Change::History(form::is_on(&controls.history)),
+        tag::COPY => Change::Copy(form::is_on(&controls.copy)),
+        tag::CLEAR => Change::ClearHistory,
         _ => return None,
     })
 }
@@ -529,9 +658,35 @@ fn clicked(tag: isize) {
         return;
     }
     let change = OPEN.with(|open| open.borrow().as_ref().and_then(|open| change_for(open, tag)));
-    if let Some(change) = change {
-        deliver(change);
+    match change {
+        // After the click, outside every borrow: the question runs the event loop.
+        Some(Change::ClearHistory) => DispatchQueue::main().exec_async(|| {
+            if MainThreadMarker::new().is_some_and(confirm_clear) {
+                deliver(Change::ClearHistory);
+            }
+        }),
+        Some(change) => deliver(change),
+        None => {}
     }
+}
+
+/// Asks before the history goes: it cannot be brought back.
+fn confirm_clear(mtm: MainThreadMarker) -> bool {
+    let copy = OPEN.with(|open| open.borrow().as_ref().is_some_and(|open| open.shown.copy));
+    let alert = NSAlert::new(mtm);
+    alert.setAlertStyle(NSAlertStyle::Warning);
+    alert.setMessageText(&NSString::from_str("Clear the history?"));
+    alert.setInformativeText(&NSString::from_str(if copy {
+        "Every word's days, the days' counts and the averages by sound are removed from this Mac, and the copy \
+         from iCloud Drive. Another Mac that keeps a copy will bring its own back. This cannot be undone."
+    } else {
+        "Every word's days, the days' counts and the averages by sound are removed from this Mac. This cannot be \
+         undone."
+    }));
+    let clear = alert.addButtonWithTitle(&NSString::from_str("Clear"));
+    clear.setHasDestructiveAction(true);
+    alert.addButtonWithTitle(&NSString::from_str("Cancel"));
+    alert.runModal() == NSAlertFirstButtonReturn
 }
 
 /// The first row of each pane while nothing can be changed.
@@ -555,8 +710,10 @@ fn time_field(mtm: MainThreadMarker, at: (u32, u32), target: &ActionTarget) -> R
     field
 }
 
-/// The General pane and its controls: the microphone, the retention, the time and the engine.
-type General = (Form, Retained<NSPopUpButton>, Retained<NSPopUpButton>, Retained<NSDatePicker>, Retained<NSPopUpButton>);
+/// The General pane and its controls: the microphone, the retention, the time, the engine
+/// and the Dock switch.
+type General =
+    (Form, Retained<NSPopUpButton>, Retained<NSPopUpButton>, Retained<NSDatePicker>, Retained<NSPopUpButton>, Retained<NSSwitch>);
 
 fn scorer_index(scorer: ScorerKind) -> usize {
     ScorerKind::ALL.iter().position(|kind| *kind == scorer).unwrap_or(0)
@@ -614,8 +771,58 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
         rows.push(row);
     }
     form.group(rows);
-    form.footnote("Everything stays on this Mac.", None);
-    (form, microphone, retention, nightly, scorer)
+    let dock = form::switch(mtm, values.dock, target, tag::DOCK);
+    dock.setEnabled(values.running);
+    form.group(vec![Row::new("Show in the Dock", Some(view(&dock))).detail(
+        "A click on the Dock icon opens the report. The menu bar item stays either way.",
+    )]);
+    form.footnote("Recordings stay on this Mac.", None);
+    (form, microphone, retention, nightly, scorer, dock)
+}
+
+/// The Progress pane and its controls: the goal, the history and its copy.
+fn progress(
+    mtm: MainThreadMarker,
+    values: &SettingsValues,
+    target: &ActionTarget,
+) -> (Form, Retained<NSPopUpButton>, Retained<NSSwitch>, Retained<NSSwitch>) {
+    let mut form = Form::new(mtm, WIDTH);
+    let (goals, chosen) = goal_items(values.goal);
+    let goal = form::popup(mtm, &goals, chosen, target, tag::GOAL);
+    goal.setEnabled(values.running);
+    let history = form::switch(mtm, values.history, target, tag::HISTORY);
+    history.setEnabled(values.running);
+    let copy = form::switch(mtm, values.copy, target, tag::COPY);
+    // A copy can always be turned off; on only where there is a history and a place for it.
+    copy.setEnabled(values.running && (values.copy || (values.history && values.drive != Drive::Off)));
+    let mut rows = Vec::new();
+    if !values.running {
+        rows.push(stopped_row());
+    }
+    rows.push(Row::new("Daily goal", Some(view(&goal))).detail(
+        "A day counts towards the days in a row once this many words were practised. Nothing reminds you: the \
+         count is in the report, under Progress.",
+    ));
+    form.group(rows);
+
+    let (detail, wrong) = copy_detail(&values.drive);
+    let mut copy_row = Row::new("Keep a copy in iCloud Drive", Some(view(&copy))).detail(detail);
+    if wrong {
+        copy_row.detail_color = Some(NSColor::systemRedColor());
+    }
+    // Clearing needs nothing of the capture service.
+    let clear = form::button(mtm, "Clear…", target, tag::CLEAR);
+    form.group(vec![
+        Row::new("Keep a history of words", Some(view(&history))).detail(HISTORY_DETAIL),
+        copy_row,
+        Row::new("Clear the history", Some(view(&clear))).detail(if values.copy {
+            "Removes it from this Mac and the copy from iCloud Drive."
+        } else {
+            "Removes it from this Mac."
+        }),
+    ]);
+    form.footnote("Recordings, transcripts and sentences are never part of the history.", None);
+    (form, goal, history, copy)
 }
 
 fn meetings(
@@ -647,16 +854,18 @@ fn meetings(
     (form, meetings, headphones, now)
 }
 
-/// Builds both panes for `values`; returns them and their controls.
+/// Builds every pane for `values`; returns them and their controls.
 fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> (Vec<PaneView>, Controls) {
     let pane = |pane: Pane, form: Form| {
         let (view, height) = form.finish();
         PaneView { pane, view: view.into_super(), height }
     };
-    let (general_form, microphone, retention, nightly, scorer) = general(mtm, values, target);
+    let (general_form, microphone, retention, nightly, scorer, dock) = general(mtm, values, target);
     let (meetings_form, meetings, headphones, now) = meetings(mtm, values, target);
-    let panes = vec![pane(Pane::General, general_form), pane(Pane::Meetings, meetings_form)];
-    (panes, Controls { microphone, retention, nightly, scorer, meetings, headphones, now })
+    let (progress_form, goal, history, copy) = progress(mtm, values, target);
+    let panes =
+        vec![pane(Pane::General, general_form), pane(Pane::Meetings, meetings_form), pane(Pane::Progress, progress_form)];
+    (panes, Controls { microphone, retention, nightly, scorer, meetings, headphones, now, dock, goal, history, copy })
 }
 
 /// Opens the window (or brings it to the front) with `values`; each change a person makes
@@ -793,6 +1002,11 @@ pub fn apply(values: SettingsValues) {
             headphones.setEnabled(values.running && values.meetings);
         }
         controls.now.setStringValue(&NSString::from_str(now_line(values.meetings, values.output.as_ref())));
+        form::set_switch(&controls.dock, values.dock);
+        controls.goal.selectItemAtIndex(goal_items(values.goal).1 as isize);
+        form::set_switch(&controls.history, values.history);
+        form::set_switch(&controls.copy, values.copy);
+        controls.copy.setEnabled(values.running && (values.copy || (values.history && values.drive != Drive::Off)));
         open.shown = values;
         false
     });
@@ -856,6 +1070,7 @@ mod tests {
             Some(&SoundOutput { id: "out".into(), name: "Display".into(), headphones: false }),
             None,
             Install::Idle,
+            Drive::Ready,
         )
     }
 
@@ -975,11 +1190,58 @@ mod tests {
         let display = SoundOutput { id: "display".into(), name: "Display".into(), headphones: false };
         let mut settings = Settings { nightly_at: "03:30".into(), retention_days: 5, ..Settings::default() };
         settings.say_headphones(&display, true);
-        let values = SettingsValues::new(&settings, true, Vec::new(), Some(&display), None, Install::Idle);
+        let values = SettingsValues::new(&settings, true, Vec::new(), Some(&display), None, Install::Idle, Drive::Ready);
         assert_eq!((values.nightly_at, values.retention_days, values.meetings), ((3, 30), 5, false));
         assert_eq!((values.scorer, values.missing), (ScorerKind::Pronunciada, None));
         assert_eq!(values.output, Some(Output { name: "Display".into(), headphones: true }));
-        assert_eq!(SettingsValues::new(&settings, true, Vec::new(), None, None, Install::Idle).output, None);
+        assert_eq!(SettingsValues::new(&settings, true, Vec::new(), None, None, Install::Idle, Drive::Ready).output, None);
+        assert_eq!((values.dock, values.goal, values.history, values.copy), (false, 10, true, false));
+    }
+
+    #[test]
+    fn the_history_its_copy_the_goal_and_the_dock_are_each_a_change() {
+        let mut settings = Settings::default();
+        Change::Dock(true).apply_to(&mut settings, None);
+        Change::Goal(15).apply_to(&mut settings, None);
+        Change::Copy(true).apply_to(&mut settings, None);
+        assert!(settings.show_in_dock && settings.history_copy);
+        assert_eq!(settings.daily_goal, 15);
+
+        // A history that is not kept has no copy, and a copy cannot be asked for without one.
+        Change::History(false).apply_to(&mut settings, None);
+        assert!(!settings.keep_history && !settings.history_copy);
+        Change::Copy(true).apply_to(&mut settings, None);
+        assert!(!settings.history_copy);
+
+        // Clearing changes no setting.
+        let before = settings.clone();
+        Change::ClearHistory.apply_to(&mut settings, None);
+        assert_eq!(settings, before);
+    }
+
+    #[test]
+    fn the_goals_offered_include_the_one_set() {
+        assert_eq!(goal_items(10), (vec!["5 words a day".into(), "10 words a day".into(), "15 words a day".into(), "20 words a day".into()], 1));
+        let (titles, chosen) = goal_items(12);
+        assert_eq!((titles.len(), titles[chosen].as_str()), (5, "12 words a day"), "set by hand, and still shown");
+        assert_eq!(goal_items(1).0[0], "1 word a day");
+        assert_eq!((goal_at(10, 3), goal_at(12, 2), goal_at(10, 9)), (20, 12, 10));
+    }
+
+    #[test]
+    fn the_line_under_the_copy_says_where_it_goes_or_what_is_in_the_way() {
+        let (ready, wrong) = copy_detail(&Drive::Ready);
+        assert!(ready.contains("history.json") && ready.contains("Recordings never go there") && !wrong, "{ready}");
+        assert_eq!(copy_detail(&Drive::Off), ("iCloud Drive is not turned on on this Mac.".into(), false));
+        assert_eq!(copy_detail(&Drive::Problem("No room.".into())), ("No room.".into(), true));
+
+        let shown = values();
+        let off = SettingsValues { drive: Drive::Off, ..shown.clone() };
+        assert_ne!(shown.shape(), off.shape(), "the row says so");
+        let copied = SettingsValues { copy: true, ..shown.clone() };
+        assert_ne!(shown.shape(), copied.shape(), "clearing says that the copy goes too");
+        let flipped = SettingsValues { dock: true, history: false, goal: 20, ..shown.clone() };
+        assert_eq!(shown.shape(), flipped.shape(), "switches and a goal of the list change in place");
     }
 
     #[test]

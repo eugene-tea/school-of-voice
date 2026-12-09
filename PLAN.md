@@ -18,6 +18,17 @@ the first four real clips. None of it has been heard by a person yet.
       over on 12-09 after the Dictionary app and seen on screen in light and dark, in a
       copy that was not in front. Still open: the window in front and in use by a person,
       at its narrowest, and with VoiceOver.
+- [ ] **Progress, in use.** Built on 12-09 and seen as pictures drawn off screen from
+      made-up history, and from a copy of the real one. Not seen by a person: the page in
+      front, in dark mode, at its narrowest (four numbers side by side), with VoiceOver;
+      the numbers after a week of real practice and real nights.
+- [ ] **Show in the Dock.** macOS reported the app as a Dock app with the setting on at
+      launch and as a menu bar app with it off. Not seen: the switch flipped in the
+      Settings window (whether the window stays in front and the menus appear at once),
+      and the icon's click.
+- [ ] **The copy in iCloud Drive.** Tested between two databases and a folder on disk.
+      Never run against iCloud Drive itself: whether macOS asks for the folder, what it
+      answers when refused, and how long a second Mac waits for the file.
 - [ ] **The two engines side by side, by a person.** On 12-09 both were run on files: the
       Mac's voice saying words right and as near misses, and words cut out of real clips.
       Not done yet: a person practising the same words with each engine and saying which
@@ -143,17 +154,35 @@ the first four real clips. None of it has been heard by a person yet.
       `engines/openpronounce` for the second one alone).
 - [ ] The install's progress in bytes, and a way to stop it. Today the Settings window and
       the report window name its steps.
-- [ ] The app icon.
+- [ ] **The app icon.** Six ideas were drawn on 12-09 (the bars; a speech bubble; a
+      phonetic θ; an open book; a ring that fills; a serif letter read aloud). Waiting for
+      the choice; then the artwork in `packaging/`, the `.icns` in the bundle, and the same
+      mark in the Dock and the About box.
 
 ## 5. The report and practice
 
 - [ ] Leave a word out from its page ("not a mistake", "never show this word").
-- [ ] A word's history across the week on its page, and a sound's.
+- [ ] **How much a rating wobbles.** A word is getting better or slipping from 3 points
+      between a day and the days before it. That number is a guess: score the same
+      recordings many times, and the same word said the same way, and set it from that.
+- [ ] A sound's history on its page, as a word has one: the averages by sound are kept and
+      not yet shown. They hold an average and a count; the share of times weak would say
+      more.
+- [ ] The charts show the newest 30 days. A choice of span (a week, a quarter, a year), and
+      weeks in place of days past a quarter.
+- [ ] Words to practise again are chosen by rule (slipping, then longest left alone). A
+      schedule that spaces a word out as it gets better (a day, three, a week) would ask
+      for less and keep more.
+- [ ] The history has no way to drop one word ("never follow this one") short of the
+      leave-out list, which hides it without removing its rows.
+- [ ] The history's copy with a signed build: an iCloud container of the app's own
+      (CloudKit or its key-value store) in place of a file in the person's Drive. It needs
+      a Developer ID and a provisioning profile. Then also: two Macs on one day added up,
+      which needs each Mac to say which rows are its own.
 - [ ] Practice of a sound: the person's own words with it, one after another.
 - [ ] A better voice for Hear It when the Mac has only the compact ones: Kokoro or Piper,
       downloaded like the engines. The engine can check the voice the way it checks a
       learner; a model that scores low on the word should not be played.
-- [ ] A progress chart from the averages by sound that are kept for good.
 - [ ] A notice in the menu when a new report is ready (not a notification: nothing may
       interrupt).
 
@@ -169,8 +198,16 @@ the first four real clips. None of it has been heard by a person yet.
 
 ## Decided
 
-- **Nothing kept for good names a word.** Averages by sound stay; per-word statistics go
-  with the week. A list of the words someone says is content, not an anonymous number.
+- **A history of words is kept, as little of it as shows progress.** A list of the words
+  someone says is content, not an anonymous number, so for a while nothing that named a
+  word outlived the week. Progress over weeks cannot be shown from a week. What is kept
+  now: only words that gave trouble or were practised; a day and numbers, never audio, a
+  sentence, an app or a time; a setting that turns it off; a button that clears it.
+- **Nothing reminds.** A goal and a run of days are counted and shown on a page a person
+  opens. No notification, no badge, no menu bar change: the day is not interrupted.
+- **The copy is a file in the person's own iCloud Drive, off by default.** It is the one
+  thing that leaves the Mac, it is words and numbers, and the app makes no connection for
+  it.
 - **No `pmset`, no launchd job.** The app is running anyway; a timer on the wall clock
   starts the run at its hour or at the first wake after it.
 - **Out of scope for now:** feedback in real time, sync or accounts, languages other than

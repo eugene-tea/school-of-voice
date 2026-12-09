@@ -40,6 +40,9 @@ The nightly run and the report:
   school-of-voice nightly            transcribe and score the clips that are waiting, now
   school-of-voice nightly --again    the same for every clip, forgetting earlier results
   school-of-voice report [DATE]      what to work on, for the newest day with scores or DATE
+  school-of-voice progress [ENGINE] [--json]
+                                     where you stand over the weeks: today's goal, the days in a
+                                     row, each word's stage; --json is the whole model
   school-of-voice practice WORD [ENGINE]
                                      hear WORD, say it, and have the try scored and played back
   school-of-voice score FILE WORD [ENGINE]
@@ -55,7 +58,7 @@ Looking closer:
   school-of-voice window FILE [ROW]  draw the report window into FILE (PNG), on ROW of its list
   school-of-voice settings FILE [PANE]
                                      draw the Settings window into FILE (PNG), on PANE
-                                     (general, meetings)
+                                     (general, meetings, progress)
 
 SCHOOL_OF_VOICE_HOME=<folder> keeps data and logs in <folder> instead.
 ";
@@ -77,6 +80,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "engines" => engines(args),
         "nightly" => nightly(args),
         "report" => report(args),
+        "progress" => progress(args),
         "practice" => practice(args),
         "score" => score(args),
         "devices" => devices(),
@@ -469,6 +473,59 @@ fn wait_until(done: impl Fn() -> bool) {
 }
 
 /// The settings with the scoring engine named on the command line, if one was.
+/// Where the person stands over the weeks, by the engine chosen or named: the history as
+/// the report window's Progress page reads it.
+fn progress(args: &[String]) -> Outcome {
+    use sov_core::history;
+    use sov_core::paths::local_date;
+    let json = args.iter().any(|arg| arg == "--json");
+    let (_, db) = existing_db()?;
+    let mut settings = db.load_settings().map_err(text)?;
+    if let Some(id) = args.iter().find(|arg| *arg != "--json") {
+        settings.scorer = ScorerKind::from_id(id).ok_or_else(|| format!("no engine is called {id}: {}", engine_ids()))?;
+    }
+    let standing = history::load(&db, &settings, &local_date(now_ms())).map_err(text)?;
+    if json {
+        println!("{}", history::to_json(&standing).map_err(text)?);
+        return Ok(());
+    }
+    let Some(first) = standing.days.first() else {
+        println!("{}: nothing is kept yet", settings.scorer.name());
+        return Ok(());
+    };
+    let hundred = |rating: Option<f64>| rating.map_or_else(|| "-".to_owned(), |rating| format!("{:.0}", rating * 100.0));
+    println!("{}, kept since {}", settings.scorer.name(), first.date);
+    if let Some(today) = standing.today() {
+        println!(
+            "today: {} of {} words, {} tries, {} on average",
+            today.words_tried,
+            standing.goal,
+            today.tries,
+            hundred(today.rating)
+        );
+    }
+    println!("days in a row: {} (longest {})", standing.streak.days, standing.streak.longest);
+    if !standing.next.is_empty() {
+        println!("practise next: {}", standing.next.join(", "));
+    }
+    println!("\n{:<18} {:<15} {:>4} {:>5} {:>6} {:>5} {:>5}  speech", "word", "stage", "days", "tries", "before", "last", "best");
+    for word in &standing.words {
+        println!(
+            "{:<18} {:<15} {:>4} {:>5} {:>6} {:>5} {:>5}  weak {} of {}",
+            word.word,
+            crate::report_model::stage_name(word.stage),
+            word.practised_days,
+            word.tries,
+            hundred(word.before),
+            hundred(word.latest),
+            hundred(word.best),
+            word.weak,
+            word.said
+        );
+    }
+    Ok(())
+}
+
 fn settings_with(engine: Option<&String>) -> Result<Settings, String> {
     let mut settings = settings();
     if let Some(id) = engine {
@@ -569,7 +626,7 @@ fn window(args: &[String]) -> Outcome {
 
 fn settings_window(args: &[String]) -> Outcome {
     use crate::settings_window::{Microphone, Pane, SettingsValues, picture};
-    const USAGE: &str = "usage: school-of-voice settings FILE [general|meetings]";
+    const USAGE: &str = "usage: school-of-voice settings FILE [general|meetings|progress]";
     let (file, pane) = match args {
         [file] => (file, Pane::default()),
         [file, pane] => (file, Pane::from_id(pane).ok_or(USAGE)?),
@@ -583,7 +640,7 @@ fn settings_window(args: &[String]) -> Outcome {
         .collect();
     let settings = settings();
     let missing = crate::engines::missing(&settings);
-    let values = SettingsValues::new(&settings, true, microphones, sound_output().as_ref(), missing, Default::default());
+    let values = SettingsValues::new(&settings, true, microphones, sound_output().as_ref(), missing, Default::default(), crate::history_copy::drive());
     let png = picture(mtm, values, pane).ok_or("the window could not be drawn")?;
     std::fs::write(file, png).map_err(text)?;
     println!("{file}");

@@ -1,6 +1,6 @@
 <h1 align="center">School of Voice</h1>
 
-<p align="center">free and open source · everything stays on the Mac · Apple silicon, macOS 14.2 or later</p>
+<p align="center">free and open source · your recordings stay on the Mac · Apple silicon, macOS 14.2 or later</p>
 
 ## What it is
 
@@ -8,7 +8,9 @@ School of Voice is a menu bar app for people who talk to their Mac: dictation in
 editor, in a terminal, to Claude. During the day it keeps a recording of what you dictate
 and, if you ask for it, of your own side of meetings. At night it scores how the words were
 pronounced. In the morning there is a short report:
-the words worth practising and the sounds that keep coming back. Practice is optional.
+the words worth practising and the sounds that keep coming back. Practice is optional, and
+when you do practise, the app keeps count: each word's ratings by the day, whether it is
+getting better or slipping, and whether it then comes out right in your real speech.
 
 It never interrupts. Nothing is shown, played or asked while you work.
 
@@ -18,8 +20,9 @@ Early, and the whole loop runs: capture during the day, scoring at night, the re
 practice.
 
 - **Works now:** the menu bar item, recording alongside dictation, the nightly run, the
-  report window with playback and practice, two scoring engines to choose between, the
-  Settings window, and the purge after 7 days.
+  report window with playback and practice, two scoring engines to choose between, a
+  history of each word with charts and a daily goal, the Settings window, a Dock icon if
+  you want one, and the purge after 7 days.
 - **Not yet:** launch at login, a first-launch setup, and choosing in Settings which apps
   are recorded. [PLAN.md](PLAN.md) has the order, and what has not been checked by a person
   yet.
@@ -47,6 +50,36 @@ the sound to work on, says how that sound is made, and has three buttons: **Hear
 Mac's voice), **Hear Yourself** (the word cut out of your own clip) and **Practice** (say it
 again and have it graded on the spot: a rating out of 100, clean, close or not yet, and the
 sounds to work on).
+
+## Progress
+
+Getting a word right takes weeks, and a recording is deleted after one. So the app keeps
+numbers: for each word that gave trouble or that you practised, the day, how often you said
+it and how often it came out weak, and how its practice went (the tries, their average, the
+best). No recording and no sentence is part of it.
+
+**Progress**, at the top of the report's sidebar, shows where you stand:
+
+- **Today:** how many words you practised, against a daily goal (10 unless you change it).
+- **Days in a row** on which the goal was met, and the longest run so far.
+- **Charts** of the last 30 days: the average rating of each day's practice, the words
+  practised, and the share of each day's speech a listener would accept.
+- **Each word's stage.** *To start*: weak in your speech, never practised. *In the works*.
+  *Getting better*: the last day's practice beats the days before it, or the word came out
+  right in your speech after practice. *Slipping*: the opposite, or clean in practice and
+  weak again in a meeting. *Mastered*: clean on the last two days you practised it, and not
+  weak in your speech since.
+
+Two measures run side by side. Practice is the rating of a try. Speech is what the nightly
+run found the next day: the same words, looked for again in what you really said. A word's
+page shows both under **Your history**, and the sidebar lists words to **practise again**:
+the slipping ones first, then the ones left alone longest.
+
+Nothing reminds you of any of it. The count is there when you open the report.
+
+The history stays until you clear it (Settings, Progress, **Clear…**), and you can turn it
+off. **Keep a copy in iCloud Drive** writes it as one file, `School of Voice/history.json`,
+so that it outlives the Mac and reaches another; it is off until you turn it on.
 
 ## The engines
 
@@ -111,11 +144,17 @@ verdict and shows in the rating.
   turned on.
 - **Silence is cut.** A recording with no speech in it is not kept at all.
 - **7 days at most.** Clips, their transcripts, scores and reports are deleted after 7
-  days. Settings can shorten that, never extend it. What stays longer is averages by sound,
-  with no audio, word, sentence, app or time.
-- **Nothing leaves the Mac.** The app goes online for one thing: downloading the engines
-  and their models, once each, when you ask. The nightly run and practice are started with the
-  network forbidden. The data folder is kept out of Time Machine and other backups.
+  days. Settings can shorten that, never extend it.
+- **What stays longer is numbers.** Averages by sound and each day's two counts, which name
+  no word; and the history of words described under [Progress](#progress): a word, a day,
+  how often said and weak, and practice ratings. Only words that gave trouble or that you
+  practised are in it. No audio, no sentence, no app, no time of day. You can turn it off
+  and clear it.
+- **No recording leaves the Mac.** The app itself goes online for one thing: downloading
+  the engines and their models, once each, when you ask. The nightly run and practice are
+  started with the network forbidden. The data folder is kept out of Time Machine and other
+  backups. The one thing that can leave is the history of words, as a file in your own
+  iCloud Drive, and only after you turn that on.
 
 Clips are in `~/Library/Application Support/School of Voice`, as Opus files, one folder a day.
 
@@ -133,21 +172,28 @@ the menu bar.
 The menu says the same in words, counts the day's clips, and has **Pause for an Hour**,
 **Pause Until Tomorrow**, **Pause**, **Open Report…** and **Settings…**.
 
+With **Show in the Dock** turned on in Settings the app is in the Dock as well: a click on
+its icon opens the report. The menu bar item stays either way.
+
 ## Settings
 
-**Settings…** in the menu (⌘, while a window of the app is in front) opens a window of two
-panes.
+**Settings…** in the menu (⌘, while a window of the app is in front) opens a window of
+three panes.
 
 - **General:** the microphone (the system's default unless you choose one), how long
   recordings are kept (1 to 7 days), when the day's speech is scored, and by which engine.
   When the engine chosen is not on the Mac, a row under it says so and has **Install**.
+  **Show in the Dock** is here too.
 - **Meetings:** **Record my side of meetings**, and whether where the sound goes now counts
   as headphones. A line under them says what would happen to a meeting held now.
+- **Progress:** the daily goal, **Keep a history of words**, **Keep a copy in iCloud
+  Drive**, and **Clear…**.
 
 ## First launch
 
 macOS asks once for the **microphone**. Without it there is nothing to record. The app asks
 at its first launch, so the question does not come up in the middle of your dictation.
+macOS may ask once more, for iCloud Drive, when you turn the copy of the history on.
 
 ## Building it
 

@@ -24,7 +24,8 @@ use objc2_app_kit::{
     NSCellImagePosition, NSColor, NSControl, NSControlSize, NSControlTextEditingDelegate, NSFont, NSFontAttributeName,
     NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
     NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSKernAttributeName,
-    NSLayoutAttribute, NSLayoutConstraint, NSLineBreakMode, NSPopUpButton, NSScrollView, NSSplitViewController,
+    NSLayoutAttribute, NSLayoutConstraint, NSLineBreakMode, NSPopUpButton, NSProgressIndicator,
+    NSProgressIndicatorStyle, NSScrollView, NSSplitViewController,
     NSSplitViewItem, NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
     NSTableViewDelegate, NSTableViewStyle, NSTextField, NSToolbar, NSToolbarDelegate,
     NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSToolbarSidebarTrackingSeparatorItemIdentifier,
@@ -35,6 +36,7 @@ use objc2_foundation::{
     MainThreadMarker, NSArray, NSDictionary, NSEdgeInsets, NSIndexSet, NSInteger, NSMutableAttributedString, NSNotification, NSNumber,
     NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString,
 };
+use sov_core::history::{self, Standing};
 use sov_core::nightly::Progress;
 use sov_core::paths::local_date;
 use sov_core::report::{self, Report};
@@ -42,10 +44,11 @@ use sov_core::engine::ScorerKind;
 use sov_core::{DataPaths, Db, Settings, audio, now_ms};
 use sov_platform_macos::data_dir;
 
+use crate::chart::{self, ChartView};
 use crate::engines;
 use crate::names::app_name;
 use crate::practice::{self, Outcome, Recording, SharedEngine};
-use crate::report_model::{self, Page, Row, Work};
+use crate::report_model::{self, Page, Row, Tile, Work};
 use crate::sound::{self, Player};
 
 /// The sidebar's width when the window first opens; a person can drag it.
@@ -81,6 +84,11 @@ struct State {
     save: SaveSettings,
     dates: Vec<String>,
     report: Option<Report>,
+    /// Where the person stands over the weeks, by the engine chosen; renewed after each try.
+    standing: Option<Standing>,
+    /// The words of the history listed to practise again. As they were when the day was
+    /// opened: a word does not leave the list under the person who is practising it.
+    again: Vec<String>,
     rows: Vec<Row>,
     selected: usize,
     page: Page,
@@ -215,10 +223,15 @@ define_class!(
         fn window_will_close(&self, _notification: &NSNotification) {
             // Sound stops with the window; the window itself is let go once AppKit is done
             // closing it.
-            with_state(|state| {
+            let settings = with_state(|state| {
                 state.recording = None;
                 state.player.stop();
+                state.settings.clone()
             });
+            // What was practised is in the history: its copy follows, when one is kept.
+            if let Some(settings) = settings {
+                crate::history_copy::sync_later(&settings, |_| {});
+            }
             DispatchQueue::main().exec_async(|| {
                 OPEN.with(|open| open.borrow_mut().take());
             });
@@ -314,7 +327,7 @@ impl Controller {
 fn row_shown(row: NSInteger) -> Option<(Row, String)> {
     with_state(|state| {
         let kind = *state.rows.get(usize::try_from(row).ok()?)?;
-        Some((kind, report_model::row_title(state.report.as_ref()?, kind)))
+        Some((kind, report_model::row_title(state.report.as_ref(), &state.again, kind)))
     })?
 }
 
@@ -515,20 +528,83 @@ fn play_button(mtm: MainThreadMarker, controller: &Controller, action: Sel, spok
     play
 }
 
+/// The numbers of the progress page, side by side: each large, with what it counts under
+/// it. A number that is a part of a goal has the system's round gauge beside it.
+fn tiles(mtm: MainThreadMarker, tiles: &[Tile]) -> Retained<NSStackView> {
+    let row = NSStackView::new(mtm);
+    row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+    row.setAlignment(NSLayoutAttribute::Top);
+    row.setDistribution(objc2_app_kit::NSStackViewDistribution::FillEqually);
+    row.setSpacing(12.0);
+    for tile in tiles {
+        let column = NSStackView::new(mtm);
+        column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+        column.setAlignment(NSLayoutAttribute::Leading);
+        column.setSpacing(2.0);
+        let value = NSTextField::labelWithString(&ns(&tile.value), mtm);
+        // SAFETY: a constant of AppKit.
+        value.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(24.0, unsafe { NSFontWeightSemibold })));
+        value.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        match tile.part {
+            Some(part) => {
+                let gauge = NSProgressIndicator::new(mtm);
+                gauge.setStyle(NSProgressIndicatorStyle::Spinning);
+                gauge.setControlSize(NSControlSize::Small);
+                gauge.setIndeterminate(false);
+                gauge.setMinValue(0.0);
+                gauge.setMaxValue(1.0);
+                gauge.setDoubleValue(part);
+                // The number beside it says the same; twice is once too often for VoiceOver.
+                gauge.setAccessibilityElement(false);
+                column.addArrangedSubview(&row_of(mtm, &[&**value as &NSView, &**gauge as &NSView], 8.0, NSLayoutAttribute::CenterY));
+            }
+            None => column.addArrangedSubview(&value),
+        }
+        let label = heading(mtm, &tile.label);
+        label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        column.addArrangedSubview(&label);
+        let detail = NSTextField::wrappingLabelWithString(&ns(&tile.detail), mtm);
+        detail.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        column.addArrangedSubview(&detail);
+        // One thing to VoiceOver: "3 days in a row. Longest: 5 days."
+        column.setAccessibilityElement(true);
+        column.setAccessibilityLabel(Some(&ns(&format!("{} {}. {}.", tile.value, tile.label, tile.detail))));
+        row.addArrangedSubview(&column);
+    }
+    row
+}
+
 /// Fills the page on the right from the state.
 fn show_page(mtm: MainThreadMarker) {
     let Some((views, controller)) = views() else { return };
     let shown = with_state(|state| {
+        let scorer = state.settings.scorer;
+        let followed = |word: &str| state.standing.as_ref().and_then(|standing| standing.word(word));
         state.page = match (&state.report, state.rows.get(state.selected)) {
+            (_, Some(Row::Progress)) => match &state.standing {
+                Some(standing) => report_model::progress_page(standing, scorer, state.settings.keep_history),
+                None => Page::default(),
+            },
+            (_, Some(Row::Again(index))) => state
+                .again
+                .get(*index)
+                .and_then(|word| followed(word))
+                .map(|word| report_model::again_page(word, scorer))
+                .unwrap_or_default(),
             (Some(report), Some(Row::Word(index))) => match report.focus.get(*index) {
                 Some(word) => {
                     let db = state.db.as_ref();
-                    report_model::word_page(
+                    let mut page = report_model::word_page(
                         word,
                         |clip| db.and_then(|db| db.transcript(clip).ok().flatten()),
                         app_name,
                         crate::app::clock,
-                    )
+                    );
+                    if let Some(history) = followed(&word.word) {
+                        page.sections.push(report_model::history_section(history, scorer));
+                    }
+                    page
                 }
                 None => Page::default(),
             },
@@ -585,6 +661,9 @@ fn show_page(mtm: MainThreadMarker) {
         None => add(&title, 6.0),
     }
     add(&text(mtm, &page.summary, 13.0, true), 18.0);
+    if !page.tiles.is_empty() {
+        add_wide(&tiles(mtm, &page.tiles), 4.0);
+    }
 
     let mut buttons: Vec<Retained<NSButton>> = Vec::new();
     if let Some(say) = &page.say {
@@ -647,7 +726,15 @@ fn show_page(mtm: MainThreadMarker) {
             lead.setFont(Some(&serif(17.0, unsafe { NSFontWeightSemibold }, false)));
             add(&lead, 4.0);
         }
-        add(&prose(mtm, &section.text, 16.0, false), 10.0);
+        if let Some(chart) = &section.chart {
+            let chart = ChartView::new(mtm, chart.clone());
+            chart.setTranslatesAutoresizingMaskIntoConstraints(false);
+            activate(&[chart.heightAnchor().constraintEqualToConstant(chart::HEIGHT)]);
+            add_wide(&chart, 8.0);
+        }
+        if !section.text.is_empty() {
+            add(&prose(mtm, &section.text, 16.0, false), 10.0);
+        }
     }
 
     if !page.sentences.is_empty() {
@@ -694,15 +781,16 @@ fn load(mtm: MainThreadMarker, date: Option<String>) {
             (Some(db), Some(date)) => report::load(db, date, &state.settings).ok(),
             _ => None,
         };
-        state.rows = state
-            .report
-            .as_ref()
-            .map(|report| report_model::rows(report, state.settings.report_words as usize))
-            .unwrap_or_default();
+        let today = local_date(now_ms());
+        state.standing = state.db.as_ref().and_then(|db| history::load(db, &state.settings, &today).ok());
+        let limit = state.settings.report_words as usize;
+        state.again =
+            state.standing.as_ref().map(|standing| report_model::again(state.report.as_ref(), standing, limit)).unwrap_or_default();
+        let progress = state.standing.as_ref().is_some_and(|standing| !standing.days.is_empty());
+        state.rows = report_model::rows(state.report.as_ref(), progress, state.again.len(), limit);
         state.selected = report_model::first_choice(&state.rows);
         state.attempt = None;
         state.recording = None;
-        let today = local_date(now_ms());
         let titles: Vec<String> = state.dates.iter().map(|date| report_model::day_title(date, &today)).collect();
         let chosen = date.and_then(|date| state.dates.iter().position(|d| *d == date)).unwrap_or(0);
         let subtitle = report_model::subtitle(state.report.as_ref(), state.settings.scorer);
@@ -757,6 +845,12 @@ fn practise(mtm: MainThreadMarker) {
                     with_state(|state| {
                         state.recording = None;
                         state.attempt = Some((said, outcome));
+                        // The try is in the history now: the word's page and the progress
+                        // page count it.
+                        let today = local_date(now_ms());
+                        if let Some(standing) = state.db.as_ref().and_then(|db| history::load(db, &state.settings, &today).ok()) {
+                            state.standing = Some(standing);
+                        }
                     });
                     if let Some(mtm) = MainThreadMarker::new() {
                         show_page(mtm);
@@ -871,6 +965,21 @@ pub fn set_scorer(mtm: MainThreadMarker, scorer: ScorerKind) {
     });
     if changed == Some(true) {
         load(mtm, None);
+    }
+}
+
+/// A setting the report shows by was changed elsewhere (the goal, whether a history is
+/// kept), or the history itself was (it was cleared): an open report is read again.
+pub fn settings_changed(mtm: MainThreadMarker, settings: &Settings) {
+    let date = with_state(|state| {
+        state.settings.daily_goal = settings.daily_goal;
+        state.settings.keep_history = settings.keep_history;
+        state.settings.history_copy = settings.history_copy;
+        state.report.as_ref().map(|report| report.date.clone())
+    });
+    // `None`: no report window is open.
+    if let Some(date) = date {
+        load(mtm, date);
     }
 }
 
@@ -1103,6 +1212,8 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         settings,
         save,
         dates: Vec::new(),
+        standing: None,
+        again: Vec::new(),
         report: None,
         rows: Vec::new(),
         selected: 0,

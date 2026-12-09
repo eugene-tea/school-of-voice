@@ -24,6 +24,22 @@ pub fn data_dir() -> PathBuf {
     }
 }
 
+/// The folder in iCloud Drive for the copy of the history: `School of Voice` at its top,
+/// where a person can see it. `None` while iCloud Drive is not turned on on this Mac. The
+/// app makes no connection of its own: macOS carries what is written there.
+///
+/// A test run (a data folder of its own) gets a folder of its own beside it, never a
+/// person's iCloud Drive.
+pub fn history_copy_dir() -> Option<PathBuf> {
+    match std::env::var_os(HOME_OVERRIDE) {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir).join("copy")),
+        _ => {
+            let drive = home().join("Library/Mobile Documents/com~apple~CloudDocs");
+            drive.is_dir().then(|| drive.join(APP_FOLDER))
+        }
+    }
+}
+
 /// `~/Library/Logs/School of Voice`.
 pub fn log_dir() -> PathBuf {
     match std::env::var_os(HOME_OVERRIDE) {

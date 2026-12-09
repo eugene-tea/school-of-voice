@@ -75,6 +75,9 @@ pub struct Attempt {
     pub sounds: Vec<TriedSound>,
     /// The score of the try before this one, on any day still remembered.
     pub previous: Option<f64>,
+    /// The best try of the word before this one, in the history. `None`: there was none,
+    /// or no history is kept.
+    pub best_before: Option<f64>,
     /// What was said, 16 kHz, silence cut: to hear it back.
     pub pcm: Vec<f32>,
 }
@@ -110,6 +113,8 @@ pub struct Judge {
     pub scorer: ScorerKind,
     pub engines: engine::EnginePaths,
     pub launch: Launch,
+    /// Whether the try joins the word's history (a setting).
+    pub history: bool,
 }
 
 /// Starts recording `word` from `device`. `done` gets the outcome on the recording's thread.
@@ -201,8 +206,8 @@ pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &
         .audio
         .filter(|check| check.retry_recommended)
         .map(|check| if check.issues.is_empty() { "a poor recording".into() } else { check.issues.join(", ").replace('_', " ") });
-    let previous = if note { remember(word, score, by.scorer, paths) } else { None };
-    Outcome::Scored(Attempt { scorer: by.scorer, score, grade, doubt, sounds, previous, pcm })
+    let (previous, best_before) = if note { remember(word, score, by, paths) } else { (None, None) };
+    Outcome::Scored(Attempt { scorer: by.scorer, score, grade, doubt, sounds, previous, best_before, pcm })
 }
 
 /// The rating, the grade and the sounds of a try. `None`: the engine did not find the word
@@ -242,25 +247,31 @@ pub fn grade(scored: &Scored, scorer: ScorerKind) -> Option<(f64, Grade, Vec<Tri
 }
 
 /// Notes the try (the word and its rating, never the sound), with a connection of this
-/// thread's own, and gives the rating of the try before it by the same engine: the two
-/// engines' ratings are on different scales.
-fn remember(word: &str, score: f64, scorer: ScorerKind, paths: &DataPaths) -> Option<f64> {
+/// thread's own, and gives the rating of the try before it and the best one before it, by
+/// the same engine: the two engines' ratings are on different scales. The try joins the
+/// word's day in the history when one is kept.
+fn remember(word: &str, score: f64, by: &Judge, paths: &DataPaths) -> (Option<f64>, Option<f64>) {
     let now = now_ms();
+    let engine = by.scorer.id();
     let noted = Db::open(&paths.db()).and_then(|db| {
-        let previous = db.last_practice_attempt(word, scorer.id())?.map(|attempt| attempt.score);
+        let previous = db.last_practice_attempt(word, engine)?.map(|attempt| attempt.score);
         db.insert_practice_attempt(&PracticeAttempt {
             date: local_date(now),
             word: word.to_owned(),
-            engine: scorer.id().to_owned(),
+            engine: engine.to_owned(),
             score,
             previous_score: previous,
             attempted_at: now,
         })?;
-        Ok(previous)
+        let best = match by.history {
+            true => sov_core::history::record_try(&db, &local_date(now), engine, word, score)?,
+            false => None,
+        };
+        Ok((previous, best))
     });
     noted.unwrap_or_else(|err| {
         tracing::warn!("a practice try could not be noted: {err}");
-        None
+        (None, None)
     })
 }
 

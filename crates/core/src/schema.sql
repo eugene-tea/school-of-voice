@@ -1,8 +1,9 @@
 -- School of Voice, schema 1.
 --
 -- Every instant is milliseconds since 1970 (UTC); every `date` is a local calendar day,
--- YYYY-MM-DD. The retention purge (src/retention.rs) removes rows of every table but
--- progress_stats and settings once they are older than the retention (7 days at most).
+-- YYYY-MM-DD. The retention purge (src/retention.rs) removes rows once they are older than
+-- the retention (7 days at most), from every table but settings and the history: here
+-- progress_stats, and word_days and day_totals of schema 4.
 -- `engine` is in the keys of everything scored, so two scoring engines can score the same
 -- day side by side.
 
@@ -74,7 +75,8 @@ CREATE TABLE practice_attempts (
 ) STRICT;
 CREATE INDEX practice_by_time ON practice_attempts (attempted_at);
 
--- Kept for good: averages by sound and by word, with no audio, sentence, app or time of day.
+-- Part of the history, kept until a person clears it: averages by sound, with no audio,
+-- word, sentence, app or time of day.
 CREATE TABLE progress_stats (
     date      TEXT    NOT NULL,
     kind      TEXT    NOT NULL CHECK (kind IN ('sound', 'word')),

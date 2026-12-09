@@ -1,9 +1,10 @@
 //! The purge: nothing about a day's speech outlives the retention.
 //!
 //! Clips, their transcripts and scores, daily reports and practice attempts go once they
-//! are older than the retention (7 days at most, [`crate::MAX_RETENTION_DAYS`]). Only
-//! `progress_stats` stays: averages by sound and by word, with no audio, sentence, app or
-//! time of day.
+//! are older than the retention (7 days at most, [`crate::MAX_RETENTION_DAYS`]). What stays
+//! is the history (`history.rs`), which is numbers: averages by sound and a day's two
+//! counts, which name no word, and, while the person keeps a history, a word's day, with
+//! no audio, sentence, app or time of day. The history goes when the person clears it.
 //!
 //! The files are the ground truth. A clip file older than the retention is deleted whether
 //! or not the database knows it, so a damaged or replaced database cannot keep audio alive.
@@ -330,6 +331,23 @@ mod tests {
         assert_eq!(fx.count("daily_reports"), 1);
         assert_eq!(fx.count("practice_attempts"), 1);
         assert_eq!(fx.count("progress_stats"), 2);
+    }
+
+    #[test]
+    fn the_history_is_not_the_purges_to_take() {
+        let mut fx = fixture();
+        for age_days in [300, 8, 3] {
+            let date = local_date(NOW - age_days * DAY_MS);
+            crate::history::record_try(&fx.db, &date, "pronunciada", "thorough", 0.7).unwrap();
+            crate::history::record_speech(&mut fx.db, &date, "pronunciada", &[("thorough".into(), 3, 1)], 40, 30, true).unwrap();
+        }
+
+        purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+        assert_eq!((fx.count("word_days"), fx.count("day_totals")), (3, 3), "kept until the person clears it");
+
+        // Clearing is the person's, and takes all of it.
+        crate::history::clear(&mut fx.db).unwrap();
+        assert_eq!((fx.count("word_days"), fx.count("day_totals"), fx.count("progress_stats")), (0, 0, 0));
     }
 
     #[test]

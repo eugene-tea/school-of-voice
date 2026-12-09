@@ -29,9 +29,11 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/school-of-voice"
 
-# LSUIElement: a menu bar item, no Dock icon. LSMinimumSystemVersion 14.2: the first macOS
-# that says which process is using the microphone (crates/platform-macos/src/mic.rs).
-# NSMicrophoneUsageDescription is the sentence macOS shows when it asks for the microphone.
+# LSUIElement: a menu bar item, no Dock icon, until the app puts itself in the Dock because
+# its Settings say so. LSMinimumSystemVersion 14.2: the first macOS that says which process
+# is using the microphone (crates/platform-macos/src/mic.rs). NSMicrophoneUsageDescription is
+# the sentence macOS shows when it asks for the microphone, NSFileProviderDomainUsageDescription
+# the one for iCloud Drive, which is asked for only once a person turns the history's copy on.
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -63,6 +65,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<string>NSApplication</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>School of Voice records what you dictate to other apps, so it can score your pronunciation overnight. The recordings stay on this Mac and are deleted after 7 days.</string>
+	<key>NSFileProviderDomainUsageDescription</key>
+	<string>School of Voice keeps a copy of your word history in iCloud Drive, because you turned that on in its Settings. No recording goes there.</string>
 $( [ -n "$COMMIT" ] && printf '\t<key>SchoolOfVoiceCommit</key>\n\t<string>%s</string>' "$COMMIT" )
 </dict>
 </plist>

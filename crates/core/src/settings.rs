@@ -45,6 +45,16 @@ pub struct Settings {
     /// Outputs the person said are not, where the system takes them for headphones (a
     /// Bluetooth loudspeaker).
     pub speakers: Vec<String>,
+    /// Whether the app is in the Dock as well as in the menu bar (where there is a Dock).
+    pub show_in_dock: bool,
+    /// Whether a word's numbers outlive its week (`history.rs`). Off: only counts that name
+    /// no word are kept, and what was kept before stays until it is cleared.
+    pub keep_history: bool,
+    /// Whether a copy of the history is kept in a folder that something else keeps safe
+    /// (iCloud Drive on a Mac). Off until asked for: it is the one thing that leaves the Mac.
+    pub history_copy: bool,
+    /// How many words to practise in a day: what a day needs to count in a run of days.
+    pub daily_goal: u32,
 }
 
 impl Default for Settings {
@@ -64,6 +74,10 @@ impl Default for Settings {
             record_meetings: false,
             headphones: Vec::new(),
             speakers: Vec::new(),
+            show_in_dock: false,
+            keep_history: true,
+            history_copy: false,
+            daily_goal: 10,
         }
     }
 }
@@ -81,6 +95,9 @@ impl Settings {
         self.min_speech_ms = self.min_speech_ms.clamp(100, 5_000);
         self.max_clip_secs = self.max_clip_secs.clamp(10, 900);
         self.report_words = self.report_words.clamp(5, 50);
+        self.daily_goal = self.daily_goal.clamp(1, 50);
+        // A copy of a history that is not kept would be a copy of nothing.
+        self.history_copy &= self.keep_history;
         if self.whisper_model.trim().is_empty() {
             self.whisper_model = Settings::default().whisper_model;
         }
@@ -220,6 +237,17 @@ mod tests {
         // Written by a build with a third engine: the rest of the settings must still load.
         let newer: Settings = serde_json::from_str(r#"{"scorer":"another","retention_days":3}"#).unwrap();
         assert_eq!((newer.scorer, newer.retention_days), (ScorerKind::Pronunciada, 3));
+    }
+
+    #[test]
+    fn a_history_is_kept_and_nothing_leaves_the_mac_until_asked() {
+        let settings = Settings::default();
+        assert!(settings.keep_history && !settings.history_copy && !settings.show_in_dock);
+        assert_eq!(settings.daily_goal, 10);
+
+        let odd = Settings { keep_history: false, history_copy: true, daily_goal: 0, ..Settings::default() }.sanitized();
+        assert!(!odd.history_copy, "no copy of a history that is not kept");
+        assert_eq!(odd.daily_goal, 1);
     }
 
     #[test]

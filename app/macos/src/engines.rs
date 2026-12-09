@@ -138,6 +138,7 @@ pub fn judge(settings: &Settings) -> crate::practice::Judge {
         scorer: settings.scorer,
         engines: engine_paths().scorer(settings.scorer),
         launch: launch(settings, false, false),
+        history: settings.keep_history,
     }
 }
 

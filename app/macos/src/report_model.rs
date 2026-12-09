@@ -5,16 +5,20 @@ use chrono::NaiveDate;
 use sov_core::UnixMillis;
 use sov_core::db::StoredTranscript;
 use sov_core::engine::ScorerKind;
+use sov_core::history::{self, Standing, WordStanding};
 use sov_core::nightly::{Progress, Stage};
 use sov_core::report::{FocusWord, Occurrence, Report, STRESS, SoundHabit, Trouble};
 use sov_core::sounds;
 
+use crate::chart::{Chart, Kind, Unit};
 use crate::engines::Missing;
 use crate::practice::{Attempt, Grade};
 
 /// One line of the list on the left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
+    /// Where the person stands over the weeks.
+    Progress,
     /// The day as a whole.
     Overview,
     /// "Level 1 · every time": not selectable.
@@ -25,11 +29,15 @@ pub enum Row {
     Word(usize),
     /// A sound that is a habit, by its place in the report's list.
     Sound(usize),
+    /// "Practise again": not selectable.
+    AgainHeading,
+    /// A word from the history to practise again, by its place in that list.
+    Again(usize),
 }
 
 impl Row {
     pub fn is_heading(self) -> bool {
-        matches!(self, Row::Level(_) | Row::SoundsHeading)
+        matches!(self, Row::Level(_) | Row::SoundsHeading | Row::AgainHeading)
     }
 }
 
@@ -42,36 +50,63 @@ pub fn level_name(level: u8) -> &'static str {
     }
 }
 
-/// The list: the day, then the first `limit` words under their levels, then the sounds.
-pub fn rows(report: &Report, limit: usize) -> Vec<Row> {
-    let mut rows = vec![Row::Overview];
-    let mut level = None;
-    for (index, word) in report.top(limit).iter().enumerate() {
-        if level != Some(word.level) {
-            level = Some(word.level);
-            rows.push(Row::Level(word.level));
-        }
-        rows.push(Row::Word(index));
+/// The words of the history to practise again that the day's list does not already have.
+pub fn again(report: Option<&Report>, standing: &Standing, limit: usize) -> Vec<String> {
+    let listed = |word: &String| report.is_some_and(|report| report.top(limit).iter().any(|focus| focus.word == *word));
+    standing.next.iter().filter(|word| !listed(word)).cloned().collect()
+}
+
+/// The list: progress, the day, the first `limit` words of the day under their levels, the
+/// words to practise again (`again`), then the sounds. Empty with nothing to show at all.
+pub fn rows(report: Option<&Report>, progress: bool, again: usize, limit: usize) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if progress {
+        rows.push(Row::Progress);
     }
-    if !report.sounds.is_empty() {
+    if let Some(report) = report {
+        rows.push(Row::Overview);
+        let mut level = None;
+        for (index, word) in report.top(limit).iter().enumerate() {
+            if level != Some(word.level) {
+                level = Some(word.level);
+                rows.push(Row::Level(word.level));
+            }
+            rows.push(Row::Word(index));
+        }
+    }
+    if again > 0 {
+        rows.push(Row::AgainHeading);
+        rows.extend((0..again).map(Row::Again));
+    }
+    if let Some(report) = report.filter(|report| !report.sounds.is_empty()) {
         rows.push(Row::SoundsHeading);
         rows.extend((0..report.sounds.len()).map(Row::Sound));
     }
     rows
 }
 
-/// The row to open a day on: its first word, or the day itself when nothing was weak.
+/// The row to open on: the day's first word, else a word to practise again, else the day,
+/// else whatever is first.
 pub fn first_choice(rows: &[Row]) -> usize {
-    rows.iter().position(|row| matches!(row, Row::Word(_))).unwrap_or(0)
+    let first = |wanted: fn(&Row) -> bool| rows.iter().position(wanted);
+    first(|row| matches!(row, Row::Word(_)))
+        .or_else(|| first(|row| matches!(row, Row::Again(_))))
+        .or_else(|| first(|row| matches!(row, Row::Overview)))
+        .unwrap_or(0)
 }
 
-pub fn row_title(report: &Report, row: Row) -> String {
+pub fn row_title(report: Option<&Report>, again: &[String], row: Row) -> String {
+    let word = |index: usize| report.and_then(|report| report.focus.get(index)).map(|word| word.word.clone());
+    let sound = |index: usize| report.and_then(|report| report.sounds.get(index)).map(|sound| sound_name(&sound.ipa));
     match row {
+        Row::Progress => "Progress".into(),
         Row::Overview => "The Day".into(),
         Row::Level(level) => format!("Level {level} · {}", level_name(level)),
         Row::SoundsHeading => "Sounds".into(),
-        Row::Word(index) => report.focus.get(index).map(|word| word.word.clone()).unwrap_or_default(),
-        Row::Sound(index) => report.sounds.get(index).map(|sound| sound_name(&sound.ipa)).unwrap_or_default(),
+        Row::AgainHeading => "Practise again".into(),
+        Row::Word(index) => word(index).unwrap_or_default(),
+        Row::Sound(index) => sound(index).unwrap_or_default(),
+        Row::Again(index) => again.get(index).cloned().unwrap_or_default(),
     }
 }
 
@@ -103,6 +138,8 @@ pub struct Page {
     pub say: Option<String>,
     /// The word "Practice" records, when the page is a word's.
     pub practice: Option<String>,
+    /// Numbers set large in a row under the summary: the progress page's.
+    pub tiles: Vec<Tile>,
     /// Headed sections of text, in order.
     pub sections: Vec<Section>,
     /// Where the word was said on the day, each with a play button.
@@ -114,11 +151,23 @@ pub struct Section {
     pub heading: String,
     /// A line set apart above the text: the name of what the text is about.
     pub lead: Option<String>,
+    /// A chart between the heading and the text.
+    pub chart: Option<Chart>,
     pub text: String,
 }
 
 fn section(heading: &str, text: impl Into<String>) -> Section {
-    Section { heading: heading.to_owned(), lead: None, text: text.into() }
+    Section { heading: heading.to_owned(), lead: None, chart: None, text: text.into() }
+}
+
+/// One number of the progress page, with what it counts.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Tile {
+    pub value: String,
+    pub label: String,
+    pub detail: String,
+    /// How far along, 0 to 1, where the number is a part of a goal.
+    pub part: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -189,6 +238,7 @@ fn advice(word: &FocusWord) -> Section {
         Trouble::Sound { ipa, .. } => Section {
             heading: "The sound to work on".into(),
             lead: Some(sound_name(ipa)),
+            chart: None,
             text: sounds::lookup(ipa).map(|sound| sound.how).unwrap_or("Listen to it, then to yourself.").to_owned(),
         },
         Trouble::Stress => section(
@@ -265,6 +315,7 @@ pub fn word_page(
         summary: word_summary(word),
         say: Some(word.word.clone()),
         practice: Some(word.word.clone()),
+        tiles: Vec::new(),
         sections: vec![advice(word)],
         sentences,
     }
@@ -337,6 +388,7 @@ pub fn sound_page(habit: &SoundHabit) -> Page {
         ),
         say: known.map(|sound| sound.example.to_owned()),
         practice: None,
+        tiles: Vec::new(),
         sections,
         sentences: Vec::new(),
     }
@@ -388,6 +440,10 @@ pub fn attempt_text(attempt: &Attempt) -> String {
     if let Some(previous) = attempt.previous {
         text.push_str(&format!(" The try before: {}.", score(previous)));
     }
+    // Said only when it shows in the number: 84.2 after 83.8 is the same 84.
+    if attempt.best_before.is_some_and(|best| score(attempt.score) > score(best)) {
+        text.push_str(" Your best yet for this word.");
+    }
     text
 }
 
@@ -396,6 +452,277 @@ pub fn attempt_sounds(attempt: &Attempt) -> (String, Vec<(usize, usize)>) {
     let phones: Vec<String> = attempt.sounds.iter().map(|sound| sound.ipa.clone()).collect();
     let marked: Vec<usize> = attempt.sounds.iter().enumerate().filter(|(_, sound)| sound.weak).map(|(index, _)| index).collect();
     sounds_text(&phones, &marked)
+}
+
+/// How many days the progress page's charts show: the newest.
+pub const CHART_DAYS: usize = 30;
+/// How many words a list of the progress page names.
+const LISTED: usize = 12;
+
+fn hundred(rating: f64) -> i64 {
+    (rating * 100.0).round() as i64
+}
+
+fn parse_day(date: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()
+}
+
+/// A day as written under a chart and in a list: "9 Dec".
+pub fn short_day(date: &str) -> String {
+    parse_day(date).map_or_else(|| date.to_owned(), |day| day.format("%-d %b").to_string())
+}
+
+fn long_day(date: &str) -> String {
+    parse_day(date).map_or_else(|| date.to_owned(), |day| day.format("%A, %-d %B").to_string())
+}
+
+fn count(n: usize, one: &str, many: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
+}
+
+pub fn stage_name(stage: history::Stage) -> &'static str {
+    match stage {
+        history::Stage::ToStart => "To start",
+        history::Stage::Learning => "In the works",
+        history::Stage::Improving => "Getting better",
+        history::Stage::Slipping => "Slipping",
+        history::Stage::Mastered => "Mastered",
+    }
+}
+
+/// A chart in words: how many days have a value, and the first and the newest of them.
+fn spoken(name: &str, dates: &[&str], values: &[Option<f64>], unit: Unit) -> String {
+    let with: Vec<(&str, f64)> = dates.iter().zip(values).filter_map(|(date, value)| Some((*date, (*value)?))).collect();
+    match (with.first(), with.last()) {
+        (Some(first), Some(last)) if with.len() > 1 => format!(
+            "{name}: {} with a value, from {} on {} to {} on {}.",
+            count(with.len(), "day", "days"),
+            unit.write(first.1),
+            short_day(first.0),
+            unit.write(last.1),
+            short_day(last.0)
+        ),
+        (Some(only), _) => format!("{name}: {} on {}.", unit.write(only.1), short_day(only.0)),
+        _ => format!("{name}: nothing yet."),
+    }
+}
+
+fn days_chart(kind: Kind, unit: Unit, name: &str, dates: &[&str], values: Vec<Option<f64>>, scale: (f64, f64), mark: Option<f64>) -> Chart {
+    Chart {
+        kind,
+        unit,
+        low: scale.0,
+        high: scale.1,
+        mark,
+        first: dates.first().map(|date| short_day(date)).unwrap_or_default(),
+        last: dates.last().map(|date| short_day(date)).unwrap_or_default(),
+        spoken: spoken(name, dates, &values, unit),
+        values,
+    }
+}
+
+/// What moved a word into its stage, in a line: "report: 71 → 84".
+fn word_line(word: &WordStanding) -> String {
+    let from_speech = |what: &str| match &word.since {
+        Some((date, said, weak)) if *weak > 0 => format!("{what} on {} ({weak} of {said})", short_day(date)),
+        Some((date, _, _)) => format!("{what} on {}", short_day(date)),
+        None => what.to_owned(),
+    };
+    let moved = match (word.stage, word.before, word.latest) {
+        (history::Stage::Slipping, _, _) if word.since.as_ref().is_some_and(|since| since.2 > 0) => {
+            from_speech("weak again in your speech")
+        }
+        (history::Stage::Improving | history::Stage::Slipping, Some(before), Some(latest))
+            if (latest - before).abs() >= history::MARGIN - 1e-9 =>
+        {
+            format!("{} → {}", hundred(before), hundred(latest))
+        }
+        (history::Stage::Improving, _, _) => from_speech("right in your speech"),
+        (_, _, Some(latest)) => format!("{}", hundred(latest)),
+        _ => format!("weak {} of {}", word.weak, word.said),
+    };
+    format!("{}: {moved}", word.word)
+}
+
+/// The progress page: where the person stands over the weeks. `keeping`: whether a history
+/// of words is kept.
+pub fn progress_page(standing: &Standing, scorer: ScorerKind, keeping: bool) -> Page {
+    let mut page = Page { title: "Progress".into(), ..Page::default() };
+    let Some(first) = standing.days.first() else {
+        page.summary = "Nothing is kept yet. Practise a word, or wait for tonight's run: the numbers start with the \
+                        first of either."
+            .into();
+        return page;
+    };
+    page.summary = format!("Scored by {}. Kept since {}.", scorer.name(), long_day(&first.date));
+    if !keeping {
+        page.summary.push_str(" A history of words is turned off in Settings, so no word is followed from here on.");
+    }
+
+    let goal = standing.goal.max(1);
+    let today = standing.today();
+    let tried = today.map_or(0, |day| day.words_tried);
+    let streak = standing.streak;
+    let in_the_works = standing.count(history::Stage::Learning)
+        + standing.count(history::Stage::Improving)
+        + standing.count(history::Stage::Slipping);
+    page.tiles = vec![
+        Tile {
+            value: format!("{tried} of {goal}"),
+            label: "words today".into(),
+            detail: match today.and_then(|day| Some((day.tries, day.rating?))) {
+                Some((tries, rating)) => format!("{}, {} on average", count(tries as usize, "try", "tries"), hundred(rating)),
+                None => "No practice yet today".into(),
+            },
+            part: Some((f64::from(tried) / f64::from(goal)).min(1.0)),
+        },
+        Tile {
+            value: count(streak.days as usize, "day", "days"),
+            label: "in a row".into(),
+            detail: match streak {
+                history::Streak { days: 1.., today: false, .. } => "Practise today to keep it".into(),
+                history::Streak { days, longest, .. } if longest > days => format!("Longest: {}", count(longest as usize, "day", "days")),
+                history::Streak { days: 1.., .. } => "Your longest yet".into(),
+                _ => format!("A day counts with {}", count(goal as usize, "word", "words")),
+            },
+            part: None,
+        },
+        Tile {
+            value: standing.count(history::Stage::Mastered).to_string(),
+            label: "mastered".into(),
+            detail: format!("{in_the_works} in the works"),
+            part: None,
+        },
+        Tile {
+            value: standing.count(history::Stage::Improving).to_string(),
+            label: "getting better".into(),
+            detail: format!("{} slipping", standing.count(history::Stage::Slipping)),
+            part: None,
+        },
+    ];
+
+    let days = &standing.days[standing.days.len().saturating_sub(CHART_DAYS)..];
+    let dates: Vec<&str> = days.iter().map(|day| day.date.as_str()).collect();
+    let clean = scorer.clean_rating();
+    let ratings: Vec<Option<f64>> = days.iter().map(|day| day.rating).collect();
+    if ratings.iter().any(Option::is_some) {
+        let scale = Chart::scale(&ratings, &[clean], 0.1);
+        page.sections.push(Section {
+            chart: Some(days_chart(Kind::Line, Unit::Hundred, "Rating in practice", &dates, ratings, scale, Some(clean))),
+            ..section(
+                "Rating in practice",
+                format!(
+                    "The average rating of each day's tries. The dashed line is a word said clean ({}); a fluent \
+                     voice gets about {}, and nobody gets 100.",
+                    hundred(clean),
+                    hundred(scorer.fluent_rating())
+                ),
+            )
+        });
+        let words: Vec<Option<f64>> = days.iter().map(|day| (day.words_tried > 0).then_some(f64::from(day.words_tried))).collect();
+        let scale = Chart::scale(&words, &[0.0, f64::from(goal)], 5.0);
+        page.sections.push(Section {
+            chart: Some(days_chart(Kind::Bars, Unit::Count, "Words practised", &dates, words, scale, Some(f64::from(goal)))),
+            ..section(
+                "Words practised",
+                format!("A day counts towards the days in a row once {} were practised: the dashed line.", count(goal as usize, "word", "words")),
+            )
+        });
+    }
+    let shares: Vec<Option<f64>> = days.iter().map(history::DayPoint::accepted_share).collect();
+    if shares.iter().any(Option::is_some) {
+        let scale = Chart::scale(&shares, &[], 0.1);
+        page.sections.push(Section {
+            chart: Some(days_chart(Kind::Line, Unit::Hundred, "In your speech", &dates, shares, scale, None)),
+            ..section(
+                "In your speech",
+                "Of every hundred words that counted on a day, how many a listener would accept, as the nightly run \
+                 found them. This is the number practice is for, and it moves slowly.",
+            )
+        });
+    }
+
+    let mut better: Vec<&WordStanding> = standing.in_stage(history::Stage::Improving).collect();
+    better.sort_by(|a, b| b.change().unwrap_or(0.0).total_cmp(&a.change().unwrap_or(0.0)).then(a.word.cmp(&b.word)));
+    let mut slipping: Vec<&WordStanding> = standing.in_stage(history::Stage::Slipping).collect();
+    slipping.sort_by(|a, b| a.change().unwrap_or(0.0).total_cmp(&b.change().unwrap_or(0.0)).then(a.word.cmp(&b.word)));
+    let lines = |words: &[&WordStanding]| {
+        let mut lines: Vec<String> = words.iter().take(LISTED).map(|word| word_line(word)).collect();
+        if words.len() > LISTED {
+            lines.push(format!("and {} more", words.len() - LISTED));
+        }
+        lines.join("\n")
+    };
+    if !better.is_empty() {
+        page.sections.push(section("Getting better", lines(&better)));
+    }
+    if !slipping.is_empty() {
+        page.sections.push(section("Slipping", lines(&slipping)));
+    }
+    let mastered: Vec<&str> = standing.in_stage(history::Stage::Mastered).map(|word| word.word.as_str()).collect();
+    if !mastered.is_empty() {
+        page.sections.push(section(
+            "Mastered",
+            format!("{}\n\nClean in practice on the last two days each was practised, and not weak in your speech since.", mastered.join(", ")),
+        ));
+    }
+    page
+}
+
+/// A word's history, for its page: its stage, its practice by the day as a chart, and what
+/// practice and speech came to in words.
+pub fn history_section(word: &WordStanding, scorer: ScorerKind) -> Section {
+    let practised: Vec<&history::WordDay> = word.days.iter().filter(|day| day.tries > 0).collect();
+    let tries = count(word.tries as usize, "try", "tries");
+    let mut text = match (practised.len(), word.first, word.latest, word.best) {
+        (0, ..) => "Not practised yet.".to_owned(),
+        (1, _, Some(latest), Some(best)) => {
+            format!("Practised on one day: {tries}, {} on average, the best {}.", hundred(latest), hundred(best))
+        }
+        (days, Some(first), Some(latest), Some(best)) => format!(
+            "Practised on {days} days, {tries}: {} on the first day and {} on the last. Your best try: {}.",
+            hundred(first),
+            hundred(latest),
+            hundred(best)
+        ),
+        _ => String::new(),
+    };
+    if word.said > 0 {
+        text.push_str(&format!(" In your speech it was weak {} of the {} times it was counted.", word.weak, word.said));
+    }
+    if let Some((date, said, weak)) = &word.since {
+        let how = match (*said, *weak) {
+            (1, 0) => "said once, and not weak".to_owned(),
+            (said, 0) => format!("said {said} times, none of them weak"),
+            (said, weak) => format!("weak {weak} of {said} times"),
+        };
+        text.push_str(&format!(" After your last practice, on {}: {how}.", long_day(date)));
+    }
+    let chart = (practised.len() > 1).then(|| {
+        let dates: Vec<&str> = practised.iter().map(|day| day.date.as_str()).collect();
+        let ratings: Vec<Option<f64>> = practised.iter().map(|day| day.rating()).collect();
+        let clean = scorer.clean_rating();
+        let scale = Chart::scale(&ratings, &[clean], 0.1);
+        days_chart(Kind::Line, Unit::Hundred, "Practice by the day", &dates, ratings, scale, Some(clean))
+    });
+    Section { heading: "Your history".into(), lead: Some(stage_name(word.stage).to_owned()), chart, text }
+}
+
+/// The page of a word that is not in the day's list: one from the history, to practise again.
+pub fn again_page(word: &WordStanding, scorer: ScorerKind) -> Page {
+    let summary = match (word.stage, &word.last_practised) {
+        (history::Stage::ToStart, _) => format!("Weak {} of the {} times it was counted in your speech, and not practised yet.", word.weak, word.said),
+        (stage, Some(date)) => format!("{}. Last practised on {}.", stage_name(stage), long_day(date)),
+        (stage, None) => format!("{}.", stage_name(stage)),
+    };
+    Page {
+        title: word.word.clone(),
+        summary,
+        say: Some(word.word.clone()),
+        practice: Some(word.word.clone()),
+        sections: vec![history_section(word, scorer)],
+        ..Page::default()
+    }
 }
 
 /// What the app is doing behind the window, or needs before it can do anything.
@@ -517,20 +844,158 @@ mod tests {
             vec![habit()],
         );
         use Row::*;
-        assert_eq!(rows(&report, 10), [Overview, Level(1), Word(0), Word(1), Level(4), Word(2), SoundsHeading, Sound(0)]);
+        let day = Some(&report);
+        assert_eq!(rows(day, false, 0, 10), [Overview, Level(1), Word(0), Word(1), Level(4), Word(2), SoundsHeading, Sound(0)]);
         // No more words than asked for, and no heading for a level that has none of them.
-        assert_eq!(rows(&report, 2), [Overview, Level(1), Word(0), Word(1), SoundsHeading, Sound(0)]);
-        assert_eq!(first_choice(&rows(&report, 10)), 2);
+        assert_eq!(rows(day, false, 0, 2), [Overview, Level(1), Word(0), Word(1), SoundsHeading, Sound(0)]);
+        assert_eq!(first_choice(&rows(day, false, 0, 10)), 2);
 
-        assert_eq!(row_title(&report, Level(1)), "Level 1 · every time");
-        assert_eq!(row_title(&report, Level(4)), "Level 4 · once");
-        assert_eq!(row_title(&report, Word(1)), "method");
-        assert_eq!(row_title(&report, Sound(0)), "th as in think");
+        assert_eq!(row_title(day, &[], Level(1)), "Level 1 · every time");
+        assert_eq!(row_title(day, &[], Level(4)), "Level 4 · once");
+        assert_eq!(row_title(day, &[], Word(1)), "method");
+        assert_eq!(row_title(day, &[], Sound(0)), "th as in think");
         assert!(Level(2).is_heading() && SoundsHeading.is_heading() && !Word(0).is_heading() && !Overview.is_heading());
 
         let quiet = self::report(vec![], vec![]);
-        assert_eq!(rows(&quiet, 10), [Overview]);
-        assert_eq!(first_choice(&rows(&quiet, 10)), 0);
+        assert_eq!(rows(Some(&quiet), false, 0, 10), [Overview]);
+        assert_eq!(first_choice(&rows(Some(&quiet), false, 0, 10)), 0);
+    }
+
+    /// A day's practice of a word: every try, in the order made.
+    fn tried(date: &str, word: &str, ratings: &[f64]) -> history::WordDay {
+        history::WordDay {
+            date: date.into(),
+            engine: "pronunciada".into(),
+            word: word.into(),
+            said: 0,
+            weak: 0,
+            tries: ratings.len() as u32,
+            rating_sum: ratings.iter().sum(),
+            best: ratings.iter().copied().reduce(f64::max),
+            last: ratings.last().copied(),
+        }
+    }
+
+    fn spoken_on(date: &str, word: &str, said: u32, weak: u32) -> history::WordDay {
+        history::WordDay { said, weak, ..tried(date, word, &[]) }
+    }
+
+    fn standing(rows: &[history::WordDay], goal: u32) -> Standing {
+        let totals = [
+            history::DayTotal { date: "2026-12-08".into(), engine: "pronunciada".into(), words: 200, accepted: 150 },
+            history::DayTotal { date: "2026-12-10".into(), engine: "pronunciada".into(), words: 100, accepted: 81 },
+        ];
+        history::standing("pronunciada", rows, &totals, "2026-12-11", goal, ScorerKind::Pronunciada.clean_rating())
+    }
+
+    fn weeks() -> Vec<history::WordDay> {
+        vec![
+            tried("2026-12-09", "report", &[0.70, 0.72]),
+            tried("2026-12-10", "report", &[0.80, 0.88]),
+            tried("2026-12-09", "version", &[0.87]),
+            tried("2026-12-10", "version", &[0.80]),
+            tried("2026-12-09", "never", &[0.86]),
+            tried("2026-12-10", "never", &[0.90]),
+            spoken_on("2026-12-10", "thorough", 4, 3),
+            tried("2026-12-11", "right", &[0.76, 0.80]),
+        ]
+    }
+
+    #[test]
+    fn the_words_to_practise_again_follow_the_days_words_and_those_already_listed_are_not_repeated() {
+        let standing = standing(&weeks(), 2);
+        assert_eq!(standing.next, ["version", "report", "thorough"]);
+        let day = report(vec![focus("thorough", 1, th())], vec![habit()]);
+        let again = again(Some(&day), &standing, 10);
+        assert_eq!(again, ["version", "report"], "thorough is in the day's list already");
+
+        use Row::*;
+        let rows = rows(Some(&day), true, again.len(), 10);
+        assert_eq!(rows, [Progress, Overview, Level(1), Word(0), AgainHeading, Again(0), Again(1), SoundsHeading, Sound(0)]);
+        assert_eq!(first_choice(&rows), 3, "the day's first word");
+        assert_eq!(row_title(Some(&day), &again, Again(1)), "report");
+        assert_eq!(row_title(Some(&day), &again, AgainHeading), "Practise again");
+        assert!(AgainHeading.is_heading() && !Again(0).is_heading() && !Progress.is_heading());
+
+        // An engine with a history and no scored day: progress, and the words to practise again.
+        let rows = self::rows(None, true, 3, 10);
+        assert_eq!(rows, [Progress, AgainHeading, Again(0), Again(1), Again(2)]);
+        assert_eq!(first_choice(&rows), 2);
+        assert_eq!(self::again(None, &standing, 10).len(), 3);
+        assert!(self::rows(None, false, 0, 10).is_empty());
+    }
+
+    #[test]
+    fn the_progress_page_counts_today_the_days_in_a_row_and_the_words_by_stage() {
+        let page = progress_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, true);
+        assert_eq!(page.title, "Progress");
+        assert_eq!(page.summary, "Scored by Pronunciada. Kept since Tuesday, 8 December.");
+        let tiles: Vec<(&str, &str, &str)> =
+            page.tiles.iter().map(|tile| (tile.value.as_str(), tile.label.as_str(), tile.detail.as_str())).collect();
+        assert_eq!(
+            tiles,
+            [
+                ("1 of 2", "words today", "2 tries, 78 on average"),
+                ("2 days", "in a row", "Practise today to keep it"),
+                ("1", "mastered", "3 in the works"),
+                ("1", "getting better", "1 slipping"),
+            ]
+        );
+        assert_eq!(page.tiles[0].part, Some(0.5));
+
+        let headings: Vec<&str> = page.sections.iter().map(|section| section.heading.as_str()).collect();
+        assert_eq!(headings, ["Rating in practice", "Words practised", "In your speech", "Getting better", "Slipping", "Mastered"]);
+        let rating = page.sections[0].chart.as_ref().unwrap();
+        assert_eq!(rating.values.len(), 4, "a value or a gap for every day kept");
+        assert_eq!((rating.values[0], rating.first.as_str(), rating.last.as_str()), (None, "8 Dec", "11 Dec"));
+        assert_eq!((rating.mark, rating.kind), (Some(0.85), Kind::Line));
+        assert_eq!(rating.spoken, "Rating in practice: 3 days with a value, from 79 on 9 Dec to 78 on 11 Dec.");
+        let words = page.sections[1].chart.as_ref().unwrap();
+        assert_eq!((words.kind, words.unit, words.low, words.high, words.mark), (Kind::Bars, Unit::Count, 0.0, 5.0, Some(2.0)));
+        assert_eq!(words.values, [None, Some(3.0), Some(3.0), Some(1.0)]);
+        let speech = page.sections[2].chart.as_ref().unwrap();
+        assert_eq!(speech.values, [Some(0.75), None, Some(0.81), None]);
+        assert_eq!(page.sections[3].text, "report: 71 → 84");
+        assert_eq!(page.sections[4].text, "version: 87 → 80");
+        assert!(page.sections[5].text.starts_with("never\n\n"), "{}", page.sections[5].text);
+
+        let nothing = history::standing("pronunciada", &[], &[], "2026-12-11", 10, 0.85);
+        let page = progress_page(&nothing, ScorerKind::Pronunciada, true);
+        assert!(page.summary.starts_with("Nothing is kept yet."), "{}", page.summary);
+        assert!(page.tiles.is_empty() && page.sections.is_empty());
+
+        let off = progress_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, false);
+        assert!(off.summary.contains("turned off in Settings"), "{}", off.summary);
+    }
+
+    #[test]
+    fn a_words_history_says_its_stage_and_what_practice_and_speech_came_to() {
+        let mut rows = weeks();
+        rows.push(spoken_on("2026-12-08", "report", 3, 2));
+        rows.push(spoken_on("2026-12-11", "report", 2, 0));
+        let standing = standing(&rows, 2);
+        let report = standing.word("report").unwrap();
+        let section = history_section(report, ScorerKind::Pronunciada);
+        assert_eq!((section.heading.as_str(), section.lead.as_deref()), ("Your history", Some("Getting better")));
+        assert_eq!(
+            section.text,
+            "Practised on 2 days, 4 tries: 71 on the first day and 84 on the last. Your best try: 88. In your speech \
+             it was weak 2 of the 5 times it was counted. After your last practice, on Friday, 11 December: said 2 \
+             times, none of them weak."
+        );
+        let chart = section.chart.unwrap();
+        assert_eq!((chart.values.len(), chart.first.as_str(), chart.last.as_str()), (2, "9 Dec", "10 Dec"));
+
+        let once = history_section(standing.word("right").unwrap(), ScorerKind::Pronunciada);
+        assert_eq!(once.text, "Practised on one day: 2 tries, 78 on average, the best 80.");
+        assert_eq!((once.lead.as_deref(), once.chart), (Some("In the works"), None), "one day is a point, not a line");
+
+        let page = again_page(standing.word("thorough").unwrap(), ScorerKind::Pronunciada);
+        assert_eq!(page.summary, "Weak 3 of the 4 times it was counted in your speech, and not practised yet.");
+        assert_eq!((page.practice.as_deref(), page.say.as_deref(), page.sounds), (Some("thorough"), Some("thorough"), None));
+        assert_eq!(page.sections[0].text, "Not practised yet. In your speech it was weak 3 of the 4 times it was counted.");
+        let slipping = again_page(standing.word("version").unwrap(), ScorerKind::Pronunciada);
+        assert_eq!(slipping.summary, "Slipping. Last practised on Thursday, 10 December.");
     }
 
     #[test]
@@ -657,6 +1122,7 @@ mod tests {
             doubt: None,
             sounds: sounds.iter().map(|(ipa, weak)| TriedSound { ipa: (*ipa).into(), weak: *weak, heard: None }).collect(),
             previous,
+            best_before: None,
             pcm: Vec::new(),
         };
         let clean = tried(0.915, Grade::Clean, &[("θ", false), ("ɪ", false)], None);
@@ -669,6 +1135,12 @@ mod tests {
              about 90. Work on: th as in think. The try before: 92."
         );
         assert_eq!(attempt_sounds(&close), ("/θ ɪ θ/".into(), vec![(1, 1), (5, 1)]));
+
+        // A best is said when it shows in the number, and a first try is not a best.
+        let best = Attempt { best_before: Some(0.80), ..tried(0.86, Grade::Clean, &[("θ", false)], Some(0.80)) };
+        assert_eq!(attempt_text(&best), "Pronunciada: ✓ 86 of 100. Clean. The try before: 80. Your best yet for this word.");
+        let same = Attempt { best_before: Some(0.858), ..best.clone() };
+        assert!(!attempt_text(&same).contains("best"), "86 after 86 is no news");
 
         let not_yet = tried(0.45, Grade::NotYet, &[("θ", true), ("ɪ", true)], None);
         assert_eq!(
@@ -688,6 +1160,7 @@ mod tests {
             doubt: Some("recording too short".into()),
             sounds: vec![heard("ð", Some("d")), heard("oʊ", None), heard("z", Some(""))],
             previous: None,
+            best_before: None,
             pcm: Vec::new(),
         };
         assert_eq!(
