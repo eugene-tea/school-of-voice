@@ -7,10 +7,10 @@
 School of Voice is a menu bar app for people who talk to their Mac: dictation in a code
 editor, in a terminal, to Claude. During the day it keeps a recording of what you dictate
 and, if you ask for it, of your own side of meetings. At night it scores how the words were
-pronounced. In the morning there is a short report:
-the words worth practising and the sounds that keep coming back. Practice is optional, and
-when you do practise, the app keeps count: each word's ratings by the day, whether it is
-getting better or slipping, and whether it then comes out right in your real speech.
+pronounced. In the morning there is a short report: the words worth practising and the
+sounds that keep coming back. Practice is optional, and when you do practise, the app keeps
+count: each word's ratings by the day, whether it is getting better or slipping, and whether
+it then comes out right in your real speech.
 
 It never interrupts. Nothing is shown, played or asked while you work.
 
@@ -44,10 +44,12 @@ are on the [releases page](https://github.com/eugene-tea/school-of-voice/release
 **Open Report…** in the menu (or opening the app again) shows the day in the manner of the
 Dictionary app: a sidebar of words, and a word's page beside it set like a dictionary entry.
 
-The sidebar starts with three rows that are always there and stay in sight while the list
-scrolls: **Summary** (where you stand over the weeks), the day, named by its date, and
-**Bookmarks**. The chevrons on the day's row choose another day. Under them are the day's words by level, **Show 20 Words** when there
-are more than ten, the sounds that are habits, and the words to **practise again**.
+The sidebar starts with three rows that stay in sight while the list under them scrolls:
+**Summary** (where you stand over the weeks), the day (Today, Yesterday, or its date) and
+**Bookmarks**. The chevrons on the day's row choose another day. Under them are the day's
+words by level, **Show 20 Words** when there are more than ten, the sounds that are habits,
+and the words to **practise again**. While clips wait to be scored, a button at the foot of
+the sidebar scores them now (**Score Today's 12 Clips**), without waiting for the night.
 
 The toolbar has **back and forward** along the pages you visited, **smaller and larger
 text**, and **search**: type a word or a phrase to find it among the words scored and in
@@ -66,12 +68,16 @@ speaker's words down by chance. So the list is short and sorted by evidence, in 
 | Level 4, once | A single low score: as likely the engine's doubt as yours. |
 
 You start at the lowest level that has anything in it; the rest waits. A word's page marks
-the sound to work on, says how that sound is made, and has its buttons in two rows. To
-listen: **Hear It** (the Mac's voice) and **Hear Yourself** (the word cut out of your own
-clip). To practise: **Practice** (say it again and have it graded on the spot: a rating out
-of 100, clean, close or not yet, and the sounds to work on with how each is made, which
-need not be the sound your speech went wrong in), **Hear That Try**, and **Hear
-Best Try**, the best try of the word that is still kept, to measure the next one against.
+the sound to work on, says how that sound is made, and lists the sentences you said the word
+in, each to play. Its buttons are in two rows. To listen: **Hear It** (the Mac's voice) and
+**Hear Yourself** (the word cut out of your own clip). To practise: **Practice**, the one
+button in the accent colour, **Hear That Try**, and **Hear Best Try**, the best try of the
+word that is still kept, to measure the next one against.
+
+**Practice** records you saying the word and has it graded on the spot. The result appears
+under the buttons, in room kept for it, so the page does not move as tries come and go: a
+rating out of 100, clean, close or not yet, the sounds the try came out weak in, and how
+each of them is made. They need not be the sound your speech went wrong in.
 
 The bookmark beside a word's name puts the word on the **Bookmarks** page: a glossary of
 the words you are keeping an eye on, under their first letters as a dictionary has them,
@@ -98,11 +104,12 @@ best). No recording and no sentence is part of it.
   recordings.
 - **Today:** how many words you practised, against a daily goal (10 unless you change it).
 - **Days in a row** on which the goal was met, and the longest run so far.
-- **Each word's stage.** *To start*: weak in your speech, never practised. *In the works*.
-  *Getting better*: the last day's practice beats the days before it, or the word came out
-  right in your speech after practice. *Slipping*: the opposite, or clean in practice and
-  weak again in a meeting. *Mastered*: clean on the last two days you practised it, and not
-  weak in your speech since.
+- **The words by their stage:** how many are mastered and how many getting better, and the
+  words that moved, each with what moved it. *To start*: weak in your speech, never
+  practised. *In the works*. *Getting better*: the last day's practice beats the days
+  before it, or the word came out right in your speech after practice. *Slipping*: the
+  opposite, or clean in practice and weak again in a meeting. *Mastered*: clean on the last
+  two days you practised it, and not weak in your speech since.
 
 Two measures run side by side. Practice is the rating of a try. Speech is what the nightly
 run found the next day: the same words, looked for again in what you really said. A word's
@@ -132,19 +139,20 @@ engines, chosen in Settings:
 
 Each engine keeps its own scores, on its own scale, and every number is kept with the name
 of the engine that gave it. After another is chosen, the clips still kept are scored by it
-at the next run (or with the **Score** button under the report's list). Until it has
-numbers of its own, the report goes on showing the other engine's, and says whose they are:
-a day it has not scored yet, the Summary while it has no history, a word it has not rated.
-The two are never put into one average or one chart.
+at the next run (or at once, with the button at the foot of the report's sidebar). Until it
+has numbers of its own, the report goes on showing the other engine's, and says whose they
+are: a day it has not scored yet, the Summary while it has no history, a word it has not
+rated. The two are never put into one average or one chart.
 
-Neither is part of the app. **Install**, in Settings or at the foot of the report window,
-puts the transcriber and Pronunciada, with a Python of their own, into the data folder
-(about 1.9 GB) from a lock file that pins the version and checksum of every package.
-OpenPronounce is a second download of about 2.3 GB, offered the same way once it is chosen. Because it is under the
-AGPL it is never built into the app or shipped with it: it comes from the Python package
-index to your Mac and runs there as a program of its own. Everything runs on the Mac, and
-OpenPronounce's own reference voice, which would send your words to a service on the
-network, is never used. Deleting the `engines` folder removes all of it.
+Neither is part of the app. **Install**, in Settings or at the foot of the report's
+sidebar, puts the transcriber and Pronunciada, with a Python of their own, into the data
+folder (about 1.9 GB) from a lock file that pins the version and checksum of every package.
+OpenPronounce is a second download of about 2.3 GB, offered the same way once it is chosen.
+Because it is under the AGPL it is never built into the app or shipped with it: it comes
+from the Python package index to your Mac and runs there as a program of its own.
+Everything runs on the Mac, and OpenPronounce's own reference voice, which would send your
+words to a service on the network, is never used. Deleting the `engines` folder in the data
+folder removes all of it.
 
 ### What a score means
 
@@ -184,10 +192,10 @@ verdict and shows in the rating.
   and the recordings of your best practice tries, are deleted after 7 days. Settings can
   shorten that, or lengthen it to two or three weeks, and no further.
 - **What stays longer is numbers.** Averages by sound, and each day's counts and its one
-  rating, which name no word and no hour; and the history of words described under [Progress](#progress): a word, a day,
-  how often said and weak, and practice ratings. Only words that gave trouble, that you
-  practised or that you bookmarked are in it. No audio, no sentence, no app, no time of day. You can turn it off
-  and clear it.
+  rating, which name no word and no hour; and the history of words described under
+  [Progress](#progress): a word, a day, how often said and weak, and practice ratings. Only
+  words that gave trouble, that you practised or that you bookmarked are in it. No audio,
+  no sentence, no app, no time of day. You can turn it off and clear it.
 - **No recording leaves the Mac.** The app itself goes online for one thing: downloading
   the engines and their models, once each, when you ask. The nightly run and practice are
   started with the network forbidden. The data folder is kept out of Time Machine and other
@@ -211,8 +219,8 @@ It has the colour of the items beside it in every state, light or dark by what i
 the menu bar.
 
 The menu says the same in words, counts the day's clips, and has **Pause for an Hour**,
-**Pause Until Tomorrow**, **Pause**, **Open Report…**, **About School of Voice** and
-**Settings…**.
+**Pause Until Tomorrow**, **Pause** (and **Resume** while paused), **Open Report…**, **Show
+Clips in Finder**, **About School of Voice**, **Settings…** and **Quit School of Voice**.
 
 With **Show in the Dock** turned on in Settings the app is in the Dock as well: a click on
 its icon opens the report. The menu bar item stays either way.
@@ -224,9 +232,8 @@ three panes.
 
 - **General:** the microphone (the system's default unless you choose one), how long
   recordings are kept (a day to a week, or two or three weeks), when the day's speech is
-  scored, and by which engine.
-  When the engine chosen is not on the Mac, a row under it says so and has **Install**.
-  **Show in the Dock** is here too.
+  scored, and by which engine. When the engine chosen is not on the Mac, a row under it
+  says so and has **Install**. **Show in the Dock** is here too.
 - **Meetings:** **Record my side of meetings**, and whether where the sound goes now counts
   as headphones. A line under them says what would happen to a meeting held now.
 - **Progress:** the daily goal, **Keep a history of words**, **Keep a copy in iCloud
@@ -234,10 +241,12 @@ three panes.
 
 ## Keyboard and accessibility
 
-Everything in the report window can be done from the keyboard: ⌘F searches, ⌘[ and ⌘] go
-back and forward, ⌥⌘[ and ⌥⌘] go to the earlier and the later day, ⌘E is Hear It, ⌘R is
-Practice, ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- change the size of the
-text. With the app in the Dock the same commands are in its menus.
+The report window works from the keyboard: ⌘F searches, ⌘[ and ⌘] go back and forward, ⌥⌘[
+and ⌥⌘] go to the earlier and the later day, ⌘L lengthens or shortens the day's list, ⌘E is
+Hear It, ⌘R is Practice, ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- change the
+size of the text. With the app in the Dock the same commands are in its menus. The other
+buttons (Hear Yourself, the tries, a sentence's play button) are standard ones, reached
+with Full Keyboard Access or VoiceOver.
 
 The windows read with VoiceOver, follow light and dark, Increase Contrast and Reduce
 Motion, and tell nothing by colour alone. [Accessibility](.github/ACCESSIBILITY.md) says
@@ -272,4 +281,15 @@ recorded, without recording anything. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - [Plan](PLAN.md): what is still to do
 - [Changelog](CHANGELOG.md)
 
-School of Voice is MIT licensed ([LICENSE](LICENSE)).
+## Licences
+
+School of Voice is MIT licensed ([LICENSE](LICENSE)). It is built from Rust crates under
+permissive licences (MIT, Apache-2.0, BSD, Zlib, Unicode-3.0); `cargo metadata` lists each
+crate with its own.
+
+What **Install** downloads is not part of the app and stays under its authors' licences:
+faster-whisper (MIT) with OpenAI's Whisper model (MIT); Pronunciada (Apache-2.0) with its
+ZIPA speech model (CC BY 4.0); and, only when you choose it, OpenPronounce (AGPL-3.0 or
+later) with the wav2vec2 model it recognises sounds with (Apache-2.0). The packages each of
+them depends on come from the Python package index under licences of their own;
+`scoring/uv.lock` and `scoring/openpronounce/uv.lock` name every one.

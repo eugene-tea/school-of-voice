@@ -6,30 +6,38 @@ What changed, for someone who uses the app. Newest first.
 
 ## 0.0.1 — 2026-12-09
 
-The first release: an app for Macs with Apple silicon, macOS 14.2 or later, signed and
-notarized.
+The first release: a menu bar app for Macs with Apple silicon and macOS 14.2 or later,
+signed and notarized. It never interrupts: nothing is shown, played or asked while you
+work.
 
 - **Recording alongside dictation.** While a code editor, a terminal, Claude or a dictation
   tool has the microphone, School of Voice records too, and stops when the tool does.
-  Silence is cut, and a clip is kept on the Mac as an Opus file. The app never opens the
-  microphone by itself, except for a practice try.
+  Silence is cut, a recording with no speech in it is not kept, and a clip stays on the Mac
+  as an Opus file. The app never opens the microphone by itself, except for a practice try.
 - **Never the other side of a call.** Nothing is recorded while a call app or a browser has
-  the microphone. **Record my side of meetings** (off until turned on) records your own
-  microphone in a meeting, and only while the sound is on headphones.
-- **Scoring at night.** Each clip is transcribed on the Mac (Whisper) and each word is
-  scored by one of two engines to choose between, Pronunciada and OpenPronounce. The
-  engines are downloaded on request, about 1.9 GB (OpenPronounce 2.3 GB more), and that
-  step needs uv on the Mac. Each number is kept with the engine that gave it: after a
-  change of engine the report goes on showing the other one's, under its name, until the
-  new one has its own.
-- **The report**, a window in the manner of the Dictionary app: the day's weak words in
-  four levels by how much evidence there is, and the sounds that are habits. A word's page
-  marks the sound to work on, says how it is made, and lists the sentences you said the
-  word in, each to play, with the word set heavier. **Hear It** is the Mac's voice, **Hear
-  Yourself** the word out of your own clip, **Practice** a try that is rated out of 100 on
-  the spot, with the sounds it came out weak in and how each is made, and **Hear Best Try**
-  the best try still kept.
-- **Search**, back and forward, and smaller and larger text.
+  the microphone or is in front. **Record my side of meetings** (off until turned on)
+  records your own microphone in a meeting in a browser, Zoom, Teams, Webex or Slack, and
+  only while the sound is on headphones. Private calls (FaceTime, WhatsApp, Signal and the
+  like) are never recorded.
+- **Scoring at night.** At the hour you set (02:00 at first), or when the Mac next wakes,
+  each clip is transcribed on the Mac (Whisper) and each word is scored by one of two
+  engines to choose between, Pronunciada and OpenPronounce. The engines are downloaded when
+  you press **Install**, about 1.9 GB (OpenPronounce 2.3 GB more), and that step needs uv
+  on the Mac. Each number is kept with the engine that gave it: after a change of engine
+  the report goes on showing the other one's, under its name, until the new one has its
+  own.
+- **The report**, a window in the manner of the Dictionary app. Its sidebar has three rows
+  that stay in sight (**Summary**, the day and **Bookmarks**) over a list that scrolls: the
+  day's weak words in four levels by how much evidence there is, the sounds that are
+  habits, and the words to practise again. A button at its foot scores the clips that
+  wait, without waiting for the night. A word's page marks the sound to work on, says how
+  it is made, and lists the sentences you said the word in, each to play, with the word set
+  heavier. **Hear It** is the Mac's voice, **Hear Yourself** the word out of your own clip.
+- **Practice.** A try at a word is rated out of 100 on the spot, as clean, close or not
+  yet, with the sounds it came out weak in and how each is made. **Hear That Try** plays it
+  back, and **Hear Best Try** the best try still kept.
+- **Search** among the words scored and in what was written down of your speech, **back
+  and forward** along the pages visited, and **smaller and larger text**.
 - **Bookmarks**, a page of the words to keep an eye on: a glossary under their first
   letters, each word with the average rating of its practice, or one list by that rating,
   lowest or highest first.
@@ -41,24 +49,26 @@ notarized.
 - **Progress over weeks.** A history of each word that gave trouble, was practised or is
   bookmarked: numbers only, no recording and no sentence. **Summary** shows today's words
   against a daily goal, the days in a row and each word's stage from *to start* to
-  *mastered*; a word's page has a chart of its practice by the day. It can be turned off
-  and cleared, and a copy can be kept
-  in your own iCloud Drive if you turn that on.
+  *mastered*; a word's page has a chart of its practice by the day. The history can be
+  turned off and cleared, and a copy can be kept in your own iCloud Drive if you turn that
+  on.
 - **The menu bar item** is the ring of the app icon's θ, and shows by what is inside it
   whether the app is waiting, recording, paused, or kept from recording by a call. Its menu
-  has the pauses, the report, **About School of Voice** and **Settings…**. **Show in the
-  Dock** adds a Dock icon and the app's menus.
+  says the same in words, counts the day's clips, and has the pauses, the report, the
+  clips in the Finder, **About School of Voice** and **Settings…**. **Show in the Dock**
+  adds a Dock icon and the app's menus.
 - **Settings**, a window of three panes: the microphone, how long recordings are kept,
   when the day's speech is scored and by which engine; meetings; the daily goal and the
   history.
 - **A week, three at most.** Clips, transcripts, scores and the recordings of best tries
   are deleted after 7 days; Settings can shorten that, or lengthen it to two or three
   weeks. The data folder is kept out of backups.
-- **Nothing leaves the Mac.** The app goes online only to download the engines, when
-  asked. It does not look for updates.
-- **Keyboard and VoiceOver.** Everything in the report window has a menu command (⌘F to
-  search, ⌘[ and ⌘] back and forward, ⌥⌘[ and ⌥⌘] the earlier and the later day, ⌘E Hear
-  It, ⌘R Practice, ⌘D the bookmark, ⌘+ and ⌘- the size of the text). Buttons, charts and
-  the numbers of the Summary have names for VoiceOver, and the result of a practice try is
-  spoken. The windows follow light and dark, Increase Contrast and Reduce Motion.
-  [Accessibility](.github/ACCESSIBILITY.md) says what does not work yet.
+- **No recording leaves the Mac.** The app goes online only to download the engines, when
+  asked, and does not look for updates. The one thing that can leave is the copy of the
+  history, numbers and words, and only into your own iCloud Drive.
+- **Keyboard and VoiceOver.** The report window's commands are in the menus (⌘F to search,
+  ⌘[ and ⌘] back and forward, ⌥⌘[ and ⌥⌘] the earlier and the later day, ⌘L the longer
+  list, ⌘E Hear It, ⌘R Practice, ⌘D the bookmark, ⌘+ and ⌘- the size of the text).
+  Buttons, charts and the numbers of the Summary have names for VoiceOver, and the result
+  of a practice try is spoken. The windows follow light and dark, Increase Contrast and
+  Reduce Motion. [Accessibility](.github/ACCESSIBILITY.md) says what does not work yet.
