@@ -438,12 +438,12 @@ pub fn scorer_detail(scorer: ScorerKind) -> &'static str {
         ScorerKind::OpenPronounce => {
             "Names the sound it heard in place of one it would not accept, and is strict about the ends of words. \
              Each engine keeps its own scores: the clips still kept are scored by the one chosen at the next run, \
-             or with Score Now in the report."
+             or with the Score button in the report."
         }
         ScorerKind::Pronunciada => {
             "Comes with the transcriber. Judges whether a listener would take each word and sound. Each engine \
              keeps its own scores: the clips still kept are scored by the one chosen at the next run, or with \
-             Score Now in the report."
+             the Score button in the report."
         }
     }
 }

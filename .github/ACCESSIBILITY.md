@@ -5,8 +5,9 @@ where it stands and how to report a barrier.
 
 ## What works
 
-- **VoiceOver.** The report's sidebar is a table whose rows read by their words; a
-  bookmarked word says so, and the day's row has a **Choose the day** menu. On a word's
+- **VoiceOver.** The report's sidebar is two tables whose rows read by their words: the
+  three rows that stay in sight, and the list under them that scrolls. A bookmarked word
+  says so, and the day's row has a **Choose the day** menu. On a word's
   page each button is called by the words on it and adds what it does; the play button of
   a sentence names its sentence. A chart reads as one sentence: what it shows, over how
   many days, its first and last value. Each number of the Summary reads as one line with
@@ -32,7 +33,8 @@ where it stands and how to report a barrier.
   | ⌘0 | The report window |
   | ⌘, | Settings |
 
-  The arrow keys move through the sidebar. The windows are built of the system's own
+  The arrow keys move through the sidebar, from its three fixed rows into the list under
+  them and back. The windows are built of the system's own
   controls, which Full Keyboard Access reaches; the two controls inside the sidebar's rows
   (the day's chooser and Show 20 Words) have the menu commands above.
 - **Voice Control.** A button is called by the words on it ("Click Practice").

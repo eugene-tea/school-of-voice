@@ -59,6 +59,12 @@ impl Row {
         !self.is_heading() && self != Row::More
     }
 
+    /// Whether the row is one of the anchors: the pages that are always there, which the
+    /// list keeps in sight over the rows that scroll.
+    pub fn is_anchor(self) -> bool {
+        matches!(self, Row::Summary | Row::Day | Row::Bookmarks)
+    }
+
     /// Whether the row is something of the person's own speech (a word, a sound, a
     /// sentence), which the list sets in the page's serif face; the rest is the app's.
     pub fn is_content(self) -> bool {
@@ -154,6 +160,11 @@ pub fn rows(report: Option<&Report>, summary: bool, lists: &Lists, limit: usize)
         rows.extend((0..lists.again.len()).map(Row::Again));
     }
     rows
+}
+
+/// How many of the list's first rows are anchors.
+pub fn anchors(rows: &[Row]) -> usize {
+    rows.iter().take_while(|row| row.is_anchor()).count()
 }
 
 /// The row to open on: the day's first word, else a word to practise again, else the day,
@@ -1346,14 +1357,12 @@ pub enum Work {
     Scoring(Option<Progress>),
 }
 
-/// The line at the foot of the list, and the title of the button beside it (if one shows).
-pub fn footer(
-    work: &Work,
-    missing: Option<Missing>,
-    waiting: i64,
-    problem: Option<&str>,
-) -> (String, Option<&'static str>) {
+/// The line at the foot of the list, and the title of the button under it (if one shows).
+/// Clips that wait are said on the button that scores them, and take no line.
+pub fn footer(work: &Work, missing: Option<Missing>, waiting: i64, problem: Option<&str>) -> (String, Option<String>) {
     let installed = missing.is_none();
+    let score = || (waiting > 0).then(|| if waiting == 1 { "Score 1 Clip".to_owned() } else { format!("Score {waiting} Clips") });
+    let install = || Some("Install".to_owned());
     match work {
         Work::Installing(step) => (format!("Installing: {step}…"), None),
         Work::Scoring(None) => ("Starting the engines…".into(), None),
@@ -1362,8 +1371,8 @@ pub fn footer(
             (format!("{what} clip {} of {}…", progress.done + 1, progress.of), None)
         }
         Work::Idle => match (problem, installed, waiting) {
-            (Some(problem), false, _) => (problem.to_owned(), Some("Install")),
-            (Some(problem), true, _) => (problem.to_owned(), (waiting > 0).then_some("Score Now")),
+            (Some(problem), false, _) => (problem.to_owned(), install()),
+            (Some(problem), true, _) => (problem.to_owned(), score()),
             (None, false, _) => (
                 match missing {
                     Some(Missing::Scorer(kind)) => format!(
@@ -1375,11 +1384,9 @@ pub fn footer(
                           only on this Mac."
                         .into(),
                 },
-                Some("Install"),
+                install(),
             ),
-            (None, true, 0) => (String::new(), None),
-            (None, true, 1) => ("1 clip is waiting to be scored.".into(), Some("Score Now")),
-            (None, true, n) => (format!("{n} clips are waiting to be scored."), Some("Score Now")),
+            (None, true, _) => (String::new(), score()),
         },
     }
 }
@@ -1490,6 +1497,10 @@ mod tests {
             assert!(!row.is_content(), "{row:?}");
         }
         assert!(Bookmarks.is_place() && !Bookmarks.is_heading());
+        // The anchors lead the list, and a search has none.
+        assert_eq!(anchors(&[Summary, Day, Bookmarks, Level(1), Word(0)]), 3);
+        assert_eq!(anchors(&[Bookmarks, AgainHeading, Again(0)]), 1);
+        assert_eq!(anchors(&[FoundWordsHeading, FoundWord(0)]), 0);
         assert!(!More.is_place() && !More.is_heading() && !FoundWordsHeading.is_place() && Summary.is_place());
     }
 
@@ -2083,13 +2094,14 @@ mod tests {
     fn the_foot_of_the_list_says_what_is_needed_or_going_on() {
         let idle = Work::Idle;
         assert_eq!(footer(&idle, None, 0, None), (String::new(), None));
-        assert_eq!(footer(&idle, None, 1, None), ("1 clip is waiting to be scored.".into(), Some("Score Now")));
-        assert_eq!(footer(&idle, None, 12, None).0, "12 clips are waiting to be scored.");
-        assert_eq!(footer(&idle, Some(Missing::Engines), 12, None).1, Some("Install"));
+        assert_eq!(footer(&idle, None, 1, None), (String::new(), Some("Score 1 Clip".into())));
+        assert_eq!(footer(&idle, None, 12, None), (String::new(), Some("Score 12 Clips".into())));
+        assert_eq!(footer(&idle, Some(Missing::Engines), 12, None).1.as_deref(), Some("Install"));
         let second = footer(&idle, Some(Missing::Scorer(ScorerKind::OpenPronounce)), 12, None);
         assert!(second.0.starts_with("OpenPronounce is chosen in Settings and is not installed."), "{}", second.0);
-        assert_eq!(second.1, Some("Install"));
-        assert_eq!(footer(&idle, None, 3, Some("It stopped.")), ("It stopped.".into(), Some("Score Now")));
+        assert_eq!(second.1.as_deref(), Some("Install"));
+        assert_eq!(footer(&idle, None, 3, Some("It stopped.")), ("It stopped.".into(), Some("Score 3 Clips".into())));
+        assert_eq!(footer(&idle, None, 0, Some("It stopped.")), ("It stopped.".into(), None));
         assert_eq!(
             footer(&Work::Installing("the models".into()), Some(Missing::Engines), 0, None),
             ("Installing: the models…".into(), None)

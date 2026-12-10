@@ -44,9 +44,9 @@ are on the [releases page](https://github.com/eugene-tea/school-of-voice/release
 **Open Report…** in the menu (or opening the app again) shows the day in the manner of the
 Dictionary app: a sidebar of words, and a word's page beside it set like a dictionary entry.
 
-The sidebar starts with three rows that are always there: **Summary** (where you stand over
-the weeks), the day, named by its date, and **Bookmarks**. The chevrons on the day's row
-choose another day. Under them are the day's words by level, **Show 20 Words** when there
+The sidebar starts with three rows that are always there and stay in sight while the list
+scrolls: **Summary** (where you stand over the weeks), the day, named by its date, and
+**Bookmarks**. The chevrons on the day's row choose another day. Under them are the day's words by level, **Show 20 Words** when there
 are more than ten, the sounds that are habits, and the words to **practise again**.
 
 The toolbar has **back and forward** along the pages you visited, **smaller and larger
@@ -131,8 +131,8 @@ engines, chosen in Settings:
   count.
 
 Each engine keeps its own scores. After another is chosen, the clips still kept are scored
-by it at the next run (or with **Score Now**), and the report shows that engine's words, so
-the same days can be looked at through both.
+by it at the next run (or with the **Score** button under the report's list), and the
+report shows that engine's words, so the same days can be looked at through both.
 
 Neither is part of the app. **Install**, in Settings or at the foot of the report window,
 puts the transcriber and Pronunciada, with a Python of their own, into the data folder

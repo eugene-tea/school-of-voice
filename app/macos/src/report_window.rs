@@ -84,6 +84,11 @@ pub type SaveSettings = Box<dyn Fn(Box<dyn FnOnce(&mut Settings) + Send>)>;
 #[derive(Clone)]
 struct Views {
     window: Retained<NSWindow>,
+    /// The anchors, which stay in sight: the list's first rows.
+    head: Retained<NSTableView>,
+    /// How tall the anchors stand, which is by how many there are.
+    head_height: Retained<NSLayoutConstraint>,
+    /// The rest of the list, which scrolls.
     table: Retained<NSTableView>,
     /// Back and forward.
     nav: Retained<NSSegmentedControl>,
@@ -183,6 +188,64 @@ define_class!(
     }
 );
 
+/// The tag of the table that holds the anchors; the one that scrolls has none.
+const HEAD: NSInteger = 1;
+
+/// Which of the list's rows is `table`'s first: the list is one, shown in two tables.
+fn first_row(table: &NSTableView) -> NSInteger {
+    if table.tag() == HEAD { 0 } else { with_state(|state| report_model::anchors(&state.rows) as NSInteger).unwrap_or(0) }
+}
+
+/// Puts the selection on `row` of the list, in the table that has it; the other has none.
+/// As if the person had chosen it: the tables tell of it.
+fn choose(views: &Views, row: usize) {
+    let anchors = with_state(|state| report_model::anchors(&state.rows)).unwrap_or(0);
+    let (table, at) = if row < anchors { (&views.head, row) } else { (&views.table, row - anchors) };
+    table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(at), false);
+}
+
+define_class!(
+    // SAFETY: NSTableView allows subclassing; the one override has the signature AppKit
+    // declares and hands on to it what it does not take.
+    #[unsafe(super = NSTableView)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SOVListTable"]
+    struct ListTable;
+
+    impl ListTable {
+        /// The arrow keys go from one of the list's two tables into the other, as they
+        /// would down one list: up from the first row under the anchors, down from the
+        /// last anchor.
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &objc2_app_kit::NSEvent) {
+            const DOWN: u16 = 125;
+            const UP: u16 = 126;
+            let key = event.keyCode();
+            let crossing = views().and_then(|(views, _)| {
+                let (anchors, rows) = with_state(|state| (report_model::anchors(&state.rows), state.rows.clone()))?;
+                let chosen = usize::try_from(self.selectedRow()).ok()?;
+                let below = (anchors..rows.len()).find(|row| rows[*row].is_place())?;
+                let to = match (self.tag() == HEAD, key) {
+                    (true, DOWN) if chosen + 1 == anchors => below,
+                    (false, UP) if anchors > 0 && chosen + anchors == below => anchors - 1,
+                    _ => return None,
+                };
+                Some((views, to, anchors))
+            });
+            match crossing {
+                Some((views, to, anchors)) => {
+                    let other = if to < anchors { &views.head } else { &views.table };
+                    views.window.makeFirstResponder(Some(other));
+                    choose(&views, to);
+                    other.scrollRowToVisible(other.selectedRow());
+                }
+                // SAFETY: the superclass's own method, with the event it was sent.
+                None => unsafe { msg_send![super(self), keyDown: event] },
+            }
+        }
+    }
+);
+
 define_class!(
     // SAFETY: NSTableRowView allows subclassing; the one override has the signature AppKit
     // declares.
@@ -215,8 +278,13 @@ define_class!(
     // SAFETY: the method implemented has the signature the protocol declares.
     unsafe impl NSTableViewDataSource for Controller {
         #[unsafe(method(numberOfRowsInTableView:))]
-        fn number_of_rows(&self, _table: &NSTableView) -> NSInteger {
-            with_state(|state| state.rows.len() as NSInteger).unwrap_or(0)
+        fn number_of_rows(&self, table: &NSTableView) -> NSInteger {
+            let head = table.tag() == HEAD;
+            with_state(|state| {
+                let anchors = report_model::anchors(&state.rows);
+                (if head { anchors } else { state.rows.len() - anchors }) as NSInteger
+            })
+            .unwrap_or(0)
         }
     }
 
@@ -227,8 +295,8 @@ define_class!(
     // SAFETY: the methods implemented have the signatures the protocol declares.
     unsafe impl NSTableViewDelegate for Controller {
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
-        fn view_for_row(&self, _table: &NSTableView, _column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
-            row_shown(row).map(|shown| row_view(self.mtm(), self, &shown))
+        fn view_for_row(&self, table: &NSTableView, _column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
+            row_shown(first_row(table) + row).map(|shown| row_view(self.mtm(), self, &shown))
         }
 
         #[unsafe(method_id(tableView:rowViewForRow:))]
@@ -240,22 +308,32 @@ define_class!(
         }
 
         #[unsafe(method(tableView:isGroupRow:))]
-        fn is_group_row(&self, _table: &NSTableView, row: NSInteger) -> bool {
-            is_heading(row)
+        fn is_group_row(&self, table: &NSTableView, row: NSInteger) -> bool {
+            is_heading(first_row(table) + row)
         }
 
         #[unsafe(method(tableView:shouldSelectRow:))]
-        fn should_select_row(&self, _table: &NSTableView, row: NSInteger) -> bool {
-            is_place(row)
+        fn should_select_row(&self, table: &NSTableView, row: NSInteger) -> bool {
+            is_place(first_row(table) + row)
         }
 
         #[unsafe(method(tableViewSelectionDidChange:))]
-        fn selection_changed(&self, _notification: &NSNotification) {
+        fn selection_changed(&self, notification: &NSNotification) {
             if RELOADING.get() {
                 return;
             }
             let Some((views, _)) = views() else { return };
-            let Ok(row) = usize::try_from(views.table.selectedRow()) else { return };
+            let Some(table) = notification.object().and_then(|table| table.downcast::<NSTableView>().ok()) else { return };
+            let Ok(row) = usize::try_from(table.selectedRow()).map(|row| row + first_row(&table) as usize) else {
+                // A click under the rows took the selection off: the place is still the one
+                // it was.
+                if let Some(selected) = with_state(|state| state.selected) {
+                    select(&views, Some(selected));
+                }
+                return;
+            };
+            // One place is chosen in the whole list: the other table lets go of its own.
+            select(&views, Some(row));
             let changed = with_state(|state| {
                 let changed = state.selected != row;
                 state.selected = row;
@@ -362,9 +440,9 @@ define_class!(
         /// A click on a row of the list. Choosing a row is the table's own doing; this is
         /// for the row already chosen: on Bookmarks, with a word open, back to the words.
         #[unsafe(method(rowClicked:))]
-        fn row_clicked(&self, _sender: Option<&AnyObject>) {
-            let Some((views, _)) = views() else { return };
-            let clicked = usize::try_from(views.table.clickedRow()).ok();
+        fn row_clicked(&self, sender: Option<&AnyObject>) {
+            let Some(table) = sender.and_then(|sender| sender.downcast_ref::<NSTableView>()) else { return };
+            let clicked = usize::try_from(table.clickedRow()).ok().map(|row| row + first_row(table) as usize);
             let closed = with_state(|state| {
                 let on_bookmarks = clicked.is_some() && clicked == Some(state.selected) && state.rows.get(state.selected) == Some(&Row::Bookmarks);
                 (on_bookmarks && state.opened.take().is_some()).then(|| {
@@ -1535,10 +1613,11 @@ fn show_foot() {
     views.foot.setHidden(line.is_empty());
     views.action.setHidden(action.is_none());
     if let Some(title) = action {
-        views.action.setTitle(&ns(title));
-        // Called by the words on it; the line over it is what VoiceOver adds.
-        views.action.setAccessibilityLabel(Some(&ns(title)));
-        views.action.setAccessibilityHelp(Some(&ns(&line)));
+        views.action.setTitle(&ns(&title));
+        // Called by the words on it; the line over it, when there is one, is what
+        // VoiceOver adds.
+        views.action.setAccessibilityLabel(Some(&ns(&title)));
+        views.action.setAccessibilityHelp((!line.is_empty()).then(|| ns(&line)).as_deref());
     }
 }
 
@@ -1578,11 +1657,30 @@ fn visit() {
 /// of that and of the selection put back; neither is a place the person went to.
 fn reload_list(views: &Views, selected: Option<usize>) {
     RELOADING.set(true);
+    views.head.reloadData();
     views.table.reloadData();
-    if let Some(selected) = selected {
-        views.table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(selected), false);
-    }
     RELOADING.set(false);
+    // The anchors stand as tall as their rows: no room is kept for them in a search, which
+    // has none.
+    let anchors = views.head.numberOfRows();
+    let height = if anchors > 0 { views.head.rectOfRow(anchors - 1).max().y } else { 0.0 };
+    views.head_height.setConstant(height);
+    select(views, selected);
+}
+
+/// Shows the selection on `row` of the list, in the table that has it, and on none in the
+/// other. Not a place the person went to: the tables' telling of it is not heard.
+fn select(views: &Views, row: Option<usize>) {
+    let anchors = with_state(|state| report_model::anchors(&state.rows)).unwrap_or(0);
+    let was = RELOADING.replace(true);
+    for (table, first, count) in [(&views.head, 0, anchors), (&views.table, anchors, usize::MAX - anchors)] {
+        match row.filter(|row| (first..first.saturating_add(count)).contains(row)) {
+            Some(row) => table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(row - first), false),
+            // SAFETY: an action of the table's own, which takes any sender or none.
+            None => unsafe { table.deselectAll(None) },
+        }
+    }
+    RELOADING.set(was);
 }
 
 /// Shows the list and the page as the state has them.
@@ -1590,8 +1688,9 @@ fn refill(mtm: MainThreadMarker) {
     let Some((views, _)) = views() else { return };
     let Some((selected, empty)) = with_state(|state| (state.selected, state.rows.is_empty())) else { return };
     reload_list(&views, (!empty).then_some(selected));
-    if !empty {
-        views.table.scrollRowToVisible(selected as NSInteger);
+    let selected = views.table.selectedRow();
+    if selected >= 0 {
+        views.table.scrollRowToVisible(selected);
     }
     show_page(mtm);
     show_foot();
@@ -2094,7 +2193,7 @@ pub fn prepared(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) 
         look_for(mtm, query);
     }
     if let Some(row) = row {
-        views.table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(row), false);
+        choose(&views, row);
     }
     Some(views.window.clone())
 }
@@ -2125,27 +2224,44 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     window.setRestorable(false);
     window.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
 
-    // The list, in the sidebar's own style.
-    let table = NSTableView::new(mtm);
-    let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), &ns("word"));
-    table.addTableColumn(&column);
-    table.setHeaderView(None);
-    table.setStyle(NSTableViewStyle::SourceList);
-    // The height a sidebar's rows have at the system's medium size, as in Mail and the Finder.
-    table.setRowHeight(28.0);
-    table.setFloatsGroupRows(false);
-    table.setAllowsEmptySelection(false);
-    table.setAccessibilityLabel(Some(&ns("Words and sounds to work on")));
-    // SAFETY: the controller implements the action and outlives the table.
-    unsafe {
-        table.setTarget(target(&controller));
-        table.setAction(Some(sel!(rowClicked:)));
-    }
-    // SAFETY: the controller outlives the table (both live in OPEN).
-    unsafe {
-        table.setDataSource(Some(ProtocolObject::from_ref(&*controller)));
-        table.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
-    }
+    // The list, in the sidebar's own style, as two tables of one list: the anchors, which
+    // stay where they are, and under them what the day brought, which scrolls.
+    let list_table = |spoken: &str| -> Retained<NSTableView> {
+        let this = ListTable::alloc(mtm).set_ivars(());
+        // SAFETY: NSTableView's designated initializer, with a frame it resizes itself.
+        let table: Retained<ListTable> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+        let table = table.into_super();
+        let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), &ns("word"));
+        table.addTableColumn(&column);
+        table.setHeaderView(None);
+        table.setStyle(NSTableViewStyle::SourceList);
+        // The height a sidebar's rows have at the system's medium size, as in Mail and the Finder.
+        table.setRowHeight(28.0);
+        table.setFloatsGroupRows(false);
+        // Each of the two is without a selection while the place chosen is in the other.
+        table.setAllowsEmptySelection(true);
+        table.setAccessibilityLabel(Some(&ns(spoken)));
+        // SAFETY: the controller implements the action and outlives the table.
+        unsafe {
+            table.setTarget(target(&controller));
+            table.setAction(Some(sel!(rowClicked:)));
+        }
+        // SAFETY: the controller outlives the table (both live in OPEN).
+        unsafe {
+            table.setDataSource(Some(ProtocolObject::from_ref(&*controller)));
+            table.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
+        }
+        table
+    };
+    let head = list_table("Summary, the day and bookmarks");
+    head.setTag(HEAD);
+    head.setBackgroundColor(&NSColor::clearColor());
+    // A table outside a scroll view draws a ring round itself while it has the keyboard,
+    // which the one that scrolls does not: the two are one list.
+    head.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
+    let table = list_table("Words and sounds to work on");
+    // The window opens on a word, with the keyboard where it is.
+    window.setInitialFirstResponder(Some(&table));
     let list = NSScrollView::new(mtm);
     list.setDocumentView(Some(&table));
     list.setHasVerticalScroller(true);
@@ -2187,7 +2303,8 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     // there is nothing to say.
     let foot = text(mtm, "", 11.0, true);
     foot.setSelectable(false);
-    let action = button(mtm, &controller, "Score Now", None, sel!(footAction:), "Score Now");
+    let action = button(mtm, &controller, "Score", None, sel!(footAction:), "Score");
+    raised(&action, false);
     let below = NSStackView::new(mtm);
     below.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     below.setAlignment(NSLayoutAttribute::Leading);
@@ -2196,13 +2313,18 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     below.addArrangedSubview(&action);
 
     let sidebar = NSView::new(mtm);
-    for view in [&**list as &NSView, &**below as &NSView] {
+    for view in [&**head as &NSView, &**list as &NSView, &**below as &NSView] {
         view.setTranslatesAutoresizingMaskIntoConstraints(false);
         sidebar.addSubview(view);
     }
     let under_bar = sidebar.safeAreaLayoutGuide();
+    let head_height = head.heightAnchor().constraintEqualToConstant(0.0);
     activate(&[
-        list.topAnchor().constraintEqualToAnchor(&under_bar.topAnchor()),
+        head.topAnchor().constraintEqualToAnchor(&under_bar.topAnchor()),
+        head.leadingAnchor().constraintEqualToAnchor(&sidebar.leadingAnchor()),
+        head.trailingAnchor().constraintEqualToAnchor(&sidebar.trailingAnchor()),
+        head_height.clone(),
+        list.topAnchor().constraintEqualToAnchor_constant(&head.bottomAnchor(), 8.0),
         list.leadingAnchor().constraintEqualToAnchor(&sidebar.leadingAnchor()),
         list.trailingAnchor().constraintEqualToAnchor(&sidebar.trailingAnchor()),
         list.bottomAnchor().constraintEqualToAnchor_constant(&below.topAnchor(), -8.0),
@@ -2304,7 +2426,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     let (smallest, largest) = sov_core::settings::TEXT_SIZES;
     text_size.setEnabled_forSegment(settings.text_size > smallest, 0);
     text_size.setEnabled_forSegment(settings.text_size < largest, 1);
-    let views = Views { window: window.clone(), table, nav, text: text_size, search, page, foot, action };
+    let views = Views { window: window.clone(), head, head_height, table, nav, text: text_size, search, page, foot, action };
     let state = State {
         paths,
         db,

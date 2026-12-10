@@ -181,7 +181,7 @@ What this taught on 12-07, on the first four real clips:
       Install; pressed, the row names the steps beside a spinner and goes away when the
       engine is there. Without uv the row says so in red and offers Try Again.
 - [ ] With the other engine chosen in Settings while the report is open: the list becomes
-      that engine's (empty until it has scored), the foot offers Install or Score Now, and
+      that engine's (empty until it has scored), the foot offers Install or to score the clips that wait, and
       the next practice try carries the other engine's name.
 - [ ] **Progress**, at the top of the sidebar: today's count goes up by one with the first
       try of a new word, and the gauge with it; the three charts show a point or a bar for
