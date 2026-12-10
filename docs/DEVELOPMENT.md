@@ -48,7 +48,7 @@ cargo run -p school-of-voice -- mic
 | `progress [ENGINE] [--json]` | Where the person stands over the weeks, from the history: today's words against the goal, the days in a row, the words to practise next, and each word's stage and numbers. `--json` prints the whole model (`history::Standing`), the same data the Progress page is laid out from. |
 | `practice WORD [ENGINE]` | Says `WORD`, records you saying it, prints the verdict and plays the try back. `ENGINE` (`pronunciada`, `openpronounce`) names an engine other than the one chosen in Settings, for this try. |
 | `score FILE WORD [ENGINE]` | Scores a recording (a 16 kHz mono WAV, the kind `export` writes) as a try of `WORD` and prints the verdict. Nothing is kept. Run once for each engine, it puts the same recording before both. |
-| `glyph DIR` | Draws the menu bar glyph's three forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
+| `glyph DIR` | Draws the menu bar glyph's four forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
 | `icon DIR` | Draws the app icon into `DIR` in the sizes of an icon set. `make icon` runs it and makes `packaging/AppIcon.icns`, which is committed and which the bundle carries for systems before macOS 26. |
 | `icon-document DIR` | Writes the app icon into `DIR` as an Icon Composer document: `icon.json` and its layers as SVG. `make icon` runs it into `packaging/AppIcon.icon` and compiles that into `packaging/Assets.car` (needs Xcode 26 or later); both are committed. |
 | `window FILE [ROW [QUERY]] [--dark\|--light]` | Draws the report window into `FILE` as a PNG without showing it, on row `ROW` of its list, with `QUERY` searched for, in the appearance named (the Mac's own when none is). The picture holds a person's own words: keep it out of the repository. |
@@ -204,7 +204,7 @@ What this taught on 12-07, on the first four real clips:
 - [ ] A new time for the nightly run: the log says "nightly run scheduled" with it.
 - [ ] A Bluetooth headset put on while the Meetings pane shows: the row names the headset,
       its switch is on, and the line under it says a meeting would be recorded.
-- [ ] The menu bar glyph has the colour of the items beside it in all three forms, over a
+- [ ] The menu bar glyph has the colour of the items beside it in all four forms, over a
       light wallpaper and over a dark one.
 - [ ] **Show in the Dock**: the icon appears at once and the Settings window stays in
       front; a click on the icon opens the report; turned off, the icon goes and the
@@ -222,7 +222,7 @@ What the tests cannot cover is the real microphone and real dictation. With a si
 - [ ] Pressing Dictate in an allow-listed app starts a clip; stopping dictation ends it.
       `clips` shows it; `export` plays back what was said, without the silence around it.
 - [ ] A Zoom or FaceTime call produces no clips; the menu says "Not recording while … is in
-      use" and the glyph is five dots.
+      use" and the glyph is the ring with a slash in it.
 - [ ] With **Record my side of meetings** on (Settings, Meetings) and a Bluetooth headset
       on, a meeting in a browser is recorded: the menu says "Recording your side of a
       meeting in …", and the clip has one voice in it.

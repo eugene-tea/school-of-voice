@@ -292,7 +292,8 @@ pub fn glyph_for(status: Option<&Status>) -> Glyph {
     match status {
         Some(Status::Idle) => Glyph::Waiting,
         Some(Status::Recording { .. } | Status::Meeting { .. }) => Glyph::Recording,
-        Some(Status::Paused { .. } | Status::Blocked { .. } | Status::Speakers { .. }) | None => Glyph::Off,
+        Some(Status::Paused { .. }) => Glyph::Paused,
+        Some(Status::Blocked { .. } | Status::Speakers { .. }) | None => Glyph::Off,
     }
 }
 
@@ -546,7 +547,8 @@ mod tests {
     fn the_glyph_follows_the_status() {
         assert_eq!(glyph_for(Some(&Status::Idle)), Glyph::Waiting);
         assert_eq!(glyph_for(Some(&Status::Recording { app: None })), Glyph::Recording);
-        assert_eq!(glyph_for(Some(&Status::Paused { until: None })), Glyph::Off);
+        assert_eq!(glyph_for(Some(&Status::Paused { until: None })), Glyph::Paused);
+        assert_eq!(glyph_for(Some(&Status::Paused { until: Some(1) })), Glyph::Paused);
         assert_eq!(glyph_for(Some(&Status::Blocked { by: "us.zoom.xos".into() })), Glyph::Off);
         assert_eq!(glyph_for(Some(&Status::Meeting { app: "com.apple.Safari".into() })), Glyph::Recording);
         assert_eq!(glyph_for(Some(&Status::Speakers { by: "com.apple.Safari".into() })), Glyph::Off);

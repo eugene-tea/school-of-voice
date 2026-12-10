@@ -534,8 +534,10 @@ the version, the build number and the commit from the bundle's Info.plist, and t
 that a click hands to the browser), **Settings…** and **Quit**. In the Dock the app's own
 menus show too: the app menu, File, Edit, View, Word and Window.
 
-Three forms in one box, told apart by shape: five bars while waiting, a dot between two
-bars while recording, five dots while nothing is recorded. The image is a template with no
+Four forms in one box, each the ring of the app icon's θ, told apart by the shape inside
+it: three level bars while waiting, a dot while recording, the two bars of a pause button
+while the person has paused it, a slash while a call or a meeting on speakers keeps it from
+recording. The image is a template with no
 tint in any state, so the menu bar gives it the colour of the items beside it. A tint is not
 drawn as its colour there: red came out black over a wallpaper that makes the other items
 white (seen 12-08).

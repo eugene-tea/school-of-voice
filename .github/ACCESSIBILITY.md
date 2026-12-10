@@ -15,7 +15,7 @@ where it stands and how to report a barrier.
   Bookmarks page are radio groups with names, and each word of that page is a button that
   says the word and its rating. The result of a practice try is spoken when it arrives. In Settings a
   switch or a pop-up reads the name of its row, then the row's explanation. The menu bar
-  item says in words whether it is waiting, recording or not recording.
+  item says in words whether it is waiting, recording, paused or not recording.
 - **Keyboard.** Everything in the report window has a menu command, so nothing needs a
   pointer:
 
@@ -42,7 +42,7 @@ where it stands and how to report a barrier.
   of text in place of the accent colour.
 - **Reduce Motion.** The Settings window takes the height of a pane at once. The app has
   no other animation of its own.
-- **Without colour.** Nothing is told by colour alone. The three states of the menu bar
+- **Without colour.** Nothing is told by colour alone. The four states of the menu bar
   item differ by shape. The sound to work on is heavier and underlined. The levels are
   named. The red-to-green bars of the chart of speech repeat their own height, and the
   dot beside a bookmarked word repeats the number after it.

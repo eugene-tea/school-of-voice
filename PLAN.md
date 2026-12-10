@@ -77,9 +77,10 @@ the first four real clips. None of it has been heard by a person yet.
       when the sound moved. Not done yet: a person clicking in the window of the running
       app and seeing the setting kept after a restart, light mode, VoiceOver, and Full
       Keyboard Access.
-- [ ] **The menu bar glyph over other wallpapers.** Seen 12-08 over a red one that makes
-      the menu bar's items white: the glyph is white in the waiting and the recording form.
-      Not seen: over a light wallpaper, and with Reduce Transparency on.
+- [ ] **The menu bar glyph in the menu bar.** Its four forms (the ring with bars, a dot,
+      a pause's bars or a slash inside) were looked at only as pictures, at the menu
+      bar's size beside system symbols. Not seen: in the real menu bar over a light and a
+      dark wallpaper, on a display that is not Retina, and with Reduce Transparency on.
 - [ ] **A real meeting.** Record my side of meetings was run on 12-08 with a stand-in for
       a meeting through the loopback device (`make test-capture`): recorded with the
       output counted as headphones, not recorded with it counted as speakers. Not done

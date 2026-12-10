@@ -196,11 +196,14 @@ Clips are in `~/Library/Application Support/School of Voice`, as Opus files, one
 
 ## The menu bar item
 
+It is the ring of the app icon's θ, and what is inside the ring says what the app is doing:
+
 | | |
 |---|---|
-| Five bars | Waiting for dictation |
-| A dot between two bars | Recording |
-| Five dots | Not recording: paused, or a call is on |
+| Three bars | Waiting for dictation |
+| A dot | Recording |
+| The two bars of a pause button | Paused by you |
+| A slash | Not recording: a call is on, or a meeting is on speakers |
 
 It has the colour of the items beside it in every state, light or dark by what is behind
 the menu bar.

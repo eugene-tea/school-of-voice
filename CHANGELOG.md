@@ -40,7 +40,8 @@ notarized.
   against a daily goal, the days in a row, each word's stage from *to start* to *mastered*,
   and charts of the last 30 days. It can be turned off and cleared, and a copy can be kept
   in your own iCloud Drive if you turn that on.
-- **The menu bar item** shows waiting, recording or not recording by its shape. Its menu
+- **The menu bar item** is the ring of the app icon's θ, and shows by what is inside it
+  whether the app is waiting, recording, paused, or kept from recording by a call. Its menu
   has the pauses, the report, **About School of Voice** and **Settings…**. **Show in the
   Dock** adds a Dock icon and the app's menus.
 - **Settings**, a window of three panes: the microphone, how long recordings are kept,

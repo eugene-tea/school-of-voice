@@ -2,9 +2,9 @@
 //! dictionary writes a sound, between slashes.
 //!
 //! The θ is a mouth with the tongue between the teeth, which is how the sound is made and
-//! the first thing many learners of English work on. Its bar is the menu bar glyph's five
-//! level bars: the mouth has a voice in it. A yellow ribbon lies over the cover's top
-//! corner: the bookmark a person puts on a word.
+//! the first thing many learners of English work on. Its bar is five level bars: the mouth
+//! has a voice in it. The menu bar glyph is the same ring, with three. A yellow ribbon
+//! lies over the cover's top corner: the bookmark a person puts on a word.
 //!
 //! Original artwork drawn in code, like the glyph: no font, no Apple image. It is made
 //! twice from the same measures. `icon-document DIR` writes it as an Icon Composer

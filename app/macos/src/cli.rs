@@ -59,7 +59,7 @@ The nightly run, the report and practice use the scoring engine chosen in Settin
 Looking closer:
   school-of-voice devices            the input devices, and where the sound goes
   school-of-voice paths              where the data and the logs are
-  school-of-voice glyph DIR          draw the menu bar glyph's three forms into DIR, large
+  school-of-voice glyph DIR          draw the menu bar glyph's four forms into DIR, large
   school-of-voice icon DIR           draw the app icon into DIR, in the sizes of an icon set
   school-of-voice icon-document DIR  write the app icon into DIR as an Icon Composer document
   school-of-voice window FILE [ROW [QUERY]] [--dark|--light]
