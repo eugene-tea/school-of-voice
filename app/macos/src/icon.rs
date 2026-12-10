@@ -49,11 +49,17 @@ pub const BAR_HEIGHTS: [f64; 5] = [50.0, 108.0, 140.0, 81.0, 45.0];
 /// dropped half a hundredth of the side), and a ribbon further out looks bent.
 pub const RIBBON: (f64, f64, f64, f64) = (512.0, 214.0, 256.0, 206.0);
 
-/// The cover's colours from its top to its bottom, in the light and the dark appearance,
-/// and the ribbon's.
-const COVER_COLOURS: [(u8, u8, u8); 2] = [(0xB5, 0x36, 0x4A), (0x6E, 0x12, 0x26)];
-const COVER_DARK: [(u8, u8, u8); 2] = [(0x5A, 0x1C, 0x29), (0x24, 0x0A, 0x10)];
-const RIBBON_COLOURS: [(u8, u8, u8); 2] = [(0xFF, 0xD7, 0x72), (0xE0, 0xA5, 0x26)];
+/// The cover's colour, in the light and the dark appearance. The newest macOS is handed
+/// the colour alone and shades it itself, a little lighter towards the top, as it shades
+/// every icon that leaves the shading to it: a deeper gradient of the cover's own would
+/// stand out among them.
+const COVER_COLOUR: (u8, u8, u8) = (0x96, 0x24, 0x38);
+const COVER_DARK: (u8, u8, u8) = (0x42, 0x12, 0x1C);
+/// How much lighter than its colour the cover's top is in the bitmap, which is about what
+/// the system makes of the colour.
+const COVER_LIFT: u8 = 0x13;
+/// The ribbon's colours from its top to its tips.
+const RIBBON_COLOURS: [(u8, u8, u8); 2] = [(0xFC, 0xD0, 0x62), (0xEC, 0xB4, 0x38)];
 /// How much of the slashes shows: they stand back behind the sound between them.
 const SLASH_ALPHA: f64 = 0.5;
 
@@ -150,7 +156,7 @@ pub fn document() -> Vec<(&'static str, String)> {
     let srgb = |(red, green, blue): (u8, u8, u8)| {
         format!("extended-srgb:{:.5},{:.5},{:.5},1.00000", f64::from(red) / 255.0, f64::from(green) / 255.0, f64::from(blue) / 255.0)
     };
-    let down = |[top, bottom]: [(u8, u8, u8); 2]| format!("{{ \"linear-gradient\": [\"{}\", \"{}\"] }}", srgb(top), srgb(bottom));
+    let shaded = |colour: (u8, u8, u8)| format!("{{ \"automatic-gradient\": \"{}\" }}", srgb(colour));
     // A group is one piece of glass: its layers are lit together and throw one shadow.
     let group = |name: &str, opacity: f64, shadow: f64| {
         format!(
@@ -162,8 +168,8 @@ pub fn document() -> Vec<(&'static str, String)> {
     let json = format!(
         "{{\n  \"fill-specializations\": [\n    {{ \"value\": {} }},\n    {{ \"appearance\": \"dark\", \"value\": {} }}\n  ],\n  \
          \"groups\": [\n{},\n{},\n{}\n  ],\n  \"supported-platforms\": {{ \"squares\": [\"macOS\"] }}\n}}\n",
-        down(COVER_COLOURS),
-        down(COVER_DARK),
+        shaded(COVER_COLOUR),
+        shaded(COVER_DARK),
         group("ribbon", 1.0, 0.5),
         group("mark", 1.0, 0.5),
         group("slashes", SLASH_ALPHA, 0.0),
@@ -207,10 +213,12 @@ fn draw(side: f64) {
     shadow.setShadowBlurRadius(18.0 * scale);
     shadow.setShadowColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(0.0, 0.0, 0.0, 0.28)));
     shadow.set();
-    colour(COVER_COLOURS[1]).set();
+    colour(COVER_COLOUR).set();
     cover().fill();
     NSGraphicsContext::restoreGraphicsState_class();
-    fill_down(&cover(), &colour(COVER_COLOURS[0]), &colour(COVER_COLOURS[1]));
+    let (red, green, blue) = COVER_COLOUR;
+    let top = (red.saturating_add(COVER_LIFT), green.saturating_add(COVER_LIFT), blue.saturating_add(COVER_LIFT));
+    fill_down(&cover(), &colour(top), &colour(COVER_COLOUR));
 
     // The light on the cover's edge.
     let rim = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
