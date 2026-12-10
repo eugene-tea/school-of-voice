@@ -1606,7 +1606,8 @@ fn show_foot() {
     let Some((views, _)) = views() else { return };
     let shown = with_state(|state| {
         let waiting = state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings));
-        report_model::footer(&state.work, engines::missing(&state.settings), waiting, state.problem.as_deref())
+        let today = state.db.as_ref().is_some_and(|db| engines::waiting_is_of(db, &state.settings, &local_date(now_ms())));
+        report_model::footer(&state.work, engines::missing(&state.settings), (waiting, today), state.problem.as_deref())
     });
     let Some((line, action)) = shown else { return };
     views.foot.setStringValue(&ns(&line));

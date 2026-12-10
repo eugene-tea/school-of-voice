@@ -148,6 +148,11 @@ pub fn waiting(db: &Db, settings: &Settings) -> i64 {
     count("captured") + count("failed") + db.count_clips_to_score(settings.scorer.id()).unwrap_or(0)
 }
 
+/// Whether every clip that waits was made on `date`, the local day.
+pub fn waiting_is_of(db: &Db, settings: &Settings, date: &str) -> bool {
+    db.count_clips_waiting_from_other_days(settings.scorer.id(), date).is_ok_and(|others| others == 0)
+}
+
 /// Holds `nightly.lock` for as long as it lives: one run at a time, whoever starts it.
 struct RunLock(#[allow(dead_code)] File);
 

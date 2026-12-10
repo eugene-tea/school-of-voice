@@ -1358,10 +1358,20 @@ pub enum Work {
 }
 
 /// The line at the foot of the list, and the title of the button under it (if one shows).
-/// Clips that wait are said on the button that scores them, and take no line.
-pub fn footer(work: &Work, missing: Option<Missing>, waiting: i64, problem: Option<&str>) -> (String, Option<String>) {
+/// Clips that wait are said on the button that scores them, and take no line. `waiting`:
+/// how many, and whether all of them are today's, which is said when it is so; after a
+/// night without a run or a change of engine, older ones wait too.
+pub fn footer(work: &Work, missing: Option<Missing>, waiting: (i64, bool), problem: Option<&str>) -> (String, Option<String>) {
     let installed = missing.is_none();
-    let score = || (waiting > 0).then(|| if waiting == 1 { "Score 1 Clip".to_owned() } else { format!("Score {waiting} Clips") });
+    let (waiting, today) = waiting;
+    let score = || {
+        (waiting > 0).then(|| match (waiting, today) {
+            (1, true) => "Score Today’s Clip".to_owned(),
+            (1, false) => "Score 1 Clip".to_owned(),
+            (n, true) => format!("Score Today’s {n} Clips"),
+            (n, false) => format!("Score {n} Clips"),
+        })
+    };
     let install = || Some("Install".to_owned());
     match work {
         Work::Installing(step) => (format!("Installing: {step}…"), None),
@@ -2093,21 +2103,24 @@ mod tests {
     #[test]
     fn the_foot_of_the_list_says_what_is_needed_or_going_on() {
         let idle = Work::Idle;
-        assert_eq!(footer(&idle, None, 0, None), (String::new(), None));
-        assert_eq!(footer(&idle, None, 1, None), (String::new(), Some("Score 1 Clip".into())));
-        assert_eq!(footer(&idle, None, 12, None), (String::new(), Some("Score 12 Clips".into())));
-        assert_eq!(footer(&idle, Some(Missing::Engines), 12, None).1.as_deref(), Some("Install"));
-        let second = footer(&idle, Some(Missing::Scorer(ScorerKind::OpenPronounce)), 12, None);
+        assert_eq!(footer(&idle, None, (0, false), None), (String::new(), None));
+        assert_eq!(footer(&idle, None, (1, false), None), (String::new(), Some("Score 1 Clip".into())));
+        assert_eq!(footer(&idle, None, (12, false), None), (String::new(), Some("Score 12 Clips".into())));
+        assert_eq!(footer(&idle, Some(Missing::Engines), (12, false), None).1.as_deref(), Some("Install"));
+        let second = footer(&idle, Some(Missing::Scorer(ScorerKind::OpenPronounce)), (12, false), None);
         assert!(second.0.starts_with("OpenPronounce is chosen in Settings and is not installed."), "{}", second.0);
         assert_eq!(second.1.as_deref(), Some("Install"));
-        assert_eq!(footer(&idle, None, 3, Some("It stopped.")), ("It stopped.".into(), Some("Score 3 Clips".into())));
-        assert_eq!(footer(&idle, None, 0, Some("It stopped.")), ("It stopped.".into(), None));
+        assert_eq!(footer(&idle, None, (3, false), Some("It stopped.")), ("It stopped.".into(), Some("Score 3 Clips".into())));
+        assert_eq!(footer(&idle, None, (0, false), Some("It stopped.")), ("It stopped.".into(), None));
+        // Said to be today's only when every one of them is.
+        assert_eq!(footer(&idle, None, (33, true), None).1.as_deref(), Some("Score Today’s 33 Clips"));
+        assert_eq!(footer(&idle, None, (1, true), None).1.as_deref(), Some("Score Today’s Clip"));
         assert_eq!(
-            footer(&Work::Installing("the models".into()), Some(Missing::Engines), 0, None),
+            footer(&Work::Installing("the models".into()), Some(Missing::Engines), (0, false), None),
             ("Installing: the models…".into(), None)
         );
         let progress = Progress { stage: Stage::Scoring, done: 2, of: 12 };
-        assert_eq!(footer(&Work::Scoring(Some(progress)), None, 12, None).0, "Scoring clip 3 of 12…");
-        assert_eq!(footer(&Work::Scoring(None), None, 12, None).0, "Starting the engines…");
+        assert_eq!(footer(&Work::Scoring(Some(progress)), None, (12, false), None).0, "Scoring clip 3 of 12…");
+        assert_eq!(footer(&Work::Scoring(None), None, (12, false), None).0, "Starting the engines…");
     }
 }

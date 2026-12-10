@@ -326,6 +326,17 @@ impl Db {
         Ok(())
     }
 
+    /// How many of the clips that wait for `engine` (for their transcript, after a failure,
+    /// or for its scores) were made on another local day than `date`: whether what waits is
+    /// that day's alone.
+    pub fn count_clips_waiting_from_other_days(&self, engine: &str, date: &str) -> Result<i64> {
+        Ok(self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM clips WHERE (status IN ('captured', 'failed') OR {TO_SCORE}) AND local_date <> ?2"),
+            [engine, date],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn count_clips_to_score(&self, engine: &str) -> Result<i64> {
         Ok(self.conn.query_row(&format!("SELECT COUNT(*) FROM clips WHERE {TO_SCORE}"), [engine], |row| row.get(0))?)
     }
@@ -805,12 +816,19 @@ mod tests {
         let mut db = Db::open_in_memory().unwrap();
         let id = clip(&db, 1);
         assert_eq!(db.count_clips_to_score("pronunciada").unwrap(), 0, "not before it has a transcript");
+        // It waits from its first moment, and is its own day's.
+        let day: String = db.conn().query_row("SELECT local_date FROM clips WHERE id = ?1", [id], |row| row.get(0)).unwrap();
+        assert_eq!(db.count_clips_waiting_from_other_days("pronunciada", &day).unwrap(), 0);
+        assert_eq!(db.count_clips_waiting_from_other_days("pronunciada", "2026-12-10").unwrap(), 1);
         db.save_transcript(&transcript(id), 10).unwrap();
         assert_eq!(db.count_clips_to_score("pronunciada").unwrap(), 1);
+        assert_eq!(db.count_clips_waiting_from_other_days("pronunciada", "2026-12-10").unwrap(), 1);
         assert_eq!(db.count_clips_to_score("openpronounce").unwrap(), 1);
 
         db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.2)], 0.0, 0).unwrap();
         assert_eq!(db.count_clips_to_score("pronunciada").unwrap(), 0);
+        assert_eq!(db.count_clips_waiting_from_other_days("pronunciada", "2026-12-10").unwrap(), 0);
+        assert_eq!(db.count_clips_waiting_from_other_days("openpronounce", "2026-12-10").unwrap(), 1);
         assert_eq!(db.clips_to_score("openpronounce").unwrap().iter().map(|clip| clip.id).collect::<Vec<_>>(), [id]);
 
         db.save_word_scores(id, "openpronounce", &[word(0, "think", 0.7)], 0.0, 0).unwrap();
