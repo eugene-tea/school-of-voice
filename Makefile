@@ -14,7 +14,7 @@ export CERT_NAME
 CARGO := nice -n 18 cargo
 APP   := target/School of Voice.app
 
-.PHONY: build bundle cert sign run install check test-capture icon
+.PHONY: build bundle cert sign run install check test-capture icon dmg release
 
 ## build: cargo build --release
 build:
@@ -57,6 +57,16 @@ icon:
 	$(CARGO) run -q -p school-of-voice -- icon target/AppIcon.iconset
 	iconutil -c icns target/AppIcon.iconset -o packaging/AppIcon.icns
 	@echo "Wrote packaging/AppIcon.icns"
+
+## dmg: the installer DMG of the locally signed app -> target/release/School-of-Voice.dmg (not for publishing)
+dmg: sign
+	scripts/dmg.sh "$(APP)"
+
+## release: Developer ID signed, notarized, stapled DMG (docs/RELEASING.md)
+##          make release DEVELOPER_ID="Developer ID Application: …" NOTARY_PROFILE=…   (DRY_RUN=1 to check the flow)
+export DEVELOPER_ID NOTARY_PROFILE DRY_RUN
+release:
+	scripts/release.sh
 
 ## check: cargo test + clippy -D warnings
 check:

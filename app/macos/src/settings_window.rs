@@ -26,12 +26,12 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSColor, NSDatePicker, NSDatePickerElementFlags,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSBackingStoreType, NSColor, NSDatePicker, NSDatePickerElementFlags,
     NSDatePickerStyle, NSImage, NSPopUpButton, NSSwitch, NSTextField, NSToolbar, NSToolbarDelegate,
     NSToolbarDisplayMode, NSToolbarItem, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSDate, NSDictionary, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString,
+    MainThreadMarker, NSArray, NSDate, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString,
     NSTimeZone,
 };
 use sov_core::engine::ScorerKind;
@@ -986,7 +986,9 @@ fn install_pane(pane: Pane, animate: bool) {
     );
     window.setContentView(Some(&content));
     if grow.abs() >= 0.5 {
-        window.setFrame_display_animate(target, true, animate && window.isVisible());
+        // With Reduce Motion the window takes its new height at once.
+        let still = objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+        window.setFrame_display_animate(target, true, animate && !still && window.isVisible());
     }
 }
 
@@ -1050,22 +1052,10 @@ fn rebuild_now(mtm: MainThreadMarker) {
     }
 }
 
-/// The window as a PNG on `pane`, without showing it: for looking at it from a terminal
-/// (`school-of-voice settings`).
-pub fn picture(mtm: MainThreadMarker, values: SettingsValues, pane: Pane) -> Option<Vec<u8>> {
-    let window = create(mtm, values, pane);
-    // The window's frame view: the title bar and the toolbar, with the content in it.
-    let content = window.contentView()?;
-    // SAFETY: the content view is in a window, whose frame view is its superview.
-    let frame = unsafe { content.superview() }.unwrap_or(content);
-    frame.layoutSubtreeIfNeeded();
-    frame.displayIfNeeded();
-    let bounds = frame.bounds();
-    let rep = frame.bitmapImageRepForCachingDisplayInRect(bounds)?;
-    frame.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);
-    // SAFETY: PNG takes no properties; an empty dictionary is valid.
-    let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
-    Some(data.to_vec())
+/// The window built on `pane` but not shown: for a picture of it, or for what it hands to
+/// VoiceOver (`look.rs`).
+pub fn prepared(mtm: MainThreadMarker, values: SettingsValues, pane: Pane) -> Retained<NSWindow> {
+    create(mtm, values, pane)
 }
 
 #[cfg(test)]

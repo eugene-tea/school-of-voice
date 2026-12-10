@@ -29,11 +29,22 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] **The copy in iCloud Drive.** Tested between two databases and a folder on disk.
       Never run against iCloud Drive itself: whether macOS asks for the folder, what it
       answers when refused, and how long a second Mac waits for the file.
-- [ ] **The report window as made over on 12-09, in use.** Seen only as pictures drawn off
-      screen from made-up days: the sidebar with its anchors, the day's chooser, Show 20
-      Words, bookmarks, search, the two rows of buttons. Not done by anyone: a click on any
-      of it, typing in the search field, back and forward, the text sizes, the window's
-      widest and narrowest, dark mode, VoiceOver, a best try kept and played.
+- [ ] **The report window as made over on 12-09, in use.** Run on 12-09 in a copy of the
+      app on made-up days, on screen in dark mode, driven through the system's
+      accessibility: choosing a word, back, the earlier day, Show 20 Words and back to 10,
+      larger text, a search typed and its results, the bookmark put on from the menu,
+      Practice with no engine installed, the About panel and the Settings window all did
+      what they should. Still not done by anyone: the day's chooser opened by hand, the
+      window's widest and narrowest, the light appearance on screen (seen as pictures
+      only), a best try kept and played, Hear It and Hear Yourself by ear from the new
+      menu commands.
+- [ ] **Accessibility, by a person.** Reviewed on 12-09 by reading what each window hands
+      to VoiceOver (`school-of-voice voiceover`, and the system's own view of the running
+      app) and by measuring pictures. Nobody has listened to VoiceOver read it, used
+      Voice Control or Full Keyboard Access on it, or looked at it with Increase Contrast
+      and Reduce Motion turned on. The announcement of a practice try's result has never
+      been heard. [.github/ACCESSIBILITY.md](.github/ACCESSIBILITY.md) lists what is known
+      not to work.
 - [ ] **The two engines side by side, by a person.** On 12-09 both were run on files: the
       Mac's voice saying words right and as near misses, and words cut out of real clips.
       Not done yet: a person practising the same words with each engine and saying which
@@ -200,8 +211,14 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] Both engines on one try in practice, side by side, in place of changing the setting
       between tries.
 - [ ] Tips from a local model through Ollama.
-- [ ] Third-party notices; a notarized DMG; the Homebrew cask; `master` with one commit per
-      release.
+- [ ] Third-party notices for what the binary is built from (the Rust crates), inside the
+      bundle.
+- [ ] The Homebrew cask, in the tap.
+- [ ] `master` as the repository's default branch, with pull requests opened against it
+      moved to `dev`, and contributing and security notes: the maintainer's call.
+- [ ] The DMG tried on a Mac that never had the app: Gatekeeper, the microphone question,
+      and **Install** with and without uv there.
+- [ ] A background for the DMG's window that says what the app will ask for.
 - [ ] The engine's C++ core in place of Python, once it turns text into sounds as well
       (today that part is Python only).
 

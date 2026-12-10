@@ -11,13 +11,19 @@ Notes for anyone changing this code, people and coding agents alike.
   capture by hand.
 - [PLAN.md](PLAN.md): what is still to do, and the open questions.
   [CHANGELOG.md](CHANGELOG.md): what is done.
+- [docs/RELEASING.md](docs/RELEASING.md): signing, notarizing and publishing a release.
 
 ## Branches
 
 - **`dev`** holds all the work, a commit at a time. Pull requests go to `dev`. CI
   (`make check`) runs on every push to it and on every pull request.
-- **`master`** is for releases: one commit per release, tagged `vX.Y.Z`. It does not exist
-  before the first release.
+- **`master`** is for releases: one commit per release, with dev's files at that release
+  and its CHANGELOG section as the message, tagged `vX.Y.Z` (annotated) with a GitHub
+  release and the DMG. It shares no history with `dev`; `scripts/master-commit.sh` writes
+  its commits. Nothing reaches `master`, a tag or a release except on the maintainer's
+  word, after they have read the release notes.
+- Versions: a change users can notice bumps the minor; a patch is for fixes that change no
+  behaviour.
 
 ## Rules
 
@@ -53,8 +59,11 @@ Notes for anyone changing this code, people and coding agents alike.
 - **Nothing private in the repo:** no clips, transcripts, logs or screenshots of someone's
   screen. The log says what the app did, never what was said. Test runs use
   `SCHOOL_OF_VOICE_HOME`, never a person's real data folder.
-- **Accessibility:** anything new on screen gets a VoiceOver label, reads without colour,
-  and follows Reduce Motion.
+- **Accessibility:** anything new on screen gets a name for VoiceOver, a way to reach it
+  from the keyboard, reads without colour, and follows Reduce Motion. After a change to a
+  window, `school-of-voice voiceover` lists what VoiceOver is given and fails on a control
+  without a name; [.github/ACCESSIBILITY.md](.github/ACCESSIBILITY.md) says what works and
+  is kept true.
 - **Standard look:** standard controls, system fonts and dynamic system colours only, laid
   out as the Mac's own apps lay them out (the Dictionary, Mail's sidebar). What is the
   person's own speech (a word, a sound, a sentence) is set in the system's serif face;

@@ -6,6 +6,7 @@
 #[cfg(not(target_os = "macos"))]
 compile_error!("this is the macOS app; other systems get an app of their own on the same core");
 
+mod about;
 mod app;
 mod chart;
 mod cli;
@@ -15,6 +16,7 @@ mod glyph;
 mod history_copy;
 mod icon;
 mod log;
+mod look;
 mod mic_access;
 mod names;
 mod practice;

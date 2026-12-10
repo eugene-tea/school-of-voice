@@ -27,7 +27,17 @@ practice.
   are recorded. [PLAN.md](PLAN.md) has the order, and what has not been checked by a person
   yet.
 
-There is no download yet. It builds from source (below).
+## Install
+
+Download [School-of-Voice.dmg](https://github.com/eugene-tea/school-of-voice/releases/latest/download/School-of-Voice.dmg),
+open it and drag the app into Applications. It is signed and notarized. It needs a Mac with
+Apple silicon and macOS 14.2 or later.
+
+The transcriber and the scoring engine are a separate download of about 1.9 GB, started
+with **Install** in the app. That step needs [uv](https://docs.astral.sh/uv/) on the Mac.
+
+The app does not look for updates: it opens no network connection of its own. New versions
+are on the [releases page](https://github.com/eugene-tea/school-of-voice/releases).
 
 ## The report
 
@@ -72,7 +82,7 @@ numbers: for each word that gave trouble or that you practised, the day, how oft
 it and how often it came out weak, and how its practice went (the tries, their average, the
 best). No recording and no sentence is part of it.
 
-**Progress**, at the top of the report's sidebar, shows where you stand:
+**Summary**, at the top of the report's sidebar, shows where you stand:
 
 - **Today:** how many words you practised, against a daily goal (10 unless you change it).
 - **Days in a row** on which the goal was met, and the longest run so far.
@@ -185,7 +195,8 @@ It has the colour of the items beside it in every state, light or dark by what i
 the menu bar.
 
 The menu says the same in words, counts the day's clips, and has **Pause for an Hour**,
-**Pause Until Tomorrow**, **Pause**, **Open Report…** and **Settings…**.
+**Pause Until Tomorrow**, **Pause**, **Open Report…**, **About School of Voice** and
+**Settings…**.
 
 With **Show in the Dock** turned on in Settings the app is in the Dock as well: a click on
 its icon opens the report. The menu bar item stays either way.
@@ -204,6 +215,17 @@ three panes.
   as headphones. A line under them says what would happen to a meeting held now.
 - **Progress:** the daily goal, **Keep a history of words**, **Keep a copy in iCloud
   Drive**, and **Clear…**.
+
+## Keyboard and accessibility
+
+Everything in the report window can be done from the keyboard: ⌘F searches, ⌘[ and ⌘] go
+back and forward, ⌥⌘[ and ⌥⌘] go to the earlier and the later day, ⌘E is Hear It, ⌘R is
+Practice, ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- change the size of the
+text. With the app in the Dock the same commands are in its menus.
+
+The windows read with VoiceOver, follow light and dark, Increase Contrast and Reduce
+Motion, and tell nothing by colour alone. [Accessibility](.github/ACCESSIBILITY.md) says
+what works and what does not yet.
 
 ## First launch
 
@@ -229,6 +251,8 @@ recorded, without recording anything. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 
 - [How it is built](docs/ARCHITECTURE.md): the parts, the threads, and the rules the code keeps
 - [Development](docs/DEVELOPMENT.md): build, test, the subcommands, checking it by hand
+- [Accessibility](.github/ACCESSIBILITY.md): what works with VoiceOver and the keyboard, and what does not yet
+- [Releasing](docs/RELEASING.md): signing, notarizing and publishing a release
 - [Plan](PLAN.md): what is still to do
 - [Changelog](CHANGELOG.md)
 

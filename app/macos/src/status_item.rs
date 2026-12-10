@@ -38,6 +38,8 @@ pub enum MenuAction {
     /// Open the report: what to work on.
     OpenReport,
     ShowClips,
+    /// The standard About panel.
+    About,
     OpenSettings,
     Quit,
 }
@@ -128,6 +130,11 @@ define_class!(
             dispatch(MenuAction::ShowClips);
         }
 
+        #[unsafe(method(about:))]
+        fn about(&self, _sender: Option<&AnyObject>) {
+            dispatch(MenuAction::About);
+        }
+
         #[unsafe(method(openSettings:))]
         fn open_settings(&self, _sender: Option<&AnyObject>) {
             dispatch(MenuAction::OpenSettings);
@@ -175,6 +182,7 @@ pub enum Item {
     OpenMicrophoneSettings,
     OpenReport,
     ShowClips,
+    About,
     Settings,
     Quit,
 }
@@ -198,8 +206,10 @@ fn all_items() -> Vec<Item> {
         Separator(2),
         OpenReport,
         ShowClips,
-        Settings,
         Separator(3),
+        About,
+        Settings,
+        Separator(4),
         Quit,
     ]
 }
@@ -227,7 +237,7 @@ pub fn items(state: &MenuState) -> Vec<Item> {
     if out.len() > before {
         out.push(Separator(2));
     }
-    out.extend([OpenReport, ShowClips, Settings, Separator(3), Quit]);
+    out.extend([OpenReport, ShowClips, Separator(3), About, Settings, Separator(4), Quit]);
     out
 }
 
@@ -341,6 +351,7 @@ fn entry(mtm: MainThreadMarker, which: Item, target: &MenuTarget) -> Retained<NS
         }
         Item::OpenReport => item(mtm, "Open Report…", Some(sel!(openReport:)), "", target),
         Item::ShowClips => item(mtm, "Show Clips in Finder", Some(sel!(showClips:)), "", target),
+        Item::About => item(mtm, "About School of Voice", Some(sel!(about:)), "", target),
         Item::Settings => item(mtm, "Settings…", Some(sel!(openSettings:)), ",", target),
         Item::Quit => item(mtm, "Quit School of Voice", Some(sel!(quit:)), "q", target),
         Item::Separator(_) => NSMenuItem::separatorItem(mtm),
@@ -438,8 +449,10 @@ mod tests {
                 Separator(1),
                 OpenReport,
                 ShowClips,
-                Settings,
                 Separator(3),
+                About,
+                Settings,
+                Separator(4),
                 Quit
             ]
         );

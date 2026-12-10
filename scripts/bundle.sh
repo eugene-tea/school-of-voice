@@ -61,6 +61,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<string>$BUILD</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.2</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.education</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Eugene T</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHighResolutionCapable</key>

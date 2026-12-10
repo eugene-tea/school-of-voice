@@ -26,7 +26,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{AnyThread, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSBox, NSBoxType, NSButton,
+    NSAccessibility, NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton,
     NSCellImagePosition, NSColor, NSControl, NSControlSize, NSControlTextEditingDelegate, NSFont, NSFontAttributeName,
     NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
     NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSKernAttributeName,
@@ -40,7 +40,7 @@ use objc2_app_kit::{
     NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSDictionary, NSEdgeInsets, NSIndexSet, NSInteger, NSMutableAttributedString, NSNotification, NSNumber,
+    MainThreadMarker, NSArray, NSEdgeInsets, NSIndexSet, NSInteger, NSMutableAttributedString, NSNotification, NSNumber,
     NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString,
 };
 use sov_core::history::{self, Standing};
@@ -288,15 +288,7 @@ define_class!(
         /// The button under the day's words: the longer list, or the shorter.
         #[unsafe(method(limitChanged:))]
         fn limit_changed(&self, _sender: Option<&AnyObject>) {
-            let date = with_state(|state| {
-                let (short, long) = report_model::LIST_LENGTHS;
-                let words = if state.settings.report_words as usize > short { short } else { long } as u32;
-                state.settings.report_words = words;
-                (state.save)(Box::new(move |settings| settings.report_words = words));
-                state.report.as_ref().map(|report| report.date.clone())
-            })
-            .flatten();
-            load(self.mtm(), date);
+            other_length(self.mtm());
         }
 
         /// Back (the first segment) and forward.
@@ -336,11 +328,7 @@ define_class!(
 
         #[unsafe(method(hearIt:))]
         fn hear_it(&self, _sender: Option<&AnyObject>) {
-            with_state(|state| {
-                if let Some(text) = state.page.say.clone() {
-                    state.player.say(&text);
-                }
-            });
+            hear_it();
         }
 
         /// The tag is the sentence to play; -1 is the word alone, from the first sentence.
@@ -511,8 +499,9 @@ fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &Shown) -> Re
     let label = NSTextField::labelWithString(&ns(&shown.title), mtm);
     if shown.kind.is_heading() {
         // SAFETY: a constant of AppKit.
+        // The grey is AppKit's: it colours the words of a group row itself, as in the
+        // Finder's sidebar, and darkens them with Increase Contrast.
         label.setFont(Some(&NSFont::systemFontOfSize_weight(11.0, unsafe { NSFontWeightSemibold })));
-        label.setTextColor(Some(&NSColor::tertiaryLabelColor()));
     } else if shown.kind.is_content() {
         // SAFETY: a constant of AppKit.
         label.setFont(Some(&serif(14.0, unsafe { NSFontWeightRegular }, false)));
@@ -529,6 +518,8 @@ fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &Shown) -> Re
     // anchor's words do not, as in a sidebar whose folders have symbols and whose tags have none.
     let leading = match shown.kind.symbol().and_then(|name| symbol(name, None)) {
         Some(image) => {
+            // Decoration beside the name: VoiceOver reads the name.
+            hide_from_voiceover(&image);
             image.setContentTintColor(Some(&NSColor::controlAccentColor()));
             // SAFETY: the image view is a subview of the cell, which keeps it.
             unsafe { cell.setImageView(Some(&image)) };
@@ -620,7 +611,20 @@ fn button(
             NSCellImagePosition::ImageLeading
         });
     }
-    button.setAccessibilityLabel(Some(&ns(spoken)));
+    // A button with words on it is called by them, by VoiceOver and by Voice Control alike
+    // ("Click Practice"); what it does is the sentence that follows. One with a symbol alone
+    // is called by what it does, and says so under the pointer.
+    // Left alone, a button with a symbol is called by the symbol's own description
+    // ("volume high").
+    if title.is_empty() {
+        button.setAccessibilityLabel(Some(&ns(spoken)));
+        button.setToolTip(Some(&ns(spoken)));
+    } else {
+        button.setAccessibilityLabel(Some(&ns(title)));
+        if spoken != title {
+            button.setAccessibilityHelp(Some(&ns(spoken)));
+        }
+    }
     button
 }
 
@@ -769,12 +773,56 @@ fn tiles(mtm: MainThreadMarker, tiles: &[Tile]) -> Retained<NSStackView> {
         detail.setFont(Some(&NSFont::systemFontOfSize(11.0)));
         detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
         column.addArrangedSubview(&detail);
-        // One thing to VoiceOver: "3 days in a row. Longest: 5 days."
+        // One thing to VoiceOver, read as a line of text: "3 days in a row. Longest: 5 days."
+        for part in column.arrangedSubviews().iter() {
+            hide_from_voiceover(&part);
+        }
         column.setAccessibilityElement(true);
+        // SAFETY: a constant of AppKit.
+        column.setAccessibilityRole(Some(unsafe { objc2_app_kit::NSAccessibilityStaticTextRole }));
         column.setAccessibilityLabel(Some(&ns(&format!("{} {}. {}.", tile.value, tile.label, tile.detail))));
         row.addArrangedSubview(&column);
     }
     row
+}
+
+/// Takes `view` and everything in it out of what VoiceOver stops on: for the parts of
+/// something that is read as one.
+fn hide_from_voiceover(view: &NSView) {
+    view.setAccessibilityElement(false);
+    if let Some(cell) = view.downcast_ref::<NSControl>().and_then(NSControl::cell) {
+        cell.setAccessibilityElement(false);
+    }
+    for inner in view.subviews().iter() {
+        hide_from_voiceover(&inner);
+    }
+}
+
+/// How a practice try came out, in a sentence.
+fn outcome_text(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Scored(attempt) => report_model::attempt_text(attempt),
+        Outcome::NothingHeard => "Nothing was heard. Try again, a little closer to the microphone.".into(),
+        Outcome::Failed(why) => format!("That try could not be scored: {why}"),
+    }
+}
+
+/// Has VoiceOver say `text` now: for what appears on the page by itself, some seconds
+/// after a button was pressed. Nothing is said to anyone who has no VoiceOver on.
+fn announce(window: &NSWindow, text: &str) {
+    // SAFETY: constants of AppKit; the keys are the announcement's own, with a string and
+    // a priority number as their values, and the element is a window.
+    unsafe {
+        let keys: [&NSString; 2] = [objc2_app_kit::NSAccessibilityAnnouncementKey, objc2_app_kit::NSAccessibilityPriorityKey];
+        let priority = NSNumber::new_isize(objc2_app_kit::NSAccessibilityPriorityLevel::High.0);
+        let values: [&AnyObject; 2] = [&ns(text), &priority];
+        let info = objc2_foundation::NSDictionary::from_slices(&keys, &values);
+        objc2_app_kit::NSAccessibilityPostNotificationWithUserInfo(
+            window,
+            objc2_app_kit::NSAccessibilityAnnouncementRequestedNotification,
+            Some(&info),
+        );
+    }
 }
 
 /// A day and a time of day, for a sentence among those of many days.
@@ -939,9 +987,7 @@ fn show_page(mtm: MainThreadMarker) {
     }
     let said = match (recording, &attempt) {
         (true, _) => Some("Listening… say the word.".to_owned()),
-        (false, Some(Outcome::Scored(attempt))) => Some(report_model::attempt_text(attempt)),
-        (false, Some(Outcome::NothingHeard)) => Some("Nothing was heard. Try again, a little closer to the microphone.".into()),
-        (false, Some(Outcome::Failed(why))) => Some(format!("That try could not be scored: {why}")),
+        (false, Some(outcome)) => Some(outcome_text(outcome)),
         (false, None) => None,
     };
     if let Some(said) = said {
@@ -986,6 +1032,8 @@ fn show_page(mtm: MainThreadMarker) {
         for (index, sentence) in page.sentences.iter().enumerate() {
             let play = play_button(mtm, &controller, sel!(hearMine:), "Play the sentence as you said it");
             play.setTag(index as NSInteger);
+            // Among several play buttons, VoiceOver says which sentence each one plays.
+            play.setAccessibilityLabel(Some(&ns(&format!("Play: {}", sentence.text))));
             let words = NSStackView::new(mtm);
             words.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
             words.setAlignment(NSLayoutAttribute::Leading);
@@ -1012,6 +1060,9 @@ fn show_foot() {
     views.action.setHidden(action.is_none());
     if let Some(title) = action {
         views.action.setTitle(&ns(title));
+        // Called by the words on it; the line over it is what VoiceOver adds.
+        views.action.setAccessibilityLabel(Some(&ns(title)));
+        views.action.setAccessibilityHelp(Some(&ns(&line)));
     }
 }
 
@@ -1230,6 +1281,34 @@ pub enum Command {
     LargerText,
     SmallerText,
     Find,
+    /// The day before the one shown, and the day after: what the chooser in the day's row does.
+    EarlierDay,
+    LaterDay,
+    /// The longer list of the day's words, or the shorter: the button under them.
+    ListLength,
+    /// The page's word said by the Mac.
+    HearIt,
+    /// Starts a practice try of the page's word, or stops the one going on.
+    Practise,
+    /// Puts a bookmark on the page's word, or takes it off.
+    Bookmark,
+}
+
+impl Command {
+    /// Every command; a menu item names one by its place here.
+    pub const ALL: [Command; 11] = [
+        Command::Back,
+        Command::Forward,
+        Command::LargerText,
+        Command::SmallerText,
+        Command::Find,
+        Command::EarlierDay,
+        Command::LaterDay,
+        Command::ListLength,
+        Command::HearIt,
+        Command::Practise,
+        Command::Bookmark,
+    ];
 }
 
 pub fn command(mtm: MainThreadMarker, command: Command) {
@@ -1242,7 +1321,73 @@ pub fn command(mtm: MainThreadMarker, command: Command) {
         Command::Find => {
             views.window.makeFirstResponder(Some(&views.search));
         }
+        // The days are listed newest first.
+        Command::EarlierDay => other_day(mtm, 1),
+        Command::LaterDay => other_day(mtm, -1),
+        Command::ListLength => other_length(mtm),
+        Command::HearIt => hear_it(),
+        Command::Practise => practise(mtm),
+        Command::Bookmark => toggle_bookmark(mtm),
     }
+}
+
+/// Whether a menu can offer `command` now, and what its entry says when that changes with
+/// the page (the bookmark put on or taken off). Nothing is offered with no window open.
+pub fn offer(command: Command) -> (bool, Option<String>) {
+    with_state(|state| {
+        let (smallest, largest) = sov_core::settings::TEXT_SIZES;
+        let word = state.page.practice.as_ref();
+        match command {
+            Command::Back => (state.trail.can_go_back(), None),
+            Command::Forward => (state.trail.can_go_forward(), None),
+            Command::LargerText => (state.settings.text_size < largest, None),
+            Command::SmallerText => (state.settings.text_size > smallest, None),
+            Command::Find => (true, None),
+            Command::EarlierDay => (state.day_chosen + 1 < state.dates.len(), None),
+            Command::LaterDay => (state.day_chosen > 0 && !state.dates.is_empty(), None),
+            Command::ListLength => {
+                (state.rows.contains(&Row::More), Some(report_model::more_title(state.settings.report_words as usize)))
+            }
+            Command::HearIt => (state.page.say.is_some(), None),
+            Command::Practise => (word.is_some(), Some(if state.recording.is_some() { "Stop" } else { "Practice" }.to_owned())),
+            Command::Bookmark => {
+                let marked = word.is_some_and(|word| state.marked.contains(word));
+                (word.is_some(), Some(if marked { "Remove Bookmark" } else { "Add Bookmark" }.to_owned()))
+            }
+        }
+    })
+    .unwrap_or((false, None))
+}
+
+/// The page's word in the Mac's voice.
+fn hear_it() {
+    with_state(|state| {
+        if let Some(text) = state.page.say.clone() {
+            state.player.say(&text);
+        }
+    });
+}
+
+/// Shows the day `by` places from the one shown in the list of days, when there is one.
+fn other_day(mtm: MainThreadMarker, by: isize) {
+    let date = with_state(|state| state.dates.get(state.day_chosen.checked_add_signed(by)?).cloned()).flatten();
+    if date.is_some() {
+        load(mtm, date);
+        visit();
+    }
+}
+
+/// The longer list of the day's words, or the shorter.
+fn other_length(mtm: MainThreadMarker) {
+    let date = with_state(|state| {
+        let (short, long) = report_model::LIST_LENGTHS;
+        let words = if state.settings.report_words as usize > short { short } else { long } as u32;
+        state.settings.report_words = words;
+        (state.save)(Box::new(move |settings| settings.report_words = words));
+        state.report.as_ref().map(|report| report.date.clone())
+    })
+    .flatten();
+    load(mtm, date);
 }
 
 /// Starts or stops a practice try of the page's word.
@@ -1281,6 +1426,12 @@ fn practise(mtm: MainThreadMarker) {
                     if let Some(mtm) = MainThreadMarker::new() {
                         show_page(mtm);
                     }
+                    // The rating comes seconds after the try: VoiceOver says it, where
+                    // otherwise a person would have to go and look for it.
+                    let said = with_state(|state| state.attempt.as_ref().map(|(_, outcome)| outcome_text(outcome))).flatten();
+                    if let (Some(said), Some((views, _))) = (said, views()) {
+                        announce(&views.window, &said);
+                    }
                 });
             },
         ));
@@ -1288,6 +1439,15 @@ fn practise(mtm: MainThreadMarker) {
     });
     if started.is_some() {
         show_page(mtm);
+    }
+    // A try that could not start says why on the page, and to VoiceOver.
+    let refused = with_state(|state| match (&state.recording, &state.attempt) {
+        (None, Some((_, outcome @ Outcome::Failed(_)))) => Some(outcome_text(outcome)),
+        _ => None,
+    })
+    .flatten();
+    if let (Some(refused), Some((views, _))) = (refused, views()) {
+        announce(&views.window, &refused);
     }
 }
 
@@ -1432,11 +1592,9 @@ pub fn show(mtm: MainThreadMarker, save: SaveSettings) {
     views.window.makeKeyAndOrderFront(None);
 }
 
-/// The window as a PNG, without showing it, on `row` of its list (the row a day opens on
-/// when `None`), with `query` searched for when there is one: for looking at it from a terminal (`school-of-voice window`). Off screen
-/// there is nothing behind the sidebar for its material to work on, so the chosen row is
-/// drawn as a black bar; on screen it is the system's grey.
-pub fn picture(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) -> Option<Vec<u8>> {
+/// The window built and filled but not shown, on `row` of its list and with `query`
+/// searched for: for a picture of it, or for what it hands to VoiceOver (`look.rs`).
+pub fn prepared(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) -> Option<Retained<NSWindow>> {
     open(mtm, Box::new(|_| {}));
     let (views, _) = views()?;
     if let Some(query) = query {
@@ -1446,17 +1604,7 @@ pub fn picture(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) -
     if let Some(row) = row {
         views.table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(row), false);
     }
-    // The window's frame view: the title bar and the background, with the content in it.
-    let content = views.window.contentView()?;
-    // SAFETY: the content view is in a window, whose frame view is its superview.
-    let frame = unsafe { content.superview() }.unwrap_or(content);
-    frame.layoutSubtreeIfNeeded();
-    let bounds = frame.bounds();
-    let rep = frame.bitmapImageRepForCachingDisplayInRect(bounds)?;
-    frame.cacheDisplayInRect_toBitmapImageRep(bounds, &rep);
-    // SAFETY: PNG takes no properties; an empty dictionary is valid.
-    let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
-    Some(data.to_vec())
+    Some(views.window.clone())
 }
 
 /// Builds the window and fills it; does not show it.
@@ -1542,7 +1690,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     // there is nothing to say.
     let foot = text(mtm, "", 11.0, true);
     foot.setSelectable(false);
-    let action = button(mtm, &controller, "Score Now", None, sel!(footAction:), "Score the clips that are waiting");
+    let action = button(mtm, &controller, "Score Now", None, sel!(footAction:), "Score Now");
     let below = NSStackView::new(mtm);
     below.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     below.setAlignment(NSLayoutAttribute::Leading);

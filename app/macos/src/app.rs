@@ -17,7 +17,8 @@ use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenu, NSMenuItem, NSWorkspace,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSEventModifierFlags, NSMenu, NSMenuItem,
+    NSMenuItemValidation, NSWorkspace,
 };
 use objc2_foundation::{
     MainThreadMarker, NSDate, NSDateFormatter, NSDateFormatterStyle, NSNotification, NSObject, NSObjectProtocol,
@@ -126,6 +127,28 @@ define_class!(
     // SAFETY: NSObjectProtocol has no safety requirements.
     unsafe impl NSObjectProtocol for MainMenuTarget {}
 
+    // SAFETY: the one method has the signature the protocol declares.
+    unsafe impl NSMenuItemValidation for MainMenuTarget {
+        /// An entry for the report window is offered while the window can do it, and says
+        /// what it would do now ("Add Bookmark", "Remove Bookmark").
+        #[unsafe(method(validateMenuItem:))]
+        fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+            let ours = item.action() == Some(sel!(reportCommand:));
+            let command = usize::try_from(item.tag()).ok().and_then(|at| crate::report_window::Command::ALL.get(at));
+            match (ours, command) {
+                (false, _) => true,
+                (true, None) => false,
+                (true, Some(command)) => {
+                    let (offered, title) = crate::report_window::offer(*command);
+                    if let Some(title) = title {
+                        item.setTitle(&NSString::from_str(&title));
+                    }
+                    offered
+                }
+            }
+        }
+    }
+
     impl MainMenuTarget {
         // SAFETY: action signature `- (void)name:(id)sender`.
         #[unsafe(method(openSettings:))]
@@ -139,14 +162,19 @@ define_class!(
             with_app(|app| app.on_action(MenuAction::OpenReport));
         }
 
+        // SAFETY: action signature `- (void)name:(id)sender`.
+        #[unsafe(method(about:))]
+        fn about(&self, _sender: Option<&objc2::runtime::AnyObject>) {
+            crate::about::show(self.mtm());
+        }
+
         /// What the menus ask of the report window; the item's tag says which.
         // SAFETY: action signature `- (void)name:(id)sender`.
         #[unsafe(method(reportCommand:))]
         fn report_command(&self, sender: Option<&objc2::runtime::AnyObject>) {
             use crate::report_window::Command;
             let tag = sender.and_then(|sender| sender.downcast_ref::<NSMenuItem>()).map_or(-1, |item| item.tag());
-            let command = [Command::Back, Command::Forward, Command::LargerText, Command::SmallerText, Command::Find];
-            if let Some(command) = usize::try_from(tag).ok().and_then(|index| command.get(index)) {
+            if let Some(command) = usize::try_from(tag).ok().and_then(|index| Command::ALL.get(index)) {
                 crate::report_window::command(self.mtm(), *command);
             }
         }
@@ -399,6 +427,7 @@ impl App {
                     NSWorkspace::sharedWorkspace().openURL(&NSURL::fileURLWithPath(&NSString::from_str(path)));
                 }
             }
+            MenuAction::About => crate::about::show(self.mtm),
             MenuAction::OpenSettings => {
                 self.look();
                 settings_window::show(self.mtm, self.settings_values(), |change| {
@@ -452,18 +481,38 @@ fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, target: &MainMe
         holder.setSubmenu(Some(&menu));
         bar.addItem(&holder);
     };
-    let settings = entry("Settings…", sel!(openSettings:), ",");
-    // SAFETY: the target implements the action and lives as long as the app.
-    unsafe { settings.setTarget(Some(target)) };
-    add("School of Voice", &[settings, NSMenuItem::separatorItem(mtm), entry("Quit School of Voice", sel!(terminate:), "q")]);
-    // What the report window does from the keyboard; each goes to it by its tag.
-    let report_does = |title: &str, key: &str, tag: isize| {
-        let item = entry(title, sel!(reportCommand:), key);
-        item.setTag(tag);
+    let ours = |title: &str, action: objc2::runtime::Sel, key: &str| {
+        let item = entry(title, action, key);
         // SAFETY: the target implements the action and lives as long as the app.
         unsafe { item.setTarget(Some(target)) };
         item
     };
+    let with = |item: Retained<NSMenuItem>, modifiers: NSEventModifierFlags| {
+        item.setKeyEquivalentModifierMask(modifiers);
+        item
+    };
+    add(
+        "School of Voice",
+        &[
+            ours("About School of Voice", sel!(about:), ""),
+            NSMenuItem::separatorItem(mtm),
+            ours("Settings…", sel!(openSettings:), ","),
+            NSMenuItem::separatorItem(mtm),
+            entry("Hide School of Voice", sel!(hide:), "h"),
+            with(entry("Hide Others", sel!(hideOtherApplications:), "h"), NSEventModifierFlags::Command | NSEventModifierFlags::Option),
+            entry("Show All", sel!(unhideAllApplications:), ""),
+            NSMenuItem::separatorItem(mtm),
+            entry("Quit School of Voice", sel!(terminate:), "q"),
+        ],
+    );
+    // What the report window does from the keyboard, so that nothing in it needs a pointer;
+    // each goes to it by its place in `Command::ALL`.
+    let report_does = |title: &str, key: &str, command: crate::report_window::Command| {
+        let item = ours(title, sel!(reportCommand:), key);
+        item.setTag(crate::report_window::Command::ALL.iter().position(|each| *each == command).map_or(-1, |at| at as isize));
+        item
+    };
+    use crate::report_window::Command;
     add("File", &[entry("Close", sel!(performClose:), "w")]);
     add(
         "Edit",
@@ -473,23 +522,34 @@ fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, target: &MainMe
             entry("Paste", sel!(paste:), "v"),
             entry("Select All", sel!(selectAll:), "a"),
             NSMenuItem::separatorItem(mtm),
-            report_does("Find…", "f", 4),
+            report_does("Find…", "f", Command::Find),
         ],
     );
     add(
         "View",
         &[
-            report_does("Back", "[", 0),
-            report_does("Forward", "]", 1),
+            report_does("Back", "[", Command::Back),
+            report_does("Forward", "]", Command::Forward),
             NSMenuItem::separatorItem(mtm),
-            report_does("Make Text Bigger", "+", 2),
-            report_does("Make Text Smaller", "-", 3),
+            with(report_does("Earlier Day", "[", Command::EarlierDay), NSEventModifierFlags::Command | NSEventModifierFlags::Option),
+            with(report_does("Later Day", "]", Command::LaterDay), NSEventModifierFlags::Command | NSEventModifierFlags::Option),
+            report_does("Show 20 Words", "l", Command::ListLength),
+            NSMenuItem::separatorItem(mtm),
+            report_does("Make Text Bigger", "+", Command::LargerText),
+            report_does("Make Text Smaller", "-", Command::SmallerText),
+        ],
+    );
+    add(
+        "Word",
+        &[
+            report_does("Hear It", "e", Command::HearIt),
+            report_does("Practice", "r", Command::Practise),
+            NSMenuItem::separatorItem(mtm),
+            report_does("Add Bookmark", "d", Command::Bookmark),
         ],
     );
     // In the Dock the menus show, and the report is what the app is for: a way back to it.
-    let report = entry("Report", sel!(openReport:), "0");
-    // SAFETY: the target implements the action and lives as long as the app.
-    unsafe { report.setTarget(Some(target)) };
+    let report = ours("Report", sel!(openReport:), "0");
     add("Window", &[entry("Minimize", sel!(performMiniaturize:), "m"), NSMenuItem::separatorItem(mtm), report]);
     app.setMainMenu(Some(&bar));
 }

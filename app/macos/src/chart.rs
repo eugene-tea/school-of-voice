@@ -205,7 +205,7 @@ fn draw(chart: &Chart, width: f64, height: f64) {
         let dash = [3.0, 3.0];
         // SAFETY: the pattern lives through the call and its length is given.
         unsafe { line.setLineDash_count_phase(dash.as_ptr(), dash.len() as isize, 0.0) };
-        NSColor::tertiaryLabelColor().set();
+        NSColor::secondaryLabelColor().set();
         line.stroke();
         // Not on top of an end of the scale.
         if (mark_y - y).abs() > 11.0 && (mark_y - (y + h)).abs() > 11.0 {
@@ -213,7 +213,13 @@ fn draw(chart: &Chart, width: f64, height: f64) {
         }
     }
 
-    NSColor::controlAccentColor().set();
+    // The accent a person chose may be a pale one (yellow on white): with Increase Contrast
+    // the values are drawn in the colour of text.
+    if objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast() {
+        NSColor::labelColor().set();
+    } else {
+        NSColor::controlAccentColor().set();
+    }
     match chart.kind {
         Kind::Bars => {
             for (middle, top) in plot.points.iter().filter_map(|(middle, top)| Some((*middle, (*top)?))) {

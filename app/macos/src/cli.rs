@@ -8,7 +8,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use objc2::rc::Retained;
+use objc2_app_kit::NSWindow;
 use objc2_core_foundation::CFRunLoop;
+use objc2_foundation::MainThreadMarker;
 use sov_core::capture::{self, Deps, Event, Status};
 use sov_core::engine::ScorerKind;
 use sov_core::paths::local_time;
@@ -17,6 +20,8 @@ use sov_core::{DataPaths, Db, Settings, audio, now_ms, retention};
 use sov_platform::cpal_capture::{CpalCapture, input_devices};
 use sov_platform::{FrontmostApp, MicActivity, MicSnapshot};
 use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, log_dir, sound_output};
+
+use crate::look::Appearance;
 
 pub const HELP: &str = "\
 School of Voice
@@ -56,12 +61,18 @@ Looking closer:
   school-of-voice paths              where the data and the logs are
   school-of-voice glyph DIR          draw the menu bar glyph's three forms into DIR, large
   school-of-voice icon DIR           draw the app icon into DIR, in the sizes of an icon set
-  school-of-voice window FILE [ROW [QUERY]]
+  school-of-voice window FILE [ROW [QUERY]] [--dark|--light]
                                      draw the report window into FILE (PNG), on ROW of its list,
                                      with QUERY searched for
-  school-of-voice settings FILE [PANE]
+  school-of-voice settings FILE [PANE] [--dark|--light]
                                      draw the Settings window into FILE (PNG), on PANE
                                      (general, meetings, progress)
+  school-of-voice about FILE [--dark|--light]
+                                     draw the About panel into FILE (PNG)
+  school-of-voice voiceover report [ROW [QUERY]] | settings [PANE] | about
+                                     what a window hands to VoiceOver: each thing it stops on,
+                                     with its kind, its name and what it holds; a control
+                                     without a name is marked, and fails the command
 
 SCHOOL_OF_VOICE_HOME=<folder> keeps data and logs in <folder> instead.
 ";
@@ -91,6 +102,8 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "icon" => icon(args),
         "window" => window(args),
         "settings" => settings_window(args),
+        "about" => about(args),
+        "voiceover" => voiceover(args),
         "paths" => {
             println!("data  {}", data_dir().display());
             println!("logs  {}", log_dir().display());
@@ -629,30 +642,26 @@ fn practice(args: &[String]) -> Outcome {
     }
 }
 
-fn window(args: &[String]) -> Outcome {
-    let (file, row, query) = match args {
-        [file] => (file, None, None),
-        [file, row] => (file, Some(row), None),
-        [file, row, query] => (file, Some(row), Some(query.as_str())),
-        _ => return Err("usage: school-of-voice window FILE [ROW [QUERY]]".into()),
+/// The report window built but not shown, on the row and with the search the arguments name.
+fn report_window(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWindow>, String> {
+    let (row, query) = match args {
+        [] => (None, None),
+        [row] => (Some(row), None),
+        [row, query] => (Some(row), Some(query.as_str())),
+        _ => return Err("the report window takes a row of its list and, after it, what to search for".into()),
     };
     let row = row.map(|row| row.parse().map_err(|_| format!("not a row: {row}"))).transpose()?;
-    let mtm = objc2_foundation::MainThreadMarker::new().ok_or("not on the main thread")?;
-    let png = crate::report_window::picture(mtm, row, query).ok_or("the window could not be drawn")?;
-    std::fs::write(file, png).map_err(text)?;
-    println!("{file}");
-    Ok(())
+    crate::report_window::prepared(mtm, row, query).ok_or_else(|| "the window could not be built".into())
 }
 
-fn settings_window(args: &[String]) -> Outcome {
-    use crate::settings_window::{Microphone, Pane, SettingsValues, picture};
-    const USAGE: &str = "usage: school-of-voice settings FILE [general|meetings|progress]";
-    let (file, pane) = match args {
-        [file] => (file, Pane::default()),
-        [file, pane] => (file, Pane::from_id(pane).ok_or(USAGE)?),
-        _ => return Err(USAGE.into()),
+/// The Settings window built but not shown, on the pane the arguments name.
+fn settings_pane(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWindow>, String> {
+    use crate::settings_window::{Microphone, Pane, SettingsValues, prepared};
+    let pane = match args {
+        [] => Pane::default(),
+        [pane] => Pane::from_id(pane).ok_or("the panes are general, meetings and progress")?,
+        _ => return Err("the Settings window takes one pane: general, meetings or progress".into()),
     };
-    let mtm = objc2_foundation::MainThreadMarker::new().ok_or("not on the main thread")?;
     let microphones = input_devices()
         .unwrap_or_default()
         .into_iter()
@@ -661,10 +670,64 @@ fn settings_window(args: &[String]) -> Outcome {
     let settings = settings();
     let missing = crate::engines::missing(&settings);
     let values = SettingsValues::new(&settings, true, microphones, sound_output().as_ref(), missing, Default::default(), crate::history_copy::drive());
-    let png = picture(mtm, values, pane).ok_or("the window could not be drawn")?;
+    Ok(prepared(mtm, values, pane))
+}
+
+fn main_thread() -> Result<MainThreadMarker, String> {
+    MainThreadMarker::new().ok_or_else(|| "not on the main thread".into())
+}
+
+/// Draws `window` into the file the arguments start with, in the appearance they name.
+fn draw(args: &[String], usage: &str, window: impl FnOnce(MainThreadMarker, &[String]) -> Result<Retained<NSWindow>, String>) -> Outcome {
+    let mut args = args.to_vec();
+    let appearance = Appearance::take(&mut args);
+    let Some((file, rest)) = args.split_first() else { return Err(format!("usage: school-of-voice {usage}")) };
+    let window = window(main_thread()?, rest)?;
+    crate::look::dress(&window, appearance);
+    let png = crate::look::png(&window).ok_or("the window could not be drawn")?;
     std::fs::write(file, png).map_err(text)?;
     println!("{file}");
     Ok(())
+}
+
+fn window(args: &[String]) -> Outcome {
+    draw(args, "window FILE [ROW [QUERY]] [--dark|--light]", report_window)
+}
+
+fn settings_window(args: &[String]) -> Outcome {
+    draw(args, "settings FILE [general|meetings|progress] [--dark|--light]", settings_pane)
+}
+
+fn about_panel(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWindow>, String> {
+    if !args.is_empty() {
+        return Err("the About panel takes nothing more".into());
+    }
+    crate::about::prepared(mtm).ok_or_else(|| "the panel could not be built".into())
+}
+
+fn about(args: &[String]) -> Outcome {
+    draw(args, "about FILE [--dark|--light]", about_panel)
+}
+
+fn voiceover(args: &[String]) -> Outcome {
+    const USAGE: &str = "usage: school-of-voice voiceover report [ROW [QUERY]] | settings [PANE] | about";
+    let Some((which, rest)) = args.split_first() else { return Err(USAGE.into()) };
+    let mtm = main_thread()?;
+    let window = match which.as_str() {
+        "report" => report_window(mtm, rest)?,
+        "settings" => settings_pane(mtm, rest)?,
+        "about" => about_panel(mtm, rest)?,
+        _ => return Err(USAGE.into()),
+    };
+    let elements = crate::look::outline(&window);
+    for element in &elements {
+        println!("{}", element.line());
+    }
+    match elements.iter().filter(|element| element.unnamed()).count() {
+        0 => Ok(()),
+        1 => Err("1 control has no name for VoiceOver".into()),
+        n => Err(format!("{n} controls have no name for VoiceOver")),
+    }
 }
 
 fn devices() -> Outcome {

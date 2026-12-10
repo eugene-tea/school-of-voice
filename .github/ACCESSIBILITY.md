@@ -1,0 +1,68 @@
+# Accessibility
+
+School of Voice should work for everyone who can use the Mac's own apps. This page says
+where it stands and how to report a barrier.
+
+## What works
+
+- **VoiceOver.** The report's sidebar is a table whose rows read by their words; a
+  bookmarked word says so, and the day's row has a **Choose the day** menu. On a word's
+  page each button is called by the words on it and adds what it does; the play button of
+  a sentence names its sentence. A chart reads as one sentence: what it shows, over how
+  many days, its first and last value. Each number of the Summary reads as one line with
+  what it counts. The result of a practice try is spoken when it arrives. In Settings a
+  switch or a pop-up reads the name of its row, then the row's explanation. The menu bar
+  item says in words whether it is waiting, recording or not recording.
+- **Keyboard.** Everything in the report window has a menu command, so nothing needs a
+  pointer:
+
+  | | |
+  |---|---|
+  | ⌘F | Search |
+  | ⌘[ and ⌘] | Back and forward |
+  | ⌥⌘[ and ⌥⌘] | The earlier day and the later day |
+  | ⌘L | The longer list of the day's words, or the shorter |
+  | ⌘E | Hear It |
+  | ⌘R | Practice, and Stop |
+  | ⌘D | Add or remove the bookmark |
+  | ⌘+ and ⌘- | Larger and smaller text |
+  | ⌘0 | The report window |
+  | ⌘, | Settings |
+
+  The arrow keys move through the sidebar. Settings, the report and the About panel work
+  with Full Keyboard Access.
+- **Voice Control.** A button is called by the words on it ("Click Practice").
+- **Light and dark.** Every colour is one of the system's, so each window follows the
+  appearance of the Mac.
+- **Increase Contrast.** The system's greys darken, and the charts are drawn in the colour
+  of text in place of the accent colour.
+- **Reduce Motion.** The Settings window takes the height of a pane at once. Nothing else
+  in the app moves.
+- **Without colour.** Nothing is told by colour alone. The three states of the menu bar
+  item differ by shape. The sound to work on is heavier and underlined. The levels are
+  named.
+- **Text size.** The report's page has its own smaller and larger text, from 0.8 to 1.6
+  times the usual size, and keeps what was chosen.
+
+## What doesn't yet
+
+- None of this has been tested by people who rely on VoiceOver, Voice Control or Switch
+  Control. The checks so far read what each window hands to VoiceOver
+  (`school-of-voice voiceover`); nobody has listened to it. Your report is especially
+  welcome.
+- The larger text applies to the page only. The sidebar, Settings and the menus keep their
+  size.
+- The headings of the sidebar and the grey explanations are the system's greys, as in the
+  Finder's sidebar. Without Increase Contrast they are fainter than the 4.5 to 1 that
+  WCAG asks of text.
+- With a pale accent colour (yellow) the charts are faint in the light appearance, unless
+  Increase Contrast is on.
+- With the sound on speakers, what VoiceOver says during a practice try can end up in the
+  recording of the try.
+- Practice is spoken. There is no other way to do it.
+
+## Report a barrier
+
+Open an [issue](https://github.com/eugene-tea/school-of-voice/issues/new) and say it is
+about accessibility: what you use (VoiceOver, Voice Control, Increase Contrast, a larger
+text size) and what got in the way.

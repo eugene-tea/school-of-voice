@@ -50,6 +50,8 @@
 ```
 app/macos            the macOS app: AppKit through objc2, and the subcommands
   status_item.rs       the menu bar item and its menu
+  about.rs             the About panel: AppKit's own, with the version and the build
+  look.rs              a window as a picture, light or dark, and what it hands to VoiceOver
   glyph.rs             the menu bar glyph, drawn in code
   app.rs               NSApplication, the capture service's handle, the nightly timer
   report_window.rs     the report window: the list, a word's page, the buttons
@@ -460,6 +462,32 @@ What is set once is in this window. The menu says what is happening and holds wh
 in the moment: the pauses, the report, the clips. `school-of-voice settings` draws the
 window into a PNG without showing it.
 
+## Accessibility (`look.rs`, [ACCESSIBILITY.md](../.github/ACCESSIBILITY.md))
+
+- **Names.** A button with words on it is called by them (VoiceOver and Voice Control
+  alike) and what it does is its help; a button with a symbol alone is called by what it
+  does. Left alone, AppKit calls a button with a symbol by the symbol's own description
+  ("volume high"), so every button gets its name set. A decoration (an anchor's symbol, the
+  parts of a Summary number) is taken out of what VoiceOver stops on.
+- **What arrives by itself is said.** The rating of a practice try comes seconds after the
+  button was pressed; the window posts it as an announcement. Nothing is announced while a
+  try is being recorded, since the microphone would hear it.
+- **The keyboard.** Whatever a control in the report window does, a menu entry does too
+  (`report_window::Command`), and the entry is offered only while the window can do it
+  (`report_window::offer`, through the menu target's `validateMenuItem:`).
+- **Colours** are the system's dynamic ones, resolved when drawn, so light, dark and
+  Increase Contrast need no code; the one exception is a chart, which draws its values in
+  the colour of text under Increase Contrast because an accent colour can be pale. The grey
+  of a sidebar heading is AppKit's own (it colours a group row itself).
+- **Motion.** The one animation is the Settings window's change of height, and it is
+  skipped with Reduce Motion.
+- **Checking it.** `school-of-voice voiceover` builds a window without showing it and
+  prints what VoiceOver would stop on: the kind, the name, what it holds, the help. A
+  control with no name is marked and fails the command. For a control that answers through
+  its cell it reads the name set on the control, which is what an assistive app is given
+  (compared with the system's own view of the running app, 12-09). `--dark` and `--light`
+  on the picture subcommands draw a window in either appearance.
+
 ## The menu bar item (`status_item.rs`, `glyph.rs`)
 
 The app is an accessory: the menu bar item and no Dock icon. With **Show in the Dock** on
@@ -467,6 +495,11 @@ it takes the regular activation policy instead, at launch and when the switch is
 so it has a Dock icon (a click opens the report, through the delegate's reopen) and its
 menus show. The bundle stays `LSUIElement`, so nothing flashes in the Dock at launch for a
 person who has it off.
+
+The menu ends with **About School of Voice** (`about.rs`: AppKit's standard panel, with
+the version, the build number and the commit from the bundle's Info.plist, and two links
+that a click hands to the browser), **Settings…** and **Quit**. In the Dock the app's own
+menus show too: the app menu, File, Edit, View, Word and Window.
 
 Three forms in one box, told apart by shape: five bars while waiting, a dot between two
 bars while recording, five dots while nothing is recorded. The image is a template with no

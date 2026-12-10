@@ -897,7 +897,7 @@ dependencies = [
 
 [[package]]
 name = "school-of-voice"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "block2",
  "chrono",
@@ -1009,7 +1009,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "sov-core"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "chrono",
  "ogg",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "sov-platform"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "cpal",
  "rtrb",
@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "sov-platform-macos"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "libc",
  "objc2",
