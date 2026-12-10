@@ -696,7 +696,9 @@ pub fn overview(report: &Report, today: &str) -> Page {
 fn advice(word: &FocusWord) -> Section {
     match &word.trouble {
         Trouble::Sound { ipa, .. } => Section {
-            heading: "The sound to work on".into(),
+            // A practice try can come out weak in another sound, and says so beside its
+            // result: this one is the habit.
+            heading: "The sound to work on in your speech".into(),
             lead: Some(sound_name(ipa)),
             chart: None,
             text: sounds::lookup(ipa).map(|sound| sound.how).unwrap_or("Listen to it, then to yourself.").to_owned(),
@@ -949,6 +951,29 @@ pub fn attempt_text(attempt: &Attempt) -> String {
         None => {}
     }
     text
+}
+
+/// How many of a try's sounds are explained under it: what one more try can hold in mind.
+const TRY_ADVICE: usize = 2;
+
+/// How to make the sounds a practice try came out weak in, in the word's order: each
+/// sound's name and how it is made. A try goes wrong in a sound the day's speech did not
+/// as often as in the same one, and the name alone is no direction. A sound `page` already
+/// explains is left to the page.
+pub fn attempt_advice(attempt: &Attempt, page: &Page) -> Vec<(String, String)> {
+    let mut advice: Vec<(String, String)> = Vec::new();
+    for sound in attempt.sounds.iter().filter(|sound| sound.weak) {
+        let name = sound_name(&sound.ipa);
+        let explained = page.sections.iter().any(|section| section.lead.as_deref() == Some(name.as_str()));
+        if explained || advice.iter().any(|(known, _)| *known == name) {
+            continue;
+        }
+        if let Some(known) = sounds::lookup(&sound.ipa) {
+            advice.push((name, known.how.to_owned()));
+        }
+    }
+    advice.truncate(TRY_ADVICE);
+    advice
 }
 
 /// The sounds of a practice try as one line, with the ranges of the ones to work on.
@@ -1856,7 +1881,7 @@ mod tests {
         assert_eq!(page.summary, "Level 1, every time. Weak 5 of the 7 times you said it this week.");
         assert_eq!(page.say.as_deref(), Some("think"));
         assert_eq!(page.practice.as_deref(), Some("think"));
-        assert_eq!(page.sections[0].heading, "The sound to work on");
+        assert_eq!(page.sections[0].heading, "The sound to work on in your speech");
         assert_eq!(page.sections[0].lead.as_deref(), Some("th as in think"));
         assert!(page.sections[0].text.starts_with("Put the tip of your tongue"));
         // Only where it came out weak, with the sentence, the app and the time.
@@ -1941,6 +1966,19 @@ mod tests {
         };
         let clean = tried(0.915, Grade::Clean, &[("θ", false), ("ɪ", false)], None);
         assert_eq!(attempt_text(&clean), "Pronunciada: ✓ 92 of 100. Clean.");
+
+        // Under a try: how to make the sounds it came out weak in, but not the one the
+        // page explains already, nor a sound twice, nor more than a try can hold in mind.
+        let about = |ipa: &str| Page { sections: vec![Section { lead: Some(sound_name(ipa)), ..section("", "") }], ..Page::default() };
+        assert!(attempt_advice(&clean, &about("z")).is_empty());
+        let other = tried(0.87, Grade::Close, &[("dʒ", false), ("ŋ", true), ("ŋ", true), ("z", true)], None);
+        let advice = attempt_advice(&other, &about("z"));
+        assert_eq!(advice.len(), 1);
+        assert_eq!(advice[0].0, "ng as in sing");
+        assert!(advice[0].1.starts_with("The back of the tongue"));
+        let many = tried(0.5, Grade::NotYet, &[("θ", true), ("ɪ", true), ("ŋ", true), ("?", true)], None);
+        let names: Vec<String> = attempt_advice(&many, &Page::default()).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["th as in think", "i as in sit"]);
 
         let close = tried(0.77, Grade::Close, &[("θ", true), ("ɪ", false), ("θ", true)], Some(0.915));
         assert_eq!(

@@ -69,7 +69,8 @@ You start at the lowest level that has anything in it; the rest waits. A word's 
 the sound to work on, says how that sound is made, and has its buttons in two rows. To
 listen: **Hear It** (the Mac's voice) and **Hear Yourself** (the word cut out of your own
 clip). To practise: **Practice** (say it again and have it graded on the spot: a rating out
-of 100, clean, close or not yet, and the sounds to work on), **Hear That Try**, and **Hear
+of 100, clean, close or not yet, and the sounds to work on with how each is made, which
+need not be the sound your speech went wrong in), **Hear That Try**, and **Hear
 Best Try**, the best try of the word that is still kept, to measure the next one against.
 
 The bookmark beside a word's name puts the word on the **Bookmarks** page: a glossary of

@@ -25,7 +25,8 @@ notarized.
   marks the sound to work on, says how it is made, and lists the sentences you said the
   word in, each to play, with the word set heavier. **Hear It** is the Mac's voice, **Hear
   Yourself** the word out of your own clip, **Practice** a try that is rated out of 100 on
-  the spot, and **Hear Best Try** the best try still kept.
+  the spot, with the sounds it came out weak in and how each is made, and **Hear Best Try**
+  the best try still kept.
 - **Search**, back and forward, and smaller and larger text.
 - **Bookmarks**, a page of the words to keep an eye on: a glossary under their first
   letters, each word with the average rating of its practice, or one list by that rating,

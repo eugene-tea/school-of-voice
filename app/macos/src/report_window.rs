@@ -1410,6 +1410,14 @@ fn show_page(mtm: MainThreadMarker) {
     if let (false, Some(Outcome::Scored(attempt))) = (recording, &attempt) {
         let (sounds, marks) = report_model::attempt_sounds(attempt);
         add(&sounds_line(mtm, &sounds, &marks, 16.0), 12.0);
+        // What to do about them on the next try, set as the page's own advice is, a size down.
+        for (name, how) in report_model::attempt_advice(attempt, &page) {
+            let lead = prose(mtm, &name, 15.0, false);
+            // SAFETY: a constant of AppKit.
+            lead.setFont(Some(&serif(15.0 * SCALE.get(), unsafe { NSFontWeightSemibold }, false)));
+            add(&lead, 2.0);
+            add(&prose(mtm, &how, 15.0, false), 10.0);
+        }
     }
 
     for section in &page.sections {
