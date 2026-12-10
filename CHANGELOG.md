@@ -54,9 +54,9 @@ work.
   on.
 - **The menu bar item** is the ring of the app icon's θ, and shows by what is inside it
   whether the app is waiting, recording, paused, or kept from recording by a call. Its menu
-  says the same in words, counts the day's clips, and has the pauses, the report, the
-  clips in the Finder, **About School of Voice** and **Settings…**. **Show in the Dock**
-  adds a Dock icon and the app's menus.
+  says the same in words, and has the pauses (which Settings can take out), **Open School
+  of Voice**, **Settings…** and **About School of Voice**. **Show in the Dock** adds a Dock
+  icon and the app's menus.
 - **Settings**, a window of three panes: the microphone, how long recordings are kept,
   when the day's speech is scored and by which engine; meetings; the daily goal and the
   history.

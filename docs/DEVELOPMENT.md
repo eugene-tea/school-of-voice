@@ -151,7 +151,7 @@ What this taught on 12-07, on the first four real clips:
 
 ## Checking the report by hand
 
-- [ ] **Open Report…** shows the newest day; the sidebar is Summary, the day and Bookmarks
+- [ ] **Open School of Voice** in the menu shows the newest day; the sidebar is Summary, the day and Bookmarks
       (each with a symbol), then the words under their levels, the sounds and Practise
       again, and can be dragged wider; under the title are the count of words and the
       engine. Opening the app again from the Finder shows the same window, on the same row.
@@ -223,6 +223,11 @@ What this taught on 12-07, on the first four real clips:
 - [ ] **Show in the Dock**: the icon appears at once and the Settings window stays in
       front; a click on the icon opens the report; turned off, the icon goes and the
       Settings window is still in front. After a quit and a launch the Dock is as it was set.
+      In the Dock, About is in the app's menu and not in the menu bar item's; out of it,
+      it is in the item's menu.
+- [ ] **Show Pause in the menu** turned off: the three pauses are gone from the menu the
+      next time it opens. Turned off during a pause, the menu still has **Resume**.
+- [ ] **Show in Finder** on General opens the folder of the clips.
 - [ ] **Keep a copy in iCloud Drive**: macOS may ask once for iCloud Drive; then
       `School of Voice/history.json` is there in the Finder. Refused, the row says in red
       where to allow it. **Clear…** asks first, and with a copy kept removes the file too.

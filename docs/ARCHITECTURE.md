@@ -504,7 +504,8 @@ titled after it and as tall as it. A pane is a column of rows: a title, a grey l
 says what the setting does, and a standard control at the trailing edge.
 
 - **General:** the microphone, the days recordings are kept, the time of the nightly run,
-  the scoring engine, and whether the app is in the Dock. While what the engine chosen
+  the scoring engine, a button that shows the folder of the recordings in the Finder,
+  whether the app is in the Dock, and whether the menu offers to pause. While what the engine chosen
   needs is not installed, a row under it says so and has an Install button; during the
   install the row names each step beside a spinner, and a failure is shown there with its
   reason. The app runs the install (`engines::install_missing`, one at a time whoever
@@ -573,10 +574,14 @@ so it has a Dock icon (a click opens the report, through the delegate's reopen) 
 menus show. The bundle stays `LSUIElement`, so nothing flashes in the Dock at launch for a
 person who has it off.
 
-The menu ends with **About School of Voice** (`about.rs`: AppKit's standard panel, with
-the version, the build number and the commit from the bundle's Info.plist, and two links
-that a click hands to the browser), **Settings…** and **Quit**. In the Dock the app's own
-menus show too: the app menu, File, Edit, View, Word and Window.
+The menu is short: what the app is doing, the three pauses (or **Resume** during one),
+anything that is wrong, **Open School of Voice**, **Settings…**, **About School of Voice**
+(`about.rs`: AppKit's standard panel, with the version, the build number and the commit
+from the bundle's Info.plist, and two links that a click hands to the browser) and
+**Quit**. The pauses show while `pause_in_menu` is set; **Resume** shows during a pause
+whatever is set, so no pause is left without an end. In the Dock the app's own menus show
+too (the app menu, File, Edit, View, Word and Window), and About is there and not in the
+item's menu. Which entries show is `status_item::items`, a function of the state.
 
 Four forms in one box, each the ring of the app icon's θ, told apart by the shape inside
 it: three level bars while waiting, a dot while recording, the two bars of a pause button

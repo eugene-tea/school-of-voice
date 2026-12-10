@@ -48,6 +48,9 @@ pub struct Settings {
     pub speakers: Vec<String>,
     /// Whether the app is in the Dock as well as in the menu bar (where there is a Dock).
     pub show_in_dock: bool,
+    /// Whether the menu bar item's menu offers to pause. A pause going on can be ended there
+    /// either way.
+    pub pause_in_menu: bool,
     /// Whether a word's numbers outlive its week (`history.rs`). Off: only counts that name
     /// no word are kept, and what was kept before stays until it is cleared.
     pub keep_history: bool,
@@ -84,6 +87,7 @@ impl Default for Settings {
             headphones: Vec::new(),
             speakers: Vec::new(),
             show_in_dock: false,
+            pause_in_menu: true,
             keep_history: true,
             history_copy: false,
             daily_goal: 10,
@@ -283,6 +287,7 @@ mod tests {
     fn a_history_is_kept_and_nothing_leaves_the_mac_until_asked() {
         let settings = Settings::default();
         assert!(settings.keep_history && !settings.history_copy && !settings.show_in_dock);
+        assert!(settings.pause_in_menu, "the pauses are a click away until a person says they are in the way");
         assert_eq!(settings.daily_goal, 10);
 
         let odd = Settings { keep_history: false, history_copy: true, daily_goal: 0, ..Settings::default() }.sanitized();

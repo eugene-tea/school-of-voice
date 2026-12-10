@@ -35,9 +35,8 @@ pub enum MenuAction {
     AllowMicrophone,
     /// Open System Settings where microphone access is given.
     OpenMicrophoneSettings,
-    /// Open the report: what to work on.
+    /// Open the app's window, the report: what to work on.
     OpenReport,
-    ShowClips,
     /// The standard About panel.
     About,
     OpenSettings,
@@ -125,11 +124,6 @@ define_class!(
             dispatch(MenuAction::OpenReport);
         }
 
-        #[unsafe(method(showClips:))]
-        fn show_clips(&self, _sender: Option<&AnyObject>) {
-            dispatch(MenuAction::ShowClips);
-        }
-
         #[unsafe(method(about:))]
         fn about(&self, _sender: Option<&AnyObject>) {
             dispatch(MenuAction::About);
@@ -160,17 +154,19 @@ impl MenuTarget {
 pub struct MenuState {
     /// The capture service's state; `None` when it is not running.
     pub status: Option<Status>,
-    pub clips_today: u32,
     /// The last thing that went wrong, in words for a person. Gone with the next clip kept.
     pub problem: Option<String>,
     pub mic_access: MicAccess,
+    /// Whether the menu offers the pauses: a person who never pauses can have it without.
+    pub pauses: bool,
+    /// Whether the app is in the Dock, where its own menus show beside the Apple menu.
+    pub in_dock: bool,
 }
 
 /// One entry of the menu. Each exists once; [`items`] says which show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
     StatusLine,
-    Today,
     Separator(u8),
     PauseForAnHour,
     PauseUntilTomorrow,
@@ -181,9 +177,8 @@ pub enum Item {
     AllowMicrophone,
     OpenMicrophoneSettings,
     OpenReport,
-    ShowClips,
-    About,
     Settings,
+    About,
     Quit,
 }
 
@@ -192,7 +187,6 @@ fn all_items() -> Vec<Item> {
     use Item::*;
     vec![
         StatusLine,
-        Today,
         Separator(0),
         PauseForAnHour,
         PauseUntilTomorrow,
@@ -205,11 +199,9 @@ fn all_items() -> Vec<Item> {
         OpenMicrophoneSettings,
         Separator(2),
         OpenReport,
-        ShowClips,
-        Separator(3),
-        About,
         Settings,
-        Separator(4),
+        About,
+        Separator(3),
         Quit,
     ]
 }
@@ -217,13 +209,13 @@ fn all_items() -> Vec<Item> {
 /// The entries that show for `state`, in menu order.
 pub fn items(state: &MenuState) -> Vec<Item> {
     use Item::*;
-    let mut out = vec![StatusLine, Today, Separator(0)];
+    let mut out = vec![StatusLine, Separator(0)];
+    // A pause can always be ended here, whether or not the menu offers to start one.
     if matches!(state.status, Some(Status::Paused { .. })) {
-        out.push(Resume);
-    } else {
-        out.extend([PauseForAnHour, PauseUntilTomorrow, Pause]);
+        out.extend([Resume, Separator(1)]);
+    } else if state.pauses {
+        out.extend([PauseForAnHour, PauseUntilTomorrow, Pause, Separator(1)]);
     }
-    out.push(Separator(1));
 
     let before = out.len();
     if state.problem.is_some() {
@@ -237,7 +229,12 @@ pub fn items(state: &MenuState) -> Vec<Item> {
     if out.len() > before {
         out.push(Separator(2));
     }
-    out.extend([OpenReport, ShowClips, Separator(3), About, Settings, Separator(4), Quit]);
+    out.extend([OpenReport, Settings]);
+    // In the Dock the app's own menu has About, where every app has it.
+    if !state.in_dock {
+        out.push(About);
+    }
+    out.extend([Separator(3), Quit]);
     out
 }
 
@@ -266,14 +263,6 @@ pub fn status_line(
         Some(Status::Speakers { by }) => {
             format!("Not recording in {} while the sound is on speakers", name_of(by))
         }
-    }
-}
-
-pub fn today_line(clips: u32) -> String {
-    match clips {
-        0 => "Today: no clips yet".into(),
-        1 => "Today: 1 clip".into(),
-        n => format!("Today: {n} clips"),
     }
 }
 
@@ -340,7 +329,7 @@ fn entry(mtm: MainThreadMarker, which: Item, target: &MenuTarget) -> Retained<NS
         line
     };
     match which {
-        Item::StatusLine | Item::Today | Item::Problem => line(""),
+        Item::StatusLine | Item::Problem => line(""),
         Item::MicrophoneOff => line(MICROPHONE_OFF_LINE),
         Item::PauseForAnHour => item(mtm, "Pause for an Hour", Some(sel!(pauseForAnHour:)), "", target),
         Item::PauseUntilTomorrow => item(mtm, "Pause Until Tomorrow", Some(sel!(pauseUntilTomorrow:)), "", target),
@@ -350,10 +339,9 @@ fn entry(mtm: MainThreadMarker, which: Item, target: &MenuTarget) -> Retained<NS
         Item::OpenMicrophoneSettings => {
             item(mtm, "Open Microphone Settings…", Some(sel!(openMicrophoneSettings:)), "", target)
         }
-        Item::OpenReport => item(mtm, "Open Report…", Some(sel!(openReport:)), "", target),
-        Item::ShowClips => item(mtm, "Show Clips in Finder", Some(sel!(showClips:)), "", target),
-        Item::About => item(mtm, "About School of Voice", Some(sel!(about:)), "", target),
+        Item::OpenReport => item(mtm, "Open School of Voice", Some(sel!(openReport:)), "", target),
         Item::Settings => item(mtm, "Settings…", Some(sel!(openSettings:)), ",", target),
+        Item::About => item(mtm, "About School of Voice", Some(sel!(about:)), "", target),
         Item::Quit => item(mtm, "Quit School of Voice", Some(sel!(quit:)), "q", target),
         Item::Separator(_) => NSMenuItem::separatorItem(mtm),
     }
@@ -397,7 +385,6 @@ impl StatusItem {
             entry.setHidden(!shown.contains(which));
             match which {
                 Item::StatusLine => entry.setTitle(&NSString::from_str(&status)),
-                Item::Today => entry.setTitle(&NSString::from_str(&today_line(state.clips_today))),
                 Item::Problem => {
                     let line = state.problem.as_deref().map(problem_line).unwrap_or_default();
                     entry.setTitle(&NSString::from_str(&line));
@@ -429,7 +416,7 @@ mod tests {
     use chrono::TimeZone;
 
     fn state(status: Status) -> MenuState {
-        MenuState { status: Some(status), mic_access: MicAccess::Allowed, ..MenuState::default() }
+        MenuState { status: Some(status), mic_access: MicAccess::Allowed, pauses: true, ..MenuState::default() }
     }
 
     fn line(status: Status, now: UnixMillis) -> String {
@@ -442,24 +429,30 @@ mod tests {
             items(&state(Status::Idle)),
             [
                 StatusLine,
-                Today,
                 Separator(0),
                 PauseForAnHour,
                 PauseUntilTomorrow,
                 Pause,
                 Separator(1),
                 OpenReport,
-                ShowClips,
-                Separator(3),
-                About,
                 Settings,
-                Separator(4),
+                About,
+                Separator(3),
                 Quit
             ]
         );
         let paused = items(&state(Status::Paused { until: None }));
-        assert_eq!(paused[..5], [StatusLine, Today, Separator(0), Resume, Separator(1)]);
+        assert_eq!(paused[..4], [StatusLine, Separator(0), Resume, Separator(1)]);
         assert!(!paused.contains(&Pause) && !paused.contains(&PauseForAnHour) && !paused.contains(&PauseUntilTomorrow));
+    }
+
+    #[test]
+    fn a_menu_without_the_pauses_still_ends_one_and_in_the_dock_leaves_about_to_the_apps_menu() {
+        let quiet = MenuState { pauses: false, in_dock: true, ..state(Status::Idle) };
+        assert_eq!(items(&quiet), [StatusLine, Separator(0), OpenReport, Settings, Separator(3), Quit]);
+        // A pause started before the pauses were taken out of the menu.
+        let paused = MenuState { status: Some(Status::Paused { until: None }), ..quiet };
+        assert_eq!(items(&paused)[..4], [StatusLine, Separator(0), Resume, Separator(1)]);
     }
 
     #[test]
@@ -482,16 +475,14 @@ mod tests {
         let all = all_items();
         for status in [Status::Idle, Status::Paused { until: None }, Status::Recording { app: None }] {
             for mic_access in [MicAccess::Allowed, MicAccess::NotAsked, MicAccess::Denied] {
-                let state = MenuState {
-                    status: Some(status.clone()),
-                    mic_access,
-                    problem: Some("x".into()),
-                    clips_today: 0,
-                };
-                let shown = items(&state);
-                // In the menu's own order, so hiding the rest gives exactly this list.
-                let in_menu: Vec<Item> = all.iter().copied().filter(|which| shown.contains(which)).collect();
-                assert_eq!(in_menu, shown);
+                for (pauses, in_dock) in [(true, false), (false, true)] {
+                    let state =
+                        MenuState { status: Some(status.clone()), mic_access, problem: Some("x".into()), pauses, in_dock };
+                    let shown = items(&state);
+                    // In the menu's own order, so hiding the rest gives exactly this list.
+                    let in_menu: Vec<Item> = all.iter().copied().filter(|which| shown.contains(which)).collect();
+                    assert_eq!(in_menu, shown);
+                }
             }
         }
         for (index, which) in all.iter().enumerate() {
@@ -521,13 +512,6 @@ mod tests {
             "Not recording in <com.apple.Safari> while the sound is on speakers"
         );
         assert_eq!(status_line(None, now, |id| id.into(), |_| String::new()), "Not running");
-    }
-
-    #[test]
-    fn clips_are_counted_in_words() {
-        assert_eq!(today_line(0), "Today: no clips yet");
-        assert_eq!(today_line(1), "Today: 1 clip");
-        assert_eq!(today_line(12), "Today: 12 clips");
     }
 
     #[test]

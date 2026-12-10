@@ -3,7 +3,8 @@
 //! (`form.rs`).
 //!
 //! - **General:** the microphone, how long recordings are kept, when the day's speech is
-//!   scored and by which engine, and whether the app is in the Dock.
+//!   scored and by which engine, the folder of the recordings, and whether the app is in
+//!   the Dock and its menu offers to pause.
 //! - **Meetings:** whether a person's own side of meetings is recorded, and whether where
 //!   the sound goes now counts as headphones.
 //! - **Progress:** the day's goal, whether a history of words is kept, whether a copy of it
@@ -135,6 +136,8 @@ pub struct SettingsValues {
     pub output: Option<Output>,
     /// Whether the app is in the Dock too.
     pub dock: bool,
+    /// Whether the menu bar item's menu offers to pause.
+    pub pauses: bool,
     /// Words to practise in a day.
     pub goal: u32,
     /// Whether a history of words is kept, and whether a copy of it goes to iCloud Drive.
@@ -194,6 +197,7 @@ impl SettingsValues {
             output: output
                 .map(|output| Output { name: output.name.clone(), headphones: settings.is_headphones(output) }),
             dock: settings.show_in_dock,
+            pauses: settings.pause_in_menu,
             goal: settings.daily_goal,
             history: settings.keep_history,
             copy: settings.history_copy,
@@ -288,6 +292,10 @@ pub enum Change {
     /// Where the sound goes now is headphones, or is not.
     Headphones(bool),
     Dock(bool),
+    /// The menu offers to pause, or does not.
+    Pauses(bool),
+    /// Show the folder of the recordings in the Finder. Changes no setting.
+    ShowRecordings,
     Goal(u32),
     History(bool),
     /// Keep a copy of the history in iCloud Drive, or stop keeping one.
@@ -309,6 +317,8 @@ impl Change {
             Change::Meetings(_) => "meetings",
             Change::Headphones(_) => "headphones",
             Change::Dock(_) => "dock",
+            Change::Pauses(_) => "pauses in the menu",
+            Change::ShowRecordings => "show recordings",
             Change::Goal(_) => "daily goal",
             Change::History(_) => "history",
             Change::Copy(_) => "history copy",
@@ -320,8 +330,9 @@ impl Change {
     /// what "headphones" was said of.
     pub fn apply_to(&self, settings: &mut Settings, output: Option<&SoundOutput>) {
         match self {
-            Change::Looked | Change::Install | Change::ClearHistory => {}
+            Change::Looked | Change::Install | Change::ClearHistory | Change::ShowRecordings => {}
             Change::Dock(on) => settings.show_in_dock = *on,
+            Change::Pauses(on) => settings.pause_in_menu = *on,
             Change::Goal(words) => settings.daily_goal = *words,
             Change::History(on) => {
                 settings.keep_history = *on;
@@ -356,6 +367,8 @@ mod tag {
     pub const HISTORY: isize = 10;
     pub const COPY: isize = 11;
     pub const CLEAR: isize = 12;
+    pub const PAUSES: isize = 13;
+    pub const RECORDINGS: isize = 14;
     /// The toolbar items: `PANE + n` for the nth pane.
     pub const PANE: isize = 100;
 }
@@ -521,6 +534,7 @@ struct Controls {
     headphones: Option<Retained<NSSwitch>>,
     now: Retained<NSTextField>,
     dock: Retained<NSSwitch>,
+    pauses: Retained<NSSwitch>,
     goal: Retained<NSPopUpButton>,
     history: Retained<NSSwitch>,
     copy: Retained<NSSwitch>,
@@ -660,6 +674,8 @@ fn change_for(open: &Open, tag: isize) -> Option<Change> {
         tag::MEETINGS => Change::Meetings(form::is_on(&controls.meetings)),
         tag::HEADPHONES => Change::Headphones(form::is_on(controls.headphones.as_ref()?)),
         tag::DOCK => Change::Dock(form::is_on(&controls.dock)),
+        tag::PAUSES => Change::Pauses(form::is_on(&controls.pauses)),
+        tag::RECORDINGS => Change::ShowRecordings,
         tag::GOAL => Change::Goal(goal_at(open.shown.goal, index(&controls.goal))),
         tag::HISTORY => Change::History(form::is_on(&controls.history)),
         tag::COPY => Change::Copy(form::is_on(&controls.copy)),
@@ -727,10 +743,17 @@ fn time_field(mtm: MainThreadMarker, at: (u32, u32), target: &ActionTarget) -> R
     field
 }
 
-/// The General pane and its controls: the microphone, the retention, the time, the engine
-/// and the Dock switch.
-type General =
-    (Form, Retained<NSPopUpButton>, Retained<NSPopUpButton>, Retained<NSDatePicker>, Retained<NSPopUpButton>, Retained<NSSwitch>);
+/// The General pane and its controls: the microphone, the retention, the time, the engine,
+/// and the switches of the Dock and of the menu's pauses.
+type General = (
+    Form,
+    Retained<NSPopUpButton>,
+    Retained<NSPopUpButton>,
+    Retained<NSDatePicker>,
+    Retained<NSPopUpButton>,
+    Retained<NSSwitch>,
+    Retained<NSSwitch>,
+);
 
 fn scorer_index(scorer: ScorerKind) -> usize {
     ScorerKind::ALL.iter().position(|kind| *kind == scorer).unwrap_or(0)
@@ -769,6 +792,9 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
              after this. A week unless you choose otherwise; three weeks is the longest. A shorter time takes \
              effect within six hours.",
         ),
+        // Showing a folder needs nothing of the capture service.
+        Row::new("Recordings on this Mac", Some(view(&form::button(mtm, "Show in Finder", target, tag::RECORDINGS))))
+            .detail("The folder of the clips still kept, a folder for each day."),
         Row::new("Score each day's speech at", Some(view(&nightly))).detail(
             "The transcriber and the scoring engine run then, at low priority. A Mac asleep at that time runs \
              them when it wakes.",
@@ -790,11 +816,18 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     form.group(rows);
     let dock = form::switch(mtm, values.dock, target, tag::DOCK);
     dock.setEnabled(values.running);
-    form.group(vec![Row::new("Show in the Dock", Some(view(&dock))).detail(
-        "A click on the Dock icon opens the report. The menu bar item stays either way.",
-    )]);
+    let pauses = form::switch(mtm, values.pauses, target, tag::PAUSES);
+    pauses.setEnabled(values.running);
+    form.group(vec![
+        Row::new("Show in the Dock", Some(view(&dock)))
+            .detail("A click on the Dock icon opens the window. The menu bar item stays either way."),
+        Row::new("Show Pause in the menu", Some(view(&pauses))).detail(
+            "The menu bar item offers to pause recording for an hour, until tomorrow, or until you resume. A \
+             pause can be ended there either way.",
+        ),
+    ]);
     form.footnote("Recordings stay on this Mac.", None);
-    (form, microphone, retention, nightly, scorer, dock)
+    (form, microphone, retention, nightly, scorer, dock, pauses)
 }
 
 /// The Progress pane and its controls: the goal, the history and its copy.
@@ -877,12 +910,14 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
         let (view, height) = form.finish();
         PaneView { pane, view: view.into_super(), height }
     };
-    let (general_form, microphone, retention, nightly, scorer, dock) = general(mtm, values, target);
+    let (general_form, microphone, retention, nightly, scorer, dock, pauses) = general(mtm, values, target);
     let (meetings_form, meetings, headphones, now) = meetings(mtm, values, target);
     let (progress_form, goal, history, copy) = progress(mtm, values, target);
     let panes =
         vec![pane(Pane::General, general_form), pane(Pane::Meetings, meetings_form), pane(Pane::Progress, progress_form)];
-    (panes, Controls { microphone, retention, nightly, scorer, meetings, headphones, now, dock, goal, history, copy })
+    let controls =
+        Controls { microphone, retention, nightly, scorer, meetings, headphones, now, dock, pauses, goal, history, copy };
+    (panes, controls)
 }
 
 /// Opens the window (or brings it to the front) with `values`; each change a person makes
@@ -1022,6 +1057,7 @@ pub fn apply(values: SettingsValues) {
         }
         controls.now.setStringValue(&NSString::from_str(now_line(values.meetings, values.output.as_ref())));
         form::set_switch(&controls.dock, values.dock);
+        form::set_switch(&controls.pauses, values.pauses);
         controls.goal.selectItemAtIndex(goal_items(values.goal).1 as isize);
         form::set_switch(&controls.history, values.history);
         form::set_switch(&controls.copy, values.copy);
@@ -1102,6 +1138,8 @@ mod tests {
             tag::HISTORY,
             tag::COPY,
             tag::CLEAR,
+            tag::PAUSES,
+            tag::RECORDINGS,
         ];
         for (index, control) in controls.iter().enumerate() {
             assert_eq!(Pane::of_item_tag(*control), None);
@@ -1180,7 +1218,7 @@ mod tests {
         let before = settings.clone();
 
         // What asks for something to be done changes no setting.
-        for change in [Change::Looked, Change::Install, Change::ClearHistory] {
+        for change in [Change::Looked, Change::Install, Change::ClearHistory, Change::ShowRecordings] {
             change.apply_to(&mut settings, Some(&display));
             assert_eq!(settings, before, "{change:?}");
         }
@@ -1206,7 +1244,8 @@ mod tests {
         Change::Dock(true).apply_to(&mut settings, None);
         Change::Goal(15).apply_to(&mut settings, None);
         Change::Copy(true).apply_to(&mut settings, None);
-        assert!(settings.show_in_dock && settings.history_copy);
+        Change::Pauses(false).apply_to(&mut settings, None);
+        assert!(settings.show_in_dock && settings.history_copy && !settings.pause_in_menu);
         assert_eq!(settings.daily_goal, 15);
         // A history that is not kept has no copy, and a copy cannot be asked for without one.
         Change::History(false).apply_to(&mut settings, None);
@@ -1225,7 +1264,7 @@ mod tests {
         assert_eq!((values.scorer, values.missing), (ScorerKind::Pronunciada, None));
         assert_eq!(values.output, Some(Output { name: "Display".into(), headphones: true }));
         assert_eq!(SettingsValues::new(&settings, true, Vec::new(), None, None, Install::Idle, Drive::Ready).output, None);
-        assert_eq!((values.dock, values.goal, values.history, values.copy), (false, 10, true, false));
+        assert_eq!((values.dock, values.pauses, values.goal, values.history, values.copy), (false, true, 10, true, false));
     }
 
     #[test]
@@ -1280,7 +1319,7 @@ mod tests {
         let shown = values();
         let flipped = SettingsValues { meetings: true, retention_days: 2, nightly_at: (5, 0), ..shown.clone() };
         assert_eq!(shown.shape(), flipped.shape(), "a switch, a pop-up and the time change in place");
-        let flipped = SettingsValues { dock: true, history: false, goal: 20, ..shown.clone() };
+        let flipped = SettingsValues { dock: true, pauses: false, history: false, goal: 20, ..shown.clone() };
         assert_eq!(shown.shape(), flipped.shape(), "switches and a goal of the list change in place");
         let off = SettingsValues { drive: Drive::Off, ..shown.clone() };
         assert_ne!(shown.shape(), off.shape(), "the copy's row says that iCloud Drive is off");

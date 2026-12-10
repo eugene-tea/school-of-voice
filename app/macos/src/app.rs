@@ -25,7 +25,6 @@ use objc2_foundation::{
     NSString, NSURL,
 };
 use sov_core::capture::{self, CaptureHandle, Deps, Event};
-use sov_core::paths::local_date;
 use sov_core::settings::Pause;
 use sov_core::retention::PurgeReport;
 use sov_core::{DataPaths, Db, Settings, UnixMillis, now_ms};
@@ -47,8 +46,6 @@ struct App {
     state: MenuState,
     capture: Option<CaptureHandle>,
     paths: DataPaths,
-    /// For reading only: the capture service is the one writer.
-    db: Option<Db>,
     /// The settings as the Settings window shows them: read once at launch, and changed
     /// here in the moment a change goes to their one writer. Never read again: the writer
     /// keeps a change a moment after it is made, and a read in between would put a switch
@@ -214,12 +211,10 @@ impl App {
         self.status_item.update(self.mtm, &self.state, now_ms(), app_name, clock);
     }
 
-    fn count_today(&mut self) {
-        let Some(db) = &self.db else { return };
-        let today = local_date(now_ms());
-        let count = db.conn().query_row("SELECT COUNT(*) FROM clips WHERE local_date = ?1", [today], |row| row.get(0));
-        if let Ok(count) = count {
-            self.state.clips_today = count;
+    /// Shows the folder of the recordings in the Finder.
+    fn show_recordings(&self) {
+        if let Some(path) = self.paths.clips_dir().to_str() {
+            NSWorkspace::sharedWorkspace().openURL(&NSURL::fileURLWithPath(&NSString::from_str(path)));
         }
     }
 
@@ -314,6 +309,8 @@ impl App {
         } else if change == Change::ClearHistory {
             tracing::info!("the history was cleared in Settings");
             self.clear_history();
+        } else if change == Change::ShowRecordings {
+            self.show_recordings();
         } else if self.capture.is_some() {
             // The log says that it was changed, not to which device.
             tracing::info!(what = change.kind(), "a setting was changed");
@@ -325,7 +322,15 @@ impl App {
                 // records from the microphone that was.
                 Change::Scorer(scorer) => crate::report_window::set_scorer(self.mtm, *scorer),
                 Change::Microphone(device) => crate::report_window::set_microphone(device.clone()),
-                Change::Dock(on) => show_in_dock(self.mtm, *on),
+                Change::Dock(on) => {
+                    show_in_dock(self.mtm, *on);
+                    self.state.in_dock = *on;
+                    self.refresh();
+                }
+                Change::Pauses(on) => {
+                    self.state.pauses = *on;
+                    self.refresh();
+                }
                 Change::Goal(_) | Change::History(_) | Change::RetentionDays(_) => {
                     crate::report_window::settings_changed(self.mtm, &self.settings);
                 }
@@ -358,7 +363,6 @@ impl App {
             Event::ClipSaved { clip } => {
                 tracing::info!(id = clip.id, ms = clip.duration_ms, app = ?clip.bundle_id, "clip kept");
                 self.state.problem = None;
-                self.count_today();
             }
             Event::ClipDiscarded { reason, recorded_ms } => {
                 tracing::info!(?reason, ms = recorded_ms, "recording not kept");
@@ -373,7 +377,6 @@ impl App {
                     tracing::warn!("purge: {problem}");
                 }
                 crate::log::purge(&log_dir(), now_ms());
-                self.count_today();
             }
             Event::Output { output } => {
                 self.sound = output;
@@ -396,10 +399,9 @@ impl App {
         };
         match action {
             MenuAction::Opening => {
-                // Access may have been given or taken in System Settings meanwhile, and the
-                // day may have turned.
+                // Access may have been given or taken in System Settings meanwhile, and a
+                // pause "until tomorrow" reads differently once the day has turned.
                 self.state.mic_access = mic_access::status();
-                self.count_today();
                 self.refresh();
             }
             MenuAction::PauseForAnHour => pause(self, Pause::Until { at: now_ms() + 3_600_000 }),
@@ -425,11 +427,6 @@ impl App {
                     });
                 };
                 crate::report_window::show(self.mtm, Box::new(save));
-            }
-            MenuAction::ShowClips => {
-                if let Some(path) = self.paths.clips_dir().to_str() {
-                    NSWorkspace::sharedWorkspace().openURL(&NSURL::fileURLWithPath(&NSString::from_str(path)));
-                }
             }
             MenuAction::About => crate::about::show(self.mtm),
             MenuAction::OpenSettings => {
@@ -552,8 +549,9 @@ fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, target: &MainMe
             report_does("Add Bookmark", "d", Command::Bookmark),
         ],
     );
-    // In the Dock the menus show, and the report is what the app is for: a way back to it.
-    let report = ours("Report", sel!(openReport:), "0");
+    // In the Dock the menus show, and the window is what the app is for: a way back to it,
+    // under the name in its title bar.
+    let report = ours("School of Voice", sel!(openReport:), "0");
     add("Window", &[entry("Minimize", sel!(performMiniaturize:), "m"), NSMenuItem::separatorItem(mtm), report]);
     app.setMainMenu(Some(&bar));
 }
@@ -733,14 +731,14 @@ pub fn run() -> ExitCode {
         }
     };
 
-    let db = Db::open(&paths.db()).ok();
-    let settings = db.as_ref().and_then(|db| db.load_settings().ok()).unwrap_or_default();
+    let settings = Db::open(&paths.db()).and_then(|db| db.load_settings()).unwrap_or_default();
+    state.pauses = settings.pause_in_menu;
+    state.in_dock = settings.show_in_dock;
     let mut this = App {
         mtm,
         status_item: StatusItem::new(mtm),
         state,
         capture,
-        db,
         settings,
         sound: None,
         microphones: Vec::new(),
@@ -750,7 +748,6 @@ pub fn run() -> ExitCode {
         _lock: lock,
     };
     show_in_dock(mtm, this.settings.show_in_dock);
-    this.count_today();
     this.refresh();
     let ask = this.state.mic_access == MicAccess::NotAsked && std::env::var_os(NO_PROMPT).is_none();
     APP.with(|slot| *slot.borrow_mut() = Some(this));

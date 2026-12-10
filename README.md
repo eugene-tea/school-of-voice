@@ -41,8 +41,8 @@ are on the [releases page](https://github.com/eugene-tea/school-of-voice/release
 
 ## The report
 
-**Open Report…** in the menu (or opening the app again) shows the day in the manner of the
-Dictionary app: a sidebar of words, and a word's page beside it set like a dictionary entry.
+**Open School of Voice** in the menu (or opening the app again) shows the day in the manner
+of the Dictionary app: a sidebar of words, and a word's page beside it set like a dictionary entry.
 
 The sidebar starts with three rows that stay in sight while the list under them scrolls:
 **Summary** (where you stand over the weeks), the day (Today, Yesterday, or its date) and
@@ -219,12 +219,14 @@ It is the ring of the app icon's θ, and what is inside the ring says what the a
 It has the colour of the items beside it in every state, light or dark by what is behind
 the menu bar.
 
-The menu says the same in words, counts the day's clips, and has **Pause for an Hour**,
-**Pause Until Tomorrow**, **Pause** (and **Resume** while paused), **Open Report…**, **Show
-Clips in Finder**, **About School of Voice**, **Settings…** and **Quit School of Voice**.
+The menu says the same in words, and has **Pause for an Hour**, **Pause Until Tomorrow**,
+**Pause** (and **Resume** while paused), **Open School of Voice**, **Settings…**, **About
+School of Voice** and **Quit School of Voice**. If you never pause, **Show Pause in the
+menu** in Settings takes the three pauses out; a pause going on can still be ended there.
 
 With **Show in the Dock** turned on in Settings the app is in the Dock as well: a click on
-its icon opens the report. The menu bar item stays either way.
+its icon opens the window, and **About School of Voice** is in the app's own menu, where
+every app has it. The menu bar item stays either way.
 
 ## Settings
 
@@ -234,7 +236,8 @@ three panes.
 - **General:** the microphone (the system's default unless you choose one), how long
   recordings are kept (a day to a week, or two or three weeks), when the day's speech is
   scored, and by which engine. When the engine chosen is not on the Mac, a row under it
-  says so and has **Install**. **Show in the Dock** is here too.
+  says so and has **Install**. **Show in Finder** opens the folder of the recordings.
+  **Show in the Dock** and **Show Pause in the menu** are here too.
 - **Meetings:** **Record my side of meetings**, and whether where the sound goes now counts
   as headphones. A line under them says what would happen to a meeting held now.
 - **Progress:** the daily goal, **Keep a history of words**, **Keep a copy in iCloud
