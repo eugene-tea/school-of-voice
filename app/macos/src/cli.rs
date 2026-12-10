@@ -417,9 +417,7 @@ fn report(args: &[String]) -> Outcome {
     let settings = db.load_settings().map_err(text)?;
     let date = match args.first() {
         Some(date) => date.clone(),
-        None => report::latest_date(&db, &settings)
-            .map_err(text)?
-            .ok_or_else(|| format!("{} has scored nothing yet: school-of-voice nightly", settings.scorer.name()))?,
+        None => report::latest_date(&db).map_err(text)?.ok_or("nothing has been scored yet: school-of-voice nightly")?,
     };
     let report = report::load(&db, &date, &settings).map_err(text)?;
     let Some(overall) = report.overall() else {
@@ -427,10 +425,11 @@ fn report(args: &[String]) -> Outcome {
         return Ok(());
     };
     println!(
-        "{date}: {} words in {} clips, {:.0}% of them clear",
+        "{date}: {} words in {} clips, {:.0}% of them clear, scored by {}",
         report.words,
         report.clips,
-        overall * 100.0
+        overall * 100.0,
+        report.engine.name()
     );
     let name = |ipa: &str| if ipa == STRESS { "word stress".to_owned() } else { format!("/{ipa}/, {}", sounds::label(ipa)) };
     if !report.sounds.is_empty() {
@@ -528,17 +527,25 @@ fn progress(args: &[String]) -> Outcome {
     if let Some(id) = args.iter().find(|arg| *arg != "--json") {
         settings.scorer = ScorerKind::from_id(id).ok_or_else(|| format!("no engine is called {id}: {}", engine_ids()))?;
     }
-    let standing = history::load(&db, &settings, &local_date(now_ms())).map_err(text)?;
+    // An engine that is named is shown by its own numbers, with or without any; else the
+    // one chosen, or while it has no history the one that has.
+    let today = local_date(now_ms());
+    let standing = match args.iter().any(|arg| arg != "--json") {
+        true => history::load_by(&db, &settings, &today, settings.scorer),
+        false => history::load(&db, &settings, &today),
+    }
+    .map_err(text)?;
+    let engine = ScorerKind::from_id(&standing.engine).unwrap_or(settings.scorer);
     if json {
         println!("{}", history::to_json(&standing).map_err(text)?);
         return Ok(());
     }
     let Some(first) = standing.days.first() else {
-        println!("{}: nothing is kept yet", settings.scorer.name());
+        println!("{}: nothing is kept yet", engine.name());
         return Ok(());
     };
     let hundred = |rating: Option<f64>| rating.map_or_else(|| "-".to_owned(), |rating| format!("{:.0}", rating * 100.0));
-    println!("{}, kept since {}", settings.scorer.name(), first.date);
+    println!("{}, kept since {}", engine.name(), first.date);
     if let Some(today) = standing.today() {
         println!(
             "today: {} of {} words, {} tries, {} on average",

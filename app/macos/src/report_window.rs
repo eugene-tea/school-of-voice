@@ -57,7 +57,7 @@ use crate::chart::{self, ChartView};
 use crate::engines;
 use crate::names::app_name;
 use crate::practice::{self, Outcome, Recording, SharedEngine};
-use crate::report_model::{self, Glossary, Lists, Page, Place, Row, Speech, Target, Tile, Trail, Work};
+use crate::report_model::{self, Borrowed, Glossary, Lists, Page, Place, Row, Speech, Target, Tile, Trail, Work};
 use crate::sound::{self, Player};
 
 /// The sidebar's width when the window first opens; a person can drag it between the two
@@ -108,8 +108,12 @@ struct State {
     save: SaveSettings,
     dates: Vec<String>,
     report: Option<Report>,
-    /// Where the person stands over the weeks, by the engine chosen; renewed after each try.
+    /// Where the person stands over the weeks, by the engine chosen or, while that one has
+    /// no history, by one that has; renewed after each try.
     standing: Option<Standing>,
+    /// Where they stand by the other engines that have a history: for a word the first has
+    /// nothing of.
+    elsewhere: Vec<Standing>,
     /// The bookmarks, the words to practise again and what a search found, as listed. The
     /// first two are as they were when the day was opened, with new bookmarks added: a word
     /// does not leave a list under the person who is on its page.
@@ -1068,18 +1072,47 @@ fn settle_speech(state: &mut State) {
     }
 }
 
+/// The engine whose numbers `standing` is made of.
+fn engine_of(standing: &Standing, chosen: ScorerKind) -> ScorerKind {
+    ScorerKind::from_id(&standing.engine).unwrap_or(chosen)
+}
+
+/// Reads where the person stands: by the engine to show, and by the others that have a
+/// history too.
+fn read_standing(state: &mut State) {
+    let today = local_date(now_ms());
+    state.standing = state.db.as_ref().and_then(|db| history::load(db, &state.settings, &today).ok());
+    let shown = state.standing.as_ref().map(|standing| engine_of(standing, state.settings.scorer));
+    state.elsewhere = match &state.db {
+        Some(db) => ScorerKind::ALL
+            .into_iter()
+            .filter(|kind| Some(*kind) != shown)
+            .filter_map(|kind| history::load_by(db, &state.settings, &today, kind).ok())
+            .filter(|standing| !standing.days.is_empty())
+            .collect(),
+        None => Vec::new(),
+    };
+}
+
+/// The settings to read kept scores by: the chosen ones, with the engine whose scores the
+/// day shown is made of.
+fn reading(state: &State) -> Settings {
+    let scorer = state.report.as_ref().map_or(state.settings.scorer, |report| report.engine);
+    Settings { scorer, ..state.settings.clone() }
+}
+
 /// The chart of speech for the stretch the window is on.
 fn speech_of(state: &State, standing: &Standing) -> Option<Speech> {
     let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
     let span = state.settings.speech_span;
     let anchor = state.speech_anchor.min(today);
     let hours = match (span, &state.db) {
-        (Span::Day, Some(db)) => history::hours(db, state.settings.scorer.id(), &anchor.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+        (Span::Day, Some(db)) => history::hours(db, &standing.engine, &anchor.format("%Y-%m-%d").to_string()).unwrap_or_default(),
         _ => Vec::new(),
     };
     let trend = trend::trend(span, anchor, today, &standing.days, &hours, week_start());
     let rated_ever = standing.days.iter().any(|day| day.score_words > 0);
-    Some(report_model::speech(&trend, state.settings.scorer, &hour_name, state.settings.retention_days, rated_ever))
+    Some(report_model::speech(&trend, engine_of(standing, state.settings.scorer), &hour_name, state.settings.retention_days, rated_ever))
 }
 
 /// A row of words side by side, each a choice of one: the spans of the chart, the orders
@@ -1305,20 +1338,41 @@ fn day_clock(at: sov_core::UnixMillis) -> String {
 /// The page of `word`, wherever it was chosen: as the day's list has it; else every time it
 /// is still kept; else what the history has of it; else its name and the buttons.
 fn page_of_word(state: &State, word: &str) -> Page {
-    let scorer = state.settings.scorer;
+    let chosen = state.settings.scorer;
     let db = state.db.as_ref();
     let transcript = |clip| db.and_then(|db| db.transcript(clip).ok().flatten());
-    let followed = state.standing.as_ref().and_then(|standing| standing.word(word));
+    // The word's history by the engine shown, else by another that has one of it.
+    let followed = state
+        .standing
+        .iter()
+        .chain(&state.elsewhere)
+        .find_map(|standing| Some((standing.word(word)?, engine_of(standing, chosen))));
+    let whose = |engine| report_model::borrowed(Borrowed::Word, engine, chosen);
     let of_the_day = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == word));
     let mut page = match of_the_day {
         Some(focus) => report_model::word_page(focus, transcript, app_name, crate::app::clock),
-        None => match db.and_then(|db| report::find_word(db, word, &state.settings).ok().flatten()) {
+        None => match db.and_then(|db| report::find_word(db, word, &reading(state)).ok().flatten()) {
             Some(found) => report_model::found_word_page(&found, transcript, app_name, day_clock),
-            None => return followed.map_or_else(|| report_model::plain_word_page(word), |word| report_model::again_page(word, scorer)),
+            None => {
+                return followed.map_or_else(
+                    || report_model::plain_word_page(word),
+                    |(word, engine)| {
+                        let mut page = report_model::again_page(word, engine);
+                        if let (Some(whose), Some(section)) = (whose(engine), page.sections.last_mut()) {
+                            section.text = format!("{} {whose}", section.text).trim().to_owned();
+                        }
+                        page
+                    },
+                );
+            }
         },
     };
-    if let Some(history) = followed {
-        page.sections.push(report_model::history_section(history, scorer));
+    if let Some((history, engine)) = followed {
+        let mut section = report_model::history_section(history, engine);
+        if let Some(whose) = whose(engine) {
+            section.text = format!("{} {whose}", section.text).trim().to_owned();
+        }
+        page.sections.push(section);
     }
     page
 }
@@ -1336,7 +1390,11 @@ fn show_page(mtm: MainThreadMarker) {
         state.page = match (&state.report, row, word) {
             (_, Some(Row::Summary), _) => match &state.standing {
                 Some(standing) => {
-                    let mut page = report_model::progress_page(standing, scorer, state.settings.keep_history);
+                    let kept = engine_of(standing, scorer);
+                    let mut page = report_model::progress_page(standing, kept, state.settings.keep_history);
+                    if let Some(whose) = report_model::borrowed(Borrowed::History, kept, scorer) {
+                        page.summary = format!("{} {whose}", page.summary);
+                    }
                     page.speech = speech_of(state, standing);
                     page
                 }
@@ -1346,7 +1404,8 @@ fn show_page(mtm: MainThreadMarker) {
             (_, Some(Row::Bookmarks), None) => {
                 let order = state.settings.bookmarks_order;
                 let marked = state.standing.as_ref().map(|standing| history::marked(standing, order)).unwrap_or_default();
-                report_model::bookmarks_page(&marked, order, scorer)
+                let kept = state.standing.as_ref().map_or(scorer, |standing| engine_of(standing, scorer));
+                report_model::bookmarks_page(&marked, order, kept)
             }
             (_, Some(Row::FoundSentence(index)), _) => {
                 let found = state.lists.found.as_ref().and_then(|found| found.sentences.get(index));
@@ -1357,7 +1416,13 @@ fn show_page(mtm: MainThreadMarker) {
                 report.sounds.get(index).map(report_model::sound_page).unwrap_or_default()
             }
             (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
-            (Some(report), _, _) => report_model::overview(report, &local_date(now_ms())),
+            (Some(report), _, _) => {
+                let mut page = report_model::overview(report, &local_date(now_ms()));
+                if let Some(whose) = report_model::borrowed(Borrowed::Day, report.engine, scorer) {
+                    page.summary = format!("{} {whose}", page.summary);
+                }
+                page
+            }
             (None, _, _) => report_model::empty_page(),
         };
         state.best = state.page.practice.as_deref().and_then(|word| {
@@ -1703,15 +1768,15 @@ fn load(mtm: MainThreadMarker, date: Option<String>) {
     let Some((views, _)) = views() else { return };
     let shown = with_state(|state| {
         let was = place_now(state).map(|place| place.target);
-        let scorer = state.settings.scorer.id();
-        state.dates = state.db.as_ref().and_then(|db| db.scored_dates(scorer).ok()).unwrap_or_default();
+        state.dates = state.db.as_ref().and_then(|db| report::dates(db).ok()).unwrap_or_default();
         let date = date.filter(|date| state.dates.contains(date)).or_else(|| state.dates.first().cloned());
         state.report = match (&state.db, &date) {
             (Some(db), Some(date)) => report::load(db, date, &state.settings).ok(),
             _ => None,
         };
         let today = local_date(now_ms());
-        state.standing = state.db.as_ref().and_then(|db| history::load(db, &state.settings, &today).ok());
+        read_standing(state);
+        let scorer = reading(state).scorer.id();
         let limit = state.settings.report_words as usize;
         let standing = state.standing.as_ref();
         state.marked = standing.map(|standing| standing.bookmarks.iter().cloned().collect()).unwrap_or_default();
@@ -1729,7 +1794,7 @@ fn load(mtm: MainThreadMarker, date: Option<String>) {
         state.recording = None;
         state.day_titles = state.dates.iter().map(|date| report_model::day_title(date, &today)).collect();
         state.day_chosen = date.and_then(|date| state.dates.iter().position(|d| *d == date)).unwrap_or(0);
-        report_model::subtitle(state.report.as_ref(), state.settings.scorer)
+        report_model::subtitle(state.report.as_ref(), reading(state).scorer)
     });
     let Some(subtitle) = shown else { return };
     views.window.setSubtitle(&ns(&subtitle));
@@ -1746,7 +1811,7 @@ fn look_for(mtm: MainThreadMarker, query: &str) {
         }
         state.query = query;
         state.lists.found = match (&state.db, state.query.is_empty()) {
-            (Some(db), false) => search::search(db, state.settings.scorer.id(), &state.query, FOUND).ok(),
+            (Some(db), false) => search::search(db, reading(state).scorer.id(), &state.query, FOUND).ok(),
             _ => None,
         };
         rebuild_rows(state);
@@ -2011,10 +2076,7 @@ fn practise(mtm: MainThreadMarker) {
                         state.attempt = Some((said, outcome));
                         // The try is in the history now: the word's page and the progress
                         // page count it.
-                        let today = local_date(now_ms());
-                        if let Some(standing) = state.db.as_ref().and_then(|db| history::load(db, &state.settings, &today).ok()) {
-                            state.standing = Some(standing);
-                        }
+                        read_standing(state);
                     });
                     if let Some(mtm) = MainThreadMarker::new() {
                         show_page(mtm);
@@ -2435,6 +2497,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         save,
         dates: Vec::new(),
         standing: None,
+        elsewhere: Vec::new(),
         lists: Lists::default(),
         marked: HashSet::new(),
         day_titles: Vec::new(),

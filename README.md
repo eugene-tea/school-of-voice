@@ -130,9 +130,12 @@ engines, chosen in Settings:
   fluent speakers too, and its hearing is wrong about one sound in ten by its authors' own
   count.
 
-Each engine keeps its own scores. After another is chosen, the clips still kept are scored
-by it at the next run (or with the **Score** button under the report's list), and the
-report shows that engine's words, so the same days can be looked at through both.
+Each engine keeps its own scores, on its own scale, and every number is kept with the name
+of the engine that gave it. After another is chosen, the clips still kept are scored by it
+at the next run (or with the **Score** button under the report's list). Until it has
+numbers of its own, the report goes on showing the other engine's, and says whose they are:
+a day it has not scored yet, the Summary while it has no history, a word it has not rated.
+The two are never put into one average or one chart.
 
 Neither is part of the app. **Install**, in Settings or at the foot of the report window,
 puts the transcriber and Pronunciada, with a Python of their own, into the data folder

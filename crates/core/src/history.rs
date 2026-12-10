@@ -36,7 +36,8 @@
 //! - **mastered**: clean in practice on the last two days it was practised, and not weak in
 //!   speech since.
 //!
-//! Each engine has its own history: their ratings are on different scales.
+//! Each engine has its own history: their ratings are on different scales. [`load`] shows
+//! the chosen engine's, or while it has none another's, under that engine's name.
 //!
 //! A copy of the history can be kept as one file in a folder that something else keeps
 //! safe (iCloud Drive on a Mac): [`sync`] takes in what the file has and the database has
@@ -420,14 +421,28 @@ pub fn standing(engine: &str, rows: &[WordDay], totals: &[DayTotal], today: &str
     Standing { engine: engine.to_owned(), today: today.to_owned(), goal, streak: streak(&days), days, words, next, bookmarks: Vec::new() }
 }
 
-/// Where a person stands with the engine chosen, from what is kept. The words they asked
-/// to have left out are left out here too.
+/// Where a person stands, from what is kept: with the engine chosen when it has a history,
+/// else with another that has (the standing names its engine), else with the one chosen
+/// and nothing to show. An engine that was chosen a moment ago has no history yet, and the
+/// one the person has is not to seem lost.
 pub fn load(db: &Db, settings: &Settings, today: &str) -> Result<Standing> {
-    let engine = settings.scorer.id();
+    for kind in settings.scorer.first() {
+        let standing = load_by(db, settings, today, kind)?;
+        if !standing.days.is_empty() {
+            return Ok(standing);
+        }
+    }
+    load_by(db, settings, today, settings.scorer)
+}
+
+/// Where a person stands by `kind`'s numbers alone. The words they asked to have left out
+/// are left out here too.
+pub fn load_by(db: &Db, settings: &Settings, today: &str, kind: ScorerKind) -> Result<Standing> {
+    let engine = kind.id();
     let mut rows = word_days(db, Some(engine))?;
     rows.retain(|row| !settings.ignore_words.iter().any(|ignored| ignored.eq_ignore_ascii_case(&row.word)));
     let totals = day_totals(db, Some(engine))?;
-    let mut standing = standing(engine, &rows, &totals, today, settings.daily_goal, settings.scorer.clean_rating());
+    let mut standing = standing(engine, &rows, &totals, today, settings.daily_goal, kind.clean_rating());
     standing.bookmarks = bookmarks(db)?;
     Ok(standing)
 }
@@ -1007,6 +1022,25 @@ mod tests {
         record_speech(&mut db, "2026-12-11", ENGINE, &[("thorough".to_owned(), 2, 2)], 10, 8, false).unwrap();
         assert!(word_days(&db, Some(ENGINE)).unwrap().iter().all(|day| day.word != "thorough"));
         assert_eq!(day_totals(&db, Some(ENGINE)).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn an_engine_without_a_history_shows_the_one_another_engine_has() {
+        let mut db = Db::open_in_memory().unwrap();
+        let other = Settings { scorer: ScorerKind::OpenPronounce, ..Settings::default() };
+        assert_eq!(load(&db, &other, "2026-12-10").unwrap().engine, "openpronounce", "nobody has one: the one chosen, empty");
+
+        record_speech(&mut db, "2026-12-09", ENGINE, &[("thorough".to_owned(), 3, 2)], 20, 15, true).unwrap();
+        let shown = load(&db, &other, "2026-12-10").unwrap();
+        assert_eq!(shown.engine, ENGINE, "the standing says whose numbers it is");
+        assert!(shown.word("thorough").is_some() && !shown.days.is_empty());
+        assert!(load_by(&db, &other, "2026-12-10", ScorerKind::OpenPronounce).unwrap().days.is_empty());
+
+        // The chosen engine's first number makes the standing its own.
+        record_try(&db, "2026-12-10", "openpronounce", "thorough", 0.7).unwrap();
+        let own = load(&db, &other, "2026-12-10").unwrap();
+        assert_eq!(own.engine, "openpronounce");
+        assert_eq!(load(&db, &Settings::default(), "2026-12-10").unwrap().engine, ENGINE);
     }
 
     #[test]

@@ -51,6 +51,13 @@ impl ScorerKind {
         Self::ALL.into_iter().find(|kind| kind.id() == id)
     }
 
+    /// Every engine, this one first: the order in which to look for numbers to show. What
+    /// another engine scored is still the person's, and is shown under that engine's name
+    /// where this one has nothing yet.
+    pub fn first(self) -> impl Iterator<Item = ScorerKind> {
+        std::iter::once(self).chain(Self::ALL.into_iter().filter(move |kind| *kind != self))
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             ScorerKind::Pronunciada => "Pronunciada",

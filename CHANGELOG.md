@@ -19,7 +19,9 @@ notarized.
 - **Scoring at night.** Each clip is transcribed on the Mac (Whisper) and each word is
   scored by one of two engines to choose between, Pronunciada and OpenPronounce. The
   engines are downloaded on request, about 1.9 GB (OpenPronounce 2.3 GB more), and that
-  step needs uv on the Mac.
+  step needs uv on the Mac. Each number is kept with the engine that gave it: after a
+  change of engine the report goes on showing the other one's, under its name, until the
+  new one has its own.
 - **The report**, a window in the manner of the Dictionary app: the day's weak words in
   four levels by how much evidence there is, and the sounds that are habits. A word's page
   marks the sound to work on, says how it is made, and lists the sentences you said the

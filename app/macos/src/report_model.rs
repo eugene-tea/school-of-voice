@@ -666,6 +666,28 @@ pub fn subtitle(report: Option<&Report>, scorer: ScorerKind) -> String {
     format!("{count} · scored by {}", scorer.name())
 }
 
+/// What numbers that are another engine's than the one chosen are of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Borrowed {
+    /// A day's scores.
+    Day,
+    /// Where the person stands over the weeks.
+    History,
+    /// One word's history.
+    Word,
+}
+
+/// The sentence a page adds where the numbers on it are `shown`'s and another engine is
+/// chosen: whose they are, and why the chosen one's are not there. Its scale is not the
+/// other's, so a number is never left without the name of the engine that gave it.
+pub fn borrowed(what: Borrowed, shown: ScorerKind, chosen: ScorerKind) -> Option<String> {
+    (shown != chosen).then(|| match what {
+        Borrowed::Day => format!("Scored by {}: {}, chosen in Settings, has not scored this day yet.", shown.name(), chosen.name()),
+        Borrowed::History => format!("{}, chosen in Settings, has no history yet: this is {}'s.", chosen.name(), shown.name()),
+        Borrowed::Word => format!("Rated by {}: {} has not rated this word yet.", shown.name(), chosen.name()),
+    })
+}
+
 /// The day as a whole.
 pub fn overview(report: &Report, today: &str) -> Page {
     let mut page = Page { title: day_title(&report.date, today), ..Page::default() };
@@ -1444,6 +1466,7 @@ mod tests {
 
     fn report(focus: Vec<FocusWord>, sounds: Vec<SoundHabit>) -> Report {
         Report {
+            engine: ScorerKind::Pronunciada,
             date: "2026-12-07".into(),
             clips: 4,
             words: 34,
@@ -1507,6 +1530,18 @@ mod tests {
             assert!(!row.is_content(), "{row:?}");
         }
         assert!(Bookmarks.is_place() && !Bookmarks.is_heading());
+        // Another engine's numbers say whose they are; the chosen one's need no word.
+        let (first, second) = (ScorerKind::Pronunciada, ScorerKind::OpenPronounce);
+        assert_eq!(borrowed(Borrowed::Day, first, first), None);
+        assert_eq!(
+            borrowed(Borrowed::Day, first, second).as_deref(),
+            Some("Scored by Pronunciada: OpenPronounce, chosen in Settings, has not scored this day yet.")
+        );
+        assert_eq!(
+            borrowed(Borrowed::History, first, second).as_deref(),
+            Some("OpenPronounce, chosen in Settings, has no history yet: this is Pronunciada's.")
+        );
+        assert_eq!(borrowed(Borrowed::Word, second, first).as_deref(), Some("Rated by OpenPronounce: Pronunciada has not rated this word yet."));
         // The anchors lead the list, and a search has none.
         assert_eq!(anchors(&[Summary, Day, Bookmarks, Level(1), Word(0)]), 3);
         assert_eq!(anchors(&[Bookmarks, AgainHeading, Again(0)]), 1);

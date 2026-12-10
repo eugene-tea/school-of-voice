@@ -36,6 +36,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::db::{DailyReport, WordRow};
+use crate::engine::ScorerKind;
 use crate::{Db, Result, Settings, UnixMillis};
 
 /// The engine's bar: below it a listener would probably not accept the word or the sound.
@@ -70,6 +71,8 @@ pub const STRESS: &str = "stress";
 pub struct Report {
     /// The day the report is of.
     pub date: String,
+    /// The engine whose scores it is made of.
+    pub engine: ScorerKind,
     /// Clips of that day with scored words.
     pub clips: usize,
     /// Words of that day that count, and how many of them a listener would accept.
@@ -210,15 +213,39 @@ pub fn window_start(date: &str) -> String {
         .unwrap_or_else(|_| date.to_owned())
 }
 
-/// The report of `date` from the words scored in the days up to it.
-pub fn load(db: &Db, date: &str, settings: &Settings) -> Result<Report> {
-    let rows = db.scored_words(settings.scorer.id(), &window_start(date), date)?;
-    Ok(build(&rows, date, &settings.ignore_words))
+/// The engine whose scores of `date` are shown: the one chosen when it has scored that
+/// day; else another that has; else the one chosen, with nothing to show.
+pub fn engine_of(db: &Db, date: &str, chosen: ScorerKind) -> Result<ScorerKind> {
+    for kind in chosen.first() {
+        if db.scored_dates(kind.id())?.iter().any(|scored| scored == date) {
+            return Ok(kind);
+        }
+    }
+    Ok(chosen)
 }
 
-/// The newest day the chosen engine has scores of, if any.
-pub fn latest_date(db: &Db, settings: &Settings) -> Result<Option<String>> {
-    Ok(db.scored_dates(settings.scorer.id())?.into_iter().next())
+/// The report of `date` from the words scored in the days up to it, by the engine whose
+/// scores of that day are shown ([`engine_of`]).
+pub fn load(db: &Db, date: &str, settings: &Settings) -> Result<Report> {
+    let engine = engine_of(db, date, settings.scorer)?;
+    let rows = db.scored_words(engine.id(), &window_start(date), date)?;
+    Ok(Report { engine, ..build(&rows, date, &settings.ignore_words) })
+}
+
+/// The days any engine has scores of, the newest first.
+pub fn dates(db: &Db) -> Result<Vec<String>> {
+    let mut dates = Vec::new();
+    for kind in ScorerKind::ALL {
+        dates.extend(db.scored_dates(kind.id())?);
+    }
+    dates.sort_by(|a, b| b.cmp(a));
+    dates.dedup();
+    Ok(dates)
+}
+
+/// The newest day any engine has scores of, if any.
+pub fn latest_date(db: &Db) -> Result<Option<String>> {
+    Ok(dates(db)?.into_iter().next())
 }
 
 /// A word as the report shows it, from every time it was said (`said`, not empty). `of_the_day`
@@ -407,6 +434,7 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
     clips.dedup();
     Report {
         date: date.to_owned(),
+        engine: ScorerKind::default(),
         clips: clips.len(),
         words: today.len(),
         accepted: today.iter().filter(|row| !is_weak(row)).count(),
@@ -751,10 +779,20 @@ mod tests {
         save_day(&mut db, &date, &Settings::default(), 5).unwrap();
 
         let kept = db.daily_report(&date, "pronunciada").unwrap().unwrap();
-        assert_eq!(latest_date(&db, &Settings::default()).unwrap(), Some(date.clone()));
-        let other = Settings { scorer: crate::engine::ScorerKind::OpenPronounce, ..Settings::default() };
-        assert_eq!(latest_date(&db, &other).unwrap(), None, "the other engine has scored nothing yet");
-        assert_eq!(load(&db, &date, &other).unwrap().words, 0);
+        assert_eq!(latest_date(&db).unwrap(), Some(date.clone()));
+        assert_eq!(dates(&db).unwrap(), std::slice::from_ref(&date));
+        // With the other engine chosen, which has scored nothing yet, the day is still
+        // shown, as the engine that scored it has it and under its name.
+        let other = Settings { scorer: ScorerKind::OpenPronounce, ..Settings::default() };
+        let shown = load(&db, &date, &other).unwrap();
+        assert_eq!((shown.engine, shown.words), (ScorerKind::Pronunciada, 2));
+        assert_eq!(load(&db, &date, &Settings::default()).unwrap().engine, ScorerKind::Pronunciada);
+        assert_eq!(engine_of(&db, "2001-01-01", ScorerKind::OpenPronounce).unwrap(), ScorerKind::OpenPronounce, "nobody's day");
+        // Once the chosen one has scored the day, the day is its own.
+        db.save_word_scores(clip, "openpronounce", &[row(0, 0.9)], 0.0, 0).unwrap();
+        let own = load(&db, &date, &other).unwrap();
+        assert_eq!((own.engine, own.words), (ScorerKind::OpenPronounce, 1));
+        db.conn().execute("DELETE FROM word_scores WHERE engine = 'openpronounce'", []).unwrap();
         assert_eq!((kept.overall_score, kept.clip_count), (Some(0.0), 1));
         assert!(kept.top_words.contains("\"think\""), "{}", kept.top_words);
         let (average, count): (f64, i64) = db
