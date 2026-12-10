@@ -27,7 +27,8 @@ use objc2_foundation::{
 use sov_core::capture::{self, CaptureHandle, Deps, Event};
 use sov_core::paths::local_date;
 use sov_core::settings::Pause;
-use sov_core::{DataPaths, Db, Settings, UnixMillis, now_ms, retention};
+use sov_core::retention::PurgeReport;
+use sov_core::{DataPaths, Db, Settings, UnixMillis, now_ms};
 use sov_platform::SoundOutput;
 use sov_platform::cpal_capture::{CpalCapture, input_devices};
 use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, exclude_from_backup, log_dir, sound_output};
@@ -363,14 +364,15 @@ impl App {
                 tracing::info!(?reason, ms = recorded_ms, "recording not kept");
             }
             Event::Purged { report } => {
-                tracing::info!(clips = report.clips, files = report.files, bytes = report.bytes, "purged");
+                // The service may say so after every purge: the log has a line for the ones
+                // that removed something.
+                if (PurgeReport { problems: Vec::new(), ..report.clone() }) != PurgeReport::default() {
+                    tracing::info!(clips = report.clips, files = report.files, bytes = report.bytes, "purged");
+                }
                 for problem in &report.problems {
                     tracing::warn!("purge: {problem}");
                 }
-                // The log says nothing of what was said, and is kept a week whatever is chosen
-                // for the recordings.
-                let cutoff = retention::cutoff(now_ms(), sov_core::DEFAULT_RETENTION_DAYS);
-                retention::purge_files_older_than(&log_dir(), cutoff);
+                crate::log::purge(&log_dir(), now_ms());
                 self.count_today();
             }
             Event::Output { output } => {

@@ -1,5 +1,5 @@
 //! The log: one file a day in `~/Library/Logs/School of Voice`, removed once it is a week
-//! old, whatever is chosen for the recordings.
+//! old ([`KEPT_DAYS`]), whatever is chosen for the recordings.
 //!
 //! It says what the app did (a clip of so many seconds was kept for such an app), never what
 //! was said: nothing here ever sees a transcript.
@@ -7,10 +7,20 @@
 use std::fs::File;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use sov_core::{UnixMillis, retention};
+
 use tracing_subscriber::EnvFilter;
+
+/// How many days a day's log is kept.
+pub const KEPT_DAYS: u32 = sov_core::DEFAULT_RETENTION_DAYS;
+
+/// Removes the logs in `dir` that are older than that, and gives how many went.
+pub fn purge(dir: &Path, now: UnixMillis) -> u64 {
+    retention::purge_files_older_than(dir, retention::cutoff(now, KEPT_DAYS))
+}
 
 fn filter() -> EnvFilter {
     EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))

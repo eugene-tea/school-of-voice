@@ -292,12 +292,15 @@ fn purge() -> Outcome {
     let days = db.load_settings().map_err(text)?.retention_days;
     let now = now_ms();
     let report = retention::purge(&db, &paths, now, days).map_err(text)?;
-    // As the app purges them: the log says nothing of what was said, and is kept a week
-    // whatever is chosen for the recordings.
-    let logs = retention::purge_files_older_than(&log_dir(), retention::cutoff(now, sov_core::DEFAULT_RETENTION_DAYS));
+    let logs = crate::log::purge(&log_dir(), now);
     println!(
-        "older than {days} days: {} clips, {} files ({} bytes), {} reports, {} practice attempts; {logs} logs older than a week",
-        report.clips, report.files, report.bytes, report.daily_reports, report.practice_attempts
+        "older than {days} days: {} clips, {} files ({} bytes), {} reports, {} practice attempts; {logs} logs older than {} days",
+        report.clips,
+        report.files,
+        report.bytes,
+        report.daily_reports,
+        report.practice_attempts,
+        crate::log::KEPT_DAYS
     );
     for problem in &report.problems {
         eprintln!("  {problem}");
@@ -597,7 +600,11 @@ fn settings_with(engine: Option<&String>) -> Result<Settings, String> {
         settings.scorer = ScorerKind::from_id(id).ok_or_else(|| format!("no engine is called {id}: {}", engine_ids()))?;
     }
     if !crate::engines::scorer_installed(settings.scorer, &settings) {
-        return Err(format!("{} is not installed: school-of-voice engines install", settings.scorer.name()));
+        let install = match settings.scorer {
+            ScorerKind::Pronunciada => "engines install",
+            ScorerKind::OpenPronounce => "engines install openpronounce",
+        };
+        return Err(format!("{} is not installed: school-of-voice {install}", settings.scorer.name()));
     }
     Ok(settings)
 }

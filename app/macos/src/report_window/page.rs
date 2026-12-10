@@ -321,7 +321,7 @@ fn glossary_line(mtm: MainThreadMarker, controller: &Controller, words: &[report
     line
 }
 
-/// The numbers of the progress page, side by side: each large, with what it counts under
+/// The numbers of the Summary, side by side: each large, with what it counts under
 /// it. A number that is a part of a goal has the system's round gauge beside it.
 fn tiles(mtm: MainThreadMarker, tiles: &[Tile]) -> Retained<NSStackView> {
     let row = NSStackView::new(mtm);

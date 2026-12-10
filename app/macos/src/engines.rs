@@ -118,16 +118,35 @@ pub fn install_missing(settings: &Settings, show_output: bool, say: &mut dyn FnM
          (SCHOOL_OF_VOICE_UV names it).",
     )?;
     let launch = launch(settings, false, show_output);
-    while let Some(missing) = missing(settings) {
-        match missing {
-            Missing::Engines => {
-                engine::install(&engine_paths(), &uv, &launch, say).map_err(text)?;
-            }
+    install_each(
+        || missing(settings),
+        |missing| match missing {
+            Missing::Engines => engine::install(&engine_paths(), &uv, &launch, say).map(|_| ()).map_err(text),
             Missing::Scorer(kind) => {
                 say(kind.name());
-                engine::install_scorer(&engine_paths().scorer(kind), &uv, &launch, say).map_err(text)?;
+                engine::install_scorer(&engine_paths().scorer(kind), &uv, &launch, say).map(|_| ()).map_err(text)
             }
+        },
+    )
+}
+
+/// Installs what `missing` names, one thing after another, until nothing is. An install
+/// that ended well and left its own thing missing is not tried again: it would be for ever.
+fn install_each(
+    missing: impl Fn() -> Option<Missing>,
+    mut install: impl FnMut(Missing) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut installed = None;
+    while let Some(missing) = missing() {
+        if installed == Some(missing) {
+            let what = match missing {
+                Missing::Engines => "The engines were",
+                Missing::Scorer(kind) => &format!("{} was", kind.name()),
+            };
+            return Err(format!("{what} installed and still cannot be found."));
         }
+        install(missing)?;
+        installed = Some(missing);
     }
     Ok(())
 }
@@ -219,6 +238,40 @@ mod tests {
     use chrono::{Local, TimeZone};
 
     use super::*;
+
+    #[test]
+    fn an_install_goes_on_to_what_is_still_missing_and_gives_up_on_what_stays_missing() {
+        use std::cell::RefCell;
+        let second = Missing::Scorer(ScorerKind::OpenPronounce);
+        // Nothing on the Mac and the second engine chosen: the engines, then that one.
+        let left = RefCell::new(vec![second, Missing::Engines]);
+        let done = RefCell::new(Vec::new());
+        let result = install_each(
+            || left.borrow().last().copied(),
+            |missing| {
+                done.borrow_mut().push(missing);
+                left.borrow_mut().pop();
+                Ok(())
+            },
+        );
+        assert_eq!((result, done.into_inner()), (Ok(()), vec![Missing::Engines, second]));
+
+        // An install that says it went well and left the engine missing is tried once.
+        let tries = RefCell::new(0);
+        let result = install_each(
+            || Some(second),
+            |_| {
+                *tries.borrow_mut() += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(tries.into_inner(), 1);
+        assert!(result.is_err_and(|why| why.starts_with("OpenPronounce was installed and still cannot be found.")));
+
+        // One that fails says why, and nothing after it is tried.
+        assert_eq!(install_each(|| Some(Missing::Engines), |_| Err("no network".into())), Err("no network".into()));
+        assert_eq!(install_each(|| None, |_| Err("not asked".into())), Ok(()));
+    }
 
     #[test]
     fn the_nightly_run_is_at_the_next_time_the_clock_shows_its_hour() {
