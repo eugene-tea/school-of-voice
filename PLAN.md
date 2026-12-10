@@ -197,8 +197,9 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] A sound's history on its page, as a word has one: the averages by sound are kept and
       not yet shown. They hold an average and a count; the share of times weak would say
       more.
-- [ ] The charts show the newest 30 days. A choice of span (a week, a quarter, a year), and
-      weeks in place of days past a quarter.
+- [ ] A word's chart shows only its practice, and only once it was practised on two days.
+      How the word came out in speech by the day (said and weak are kept) is told in a
+      sentence and not drawn.
 - [ ] Words to practise again are chosen by rule (slipping, then longest left alone). A
       schedule that spaces a word out as it gets better (a day, three, a week) would ask
       for less and keep more.

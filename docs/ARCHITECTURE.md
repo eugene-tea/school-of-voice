@@ -438,8 +438,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   dashed line at a fluent voice. The span is a setting; a day by the hour opens on the
   newest day that has a rating, since today's speech is rated tonight. Then four numbers
   (today's words against the goal with the system's round gauge, the days in a row, the
-  words mastered, the words getting better), two charts of the newest 30 days, and the
-  words that moved, each with what
+  words mastered, the words getting better) and the words that moved, each with what
   moved it ("report: 71 → 84", "weak again in your speech on 11 Dec"). A word's page ends
   with its history: its stage, its practice by the day as a chart, and what speech said
   after the last practice. A word of the history that is not in the day's list has a page

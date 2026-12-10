@@ -12,7 +12,7 @@ use sov_core::search::{Found, FoundSentence};
 use sov_core::sounds;
 use sov_core::trend::{Span, Trend};
 
-use crate::chart::{Chart, Kind, Unit};
+use crate::chart::{Chart, Kind};
 use crate::engines::Missing;
 use crate::practice::{Attempt, Grade};
 
@@ -519,7 +519,6 @@ pub fn speech(trend: &Trend, scorer: ScorerKind, hour_name: &dyn Fn(u32) -> Stri
         },
         chart: Chart {
             kind: Kind::Bars,
-            unit: Unit::Hundred,
             // One scale for every stretch, so that a week and a year read alike.
             low: fluent - 0.4,
             high: 1.0,
@@ -959,8 +958,6 @@ pub fn attempt_sounds(attempt: &Attempt) -> (String, Vec<(usize, usize)>) {
     sounds_text(&phones, &marked)
 }
 
-/// How many days the progress page's charts show: the newest.
-pub const CHART_DAYS: usize = 30;
 /// How many words a list of the progress page names.
 const LISTED: usize = 12;
 
@@ -996,32 +993,32 @@ pub fn stage_name(stage: history::Stage) -> &'static str {
 }
 
 /// A chart in words: how many days have a value, and the first and the newest of them.
-fn spoken(name: &str, dates: &[&str], values: &[Option<f64>], unit: Unit) -> String {
+fn spoken(name: &str, dates: &[&str], values: &[Option<f64>]) -> String {
     let with: Vec<(&str, f64)> = dates.iter().zip(values).filter_map(|(date, value)| Some((*date, (*value)?))).collect();
     match (with.first(), with.last()) {
         (Some(first), Some(last)) if with.len() > 1 => format!(
             "{name}: {} with a value, from {} on {} to {} on {}.",
             count(with.len(), "day", "days"),
-            unit.write(first.1),
+            hundred(first.1),
             short_day(first.0),
-            unit.write(last.1),
+            hundred(last.1),
             short_day(last.0)
         ),
-        (Some(only), _) => format!("{name}: {} on {}.", unit.write(only.1), short_day(only.0)),
+        (Some(only), _) => format!("{name}: {} on {}.", hundred(only.1), short_day(only.0)),
         _ => format!("{name}: nothing yet."),
     }
 }
 
-fn days_chart(kind: Kind, unit: Unit, name: &str, dates: &[&str], values: Vec<Option<f64>>, scale: (f64, f64), mark: Option<f64>) -> Chart {
+/// A line of ratings by the day.
+fn days_chart(name: &str, dates: &[&str], values: Vec<Option<f64>>, scale: (f64, f64), mark: Option<f64>) -> Chart {
     Chart {
-        kind,
-        unit,
+        kind: Kind::Line,
         low: scale.0,
         high: scale.1,
         mark,
         first: dates.first().map(|date| short_day(date)).unwrap_or_default(),
         last: dates.last().map(|date| short_day(date)).unwrap_or_default(),
-        spoken: spoken(name, dates, &values, unit),
+        spoken: spoken(name, dates, &values),
         values,
         ..Chart::default()
     }
@@ -1107,34 +1104,6 @@ pub fn progress_page(standing: &Standing, scorer: ScorerKind, keeping: bool) -> 
         },
     ];
 
-    let days = &standing.days[standing.days.len().saturating_sub(CHART_DAYS)..];
-    let dates: Vec<&str> = days.iter().map(|day| day.date.as_str()).collect();
-    let clean = scorer.clean_rating();
-    let ratings: Vec<Option<f64>> = days.iter().map(|day| day.rating).collect();
-    if ratings.iter().any(Option::is_some) {
-        let scale = Chart::scale(&ratings, &[clean], 0.1);
-        page.sections.push(Section {
-            chart: Some(days_chart(Kind::Line, Unit::Hundred, "Rating in practice", &dates, ratings, scale, Some(clean))),
-            ..section(
-                "Rating in practice",
-                format!(
-                    "The average rating of each day's tries. The dashed line is a word said clean ({}); a fluent \
-                     voice gets about {}, and nobody gets 100.",
-                    hundred(clean),
-                    hundred(scorer.fluent_rating())
-                ),
-            )
-        });
-        let words: Vec<Option<f64>> = days.iter().map(|day| (day.words_tried > 0).then_some(f64::from(day.words_tried))).collect();
-        let scale = Chart::scale(&words, &[0.0, f64::from(goal)], 5.0);
-        page.sections.push(Section {
-            chart: Some(days_chart(Kind::Bars, Unit::Count, "Words practised", &dates, words, scale, Some(f64::from(goal)))),
-            ..section(
-                "Words practised",
-                format!("A day counts towards the days in a row once {} were practised: the dashed line.", count(goal as usize, "word", "words")),
-            )
-        });
-    }
     let mut better: Vec<&WordStanding> = standing.in_stage(history::Stage::Improving).collect();
     better.sort_by(|a, b| b.change().unwrap_or(0.0).total_cmp(&a.change().unwrap_or(0.0)).then(a.word.cmp(&b.word)));
     let mut slipping: Vec<&WordStanding> = standing.in_stage(history::Stage::Slipping).collect();
@@ -1196,7 +1165,7 @@ pub fn history_section(word: &WordStanding, scorer: ScorerKind) -> Section {
         let ratings: Vec<Option<f64>> = practised.iter().map(|day| day.rating()).collect();
         let clean = scorer.clean_rating();
         let scale = Chart::scale(&ratings, &[clean], 0.1);
-        days_chart(Kind::Line, Unit::Hundred, "Practice by the day", &dates, ratings, scale, Some(clean))
+        days_chart("Practice by the day", &dates, ratings, scale, Some(clean))
     });
     Section { heading: "Your history".into(), lead: Some(stage_name(word.stage).to_owned()), chart, text }
 }
@@ -1670,18 +1639,13 @@ mod tests {
         assert_eq!(page.tiles[0].part, Some(0.5));
 
         let headings: Vec<&str> = page.sections.iter().map(|section| section.heading.as_str()).collect();
-        assert_eq!(headings, ["Rating in practice", "Words practised", "Getting better", "Slipping", "Mastered"]);
-        let rating = page.sections[0].chart.as_ref().unwrap();
-        assert_eq!(rating.values.len(), 4, "a value or a gap for every day kept");
-        assert_eq!((rating.values[0], rating.first.as_str(), rating.last.as_str()), (None, "8 Dec", "11 Dec"));
-        assert_eq!((rating.mark, rating.kind), (Some(0.85), Kind::Line));
-        assert_eq!(rating.spoken, "Rating in practice: 3 days with a value, from 79 on 9 Dec to 78 on 11 Dec.");
-        let words = page.sections[1].chart.as_ref().unwrap();
-        assert_eq!((words.kind, words.unit, words.low, words.high, words.mark), (Kind::Bars, Unit::Count, 0.0, 5.0, Some(2.0)));
-        assert_eq!(words.values, [None, Some(3.0), Some(3.0), Some(1.0)]);
-        assert_eq!(page.sections[2].text, "report: 71 → 84");
-        assert_eq!(page.sections[3].text, "version: 87 → 80");
-        assert!(page.sections[4].text.starts_with("never\n\n"), "{}", page.sections[4].text);
+        // No chart of practice: the day's score is the page's chart, and a word's practice
+        // by the day is on the word's page.
+        assert_eq!(headings, ["Getting better", "Slipping", "Mastered"]);
+        assert!(page.sections.iter().all(|section| section.chart.is_none()));
+        assert_eq!(page.sections[0].text, "report: 71 → 84");
+        assert_eq!(page.sections[1].text, "version: 87 → 80");
+        assert!(page.sections[2].text.starts_with("never\n\n"), "{}", page.sections[2].text);
 
         let nothing = history::standing("pronunciada", &[], &[], "2026-12-11", 10, 0.85);
         let page = progress_page(&nothing, ScorerKind::Pronunciada, true);

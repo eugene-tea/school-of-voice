@@ -97,8 +97,6 @@ best). No recording and no sentence is part of it.
   recordings.
 - **Today:** how many words you practised, against a daily goal (10 unless you change it).
 - **Days in a row** on which the goal was met, and the longest run so far.
-- **Charts** of the last 30 days: the average rating of each day's practice, and the words
-  practised.
 - **Each word's stage.** *To start*: weak in your speech, never practised. *In the works*.
   *Getting better*: the last day's practice beats the days before it, or the word came out
   right in your speech after practice. *Slipping*: the opposite, or clean in practice and

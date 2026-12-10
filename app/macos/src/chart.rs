@@ -42,28 +42,14 @@ pub enum Kind {
     Bars,
 }
 
-/// How a value is written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Unit {
-    /// A rating or a share, kept as 0 to 1 and written out of 100.
-    #[default]
-    Hundred,
-    Count,
-}
-
-impl Unit {
-    pub fn write(self, value: f64) -> String {
-        match self {
-            Unit::Hundred => format!("{:.0}", value * 100.0),
-            Unit::Count => format!("{value:.0}"),
-        }
-    }
+/// A value as it is written beside the plot: a rating or a share, kept as 0 to 1, out of 100.
+fn written(value: f64) -> String {
+    format!("{:.0}", value * 100.0)
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Chart {
     pub kind: Kind,
-    pub unit: Unit,
     /// A value for each day, the oldest first; `None` for a day with nothing to show.
     pub values: Vec<Option<f64>>,
     /// The scale's two ends.
@@ -235,8 +221,8 @@ fn draw(chart: &Chart, width: f64, height: f64) {
         let size = text.size();
         text.drawAtPoint(NSPoint::new(x - 6.0 - size.width, at - size.height / 2.0));
     };
-    right_of_scale(&chart.unit.write(chart.high), y);
-    right_of_scale(&chart.unit.write(chart.low), y + h);
+    right_of_scale(&written(chart.high), y);
+    right_of_scale(&written(chart.low), y + h);
 
     // The level to reach: a dashed line, and its number where the scale's are.
     if let (Some(mark_y), Some(mark)) = (plot.mark_y, chart.mark) {
@@ -251,7 +237,7 @@ fn draw(chart: &Chart, width: f64, height: f64) {
         line.stroke();
         // Not on top of an end of the scale.
         if (mark_y - y).abs() > 11.0 && (mark_y - (y + h)).abs() > 11.0 {
-            right_of_scale(&chart.unit.write(mark), mark_y);
+            right_of_scale(&written(mark), mark_y);
         }
     }
 
@@ -311,7 +297,7 @@ fn draw(chart: &Chart, width: f64, height: f64) {
         if chart.values.len() <= WRITTEN {
             for ((middle, top), value) in plot.points.iter().zip(&chart.values) {
                 let (Some(top), Some(value)) = (*top, *value) else { continue };
-                let text = label(&chart.unit.write(value), &NSColor::labelColor());
+                let text = label(&written(value), &NSColor::labelColor());
                 let size = text.size();
                 text.drawAtPoint(NSPoint::new(middle - size.width / 2.0, (top - size.height - 2.0).max(0.0)));
             }
@@ -322,7 +308,7 @@ fn draw(chart: &Chart, width: f64, height: f64) {
     // The newest value, written where the eye ends.
     let newest = chart.values.iter().zip(&plot.points).rev().find_map(|(value, (_, top))| Some(((*value)?, (*top)?)));
     if let Some((value, top)) = newest {
-        let text = label(&chart.unit.write(value), &NSColor::labelColor());
+        let text = label(&written(value), &NSColor::labelColor());
         let size = text.size();
         let at = (top - size.height / 2.0).clamp(y - size.height / 2.0, y + h - size.height / 2.0);
         text.drawAtPoint(NSPoint::new(x + w + 6.0, at));
@@ -399,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rating_is_written_out_of_a_hundred_and_a_count_as_it_is() {
-        assert_eq!((Unit::Hundred.write(0.846), Unit::Count.write(12.0)), ("85".to_owned(), "12".to_owned()));
+    fn a_rating_is_written_out_of_a_hundred() {
+        assert_eq!((written(0.846), written(1.0)), ("85".to_owned(), "100".to_owned()));
     }
 }

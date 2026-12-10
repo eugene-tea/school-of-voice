@@ -37,8 +37,9 @@ notarized.
   getting better over months; the hours of a day go with its recordings.
 - **Progress over weeks.** A history of each word that gave trouble, was practised or is
   bookmarked: numbers only, no recording and no sentence. **Summary** shows today's words
-  against a daily goal, the days in a row, each word's stage from *to start* to *mastered*,
-  and charts of the last 30 days. It can be turned off and cleared, and a copy can be kept
+  against a daily goal, the days in a row and each word's stage from *to start* to
+  *mastered*; a word's page has a chart of its practice by the day. It can be turned off
+  and cleared, and a copy can be kept
   in your own iCloud Drive if you turn that on.
 - **The menu bar item** is the ring of the app icon's θ, and shows by what is inside it
   whether the app is waiting, recording, paused, or kept from recording by a call. Its menu
