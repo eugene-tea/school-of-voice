@@ -1179,8 +1179,11 @@ mod tests {
         let mut settings = Settings::default();
         let before = settings.clone();
 
-        Change::Looked.apply_to(&mut settings, Some(&display));
-        assert_eq!(settings, before);
+        // What asks for something to be done changes no setting.
+        for change in [Change::Looked, Change::Install, Change::ClearHistory] {
+            change.apply_to(&mut settings, Some(&display));
+            assert_eq!(settings, before, "{change:?}");
+        }
 
         Change::Microphone(Some("b".into())).apply_to(&mut settings, None);
         Change::RetentionDays(3).apply_to(&mut settings, None);
@@ -1199,6 +1202,17 @@ mod tests {
         let mut settings = Settings::default();
         Change::Headphones(true).apply_to(&mut settings, None);
         assert_eq!(settings, before);
+
+        Change::Dock(true).apply_to(&mut settings, None);
+        Change::Goal(15).apply_to(&mut settings, None);
+        Change::Copy(true).apply_to(&mut settings, None);
+        assert!(settings.show_in_dock && settings.history_copy);
+        assert_eq!(settings.daily_goal, 15);
+        // A history that is not kept has no copy, and a copy cannot be asked for without one.
+        Change::History(false).apply_to(&mut settings, None);
+        assert!(!settings.keep_history && !settings.history_copy);
+        Change::Copy(true).apply_to(&mut settings, None);
+        assert!(!settings.history_copy);
     }
 
     #[test]
@@ -1212,27 +1226,6 @@ mod tests {
         assert_eq!(values.output, Some(Output { name: "Display".into(), headphones: true }));
         assert_eq!(SettingsValues::new(&settings, true, Vec::new(), None, None, Install::Idle, Drive::Ready).output, None);
         assert_eq!((values.dock, values.goal, values.history, values.copy), (false, 10, true, false));
-    }
-
-    #[test]
-    fn the_history_its_copy_the_goal_and_the_dock_are_each_a_change() {
-        let mut settings = Settings::default();
-        Change::Dock(true).apply_to(&mut settings, None);
-        Change::Goal(15).apply_to(&mut settings, None);
-        Change::Copy(true).apply_to(&mut settings, None);
-        assert!(settings.show_in_dock && settings.history_copy);
-        assert_eq!(settings.daily_goal, 15);
-
-        // A history that is not kept has no copy, and a copy cannot be asked for without one.
-        Change::History(false).apply_to(&mut settings, None);
-        assert!(!settings.keep_history && !settings.history_copy);
-        Change::Copy(true).apply_to(&mut settings, None);
-        assert!(!settings.history_copy);
-
-        // Clearing changes no setting.
-        let before = settings.clone();
-        Change::ClearHistory.apply_to(&mut settings, None);
-        assert_eq!(settings, before);
     }
 
     #[test]
@@ -1250,14 +1243,6 @@ mod tests {
         assert!(ready.contains("history.json") && ready.contains("Recordings never go there") && !wrong, "{ready}");
         assert_eq!(copy_detail(&Drive::Off), ("iCloud Drive is not turned on on this Mac.".into(), false));
         assert_eq!(copy_detail(&Drive::Problem("No room.".into())), ("No room.".into(), true));
-
-        let shown = values();
-        let off = SettingsValues { drive: Drive::Off, ..shown.clone() };
-        assert_ne!(shown.shape(), off.shape(), "the row says so");
-        let copied = SettingsValues { copy: true, ..shown.clone() };
-        assert_ne!(shown.shape(), copied.shape(), "clearing says that the copy goes too");
-        let flipped = SettingsValues { dock: true, history: false, goal: 20, ..shown.clone() };
-        assert_eq!(shown.shape(), flipped.shape(), "switches and a goal of the list change in place");
     }
 
     #[test]
@@ -1288,10 +1273,6 @@ mod tests {
         let row = install_row(&nothing).unwrap();
         assert_eq!(row.title, "The engines are not installed");
         assert!(row.detail.contains("1.9 GB"), "{}", row.detail);
-        // It changes no setting.
-        let mut settings = Settings::default();
-        Change::Install.apply_to(&mut settings, None);
-        assert_eq!(settings, Settings::default());
     }
 
     #[test]
@@ -1299,6 +1280,12 @@ mod tests {
         let shown = values();
         let flipped = SettingsValues { meetings: true, retention_days: 2, nightly_at: (5, 0), ..shown.clone() };
         assert_eq!(shown.shape(), flipped.shape(), "a switch, a pop-up and the time change in place");
+        let flipped = SettingsValues { dock: true, history: false, goal: 20, ..shown.clone() };
+        assert_eq!(shown.shape(), flipped.shape(), "switches and a goal of the list change in place");
+        let off = SettingsValues { drive: Drive::Off, ..shown.clone() };
+        assert_ne!(shown.shape(), off.shape(), "the copy's row says that iCloud Drive is off");
+        let copied = SettingsValues { copy: true, ..shown.clone() };
+        assert_ne!(shown.shape(), copied.shape(), "clearing says that the copy goes too");
         let chosen = SettingsValues { microphone: Some("b".into()), ..shown.clone() };
         assert_eq!(shown.shape(), chosen.shape(), "another microphone of the list is a selection");
 

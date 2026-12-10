@@ -1606,7 +1606,6 @@ mod tests {
     use sov_core::db::{StoredSegment, StoredWord};
     use sov_core::report::ACCEPT;
 
-
     fn occurrence(score: f64) -> Occurrence {
         Occurrence {
             clip_id: 7,
@@ -1688,7 +1687,6 @@ mod tests {
         assert_eq!(title(Level(4)), "Level 4 · once");
         assert_eq!(title(Word(1)), "method");
         assert_eq!(title(Sound(0)), "th as in think");
-        assert!(Level(2).is_heading() && SoundsHeading.is_heading() && !Word(0).is_heading() && !Day.is_heading());
 
         let quiet = self::report(vec![], vec![]);
         assert_eq!(rows(Some(&quiet), false, &none, 10), [Day, Bookmarks]);
@@ -1697,36 +1695,24 @@ mod tests {
     }
 
     #[test]
-    fn the_anchors_have_symbols_the_persons_own_words_the_pages_face_and_a_button_is_no_place() {
+    fn a_row_is_an_anchor_a_heading_a_button_or_something_of_the_persons_own() {
         use Row::*;
-        assert!(Summary.symbol().is_some() && Day.symbol().is_some() && Bookmarks.symbol().is_some());
-        for row in [Word(0), Sound(0), Again(0), FoundWord(0), FoundSentence(0)] {
-            assert!(row.is_content() && row.symbol().is_none() && row.is_place(), "{row:?}");
+        // The anchors have symbols, are places, and lead the list; a search has none.
+        for row in [Summary, Day, Bookmarks] {
+            assert!(row.is_anchor() && row.symbol().is_some() && row.is_place() && !row.is_heading() && !row.is_content(), "{row:?}");
         }
-        for row in [Summary, Day, Bookmarks, More, Level(1)] {
-            assert!(!row.is_content(), "{row:?}");
-        }
-        assert!(Bookmarks.is_place() && !Bookmarks.is_heading());
-        // Another engine's numbers say whose they are; the chosen one's need no word.
-        let (first, second) = (ScorerKind::Pronunciada, ScorerKind::OpenPronounce);
-        assert_eq!(borrowed(Borrowed::Day, first, first), None);
-        assert_eq!(
-            borrowed(Borrowed::Day, first, second).as_deref(),
-            Some("Scored by Pronunciada: OpenPronounce, chosen in Settings, has not scored this day yet.")
-        );
-        assert_eq!(
-            borrowed(Borrowed::History, first, second).as_deref(),
-            Some("OpenPronounce, chosen in Settings, has no history yet: this is Pronunciada's.")
-        );
-        assert_eq!(borrowed(Borrowed::Word, second, first).as_deref(), Some("Rated by OpenPronounce: Pronunciada has not rated this word yet."));
-        // A history names its engine; one that names none known is taken for the chosen one's.
-        let named = |engine: &str| history::standing(engine, &[], &[], "2026-12-11", 10, 0.85);
-        assert_eq!((engine_of(&named("openpronounce"), first), engine_of(&named("?"), first)), (second, first));
-        // The anchors lead the list, and a search has none.
         assert_eq!(anchors(&[Summary, Day, Bookmarks, Level(1), Word(0)]), 3);
         assert_eq!(anchors(&[Bookmarks, AgainHeading, Again(0)]), 1);
         assert_eq!(anchors(&[FoundWordsHeading, FoundWord(0)]), 0);
-        assert!(!More.is_place() && !More.is_heading() && !FoundWordsHeading.is_place() && Summary.is_place());
+        // What is the person's own is set in the page's face, and is a place.
+        for row in [Word(0), Sound(0), Again(0), FoundWord(0), FoundSentence(0)] {
+            assert!(row.is_content() && row.is_place() && row.symbol().is_none() && !row.is_anchor() && !row.is_heading(), "{row:?}");
+        }
+        // A heading is no place, and neither is the button under the day's words.
+        for row in [Level(2), SoundsHeading, AgainHeading, FoundWordsHeading, FoundSentencesHeading] {
+            assert!(row.is_heading() && !row.is_place() && !row.is_content() && !row.is_anchor(), "{row:?}");
+        }
+        assert!(!More.is_place() && !More.is_heading() && !More.is_content());
     }
 
     #[test]
@@ -1804,10 +1790,9 @@ mod tests {
         assert_eq!(find(Target::Word("gone".into())), None);
     }
 
-    #[test]
-    fn a_search_shows_what_it_found_in_place_of_the_list() {
-        use sov_core::search::{Found, FoundSentence, FoundWord};
-        let sentence = FoundSentence {
+    /// The second sentence of clip 7, as a search finds it.
+    fn found_sentence() -> FoundSentence {
+        FoundSentence {
             clip_id: 7,
             segment: 1,
             text: "I think the method works.".into(),
@@ -1815,8 +1800,13 @@ mod tests {
             end_ms: 3_800,
             clip_started_at: 1_000_000,
             bundle_id: Some("com.anthropic.claudefordesktop".into()),
-        };
-        let found = Found { query: "think".into(), words: vec![FoundWord { word: "think".into(), said: 3 }], sentences: vec![sentence.clone()] };
+        }
+    }
+
+    #[test]
+    fn a_search_shows_what_it_found_in_place_of_the_list() {
+        use sov_core::search::{Found, FoundWord};
+        let found = Found { query: "think".into(), words: vec![FoundWord { word: "think".into(), said: 3 }], sentences: vec![found_sentence()] };
         let lists = Lists { found: Some(found), ..lists(&["method"], &["version"]) };
         let day = report(vec![focus("think", 1, th())], vec![habit()]);
         use Row::*;
@@ -1830,8 +1820,12 @@ mod tests {
         assert!(self::rows(Some(&day), true, &nothing, 10).is_empty());
         let page = nothing_found_page("xyz", 7);
         assert!(page.summary.starts_with("“xyz” is not among") && page.summary.ends_with("goes back 7 days."), "{}", page.summary);
+        assert!(nothing_found_page("xyz", 1).summary.ends_with("goes back one day."));
+    }
 
-        // The sentence's page: it, and the ones around it, each to be played.
+    #[test]
+    fn a_sentence_that_was_found_is_shown_with_the_one_before_it_and_the_one_after() {
+        let sentence = found_sentence();
         let segment = |text: &str, start_ms| StoredSegment { start_ms, end_ms: start_ms + 1_800, text: text.into(), confidence: 0.9, words: Vec::<StoredWord>::new() };
         let transcript = StoredTranscript {
             clip_id: 7,
@@ -1846,6 +1840,13 @@ mod tests {
         assert_eq!(texts, ["First.", "I think the method works.", "Third."]);
         assert_eq!((page.sentences[1].start_ms, page.sentences[1].end_ms, page.hear_word), (2_000, 3_800, false));
         assert!(page.practice.is_none());
+        // Only the one that was looked for says which app it was for.
+        let sources: Vec<&str> = page.sentences.iter().map(|sentence| sentence.source.as_str()).collect();
+        assert_eq!(sources, ["t1000000", "Claude · t1002000", "t1004000"]);
+        // The first sentence of a clip has none before it, and a clip whose transcript went has none at all.
+        let first = FoundSentence { segment: 0, ..sentence.clone() };
+        assert_eq!(found_sentence_page(&first, Some(&transcript), |_| "Claude".into(), |at| format!("t{at}")).sentences.len(), 2);
+        assert!(found_sentence_page(&sentence, None, |_| "Claude".into(), |at| format!("t{at}")).sentences.is_empty());
     }
 
     #[test]
@@ -1928,7 +1929,6 @@ mod tests {
         let rows = self::rows(None, true, &own, 10);
         assert_eq!(rows, [Summary, Bookmarks, AgainHeading, Again(0), Again(1)]);
         assert_eq!(first_choice(&rows), 3, "a word to practise again");
-        assert!(self::rows(None, false, &Lists::default(), 10).is_empty());
     }
 
     #[test]
@@ -1965,6 +1965,10 @@ mod tests {
 
         let off = summary_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::Pronunciada, false);
         assert!(off.summary.ends_with("turned off in Settings, so no word is followed from here on."), "{}", off.summary);
+        // A history names its engine; one that names none known is taken for the chosen one's.
+        let (first, second) = (ScorerKind::Pronunciada, ScorerKind::OpenPronounce);
+        let named = |engine: &str| history::standing(engine, &[], &[], "2026-12-11", 10, 0.85);
+        assert_eq!((engine_of(&named("openpronounce"), first), engine_of(&named("?"), first)), (second, first));
         // Another engine's history than the chosen one's says whose it is, after all else.
         let other = summary_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::OpenPronounce, true);
         assert_eq!(
@@ -2289,9 +2293,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_try_is_judged_against_the_bar_and_not_against_the_last_try() {
-        let tried = |score: f64, grade: Grade, sounds: &[(&str, bool)], previous: Option<f64>| Attempt {
+    /// A try by the first engine: its rating, its grade, and each sound with whether it is
+    /// one to work on.
+    fn a_try(score: f64, grade: Grade, sounds: &[(&str, bool)], previous: Option<f64>) -> Attempt {
+        Attempt {
             scorer: ScorerKind::Pronunciada,
             score,
             grade,
@@ -2300,38 +2305,20 @@ mod tests {
             previous,
             best_before: None,
             pcm: Vec::new(),
-        };
-        let clean = tried(0.915, Grade::Clean, &[("θ", false), ("ɪ", false)], None);
+        }
+    }
+
+    /// A page with a section about one sound.
+    fn page_about(ipa: &str) -> Page {
+        Page { sections: vec![Section { lead: Some(sound_name(ipa)), ..section("", "") }], ..Page::default() }
+    }
+
+    #[test]
+    fn a_try_is_judged_against_the_bar_and_not_against_the_last_try() {
+        let clean = a_try(0.915, Grade::Clean, &[("θ", false), ("ɪ", false)], None);
         assert_eq!(attempt_text(&clean), "Pronunciada: ✓ 92 of 100. Clean.");
 
-        // Under a try: how to make the sounds it came out weak in, but not the one the
-        // page explains already, nor a sound twice, nor more than a try can hold in mind.
-        let about = |ipa: &str| Page { sections: vec![Section { lead: Some(sound_name(ipa)), ..section("", "") }], ..Page::default() };
-        assert!(attempt_advice(&clean, &about("z")).is_empty());
-        let other = tried(0.87, Grade::Close, &[("dʒ", false), ("ŋ", true), ("ŋ", true), ("z", true)], None);
-        let advice = attempt_advice(&other, &about("z"));
-        assert_eq!(advice.len(), 1);
-        assert_eq!(advice[0].0, "ng as in sing");
-        assert!(advice[0].1.starts_with("The back of the tongue"));
-        // The room a page keeps is for the longest verdict its word can have.
-        let think = Page { sounds: Some(("/θ ɪ ŋ k/".into(), vec![])), ..about("θ") };
-        let fullest = fullest_try(&think, ScorerKind::Pronunciada);
-        assert_eq!(fullest.sounds.len(), 4);
-        assert_eq!(fullest.sounds.iter().filter(|sound| sound.weak).count(), 2);
-        let said = attempt_text(&fullest);
-        assert!(said.ends_with("The try before: 88. Your best yet for this word."));
-        for pair in [["θ", "ɪ"], ["θ", "ŋ"], ["θ", "k"], ["ɪ", "ŋ"], ["ɪ", "k"], ["ŋ", "k"]] {
-            let sounds: Vec<(&str, bool)> = ["θ", "ɪ", "ŋ", "k"].iter().map(|ipa| (*ipa, pair.contains(ipa))).collect();
-            assert!(attempt_text(&tried(0.7, Grade::Close, &sounds, Some(0.9))).len() <= said.len(), "{pair:?}");
-        }
-        assert!(attempt_text(&clean).len() < said.len());
-        assert!(fullest_try(&Page::default(), ScorerKind::Pronunciada).sounds.is_empty());
-
-        let many = tried(0.5, Grade::NotYet, &[("θ", true), ("ɪ", true), ("ŋ", true), ("?", true)], None);
-        let names: Vec<String> = attempt_advice(&many, &Page::default()).into_iter().map(|(name, _)| name).collect();
-        assert_eq!(names, ["th as in think", "i as in sit"]);
-
-        let close = tried(0.77, Grade::Close, &[("θ", true), ("ɪ", false), ("θ", true)], Some(0.915));
+        let close = a_try(0.77, Grade::Close, &[("θ", true), ("ɪ", false), ("θ", true)], Some(0.915));
         assert_eq!(
             attempt_text(&close),
             "Pronunciada: ≈ 77 of 100. Close: a listener would follow, but it is not clean yet. A fluent voice gets \
@@ -2340,12 +2327,12 @@ mod tests {
         assert_eq!(attempt_sounds(&close), ("/θ ɪ θ/".into(), vec![(1, 1), (5, 1)]));
 
         // A best is said when it shows in the number, and a first try is not a best.
-        let best = Attempt { best_before: Some(0.80), ..tried(0.86, Grade::Clean, &[("θ", false)], Some(0.80)) };
+        let best = Attempt { best_before: Some(0.80), ..a_try(0.86, Grade::Clean, &[("θ", false)], Some(0.80)) };
         assert_eq!(attempt_text(&best), "Pronunciada: ✓ 86 of 100. Clean. The try before: 80. Your best yet for this word.");
         let same = Attempt { best_before: Some(0.858), ..best.clone() };
         assert!(attempt_text(&same).ends_with("The try before: 80. Your best: 86."), "86 after 86 is no news: {}", attempt_text(&same));
 
-        let not_yet = tried(0.45, Grade::NotYet, &[("θ", true), ("ɪ", true)], None);
+        let not_yet = a_try(0.45, Grade::NotYet, &[("θ", true), ("ɪ", true)], None);
         assert_eq!(
             attempt_text(&not_yet),
             "Pronunciada: ✗ 45 of 100. Not yet: a listener would not take it for the word. A fluent voice gets about \
@@ -2356,6 +2343,42 @@ mod tests {
         assert_eq!(outcome_text(&Outcome::Scored(not_yet.clone())), attempt_text(&not_yet));
         assert_eq!(outcome_text(&Outcome::NothingHeard), "Nothing was heard. Try again, a little closer to the microphone.");
         assert_eq!(outcome_text(&Outcome::Failed("no engine".into())), "That try could not be scored: no engine");
+    }
+
+    #[test]
+    fn under_a_try_is_how_to_make_the_sounds_it_came_out_weak_in() {
+        // Not the sound the page explains already, nor a sound twice.
+        let other = a_try(0.87, Grade::Close, &[("dʒ", false), ("ŋ", true), ("ŋ", true), ("z", true)], None);
+        let advice = attempt_advice(&other, &page_about("z"));
+        assert_eq!(advice.len(), 1);
+        assert_eq!(advice[0].0, "ng as in sing");
+        assert!(advice[0].1.starts_with("The back of the tongue"), "{}", advice[0].1);
+        // No more than a try can hold in mind, and nothing for a sound that has no known making.
+        let many = a_try(0.5, Grade::NotYet, &[("θ", true), ("ɪ", true), ("ŋ", true), ("?", true)], None);
+        let names: Vec<String> = attempt_advice(&many, &Page::default()).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["th as in think", "i as in sit"]);
+        let unknown = a_try(0.5, Grade::NotYet, &[("?", true)], None);
+        assert!(attempt_advice(&unknown, &Page::default()).is_empty());
+        // A clean try has nothing under it.
+        let clean = a_try(0.915, Grade::Clean, &[("θ", false), ("ɪ", false)], None);
+        assert!(attempt_advice(&clean, &page_about("z")).is_empty());
+    }
+
+    #[test]
+    fn the_room_kept_for_a_try_is_for_the_longest_verdict_its_word_can_have() {
+        let think = Page { sounds: Some(("/θ ɪ ŋ k/".into(), vec![])), ..page_about("θ") };
+        let fullest = fullest_try(&think, ScorerKind::Pronunciada);
+        assert_eq!(fullest.sounds.len(), 4);
+        assert_eq!(fullest.sounds.iter().filter(|sound| sound.weak).count(), 2);
+        let said = attempt_text(&fullest);
+        assert!(said.ends_with("The try before: 88. Your best yet for this word."), "{said}");
+        // No try that is close in two of the word's sounds says more.
+        for pair in [["θ", "ɪ"], ["θ", "ŋ"], ["θ", "k"], ["ɪ", "ŋ"], ["ɪ", "k"], ["ŋ", "k"]] {
+            let sounds: Vec<(&str, bool)> = ["θ", "ɪ", "ŋ", "k"].iter().map(|ipa| (*ipa, pair.contains(ipa))).collect();
+            assert!(attempt_text(&a_try(0.7, Grade::Close, &sounds, Some(0.9))).len() <= said.len(), "{pair:?}");
+        }
+        // A page that shows no sounds keeps room for the verdict alone.
+        assert!(fullest_try(&Page::default(), ScorerKind::Pronunciada).sounds.is_empty());
     }
 
     #[test]

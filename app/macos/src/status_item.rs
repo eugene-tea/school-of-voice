@@ -437,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_while_waiting_offers_the_three_pauses() {
+    fn the_menu_offers_the_three_pauses_while_waiting_and_only_resume_while_paused() {
         assert_eq!(
             items(&state(Status::Idle)),
             [
@@ -457,13 +457,9 @@ mod tests {
                 Quit
             ]
         );
-    }
-
-    #[test]
-    fn the_menu_while_paused_offers_only_resume() {
-        let shown = items(&state(Status::Paused { until: None }));
-        assert!(shown.contains(&Resume));
-        assert!(!shown.contains(&Pause) && !shown.contains(&PauseForAnHour) && !shown.contains(&PauseUntilTomorrow));
+        let paused = items(&state(Status::Paused { until: None }));
+        assert_eq!(paused[..5], [StatusLine, Today, Separator(0), Resume, Separator(1)]);
+        assert!(!paused.contains(&Pause) && !paused.contains(&PauseForAnHour) && !paused.contains(&PauseUntilTomorrow));
     }
 
     #[test]
