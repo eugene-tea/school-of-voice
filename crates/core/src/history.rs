@@ -156,11 +156,6 @@ impl WordStanding {
     pub fn change(&self) -> Option<f64> {
         Some(self.latest? - self.before?)
     }
-
-    /// The last day's practice against the first.
-    pub fn gain(&self) -> Option<f64> {
-        (self.practised_days > 1).then_some(self.latest? - self.first?)
-    }
 }
 
 /// One calendar day.
@@ -183,11 +178,6 @@ impl DayPoint {
     /// How the day's speech was said, on the scale of a practice try.
     pub fn score(&self) -> Option<f64> {
         (self.score_words > 0).then(|| self.score_sum / f64::from(self.score_words))
-    }
-
-    /// The share of the day's words a listener would accept.
-    pub fn accepted_share(&self) -> Option<f64> {
-        self.spoken.filter(|(words, _)| *words > 0).map(|(words, accepted)| f64::from(accepted) / f64::from(words))
     }
 }
 
@@ -944,7 +934,7 @@ mod tests {
         let word = &standing(ENGINE, &rows, &[], "2026-12-12", 10, CLEAN).words[0];
         assert_eq!((word.tries, word.practised_days, word.said, word.weak), (5, 2, 2, 0));
         assert!((word.first.unwrap() - 0.75).abs() < 1e-9 && (word.latest.unwrap() - 0.85).abs() < 1e-9);
-        assert!((word.gain().unwrap() - 0.10).abs() < 1e-9 && (word.change().unwrap() - 0.10).abs() < 1e-9);
+        assert!((word.change().unwrap() - 0.10).abs() < 1e-9);
         assert_eq!((word.best, word.last_practised.as_deref()), (Some(0.91), Some("2026-12-11")));
     }
 
@@ -963,7 +953,7 @@ mod tests {
         let standing = at("2026-12-12");
         let dates: Vec<&str> = standing.days.iter().map(|day| day.date.as_str()).collect();
         assert_eq!(dates, ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"]);
-        assert_eq!(standing.days[0].accepted_share(), Some(0.75));
+        assert_eq!(standing.days[0].spoken, Some((200, 150)));
         assert_eq!((standing.days[1].tries, standing.days[1].words_tried), (3, 2));
         assert!((standing.days[1].rating.unwrap() - 0.8).abs() < 1e-9, "the average of the day's tries");
         assert_eq!(standing.streak, Streak { days: 1, longest: 2, today: true });

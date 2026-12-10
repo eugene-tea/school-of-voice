@@ -82,7 +82,6 @@ pub enum Command {
     Resume,
     /// Changes the settings. Every change goes through here, so there is one writer.
     UpdateSettings(Box<dyn FnOnce(&mut Settings) + Send>),
-    PurgeNow,
     Shutdown,
 }
 
@@ -141,10 +140,6 @@ impl Engine {
         })
     }
 
-    pub fn settings(&self) -> &Settings {
-        &self.settings
-    }
-
     pub fn is_recording(&self) -> bool {
         self.recording.is_some()
     }
@@ -164,7 +159,6 @@ impl Engine {
             Command::Pause(pause) => self.update_settings(|s| s.pause = pause),
             Command::Resume => self.update_settings(|s| s.pause = Pause::Off),
             Command::UpdateSettings(change) => self.update_settings(change),
-            Command::PurgeNow => self.purge(now),
             Command::Shutdown => {
                 // Told apart from a pause: what was said so far is kept.
                 self.finish();
