@@ -9,8 +9,7 @@ use crate::settings::Settings;
 use crate::{Result, UnixMillis};
 
 /// One entry per schema version, applied in order; `PRAGMA user_version` is how many ran.
-const MIGRATIONS: &[&str] =
-    &[
+const MIGRATIONS: &[&str] = &[
     include_str!("schema.sql"),
     include_str!("schema_2.sql"),
     include_str!("schema_3.sql"),
@@ -174,8 +173,9 @@ pub struct ClipTotals {
     pub oldest_started_at: Option<UnixMillis>,
 }
 
-/// The clips an engine (`?1`) has still to score: those it has not looked at, and those it
-/// scored before a clip's rating was kept, which it scores once more for the rating.
+/// The clips an engine (`?1`) has still to score: those with a transcript and no scores, and
+/// those another engine scored. An engine is done with a clip once the clip has its rating,
+/// or its note that it would not judge it.
 const TO_SCORE: &str = "status = 'transcribed' OR (status = 'scored'
     AND NOT EXISTS (SELECT 1 FROM clip_ratings r WHERE r.clip_id = clips.id AND r.engine = ?1)
     AND NOT EXISTS (SELECT 1 FROM clip_skips s WHERE s.clip_id = clips.id AND s.engine = ?1))";
@@ -513,14 +513,27 @@ impl Db {
         Ok(words)
     }
 
-    /// The days that have scored words, the newest first.
+    /// The days that have words scored by an engine, the newest first.
     pub fn scored_dates(&self, engine: &str) -> Result<Vec<String>> {
+        // By the clips, a few hundred, and not by their words, tens of thousands: this is
+        // asked every time a report is shown.
         let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT c.local_date FROM word_scores w JOIN clips c ON c.id = w.clip_id
-             WHERE w.engine = ?1 ORDER BY c.local_date DESC",
+            "SELECT DISTINCT c.local_date FROM clips c
+              WHERE EXISTS (SELECT 1 FROM word_scores w WHERE w.clip_id = c.id AND w.engine = ?1)
+              ORDER BY c.local_date DESC",
         )?;
         let rows = stmt.query_map([engine], |row| row.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Whether an engine has scored any word of a day.
+    pub fn has_scores(&self, engine: &str, date: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM clips c JOIN word_scores w ON w.clip_id = c.id
+                             WHERE c.local_date = ?2 AND w.engine = ?1)",
+            [engine, date],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn save_daily_report(&self, report: &DailyReport) -> Result<()> {
@@ -877,7 +890,9 @@ mod tests {
         assert_eq!(words[1].phones, word(1, "think", 0.2).phones);
         assert_eq!(words[1].bundle_id.as_deref(), Some("com.microsoft.VSCode"));
         assert_eq!(db.scored_dates("pronunciada").unwrap(), std::slice::from_ref(&date));
+        assert!(db.has_scores("pronunciada", &date).unwrap() && !db.has_scores("pronunciada", "2001-01-01").unwrap());
         assert!(db.scored_words("another", &date, &date).unwrap().is_empty());
+        assert!(db.scored_dates("another").unwrap().is_empty() && !db.has_scores("another", &date).unwrap());
 
         // Scoring again replaces, it does not add.
         db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.8)], 0.0, 0).unwrap();

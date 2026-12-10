@@ -217,7 +217,7 @@ pub fn window_start(date: &str) -> String {
 /// day; else another that has; else the one chosen, with nothing to show.
 pub fn engine_of(db: &Db, date: &str, chosen: ScorerKind) -> Result<ScorerKind> {
     for kind in chosen.first() {
-        if db.scored_dates(kind.id())?.iter().any(|scored| scored == date) {
+        if db.has_scores(kind.id(), date)? {
             return Ok(kind);
         }
     }
@@ -229,7 +229,7 @@ pub fn engine_of(db: &Db, date: &str, chosen: ScorerKind) -> Result<ScorerKind> 
 pub fn load(db: &Db, date: &str, settings: &Settings) -> Result<Report> {
     let engine = engine_of(db, date, settings.scorer)?;
     let rows = db.scored_words(engine.id(), &window_start(date), date)?;
-    Ok(Report { engine, ..build(&rows, date, &settings.ignore_words) })
+    Ok(build(&rows, date, engine, &settings.ignore_words))
 }
 
 /// The days any engine has scores of, the newest first.
@@ -351,7 +351,8 @@ pub fn find_word(db: &Db, word: &str, settings: &Settings) -> Result<Option<Focu
     Ok(focus_word(word, &said, |_| true, &|_| None))
 }
 
-pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
+/// The report of `date` from `rows`: the words `engine` scored in the days of evidence.
+pub fn build(rows: &[WordRow], date: &str, engine: ScorerKind, ignore: &[String]) -> Report {
     let rows: Vec<&WordRow> = rows.iter().filter(|row| counts(row, ignore)).collect();
     let today: Vec<&WordRow> = rows.iter().copied().filter(|row| row.local_date == date).collect();
 
@@ -394,14 +395,12 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
     let mut habits: Vec<SoundHabit> = sounds
         .iter()
         .filter_map(|(ipa, sound)| {
-            let mut words: Vec<(&str, u32)> = sound.words.iter().map(|(word, count)| (*word, *count)).collect();
-            words.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
             Some(SoundHabit {
                 ipa: (*ipa).to_owned(),
                 level: sound_level(ipa)?,
                 said: sound.said,
                 weak: sound.weak,
-                words: words.into_iter().take(8).map(|(word, _)| word.to_owned()).collect(),
+                words: most_often(&sound.words).into_iter().take(8).map(|(word, _)| word.to_owned()).collect(),
                 heard: most_often(&sound.heard).into_iter().take(3).map(|(heard, count)| (heard.to_owned(), count)).collect(),
             })
         })
@@ -434,7 +433,7 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
     clips.dedup();
     Report {
         date: date.to_owned(),
-        engine: ScorerKind::default(),
+        engine,
         clips: clips.len(),
         words: today.len(),
         accepted: today.iter().filter(|row| !is_weak(row)).count(),
@@ -476,7 +475,7 @@ pub fn tally(rows: &[WordRow], date: &str, ignore: &[String]) -> Tally {
 pub fn save_day(db: &mut Db, date: &str, settings: &Settings, now: UnixMillis) -> Result<()> {
     let engine = settings.scorer.id();
     let rows = db.scored_words(engine, &window_start(date), date)?;
-    let report = build(&rows, date, &settings.ignore_words);
+    let report = build(&rows, date, settings.scorer, &settings.ignore_words);
 
     #[derive(Serialize)]
     struct Word<'a> {
@@ -512,9 +511,7 @@ pub fn save_day(db: &mut Db, date: &str, settings: &Settings, now: UnixMillis) -
         sounds.into_iter().map(|(ipa, (sum, count))| (ipa.to_owned(), sum / count as f64, count)).collect();
     averages.sort_by(|a, b| a.0.cmp(&b.0));
     db.save_sound_progress(date, engine, &averages)?;
-    let tally = tally(&rows, date, &settings.ignore_words);
-    crate::history::record_speech(db, date, engine, &tally.words, tally.counted, tally.accepted, settings.keep_history)?;
-    crate::history::record_rating(db, date, engine)
+    crate::history::record_words(db, date, engine, &rows, settings)
 }
 
 #[cfg(test)]
@@ -563,6 +560,11 @@ mod tests {
 
     fn fine(date: &str, word: &str) -> WordRow {
         said(date, word, &[("m", 0.9), ("æ", 0.9), ("n", 0.9)])
+    }
+
+    /// A report by the first engine.
+    fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
+        super::build(rows, date, ScorerKind::Pronunciada, ignore)
     }
 
     fn word<'a>(report: &'a Report, word: &str) -> &'a FocusWord {
@@ -742,13 +744,14 @@ mod tests {
     }
 
     #[test]
-    fn the_evidence_goes_back_as_far_as_anything_is_kept() {
+    fn the_evidence_is_the_week_up_to_the_day() {
         assert_eq!(window_start("2026-12-07"), "2026-12-01");
         assert_eq!(window_start("2026-03-02"), "2026-02-24");
     }
 
-    #[test]
-    fn a_days_summary_and_its_averages_by_sound_are_kept() {
+    /// A database with one clip of today, in which the first engine scored "think" twice,
+    /// each time with a th of the probability given. Gives the day and the clip too.
+    fn scored(th: [f64; 2]) -> (Db, String, i64) {
         let mut db = Db::open_in_memory().unwrap();
         let clip = db
             .insert_clip(&crate::NewClip {
@@ -760,8 +763,12 @@ mod tests {
                 trigger: None,
             })
             .unwrap();
-        let date = crate::paths::local_date(1_796_666_400_000);
-        let row = |position: i64, th: f64| crate::db::NewWordScore {
+        db.save_word_scores(clip, "pronunciada", &[think_scored(0, th[0]), think_scored(1, th[1])], 0.0, 0).unwrap();
+        (db, crate::paths::local_date(1_796_666_400_000), clip)
+    }
+
+    fn think_scored(position: i64, th: f64) -> crate::db::NewWordScore {
+        crate::db::NewWordScore {
             word: "think".into(),
             position,
             segment: 0,
@@ -773,26 +780,16 @@ mod tests {
             in_dictionary: true,
             stress: None,
             phones: vec![StoredPhone { ipa: "θ".into(), prob: th, start_ms: 0, end_ms: 50, distinct: None, heard: None }],
-        };
-        db.save_word_scores(clip, "pronunciada", &[row(0, 0.2), row(1, 0.4)], 0.0, 0).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_days_summary_and_its_averages_by_sound_are_kept() {
+        let (mut db, date, _) = scored([0.2, 0.4]);
 
         save_day(&mut db, &date, &Settings::default(), 5).unwrap();
 
         let kept = db.daily_report(&date, "pronunciada").unwrap().unwrap();
-        assert_eq!(latest_date(&db).unwrap(), Some(date.clone()));
-        assert_eq!(dates(&db).unwrap(), std::slice::from_ref(&date));
-        // With the other engine chosen, which has scored nothing yet, the day is still
-        // shown, as the engine that scored it has it and under its name.
-        let other = Settings { scorer: ScorerKind::OpenPronounce, ..Settings::default() };
-        let shown = load(&db, &date, &other).unwrap();
-        assert_eq!((shown.engine, shown.words), (ScorerKind::Pronunciada, 2));
-        assert_eq!(load(&db, &date, &Settings::default()).unwrap().engine, ScorerKind::Pronunciada);
-        assert_eq!(engine_of(&db, "2001-01-01", ScorerKind::OpenPronounce).unwrap(), ScorerKind::OpenPronounce, "nobody's day");
-        // Once the chosen one has scored the day, the day is its own.
-        db.save_word_scores(clip, "openpronounce", &[row(0, 0.9)], 0.0, 0).unwrap();
-        let own = load(&db, &date, &other).unwrap();
-        assert_eq!((own.engine, own.words), (ScorerKind::OpenPronounce, 1));
-        db.conn().execute("DELETE FROM word_scores WHERE engine = 'openpronounce'", []).unwrap();
         assert_eq!((kept.overall_score, kept.clip_count), (Some(0.0), 1));
         assert!(kept.top_words.contains("\"think\""), "{}", kept.top_words);
         let (average, count): (f64, i64) = db
@@ -818,5 +815,24 @@ mod tests {
         save_day(&mut db, &date, &Settings { keep_history: false, ..Settings::default() }, 6).unwrap();
         assert_eq!(crate::history::day_totals(&db, None).unwrap().len(), 1);
         assert!(crate::history::word_days(&db, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_day_the_chosen_engine_has_not_scored_is_shown_as_the_engine_that_scored_it_has_it() {
+        let (mut db, date, clip) = scored([0.2, 0.4]);
+        assert_eq!(latest_date(&db).unwrap(), Some(date.clone()));
+        assert_eq!(dates(&db).unwrap(), std::slice::from_ref(&date));
+
+        let other = Settings { scorer: ScorerKind::OpenPronounce, ..Settings::default() };
+        let shown = load(&db, &date, &other).unwrap();
+        assert_eq!((shown.engine, shown.words), (ScorerKind::Pronunciada, 2), "under the name of the engine it is");
+        assert_eq!(load(&db, &date, &Settings::default()).unwrap().engine, ScorerKind::Pronunciada);
+        assert_eq!(engine_of(&db, "2001-01-01", ScorerKind::OpenPronounce).unwrap(), ScorerKind::OpenPronounce, "nobody's day");
+
+        // Once the chosen one has scored the day, the day is its own, and is listed once.
+        db.save_word_scores(clip, "openpronounce", &[think_scored(0, 0.9)], 0.0, 0).unwrap();
+        let own = load(&db, &date, &other).unwrap();
+        assert_eq!((own.engine, own.words), (ScorerKind::OpenPronounce, 1));
+        assert_eq!(dates(&db).unwrap(), std::slice::from_ref(&date));
     }
 }

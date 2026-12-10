@@ -1,8 +1,9 @@
 //! The history: what stays of a person's words after their week, and what it says.
 //!
-//! Everything else about a day's speech goes after seven days. Getting better at a word
-//! takes longer than that, so three things are kept until the person clears them, as
-//! numbers only (no audio, no sentence, no app, no time of day):
+//! Everything else about a day's speech goes with the retention, a week unless a person
+//! chose otherwise. Getting better at a word takes longer than that, so three things are
+//! kept until the person clears them, as numbers only (no audio, no sentence, no app, no
+//! time of day):
 //!
 //! - **a word on a day** (`word_days`): how often it was said in that day's speech and how
 //!   often it came out weak, and how its practice went (the tries, their average rating,
@@ -50,6 +51,7 @@ use chrono::NaiveDate;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+use crate::db::WordRow;
 use crate::engine::ScorerKind;
 use crate::{Db, IoContext, Result, Settings, UnixMillis, report};
 
@@ -102,7 +104,7 @@ pub struct DayTotal {
     pub words: u32,
     pub accepted: u32,
     /// How the day's speech was said: the sum over its clips of rating times words, and
-    /// those words. No rating was kept of a day scored before 2026-12.
+    /// those words. Both are 0 for a day none of whose clips an engine rated.
     pub rating_sum: f64,
     pub rated: u32,
 }
@@ -426,13 +428,17 @@ pub fn standing(engine: &str, rows: &[WordDay], totals: &[DayTotal], today: &str
 /// and nothing to show. An engine that was chosen a moment ago has no history yet, and the
 /// one the person has is not to seem lost.
 pub fn load(db: &Db, settings: &Settings, today: &str) -> Result<Standing> {
-    for kind in settings.scorer.first() {
-        let standing = load_by(db, settings, today, kind)?;
-        if !standing.days.is_empty() {
-            return Ok(standing);
+    let chosen = load_by(db, settings, today, settings.scorer)?;
+    if !chosen.days.is_empty() {
+        return Ok(chosen);
+    }
+    for kind in settings.scorer.first().skip(1) {
+        let other = load_by(db, settings, today, kind)?;
+        if !other.days.is_empty() {
+            return Ok(other);
         }
     }
-    load_by(db, settings, today, settings.scorer)
+    Ok(chosen)
 }
 
 /// Where a person stands by `kind`'s numbers alone. The words they asked to have left out
@@ -548,7 +554,13 @@ pub fn record_speech(
 /// Keeps a day's speech from the words scored on it.
 pub fn record_day(db: &mut Db, date: &str, engine: &str, settings: &Settings) -> Result<()> {
     let rows = db.scored_words(engine, date, date)?;
-    let tally = report::tally(&rows, date, &settings.ignore_words);
+    record_words(db, date, engine, &rows, settings)
+}
+
+/// Keeps a day's speech from the words an engine scored, already read: those of `date`
+/// among `rows` are counted the way the report counts them.
+pub(crate) fn record_words(db: &mut Db, date: &str, engine: &str, rows: &[WordRow], settings: &Settings) -> Result<()> {
+    let tally = report::tally(rows, date, &settings.ignore_words);
     record_speech(db, date, engine, &tally.words, tally.counted, tally.accepted, settings.keep_history)?;
     record_rating(db, date, engine)
 }
@@ -680,6 +692,7 @@ pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
     let sounds = stmt
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    let totals = day_totals(db, None)?;
     Ok(Copy {
         format: COPY_FORMAT,
         written_at: now,
@@ -687,12 +700,12 @@ pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
             .into_iter()
             .map(|day| (day.date, day.engine, day.word, day.said, day.weak, day.tries, day.rating_sum, day.best, day.last))
             .collect(),
-        day_totals: day_totals(db, None)?.into_iter().map(|day| (day.date, day.engine, day.words, day.accepted)).collect(),
-        day_ratings: day_totals(db, None)?
-            .into_iter()
+        day_ratings: totals
+            .iter()
             .filter(|day| day.rated > 0)
-            .map(|day| (day.date, day.engine, day.rating_sum, day.rated))
+            .map(|day| (day.date.clone(), day.engine.clone(), day.rating_sum, day.rated))
             .collect(),
+        day_totals: totals.into_iter().map(|day| (day.date, day.engine, day.words, day.accepted)).collect(),
         sounds,
         bookmarks: {
             let mut stmt = db.conn().prepare("SELECT word, marked, changed_at FROM bookmarks ORDER BY word")?;
