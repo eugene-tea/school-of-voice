@@ -699,7 +699,7 @@ pub fn subtitle(report: Option<&Report>, scorer: ScorerKind) -> String {
 
 /// What numbers that are another engine's than the one chosen are of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Borrowed {
+enum Borrowed {
     /// A day's scores.
     Day,
     /// Where the person stands over the weeks.
@@ -711,7 +711,7 @@ pub enum Borrowed {
 /// The sentence a page adds where the numbers on it are `shown`'s and another engine is
 /// chosen: whose they are, and why the chosen one's are not there. Its scale is not the
 /// other's, so a number is never left without the name of the engine that gave it.
-pub fn borrowed(what: Borrowed, shown: ScorerKind, chosen: ScorerKind) -> Option<String> {
+fn borrowed(what: Borrowed, shown: ScorerKind, chosen: ScorerKind) -> Option<String> {
     (shown != chosen).then(|| match what {
         Borrowed::Day => format!("Scored by {}: {}, chosen in Settings, has not scored this day yet.", shown.name(), chosen.name()),
         Borrowed::History => format!("{}, chosen in Settings, has no history yet: this is {}'s.", chosen.name(), shown.name()),
@@ -1294,7 +1294,7 @@ pub fn summary_page(standing: &Standing, scorer: ScorerKind, chosen: ScorerKind,
 
 /// A word's history, for its page: its stage, its practice by the day as a chart, and what
 /// practice and speech came to in words.
-pub fn history_section(word: &WordStanding, scorer: ScorerKind) -> Section {
+fn history_section(word: &WordStanding, scorer: ScorerKind) -> Section {
     let practised: Vec<&history::WordDay> = word.days.iter().filter(|day| day.tries > 0).collect();
     let tries = count(word.tries as usize, "try", "tries");
     let mut text = match (practised.len(), word.first, word.latest, word.best) {
@@ -1332,7 +1332,7 @@ pub fn history_section(word: &WordStanding, scorer: ScorerKind) -> Section {
 }
 
 /// The page of a bookmarked word that has no history and is not in the day's list.
-pub fn plain_word_page(word: &str) -> Page {
+fn plain_word_page(word: &str) -> Page {
     Page {
         title: word.to_owned(),
         summary: "Not said weak in what is kept, and not practised yet.".into(),
@@ -1424,7 +1424,7 @@ pub fn nothing_found_page(query: &str, days: u32) -> Page {
 }
 
 /// The page of a word that is not in the day's list: one from the history, to practise again.
-pub fn again_page(word: &WordStanding, scorer: ScorerKind) -> Page {
+fn again_page(word: &WordStanding, scorer: ScorerKind) -> Page {
     let summary = match (word.stage, &word.last_practised) {
         (history::Stage::ToStart, _) => format!("Weak {} of the {} times it was counted in your speech, and not practised yet.", word.weak, word.said),
         (stage, Some(date)) => format!("{}. Last practised on {}.", stage_name(stage), long_day(date)),

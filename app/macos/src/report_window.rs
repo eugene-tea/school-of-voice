@@ -580,11 +580,18 @@ fn read_standing(state: &mut State) {
     };
 }
 
-/// The settings to read kept scores by: the chosen ones, with the engine whose scores the
-/// day shown is made of.
-fn reading(state: &State) -> Settings {
-    let scorer = state.report.as_ref().map_or(state.settings.scorer, |report| report.engine);
-    Settings { scorer, ..state.settings.clone() }
+/// The engine whose scores the day shown is made of: the one chosen, or while that one has
+/// none of the day, the one that has. The window's title names it.
+fn day_engine(state: &State) -> ScorerKind {
+    state.report.as_ref().map_or(state.settings.scorer, |report| report.engine)
+}
+
+/// Looks for what is being searched for, among that engine's scores.
+fn find(state: &mut State) {
+    state.lists.found = match (&state.db, state.query.is_empty()) {
+        (Some(db), false) => search::search(db, day_engine(state).id(), &state.query, FOUND).ok(),
+        _ => None,
+    };
 }
 
 /// The chart of speech for the stretch the window is on.
@@ -621,11 +628,13 @@ fn page_of_word(state: &State, word: &str) -> Page {
     let of_the_day = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == word));
     let said = match of_the_day {
         Some(focus) => Some(report_model::word_page(focus, transcript, app_name, crate::app::clock)),
-        None => db
-            .and_then(|db| report::find_word(db, word, &reading(state)).ok().flatten())
-            .map(|found| report_model::found_word_page(&found, transcript, app_name, day_clock)),
+        None => {
+            let by_the_days = Settings { scorer: day_engine(state), ..state.settings.clone() };
+            db.and_then(|db| report::find_word(db, word, &by_the_days).ok().flatten())
+                .map(|found| report_model::found_word_page(&found, transcript, app_name, day_clock))
+        }
     };
-    report_model::word_with_history(word, said, history, Engines { chosen, day: reading(state).scorer })
+    report_model::word_with_history(word, said, history, Engines { chosen, day: day_engine(state) })
 }
 
 /// Fills the page on the right from the state.
@@ -732,14 +741,18 @@ fn place_now(state: &State) -> Option<Place> {
 
 /// Notes where the window is as a place visited, and brings back and forward up to date.
 fn visit() {
-    let Some((views, _)) = views() else { return };
-    let can = with_state(|state| {
+    with_state(|state| {
         if let Some(place) = place_now(state) {
             state.trail.visit(place);
         }
-        (state.trail.can_go_back(), state.trail.can_go_forward())
     });
-    if let Some((back, forward)) = can {
+    show_trail();
+}
+
+/// Offers back and forward as far as the places visited go.
+fn show_trail() {
+    let Some((views, _)) = views() else { return };
+    if let Some((back, forward)) = with_state(|state| (state.trail.can_go_back(), state.trail.can_go_forward())) {
         views.nav.setEnabled_forSegment(back, 0);
         views.nav.setEnabled_forSegment(forward, 1);
     }
@@ -772,23 +785,19 @@ fn load(mtm: MainThreadMarker, date: Option<String>) {
         };
         let today = local_date(now_ms());
         read_standing(state);
-        let scorer = reading(state).scorer.id();
         let limit = state.settings.report_words as usize;
         let standing = state.standing.as_ref();
         state.marked = standing.map(|standing| standing.bookmarks.iter().cloned().collect()).unwrap_or_default();
         state.lists.bookmarks = standing.map(|standing| standing.bookmarks.clone()).unwrap_or_default();
         state.lists.again = standing.map(|standing| report_model::again(state.report.as_ref(), standing, limit)).unwrap_or_default();
-        state.lists.found = match (&state.db, state.query.is_empty()) {
-            (Some(db), false) => search::search(db, scorer, &state.query, FOUND).ok(),
-            _ => None,
-        };
+        find(state);
         rebuild_rows(state);
         state.selected = was
             .and_then(|was| report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &was))
             .unwrap_or_else(|| report_model::first_choice(&state.rows));
         state.day_titles = state.dates.iter().map(|date| report_model::day_title(date, &today)).collect();
         state.day_chosen = date.and_then(|date| state.dates.iter().position(|d| *d == date)).unwrap_or(0);
-        report_model::subtitle(state.report.as_ref(), reading(state).scorer)
+        report_model::subtitle(state.report.as_ref(), day_engine(state))
     });
     let Some(subtitle) = shown else { return };
     views.window.setSubtitle(&ns(&subtitle));
@@ -804,10 +813,7 @@ fn look_for(mtm: MainThreadMarker, query: &str) {
             return false;
         }
         state.query = query;
-        state.lists.found = match (&state.db, state.query.is_empty()) {
-            (Some(db), false) => search::search(db, reading(state).scorer.id(), &state.query, FOUND).ok(),
-            _ => None,
-        };
+        find(state);
         rebuild_rows(state);
         state.selected = report_model::first_choice(&state.rows);
         state.player.stop();
@@ -855,11 +861,7 @@ fn step(mtm: MainThreadMarker, forward: bool) {
         go(mtm, place);
     }
     // Not a new place: only what back and forward can do has changed.
-    let Some((views, _)) = views() else { return };
-    if let Some((back, forward)) = with_state(|state| (state.trail.can_go_back(), state.trail.can_go_forward())) {
-        views.nav.setEnabled_forSegment(back, 0);
-        views.nav.setEnabled_forSegment(forward, 1);
-    }
+    show_trail();
 }
 
 /// Sets the page's text a step larger or smaller, and keeps that.
