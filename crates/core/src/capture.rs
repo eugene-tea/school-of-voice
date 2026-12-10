@@ -232,18 +232,24 @@ impl Engine {
         let verdict =
             (!paused).then(|| self.settings.rules.evaluate(&self.holders.holders, front.as_deref(), meetings));
 
-        match (&verdict, self.recording.is_some()) {
-            (Some(Verdict::Record { app, trigger }), false) => {
+        match (&verdict, self.recording.as_ref().map(|recording| recording.meeting)) {
+            (Some(Verdict::Record { app, trigger }), None) => {
                 self.start(app.clone(), trigger.clone(), front, false, now);
             }
-            (Some(Verdict::Meeting { app, trigger }), false) => {
+            (Some(Verdict::Meeting { app, trigger }), None) => {
+                self.start(Some(app.clone()), trigger.clone(), front, true, now);
+            }
+            // The verdict is a meeting only once no dictation is left. The dictation's clip
+            // ends with the dictation, and what follows is the meeting's, under its name.
+            (Some(Verdict::Meeting { app, trigger }), Some(false)) => {
+                self.finish(now);
                 self.start(Some(app.clone()), trigger.clone(), front, true, now);
             }
             // Recording goes on for the app it began for, whoever else joins.
-            (Some(Verdict::Record { .. } | Verdict::Meeting { .. }), true) | (_, false) => {}
+            (Some(Verdict::Record { .. } | Verdict::Meeting { .. }), Some(_)) | (_, None) => {}
             // Among the rest: the headphones came off in a meeting. What follows would have
             // the others in it.
-            (_, true) => self.finish(now),
+            (_, Some(_)) => self.finish(now),
         }
 
         let status = match (&self.recording, pause, verdict) {
@@ -781,6 +787,34 @@ mod tests {
         rig.engine.set_holders(on(holder(SAFARI), true), T0 + 5_000);
         assert!(rig.mic.open.load(Ordering::SeqCst));
         assert_eq!(rig.statuses().last(), Some(&Status::Meeting { app: SAFARI.into() }));
+    }
+
+    #[test]
+    fn dictation_that_ends_in_a_meeting_ends_its_clip_and_the_meeting_gets_its_own() {
+        let mut rig = asked_for_meetings();
+        *rig.front.0.lock().unwrap() = Some(VSCODE.into());
+        let mut both = on(holder(VSCODE), true);
+        both.holders.extend(holder(SAFARI).holders);
+        rig.engine.set_holders(both, T0);
+        rig.hear(&[(false, 300), (true, 1_500), (false, 300)], T0 + 2_100);
+        assert_eq!(rig.statuses().last(), Some(&Status::Recording { app: Some(VSCODE.into()) }));
+
+        // The dictation tool lets go, and the meeting goes on.
+        rig.engine.set_holders(on(holder(SAFARI), true), T0 + 2_100);
+        assert_eq!(rig.statuses().last(), Some(&Status::Meeting { app: SAFARI.into() }), "the menu says what is recorded");
+        rig.hear(&[(true, 1_500)], T0 + 3_600);
+        rig.engine.set_holders(on(nobody(), true), T0 + 3_600);
+
+        let apps: Vec<Option<String>> = rig.saved().into_iter().map(|clip| clip.bundle_id).collect();
+        assert_eq!(apps, [Some(VSCODE.into()), Some(SAFARI.into())]);
+
+        // Dictation that begins in a meeting joins the recording there is.
+        rig.engine.set_holders(on(holder(SAFARI), true), T0 + 5_000);
+        let mut both = on(holder(SAFARI), true);
+        both.holders.extend(holder(VSCODE).holders);
+        rig.engine.set_holders(both, T0 + 5_100);
+        assert_eq!(rig.statuses().last(), Some(&Status::Meeting { app: SAFARI.into() }));
+        assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 3);
     }
 
     #[test]
