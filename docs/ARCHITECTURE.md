@@ -295,8 +295,8 @@ down by chance. The report's work is to keep the list short and in the right ord
   sound said ten times or more gets a level of its own, and a word takes the level of the
   sound that troubles it: "think" said badly once belongs to the th habit, not to chance.
 - **The window.** The evidence is the week up to the day, however much longer a person keeps
-  things: the levels are counts over a week. The list is of
-  one day: the words that came out weak on it.
+  things: the levels are counts over a week. The list is of one day: the words that came
+  out weak on it.
 
 The report is worked out from the stored words each time it is shown, so a word added to
 the leave-out list is gone from it at once.
@@ -575,10 +575,9 @@ menus show too: the app menu, File, Edit, View, Word and Window.
 Four forms in one box, each the ring of the app icon's θ, told apart by the shape inside
 it: three level bars while waiting, a dot while recording, the two bars of a pause button
 while the person has paused it, a slash while a call or a meeting on speakers keeps it from
-recording. The image is a template with no
-tint in any state, so the menu bar gives it the colour of the items beside it. A tint is not
-drawn as its colour there: red came out black over a wallpaper that makes the other items
-white (seen 12-08).
+recording. The image is a template with no tint in any state, so the menu bar gives it the
+colour of the items beside it. A tint is not drawn as its colour there: red came out black
+over a wallpaper that makes the other items white (seen 12-08).
 
 ## Threads
 
