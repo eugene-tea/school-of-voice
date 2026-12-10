@@ -1173,14 +1173,15 @@ fn column_of(mtm: MainThreadMarker, views: &[(&NSView, f64)]) -> Retained<NSStac
 
 /// What a practice try came to, as it stands under the buttons: the verdict; for a try
 /// that was scored, the word's sounds as under the headword, marked as this try came out
-/// (the verdict names them in words, for a reader who cannot see the marks); and what to do
-/// about them on the next try, set as the page's own advice is, a size down.
-fn try_views(mtm: MainThreadMarker, outcome: &Outcome, page: &Page) -> Retained<NSStackView> {
+/// (the verdict names them in words, for a reader who cannot see the marks); and, on a
+/// `page`, what to do about them on the next try, set as the page's own advice is, a size
+/// down.
+fn try_views(mtm: MainThreadMarker, outcome: &Outcome, page: Option<&Page>) -> Retained<NSStackView> {
     let mut views: Vec<(Retained<NSTextField>, f64)> = vec![(prose(mtm, &outcome_text(outcome), 15.0, false), 6.0)];
     if let Outcome::Scored(attempt) = outcome {
         let (sounds, marks) = report_model::attempt_sounds(attempt);
         views.push((sounds_line(mtm, &sounds, &marks, 16.0), 12.0));
-        for (name, how) in report_model::attempt_advice(attempt, page) {
+        for (name, how) in page.map(|page| report_model::attempt_advice(attempt, page)).unwrap_or_default() {
             let lead = prose(mtm, &name, 15.0, false);
             // SAFETY: a constant of AppKit.
             lead.setFont(Some(&serif(15.0 * SCALE.get(), unsafe { NSFontWeightSemibold }, false)));
@@ -1447,15 +1448,16 @@ fn show_page(mtm: MainThreadMarker) {
         add(&row_of(mtm, &line, 10.0, NSLayoutAttribute::CenterY), if index + 1 == rows.len() { 14.0 } else { 8.0 });
     }
     // Under the buttons, a practice try's result, in room that is kept for it: as high as
-    // the fullest try this word can have, whatever is in it, so that the page under it
-    // stays where it is while tries come and go.
+    // the longest verdict this word can have and its line of sounds, whatever is in it, so
+    // that the page under it stays where it is while tries come and go. Only a try with
+    // advice under it, which a good one has none of, takes more and moves the page down.
     if page.practice.is_some() {
         let room = NSView::new(mtm);
-        let fullest = try_views(mtm, &Outcome::Scored(report_model::fullest_try(&page, scorer)), &page);
+        let fullest = try_views(mtm, &Outcome::Scored(report_model::fullest_try(&page, scorer)), None);
         // Only its height is wanted: it is not drawn, clicked or read out.
         fullest.setHidden(true);
         let shown = match (&attempt, recording) {
-            (Some(outcome), _) => try_views(mtm, outcome, &page),
+            (Some(outcome), _) => try_views(mtm, outcome, Some(&page)),
             (None, true) => column_of(mtm, &[]),
             (None, false) => {
                 let hint = NSTextField::wrappingLabelWithString(&ns("Press Practice and say the word. Its rating and the sounds to work on appear here."), mtm);

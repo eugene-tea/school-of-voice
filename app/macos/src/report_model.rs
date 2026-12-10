@@ -958,20 +958,14 @@ fn explains(page: &Page, name: &str) -> bool {
     page.sections.iter().any(|section| section.lead.as_deref() == Some(name))
 }
 
-/// The practice try that takes the most room on `page`: close, with a try before it and a
-/// best, and to work on the sounds of the word whose advice is longest. A page keeps room
-/// for it under its buttons, so that nothing under them moves as tries come and go.
+/// The practice try with the longest verdict `page`'s word can have: close, with a try
+/// before it and a best, and to work on the two of its sounds whose names are longest. A
+/// page keeps room for it under its buttons, so that nothing under them moves as tries
+/// come and go.
 pub fn fullest_try(page: &Page, scorer: ScorerKind) -> Attempt {
     let phones: Vec<&str> = match &page.sounds {
         Some((text, _)) => text.trim_matches('/').split(' ').filter(|phone| !phone.is_empty()).collect(),
         None => Vec::new(),
-    };
-    let room = |ipa: &str| {
-        let name = sound_name(ipa);
-        match sounds::lookup(ipa) {
-            Some(known) if !explains(page, &name) => name.len() + known.how.len(),
-            _ => 0,
-        }
     };
     let mut longest: Vec<&str> = Vec::new();
     for phone in &phones {
@@ -979,8 +973,8 @@ pub fn fullest_try(page: &Page, scorer: ScorerKind) -> Attempt {
             longest.push(phone);
         }
     }
-    longest.sort_by_key(|phone| std::cmp::Reverse(room(phone)));
-    longest.truncate(TRY_ADVICE);
+    longest.sort_by_key(|phone| std::cmp::Reverse(sound_name(phone).len()));
+    longest.truncate(2);
     Attempt {
         scorer,
         score: 0.88,
@@ -2014,21 +2008,18 @@ mod tests {
         assert_eq!(advice.len(), 1);
         assert_eq!(advice[0].0, "ng as in sing");
         assert!(advice[0].1.starts_with("The back of the tongue"));
-        // The room a page keeps is for the try with the most to say: the two sounds of the
-        // word with the longest advice that the page has not given already.
+        // The room a page keeps is for the longest verdict its word can have.
         let think = Page { sounds: Some(("/θ ɪ ŋ k/".into(), vec![])), ..about("θ") };
         let fullest = fullest_try(&think, ScorerKind::Pronunciada);
         assert_eq!(fullest.sounds.len(), 4);
-        let weak: Vec<&str> = fullest.sounds.iter().filter(|sound| sound.weak).map(|sound| sound.ipa.as_str()).collect();
-        assert_eq!(weak.len(), 2);
-        assert!(!weak.contains(&"θ"), "the page explains it already");
-        let room = |advice: Vec<(String, String)>| advice.iter().map(|(name, how)| name.len() + how.len()).sum::<usize>();
-        let kept = room(attempt_advice(&fullest, &think));
-        for pair in [["ɪ", "ŋ"], ["ɪ", "k"], ["ŋ", "k"]] {
+        assert_eq!(fullest.sounds.iter().filter(|sound| sound.weak).count(), 2);
+        let said = attempt_text(&fullest);
+        assert!(said.ends_with("The try before: 88. Your best yet for this word."));
+        for pair in [["θ", "ɪ"], ["θ", "ŋ"], ["θ", "k"], ["ɪ", "ŋ"], ["ɪ", "k"], ["ŋ", "k"]] {
             let sounds: Vec<(&str, bool)> = ["θ", "ɪ", "ŋ", "k"].iter().map(|ipa| (*ipa, pair.contains(ipa))).collect();
-            assert!(room(attempt_advice(&tried(0.7, Grade::Close, &sounds, None), &think)) <= kept, "{pair:?}");
+            assert!(attempt_text(&tried(0.7, Grade::Close, &sounds, Some(0.9))).len() <= said.len(), "{pair:?}");
         }
-        assert!(attempt_text(&fullest).ends_with("The try before: 88. Your best yet for this word."));
+        assert!(attempt_text(&clean).len() < said.len());
         assert!(fullest_try(&Page::default(), ScorerKind::Pronunciada).sounds.is_empty());
 
         let many = tried(0.5, Grade::NotYet, &[("θ", true), ("ɪ", true), ("ŋ", true), ("?", true)], None);
