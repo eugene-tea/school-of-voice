@@ -71,10 +71,26 @@ pub struct Night<'a> {
 
 /// Runs both stages over every clip that is waiting, then renews the report of each day
 /// that got new scores. `stop` is asked between clips.
-pub fn run(night: Night<'_>, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(Progress)) -> Result<Summary> {
+pub fn run(mut night: Night<'_>, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(Progress)) -> Result<Summary> {
+    let mut summary = Summary::default();
+    let ended = stages(&mut night, stop, progress, &mut summary);
+    // However the run ended, the days it scored are renewed: the clips left over may all be
+    // of other days, and then no later run would come back to these.
+    let renewed =
+        summary.dates.iter().try_for_each(|date| report::save_day(night.db, date, night.settings, night.now));
+    ended.and(renewed).map(|()| summary)
+}
+
+/// Transcribes, then scores, and notes in `summary` what came of each clip. An error is
+/// what ended the run early ([`fail`]).
+fn stages(
+    night: &mut Night<'_>,
+    stop: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress),
+    summary: &mut Summary,
+) -> Result<()> {
     let Night { db, paths, transcriber, scorer, settings, now } = night;
     let work = Work::new(paths)?;
-    let mut summary = Summary::default();
     // What failed last night may have failed for a reason that is gone.
     db.retry_failed()?;
 
@@ -82,16 +98,16 @@ pub fn run(night: Night<'_>, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(P
     for (index, clip) in waiting.iter().enumerate() {
         if stop() {
             summary.stopped = true;
-            return Ok(summary);
+            return Ok(());
         }
         progress(Progress { stage: Stage::Transcribing, done: index as u32, of: waiting.len() as u32 });
-        match transcribe(db, paths, &work, transcriber, clip, now) {
+        match transcribe(db, paths, &work, *transcriber, clip, *now) {
             Ok(None) => summary.transcribed += 1,
             Ok(Some(reason)) => {
                 db.set_clip_status(clip.id, "dropped", Some(&reason))?;
                 summary.dropped += 1;
             }
-            Err(err) => fail(db, clip, err, &mut summary)?,
+            Err(err) => fail(db, clip, err, summary)?,
         }
     }
 
@@ -103,7 +119,7 @@ pub fn run(night: Night<'_>, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(P
             break;
         }
         progress(Progress { stage: Stage::Scoring, done: index as u32, of: waiting.len() as u32 });
-        match score(db, paths, &work, scorer, clip, engine) {
+        match score(db, paths, &work, *scorer, clip, engine) {
             Ok(Ok(words)) => {
                 summary.scored += 1;
                 summary.words += words;
@@ -121,14 +137,10 @@ pub fn run(night: Night<'_>, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(P
                 }
                 summary.dropped += 1;
             }
-            Err(err) => fail(db, clip, err, &mut summary)?,
+            Err(err) => fail(db, clip, err, summary)?,
         }
     }
-
-    for date in &summary.dates {
-        report::save_day(db, date, settings, now)?;
-    }
-    Ok(summary)
+    Ok(())
 }
 
 /// A clip that cannot be read or that the engine refused is marked and the run goes on. An
@@ -466,17 +478,24 @@ mod tests {
         asked: RefCell<Vec<(String, f64)>>,
         audio: Option<AudioCheck>,
         warnings: Vec<String>,
-        fail: Option<fn() -> Error>,
+        /// The calls it fails, by their number from 0, and how.
+        fails: Option<fn(usize) -> Option<Error>>,
         /// The sound it says it heard in place of every th.
         hears: Option<String>,
+        /// A clip that is purged while it is being scored: the database, and the clip.
+        purged: Option<(PathBuf, i64)>,
     }
 
     impl Scorer for Judge {
         fn score(&mut self, wav: &Path, text: &str) -> Result<Scored> {
             let seconds = (std::fs::metadata(wav).unwrap().len() - 44) as f64 / 2.0 / f64::from(CLIP_RATE);
+            let call = self.asked.borrow().len();
             self.asked.borrow_mut().push((text.to_owned(), seconds));
-            if let Some(fail) = self.fail {
-                return Err(fail());
+            if let Some(err) = self.fails.and_then(|fails| fails(call)) {
+                return Err(err);
+            }
+            if let Some((db, clip)) = self.purged.take() {
+                Db::open(&db).unwrap().conn().execute("DELETE FROM clips WHERE id = ?1", [clip]).unwrap();
             }
             let words = text
                 .split_whitespace()
@@ -736,6 +755,25 @@ mod tests {
     }
 
     #[test]
+    fn a_run_an_engine_ends_still_renews_the_days_it_scored() {
+        let mut home = home();
+        let (yesterday, today) = (NOON - 86_400_000, NOON);
+        clip(&home, yesterday, 2.0);
+        let left = clip(&home, today, 2.0);
+        let heard = vec![english(vec![segment(0.2, "I think so")]), english(vec![segment(0.2, "we think")])];
+        let mut judge = Judge { fails: Some(|call| (call == 1).then(|| Error::EngineDown("ended".into()))), ..Judge::default() };
+
+        assert!(matches!(night(&mut home, heard, &mut judge), Err(Error::EngineDown(_))));
+
+        // The clip left over is of another day: no later run would come back to yesterday.
+        assert_eq!(status(&home, left).0, "transcribed");
+        let date = crate::paths::local_date(yesterday);
+        assert!(home.db.daily_report(&date, FIRST).unwrap().is_some());
+        let days = crate::history::day_totals(&home.db, Some(FIRST)).unwrap();
+        assert_eq!(days.iter().map(|day| (day.date.as_str(), day.rated)).collect::<Vec<_>>(), [(date.as_str(), 3)]);
+    }
+
+    #[test]
     fn a_clip_that_cannot_be_read_fails_alone() {
         let mut home = home();
         let broken = clip(&home, NOON, 2.0);
@@ -754,11 +792,26 @@ mod tests {
     }
 
     #[test]
+    fn a_clip_purged_while_it_is_scored_fails_alone() {
+        let mut home = home();
+        let old = clip(&home, NOON, 2.0);
+        let new = clip(&home, NOON + 60_000, 2.0);
+        let heard = vec![english(vec![segment(0.2, "I think so")]), english(vec![segment(0.2, "we think")])];
+        let mut judge = Judge { purged: Some((home.paths.db(), old)), ..Judge::default() };
+
+        let summary = night(&mut home, heard, &mut judge).unwrap();
+
+        assert_eq!((summary.failed, summary.scored, summary.words), (1, 1, 2));
+        assert!(home.db.clip(old).unwrap().is_none());
+        assert_eq!(status(&home, new).0, "scored");
+    }
+
+    #[test]
     fn a_stretch_the_engine_refuses_does_not_lose_the_rest_and_a_refused_clip_is_dropped() {
         let mut home = home();
         let id = clip(&home, NOON, 2.0);
         let mut judge =
-            Judge { fail: Some(|| Error::Engine("ValueError: no scorable sounds".into())), ..Judge::default() };
+            Judge { fails: Some(|_| Some(Error::Engine("ValueError: no scorable sounds".into()))), ..Judge::default() };
         let summary = night(&mut home, vec![english(vec![segment(0.2, "hmm")])], &mut judge).unwrap();
         assert_eq!(summary.dropped, 1);
         assert_eq!(status(&home, id), ("dropped".into(), Some("ValueError: no scorable sounds".into())));

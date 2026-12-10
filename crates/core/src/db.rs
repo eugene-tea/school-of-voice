@@ -180,6 +180,15 @@ const TO_SCORE: &str = "status = 'transcribed' OR (status = 'scored'
     AND NOT EXISTS (SELECT 1 FROM clip_ratings r WHERE r.clip_id = clips.id AND r.engine = ?1)
     AND NOT EXISTS (SELECT 1 FROM clip_skips s WHERE s.clip_id = clips.id AND s.engine = ?1))";
 
+/// Moves a clip on to `status`. A clip that is gone is this clip's failure and not the
+/// database's: the purge runs beside the nightly run, and may take a clip the run is on.
+fn mark(tx: &rusqlite::Transaction<'_>, clip_id: i64, status: &str) -> Result<()> {
+    match tx.execute("UPDATE clips SET status = ?2, drop_reason = NULL WHERE id = ?1", params![clip_id, status])? {
+        0 => Err(crate::Error::Invalid(format!("clip {clip_id} is no longer kept"))),
+        _ => Ok(()),
+    }
+}
+
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         Self::init(Connection::open(path)?)
@@ -386,6 +395,7 @@ impl Db {
     pub fn save_transcript(&mut self, transcript: &StoredTranscript, now: UnixMillis) -> Result<()> {
         let segments = serde_json::to_string(&transcript.segments)?;
         let tx = self.conn.transaction()?;
+        mark(&tx, transcript.clip_id, "transcribed")?;
         tx.execute(
             "INSERT INTO transcripts (clip_id, text, segments, confidence, model, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -393,7 +403,6 @@ impl Db {
                  confidence = excluded.confidence, model = excluded.model, created_at = excluded.created_at",
             params![transcript.clip_id, transcript.text, segments, transcript.confidence, transcript.model, now],
         )?;
-        tx.execute("UPDATE clips SET status = 'transcribed', drop_reason = NULL WHERE id = ?1", [transcript.clip_id])?;
         tx.commit()?;
         Ok(())
     }
@@ -411,12 +420,12 @@ impl Db {
         Ok(Some(StoredTranscript { clip_id, text, segments: serde_json::from_str(&segments)?, confidence, model }))
     }
 
-    /// Replaces what an engine said about a clip's words and marks the clip scored, together.
     /// Keeps an engine's words of a clip and its rating of the clip (`rating_sum` over
-    /// `rated` words; none of either when the engine gave no rating), in place of what it
-    /// made of the clip before.
+    /// `rated` words; none of either when the engine gave no rating) in place of what it
+    /// made of the clip before, and marks the clip scored, together.
     pub fn save_word_scores(&mut self, clip_id: i64, engine: &str, words: &[NewWordScore], rating_sum: f64, rated: u32) -> Result<()> {
         let tx = self.conn.transaction()?;
+        mark(&tx, clip_id, "scored")?;
         tx.execute("DELETE FROM word_scores WHERE clip_id = ?1 AND engine = ?2", params![clip_id, engine])?;
         tx.execute(
             "INSERT INTO clip_ratings (clip_id, engine, rating_sum, words) VALUES (?1, ?2, ?3, ?4)
@@ -447,7 +456,6 @@ impl Db {
                 ])?;
             }
         }
-        tx.execute("UPDATE clips SET status = 'scored', drop_reason = NULL WHERE id = ?1", [clip_id])?;
         tx.commit()?;
         Ok(())
     }
@@ -873,6 +881,22 @@ mod tests {
         // Scoring again replaces, it does not add.
         db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.8)], 0.0, 0).unwrap();
         assert_eq!(db.scored_words("pronunciada", &date, &date).unwrap().len(), 1);
+
+        // A clip that went meanwhile is said to be gone, and nothing of it is kept.
+        db.conn().execute("DELETE FROM clips WHERE id = ?1", [id]).unwrap();
+        assert!(matches!(db.save_transcript(&transcript(id), 10), Err(crate::Error::Invalid(_))));
+        let scored = db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.8)], 0.4, 1);
+        assert!(matches!(scored, Err(crate::Error::Invalid(_))));
+        let left: i64 = db
+            .conn()
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM transcripts) + (SELECT COUNT(*) FROM word_scores)
+                      + (SELECT COUNT(*) FROM clip_ratings)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]
