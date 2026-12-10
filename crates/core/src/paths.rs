@@ -28,6 +28,11 @@ impl DataPaths {
         self.root.join("clips")
     }
 
+    /// The best practice try of each word, as recordings (`tries.rs`).
+    pub fn tries_dir(&self) -> PathBuf {
+        self.root.join("tries")
+    }
+
     /// Where a recording is unpacked for the engines to read; emptied after every use.
     pub fn work_dir(&self) -> PathBuf {
         self.root.join("work")

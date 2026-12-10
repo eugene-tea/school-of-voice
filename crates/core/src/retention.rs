@@ -1,7 +1,8 @@
 //! The purge: nothing about a day's speech outlives the retention.
 //!
-//! Clips, their transcripts and scores, daily reports and practice attempts go once they
-//! are older than the retention (7 days at most, [`crate::MAX_RETENTION_DAYS`]). What stays
+//! Clips, their transcripts and scores, daily reports, practice attempts and the recordings
+//! of best tries go once they are older than the retention (a week unless a person chose
+//! otherwise, three at most: [`crate::MAX_RETENTION_DAYS`]). What stays
 //! is the history (`history.rs`), which is numbers: averages by sound and a day's two
 //! counts, which name no word, and, while the person keeps a history, a word's day, with
 //! no audio, sentence, app or time of day. The history goes when the person clears it.
@@ -32,6 +33,8 @@ pub struct PurgeReport {
     pub bytes: u64,
     pub daily_reports: u64,
     pub practice_attempts: u64,
+    /// Best tries whose recordings went.
+    pub best_tries: u64,
     /// What could not be removed, and why. The purge goes on past each.
     pub problems: Vec<String>,
 }
@@ -55,6 +58,7 @@ pub fn purge(db: &Db, paths: &DataPaths, now: UnixMillis, retention_days: u32) -
         conn.execute("DELETE FROM daily_reports WHERE date <= ?1", [local_date(cutoff)])? as u64;
     report.practice_attempts =
         conn.execute("DELETE FROM practice_attempts WHERE attempted_at < ?1", [cutoff])? as u64;
+    report.best_tries = conn.execute("DELETE FROM best_tries WHERE made_at < ?1", [cutoff])? as u64;
 
     let known: HashSet<String> = {
         let mut stmt = conn.prepare("SELECT path FROM clips")?;
@@ -62,6 +66,11 @@ pub fn purge(db: &Db, paths: &DataPaths, now: UnixMillis, retention_days: u32) -
             .collect::<rusqlite::Result<_>>()?
     };
     sweep_clips(paths, &known, now, cutoff, &mut report);
+    let best: HashSet<String> = {
+        let mut stmt = conn.prepare("SELECT path FROM best_tries")?;
+        stmt.query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?
+    };
+    sweep_folders(paths, &paths.tries_dir(), &best, now, cutoff, &mut report);
     sweep_work(paths, now, &mut report);
 
     // Rows whose file is gone (deleted by hand, or by the sweep above).
@@ -85,8 +94,13 @@ pub fn purge(db: &Db, paths: &DataPaths, now: UnixMillis, retention_days: u32) -
 /// Deletes clip files older than `cutoff`, files no row points to, and day folders left
 /// empty.
 fn sweep_clips(paths: &DataPaths, known: &HashSet<String>, now: UnixMillis, cutoff: UnixMillis, report: &mut PurgeReport) {
-    let clips_dir = paths.clips_dir();
-    let Ok(days) = std::fs::read_dir(&clips_dir) else { return };
+    sweep_folders(paths, &paths.clips_dir(), known, now, cutoff, report);
+}
+
+/// The same for any folder of folders of recordings: `known` are the files rows point to,
+/// relative to the data folder.
+fn sweep_folders(paths: &DataPaths, dir: &Path, known: &HashSet<String>, now: UnixMillis, cutoff: UnixMillis, report: &mut PurgeReport) {
+    let Ok(days) = std::fs::read_dir(dir) else { return };
     for day in days.flatten() {
         let day_path = day.path();
         if !day_path.is_dir() {
@@ -246,8 +260,14 @@ mod tests {
         let (_, two_days) = fx.clip(2.0);
         let (_, eight_days) = fx.clip(8.0);
 
-        // 30 days asked for: 7 applied.
-        purge(&fx.db, &fx.paths, NOW, 30).unwrap();
+        // 90 days asked for: three weeks applied.
+        let (_, twenty_two_days) = fx.clip(22.0);
+        purge(&fx.db, &fx.paths, NOW, 90).unwrap();
+        assert!(eight_days.exists() && !twenty_two_days.exists());
+        // Two weeks keep what a week does not.
+        purge(&fx.db, &fx.paths, NOW, 14).unwrap();
+        assert!(eight_days.exists());
+        purge(&fx.db, &fx.paths, NOW, 7).unwrap();
         assert!(two_days.exists());
         assert!(!eight_days.exists());
 
@@ -331,6 +351,33 @@ mod tests {
         assert_eq!(fx.count("daily_reports"), 1);
         assert_eq!(fx.count("practice_attempts"), 1);
         assert_eq!(fx.count("progress_stats"), 2);
+    }
+
+    #[test]
+    fn the_recording_of_a_best_try_goes_with_the_retention_and_one_no_row_knows_goes_too() {
+        let fx = fixture();
+        let pcm: Vec<f32> = (0..8_000).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+        let keep = |word: &str, age_days: f64| {
+            let at = NOW - (age_days * DAY_MS as f64) as i64;
+            assert!(crate::tries::keep_if_best(&fx.db, &fx.paths, word, "pronunciada", 0.8, &pcm, at).unwrap());
+            let file = fx.paths.resolve(&crate::tries::rel_path(word, "pronunciada"));
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(UNIX_EPOCH + Duration::from_millis(at as u64)).unwrap();
+            file
+        };
+        let old = keep("thorough", 7.5);
+        let new = keep("method", 2.0);
+        let stray = fx.file("tries/pronunciada/gone.opus", NOW - 2 * 3_600_000);
+
+        let report = purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+
+        assert_eq!(report.best_tries, 1);
+        assert!(!old.exists() && new.exists() && !stray.exists());
+        assert_eq!(fx.count("best_tries"), 1);
+        assert_eq!(crate::tries::best(&fx.db, &fx.paths, "thorough", "pronunciada").unwrap(), None);
+        // Kept for three weeks when a person chose that.
+        let older = keep("rather", 20.0);
+        purge(&fx.db, &fx.paths, NOW, 21).unwrap();
+        assert!(older.exists());
     }
 
     #[test]

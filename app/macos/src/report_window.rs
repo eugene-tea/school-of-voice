@@ -1,8 +1,13 @@
 //! The report window, in the manner of the Dictionary app: a sidebar of words, the page of
-//! the chosen one beside it, and a toolbar with the day and how many words to list.
+//! the chosen one beside it, and a toolbar with back and forward, the size of the text and
+//! a search.
 //!
-//! The list is the day, then the words to work on under their levels, then the sounds that
-//! are habits. A word's page says what to work on in it and how the sound is made, plays
+//! The list starts with two anchors, each with a symbol: the summary of the weeks, and the
+//! day, whose row also chooses the day. Under the day are its words to work on by level
+//! (and the button that lengthens the list) and the sounds that are habits; then the
+//! person's own lists, the bookmarks and the words to practise again. Words and sounds are
+//! set in the page's serif face, the app's own rows in the system's. A search puts what it
+//! found in the list's place. A word's page says what to work on in it and how the sound is made, plays
 //! the word as the Mac says it and as the person said it, and takes a practice try. What
 //! the pages say is decided in `report_model.rs`; this file lays it out and plays it.
 //!
@@ -12,7 +17,8 @@
 //!
 //! Standard controls, system fonts and system colours only. Main thread only.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use dispatch2::DispatchQueue;
@@ -20,17 +26,18 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{AnyThread, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBackingStoreType, NSBezelStyle, NSBitmapImageFileType, NSBox, NSBoxType, NSButton,
+    NSAccessibility, NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSBox, NSBoxType, NSButton,
     NSCellImagePosition, NSColor, NSControl, NSControlSize, NSControlTextEditingDelegate, NSFont, NSFontAttributeName,
     NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
-    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSKernAttributeName,
+    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSKernAttributeName,
     NSLayoutAttribute, NSLayoutConstraint, NSLineBreakMode, NSPopUpButton, NSProgressIndicator,
-    NSProgressIndicatorStyle, NSScrollView, NSSplitViewController,
+    NSProgressIndicatorStyle, NSScrollView, NSSearchField, NSSearchToolbarItem, NSSegmentSwitchTracking,
+    NSSegmentedControl, NSSplitViewController,
     NSSplitViewItem, NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
     NSTableViewDelegate, NSTableViewStyle, NSTextField, NSToolbar, NSToolbarDelegate,
     NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSToolbarSidebarTrackingSeparatorItemIdentifier,
     NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSViewController, NSWindow,
-    NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
+    NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSDictionary, NSEdgeInsets, NSIndexSet, NSInteger, NSMutableAttributedString, NSNotification, NSNumber,
@@ -38,29 +45,37 @@ use objc2_foundation::{
 };
 use sov_core::history::{self, Standing};
 use sov_core::nightly::Progress;
-use sov_core::paths::local_date;
+use sov_core::paths::{local_date, local_time};
 use sov_core::report::{self, Report};
+use sov_core::tries::{self, BestTry};
 use sov_core::engine::ScorerKind;
-use sov_core::{DataPaths, Db, Settings, audio, now_ms};
+use sov_core::{DataPaths, Db, Settings, audio, now_ms, search};
 use sov_platform_macos::data_dir;
 
 use crate::chart::{self, ChartView};
 use crate::engines;
 use crate::names::app_name;
 use crate::practice::{self, Outcome, Recording, SharedEngine};
-use crate::report_model::{self, Page, Row, Tile, Work};
+use crate::report_model::{self, Lists, Page, Place, Row, Tile, Trail, Work};
 use crate::sound::{self, Player};
 
-/// The sidebar's width when the window first opens; a person can drag it.
+/// The sidebar's width when the window first opens; a person can drag it between the two
+/// others.
 const SIDEBAR: f64 = 230.0;
+const SIDEBAR_NARROWEST: f64 = 190.0;
+const SIDEBAR_WIDEST: f64 = 340.0;
 const MARGIN: f64 = 30.0;
-/// The page's text is no wider than this, however wide the window: a longer line is hard to
-/// read back from.
-const COLUMN: f64 = 640.0;
+/// The page's text is no wider than this: a longer line is hard to read back from. The
+/// window is no wider than the widest sidebar and this column, so that it cannot be pulled
+/// out into white.
+const COLUMN: f64 = 680.0;
 
 /// The toolbar's own items.
-const DAY_ITEM: &str = "day";
-const LIMIT_ITEM: &str = "limit";
+const NAV_ITEM: &str = "nav";
+const TEXT_ITEM: &str = "text";
+const SEARCH_ITEM: &str = "search";
+/// How many words and how many sentences a search lists.
+const FOUND: usize = 30;
 
 /// How a change to the settings reaches their one writer.
 pub type SaveSettings = Box<dyn Fn(Box<dyn FnOnce(&mut Settings) + Send>)>;
@@ -69,8 +84,11 @@ pub type SaveSettings = Box<dyn Fn(Box<dyn FnOnce(&mut Settings) + Send>)>;
 struct Views {
     window: Retained<NSWindow>,
     table: Retained<NSTableView>,
-    days: Retained<NSPopUpButton>,
-    limit: Retained<NSPopUpButton>,
+    /// Back and forward.
+    nav: Retained<NSSegmentedControl>,
+    /// Smaller and larger text.
+    text: Retained<NSSegmentedControl>,
+    search: Retained<NSSearchField>,
     page: Retained<NSStackView>,
     foot: Retained<NSTextField>,
     action: Retained<NSButton>,
@@ -86,9 +104,21 @@ struct State {
     report: Option<Report>,
     /// Where the person stands over the weeks, by the engine chosen; renewed after each try.
     standing: Option<Standing>,
-    /// The words of the history listed to practise again. As they were when the day was
-    /// opened: a word does not leave the list under the person who is practising it.
-    again: Vec<String>,
+    /// The bookmarks, the words to practise again and what a search found, as listed. The
+    /// first two are as they were when the day was opened, with new bookmarks added: a word
+    /// does not leave a list under the person who is on its page.
+    lists: Lists,
+    /// The words that are bookmarked now.
+    marked: HashSet<String>,
+    /// The days of the chooser as they are named, and which is shown.
+    day_titles: Vec<String>,
+    day_chosen: usize,
+    /// What is being searched for; empty when nothing is.
+    query: String,
+    /// The places visited, for back and forward.
+    trail: Trail,
+    /// The best try kept of the page's word.
+    best: Option<BestTry>,
     rows: Vec<Row>,
     selected: usize,
     page: Page,
@@ -109,9 +139,11 @@ struct Open {
 
 thread_local! {
     static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
-    /// The two pop-ups of the toolbar, for the moment the toolbar asks for its items: that
-    /// is while the window is being built, before it is in `OPEN`.
-    static PICKERS: RefCell<Option<(Retained<NSPopUpButton>, Retained<NSPopUpButton>)>> = const { RefCell::new(None) };
+    /// The toolbar's own items, for the moment the toolbar asks for them: that is while the
+    /// window is being built, before it is in `OPEN`.
+    static TOOLS: RefCell<Vec<(&'static str, Retained<NSToolbarItem>)>> = const { RefCell::new(Vec::new()) };
+    /// How much larger than it comes the page's text is set, while a page is being laid out.
+    static SCALE: Cell<f64> = const { Cell::new(1.0) };
 }
 
 /// Runs `f` with the window's state. `None` when no window is open, or when the state is in
@@ -166,7 +198,7 @@ define_class!(
     unsafe impl NSTableViewDelegate for Controller {
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn view_for_row(&self, _table: &NSTableView, _column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
-            row_shown(row).map(|(kind, title)| row_view(self.mtm(), kind, &title))
+            row_shown(row).map(|shown| row_view(self.mtm(), self, &shown))
         }
 
         #[unsafe(method(tableView:isGroupRow:))]
@@ -176,7 +208,7 @@ define_class!(
 
         #[unsafe(method(tableView:shouldSelectRow:))]
         fn should_select_row(&self, _table: &NSTableView, row: NSInteger) -> bool {
-            !is_heading(row)
+            is_place(row)
         }
 
         #[unsafe(method(tableViewSelectionDidChange:))]
@@ -195,6 +227,7 @@ define_class!(
             });
             if changed == Some(true) {
                 show_page(self.mtm());
+                visit();
             }
         }
     }
@@ -203,7 +236,7 @@ define_class!(
     unsafe impl NSToolbarDelegate for Controller {
         #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
         fn item_for(&self, _toolbar: &NSToolbar, id: &NSString, _inserted: bool) -> Option<Retained<NSToolbarItem>> {
-            toolbar_item(self.mtm(), &id.to_string())
+            toolbar_item(&id.to_string())
         }
 
         #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
@@ -240,25 +273,65 @@ define_class!(
 
     impl Controller {
         // SAFETY (all methods): action signature `- (void)name:(id)sender`.
+        /// The day's chooser, in the day's row: its first item is the button's own face.
         #[unsafe(method(dayChanged:))]
-        fn day_changed(&self, _sender: Option<&AnyObject>) {
-            let Some((views, _)) = views() else { return };
-            let index = usize::try_from(views.days.indexOfSelectedItem()).unwrap_or(0);
+        fn day_changed(&self, sender: Option<&AnyObject>) {
+            let Some(popup) = sender.and_then(|sender| sender.downcast_ref::<NSPopUpButton>()) else { return };
+            let Ok(index) = usize::try_from(popup.indexOfSelectedItem() - 1) else { return };
             let date = with_state(|state| state.dates.get(index).cloned()).flatten();
-            load(self.mtm(), date);
+            if date.is_some() {
+                load(self.mtm(), date);
+                visit();
+            }
         }
 
+        /// The button under the day's words: the longer list, or the shorter.
         #[unsafe(method(limitChanged:))]
         fn limit_changed(&self, _sender: Option<&AnyObject>) {
-            let Some((views, _)) = views() else { return };
-            let words = if views.limit.indexOfSelectedItem() == 1 { 20 } else { 10 };
             let date = with_state(|state| {
+                let (short, long) = report_model::LIST_LENGTHS;
+                let words = if state.settings.report_words as usize > short { short } else { long } as u32;
                 state.settings.report_words = words;
                 (state.save)(Box::new(move |settings| settings.report_words = words));
                 state.report.as_ref().map(|report| report.date.clone())
             })
             .flatten();
             load(self.mtm(), date);
+        }
+
+        /// Back (the first segment) and forward.
+        #[unsafe(method(navigate:))]
+        fn navigate(&self, sender: Option<&AnyObject>) {
+            let forward = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).is_some_and(|nav| nav.selectedSegment() == 1);
+            step(self.mtm(), forward);
+        }
+
+        /// Smaller text (the first segment) and larger.
+        #[unsafe(method(textSize:))]
+        fn text_size(&self, sender: Option<&AnyObject>) {
+            let larger = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).is_some_and(|text| text.selectedSegment() == 1);
+            resize_text(self.mtm(), if larger { 1 } else { -1 });
+        }
+
+        #[unsafe(method(search:))]
+        fn search(&self, sender: Option<&AnyObject>) {
+            let Some(field) = sender.and_then(|sender| sender.downcast_ref::<NSSearchField>()) else { return };
+            look_for(self.mtm(), &field.stringValue().to_string());
+            visit();
+        }
+
+        #[unsafe(method(toggleBookmark:))]
+        fn toggle_bookmark(&self, _sender: Option<&AnyObject>) {
+            toggle_bookmark(self.mtm());
+        }
+
+        #[unsafe(method(hearBest:))]
+        fn hear_best(&self, _sender: Option<&AnyObject>) {
+            with_state(|state| {
+                let pcm = tries::read(&state.paths, state.best.as_ref()?).ok()?;
+                state.player.play(&pcm);
+                Some(())
+            });
         }
 
         #[unsafe(method(hearIt:))]
@@ -323,17 +396,37 @@ impl Controller {
     }
 }
 
-/// What the list shows on `row`.
-fn row_shown(row: NSInteger) -> Option<(Row, String)> {
+/// What the list shows on a row.
+struct Shown {
+    kind: Row,
+    title: String,
+    /// The row is a word that is bookmarked.
+    marked: bool,
+    /// For the day's row: the days to choose from as they are named, and the one shown.
+    days: Option<(Vec<String>, usize)>,
+}
+
+fn row_shown(row: NSInteger) -> Option<Shown> {
     with_state(|state| {
         let kind = *state.rows.get(usize::try_from(row).ok()?)?;
-        Some((kind, report_model::row_title(state.report.as_ref(), &state.again, kind)))
+        let report = state.report.as_ref();
+        let title = report_model::row_title(report, &state.lists, &local_date(now_ms()), state.settings.report_words as usize, kind);
+        let marked = report_model::row_word(report, &state.lists, kind).is_some_and(|word| state.marked.contains(&word));
+        let days = (kind == Row::Day && state.day_titles.len() > 1).then(|| (state.day_titles.clone(), state.day_chosen));
+        Some(Shown { kind, title, marked, days })
     })?
 }
 
+fn row_is(row: NSInteger, what: fn(Row) -> bool) -> bool {
+    with_state(|state| usize::try_from(row).ok().and_then(|row| state.rows.get(row)).is_some_and(|row| what(*row))).unwrap_or(false)
+}
+
 fn is_heading(row: NSInteger) -> bool {
-    with_state(|state| usize::try_from(row).ok().and_then(|row| state.rows.get(row)).is_some_and(|row| row.is_heading()))
-        .unwrap_or(false)
+    row_is(row, Row::is_heading)
+}
+
+fn is_place(row: NSInteger) -> bool {
+    row_is(row, Row::is_place)
 }
 
 fn ns(text: &str) -> Retained<NSString> {
@@ -344,56 +437,164 @@ fn activate(constraints: &[Retained<NSLayoutConstraint>]) {
     NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(constraints));
 }
 
-/// The toolbar from its leading edge: the line that follows the sidebar's edge (the title
-/// and what comes after it then start over the page), then, at the trailing edge, the day
-/// and how many words.
+/// The toolbar from its leading edge: the line that follows the sidebar's edge (what comes
+/// after it starts over the page), back and forward before the title, then, at the
+/// trailing edge, the size of the text and the search.
 fn toolbar_ids() -> Retained<NSArray<NSString>> {
     // SAFETY: constants of AppKit.
     let (separator, space) = unsafe { (NSToolbarSidebarTrackingSeparatorItemIdentifier, NSToolbarFlexibleSpaceItemIdentifier) };
-    NSArray::from_retained_slice(&[ns(&separator.to_string()), ns(&space.to_string()), ns(DAY_ITEM), ns(LIMIT_ITEM)])
+    NSArray::from_retained_slice(&[ns(&separator.to_string()), ns(NAV_ITEM), ns(&space.to_string()), ns(TEXT_ITEM), ns(SEARCH_ITEM)])
 }
 
 /// One of the toolbar's own items; the system's (the separator, the space) it makes itself.
-fn toolbar_item(mtm: MainThreadMarker, id: &str) -> Option<Retained<NSToolbarItem>> {
-    let (popup, label) = PICKERS.with(|pickers| {
-        let pickers = pickers.borrow();
-        let (days, limit) = pickers.as_ref()?;
-        match id {
-            DAY_ITEM => Some((days.clone(), "Day")),
-            LIMIT_ITEM => Some((limit.clone(), "Words")),
-            _ => None,
-        }
-    })?;
+fn toolbar_item(id: &str) -> Option<Retained<NSToolbarItem>> {
+    TOOLS.with(|tools| tools.borrow().iter().find(|(name, _)| *name == id).map(|(_, item)| item.clone()))
+}
+
+/// Two symbols side by side that each do something when pressed: back and forward, smaller
+/// and larger. `spoken` is what VoiceOver calls each.
+fn pair(mtm: MainThreadMarker, controller: &Controller, symbols: [&str; 2], spoken: [&str; 2], action: Sel) -> Retained<NSSegmentedControl> {
+    let pair = NSSegmentedControl::new(mtm);
+    pair.setSegmentCount(2);
+    pair.setTrackingMode(NSSegmentSwitchTracking::Momentary);
+    for (segment, (symbol, spoken)) in symbols.into_iter().zip(spoken).enumerate() {
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(symbol), Some(&ns(spoken)));
+        pair.setImage_forSegment(image.as_deref(), segment as NSInteger);
+        pair.setToolTip_forSegment(Some(&ns(spoken)), segment as NSInteger);
+        pair.setWidth_forSegment(34.0, segment as NSInteger);
+    }
+    // SAFETY: the controller implements the action and outlives the control.
+    unsafe {
+        pair.setTarget(target(controller));
+        pair.setAction(Some(action));
+    }
+    pair
+}
+
+/// A toolbar item that shows `view`.
+fn tool(mtm: MainThreadMarker, id: &str, label: &str, view: &NSView) -> Retained<NSToolbarItem> {
     let item = NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(mtm), &ns(id));
     item.setLabel(&ns(label));
     item.setPaletteLabel(&ns(label));
-    item.setView(Some(&popup));
-    Some(item)
+    item.setView(Some(view));
+    item
 }
 
-/// A line of the list. A heading is small and grey; a word is in the list's own font.
-fn row_view(mtm: MainThreadMarker, kind: Row, title: &str) -> Retained<NSView> {
+/// A line of the list, as a sidebar of the Mac's own apps sets one (Mail, the Finder): a
+/// small grey heading over each group; an anchor with its symbol before it; and the words,
+/// which are the person's own and set in the page's serif face. A bookmarked word has the
+/// bookmark at its trailing edge. The day's row has the chooser of the day there, and the
+/// row under a day's words is the button that lengthens the list.
+fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &Shown) -> Retained<NSView> {
     let cell = NSTableCellView::new(mtm);
-    let label = if kind.is_heading() {
-        let label = NSTextField::labelWithString(&ns(title), mtm);
+    let symbol = |name: &str, spoken: Option<&str>| {
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), spoken.map(ns).as_deref())?;
+        let view = NSImageView::imageViewWithImage(&image, mtm);
+        view.setTranslatesAutoresizingMaskIntoConstraints(false);
+        cell.addSubview(&view);
+        Some(view)
+    };
+    if shown.kind == Row::More {
+        let more = button(mtm, controller, &shown.title, None, sel!(limitChanged:), &shown.title);
+        more.setBordered(false);
+        more.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+        more.setContentTintColor(Some(&NSColor::controlAccentColor()));
+        more.setTranslatesAutoresizingMaskIntoConstraints(false);
+        cell.addSubview(&more);
+        activate(&[
+            more.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), 2.0),
+            more.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
+        ]);
+        return Retained::into_super(cell);
+    }
+
+    let label = NSTextField::labelWithString(&ns(&shown.title), mtm);
+    if shown.kind.is_heading() {
+        // SAFETY: a constant of AppKit.
         label.setFont(Some(&NSFont::systemFontOfSize_weight(11.0, unsafe { NSFontWeightSemibold })));
         label.setTextColor(Some(&NSColor::tertiaryLabelColor()));
-        label
+    } else if shown.kind.is_content() {
+        // SAFETY: a constant of AppKit.
+        label.setFont(Some(&serif(14.0, unsafe { NSFontWeightRegular }, false)));
     } else {
-        let label = NSTextField::labelWithString(&ns(title), mtm);
         label.setFont(Some(&NSFont::systemFontOfSize(13.0)));
-        label
-    };
+    }
     label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     label.setTranslatesAutoresizingMaskIntoConstraints(false);
     cell.addSubview(&label);
     // SAFETY: the label is a subview of the cell, which keeps it.
     unsafe { cell.setTextField(Some(&label)) };
-    activate(&[
-        label.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), 2.0),
-        label.trailingAnchor().constraintLessThanOrEqualToAnchor_constant(&cell.trailingAnchor(), -2.0),
-        label.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
-    ]);
+
+    // The leading edge: the anchor's symbol, then the words; a word alone starts where an
+    // anchor's words do not, as in a sidebar whose folders have symbols and whose tags have none.
+    let leading = match shown.kind.symbol().and_then(|name| symbol(name, None)) {
+        Some(image) => {
+            image.setContentTintColor(Some(&NSColor::controlAccentColor()));
+            // SAFETY: the image view is a subview of the cell, which keeps it.
+            unsafe { cell.setImageView(Some(&image)) };
+            activate(&[
+                image.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), 2.0),
+                image.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
+                image.widthAnchor().constraintEqualToConstant(20.0),
+            ]);
+            label.leadingAnchor().constraintEqualToAnchor_constant(&image.trailingAnchor(), 6.0)
+        }
+        None => label.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), 2.0),
+    };
+
+    // The trailing edge: the day's chooser, or a word's bookmark, or nothing.
+    let trailing: Option<Retained<NSView>> = if let Some((days, chosen)) = &shown.days {
+        // A pull-down whose face is the two chevrons: the row says which day, this chooses another.
+        let chooser = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), NSRect::ZERO, true);
+        chooser.setBordered(false);
+        chooser.setControlSize(NSControlSize::Small);
+        chooser.addItemWithTitle(&ns(""));
+        if let (Some(face), Some(image)) =
+            (chooser.itemAtIndex(0), NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("chevron.up.chevron.down"), None))
+        {
+            face.setImage(Some(&image));
+        }
+        if let Some(cell) = chooser.cell().and_then(|cell| cell.downcast::<objc2_app_kit::NSPopUpButtonCell>().ok()) {
+            cell.setArrowPosition(objc2_app_kit::NSPopUpArrowPosition::NoArrow);
+        }
+        if let Some(menu) = chooser.menu() {
+            for (index, day) in days.iter().enumerate() {
+                let item = objc2_app_kit::NSMenuItem::new(mtm);
+                item.setTitle(&ns(day));
+                item.setState(if index == *chosen { objc2_app_kit::NSControlStateValueOn } else { objc2_app_kit::NSControlStateValueOff });
+                menu.addItem(&item);
+            }
+        }
+        // SAFETY: the controller implements the action and outlives the control.
+        unsafe {
+            chooser.setTarget(target(controller));
+            chooser.setAction(Some(sel!(dayChanged:)));
+        }
+        chooser.setAccessibilityLabel(Some(&ns("Choose the day")));
+        chooser.setToolTip(Some(&ns("Choose the day")));
+        chooser.setTranslatesAutoresizingMaskIntoConstraints(false);
+        cell.addSubview(&chooser);
+        activate(&[chooser.widthAnchor().constraintEqualToConstant(24.0)]);
+        Some(Retained::into_super(Retained::into_super(Retained::into_super(chooser))))
+    } else if shown.marked {
+        symbol("bookmark.fill", Some("bookmarked")).map(|mark| {
+            mark.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+            mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithScale(objc2_app_kit::NSImageSymbolScale::Small)));
+            Retained::into_super(Retained::into_super(mark))
+        })
+    } else {
+        None
+    };
+    let mut constraints = vec![leading, label.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor())];
+    match &trailing {
+        Some(view) => constraints.extend([
+            label.trailingAnchor().constraintLessThanOrEqualToAnchor_constant(&view.leadingAnchor(), -4.0),
+            view.trailingAnchor().constraintEqualToAnchor_constant(&cell.trailingAnchor(), -2.0),
+            view.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
+        ]),
+        None => constraints.push(label.trailingAnchor().constraintLessThanOrEqualToAnchor_constant(&cell.trailingAnchor(), -2.0)),
+    }
+    activate(&constraints);
     Retained::into_super(cell)
 }
 
@@ -459,7 +660,7 @@ fn rule(mtm: MainThreadMarker) -> Retained<NSBox> {
 /// A label of the plain face: what the page says about the entry, not the entry.
 fn text(mtm: MainThreadMarker, text: &str, size: f64, secondary: bool) -> Retained<NSTextField> {
     let label = NSTextField::wrappingLabelWithString(&ns(text), mtm);
-    label.setFont(Some(&NSFont::systemFontOfSize(size)));
+    label.setFont(Some(&NSFont::systemFontOfSize(size * SCALE.get())));
     label.setSelectable(true);
     if secondary {
         label.setTextColor(Some(&NSColor::secondaryLabelColor()));
@@ -471,7 +672,7 @@ fn text(mtm: MainThreadMarker, text: &str, size: f64, secondary: bool) -> Retain
 fn prose(mtm: MainThreadMarker, text: &str, size: f64, italic: bool) -> Retained<NSTextField> {
     let label = NSTextField::wrappingLabelWithString(&ns(text), mtm);
     // SAFETY: a constant of AppKit.
-    label.setFont(Some(&serif(size, unsafe { NSFontWeightRegular }, italic)));
+    label.setFont(Some(&serif(size * SCALE.get(), unsafe { NSFontWeightRegular }, italic)));
     label.setSelectable(true);
     label
 }
@@ -491,7 +692,7 @@ fn row_of(mtm: MainThreadMarker, views: &[&NSView], spacing: f64, alignment: NSL
 fn headword(mtm: MainThreadMarker, title: &str) -> Retained<NSTextField> {
     let label = NSTextField::wrappingLabelWithString(&ns(title), mtm);
     // SAFETY: a constant of AppKit.
-    label.setFont(Some(&serif(30.0, unsafe { NSFontWeightBold }, false)));
+    label.setFont(Some(&serif(30.0 * SCALE.get(), unsafe { NSFontWeightBold }, false)));
     label.setSelectable(true);
     label
 }
@@ -499,6 +700,7 @@ fn headword(mtm: MainThreadMarker, title: &str) -> Retained<NSTextField> {
 /// The word's sounds, grey and in the serif face like the pronunciation beside a headword,
 /// with the one to work on heavier and underlined (not by colour alone).
 fn sounds_line(mtm: MainThreadMarker, text: &str, marks: &[(usize, usize)], size: f64) -> Retained<NSTextField> {
+    let size = size * SCALE.get();
     let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
     let whole = NSRange::new(0, string.length());
     // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
@@ -575,53 +777,72 @@ fn tiles(mtm: MainThreadMarker, tiles: &[Tile]) -> Retained<NSStackView> {
     row
 }
 
+/// A day and a time of day, for a sentence among those of many days.
+fn day_clock(at: sov_core::UnixMillis) -> String {
+    format!("{}, {}", local_time(at).format("%-d %b"), crate::app::clock(at))
+}
+
+/// The page of `word`, wherever it was chosen: as the day's list has it; else every time it
+/// is still kept; else what the history has of it; else its name and the buttons.
+fn page_of_word(state: &State, word: &str) -> Page {
+    let scorer = state.settings.scorer;
+    let db = state.db.as_ref();
+    let transcript = |clip| db.and_then(|db| db.transcript(clip).ok().flatten());
+    let followed = state.standing.as_ref().and_then(|standing| standing.word(word));
+    let of_the_day = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == word));
+    let mut page = match of_the_day {
+        Some(focus) => report_model::word_page(focus, transcript, app_name, crate::app::clock),
+        None => match db.and_then(|db| report::find_word(db, word, &state.settings).ok().flatten()) {
+            Some(found) => report_model::found_word_page(&found, transcript, app_name, day_clock),
+            None => return followed.map_or_else(|| report_model::plain_word_page(word), |word| report_model::again_page(word, scorer)),
+        },
+    };
+    if let Some(history) = followed {
+        page.sections.push(report_model::history_section(history, scorer));
+    }
+    page
+}
+
 /// Fills the page on the right from the state.
 fn show_page(mtm: MainThreadMarker) {
     let Some((views, controller)) = views() else { return };
     let shown = with_state(|state| {
         let scorer = state.settings.scorer;
-        let followed = |word: &str| state.standing.as_ref().and_then(|standing| standing.word(word));
-        state.page = match (&state.report, state.rows.get(state.selected)) {
-            (_, Some(Row::Progress)) => match &state.standing {
+        let row = state.rows.get(state.selected).copied();
+        let word = row.and_then(|row| report_model::row_word(state.report.as_ref(), &state.lists, row));
+        state.page = match (&state.report, row, word) {
+            (_, Some(Row::Summary), _) => match &state.standing {
                 Some(standing) => report_model::progress_page(standing, scorer, state.settings.keep_history),
                 None => Page::default(),
             },
-            (_, Some(Row::Again(index))) => state
-                .again
-                .get(*index)
-                .and_then(|word| followed(word))
-                .map(|word| report_model::again_page(word, scorer))
-                .unwrap_or_default(),
-            (Some(report), Some(Row::Word(index))) => match report.focus.get(*index) {
-                Some(word) => {
-                    let db = state.db.as_ref();
-                    let mut page = report_model::word_page(
-                        word,
-                        |clip| db.and_then(|db| db.transcript(clip).ok().flatten()),
-                        app_name,
-                        crate::app::clock,
-                    );
-                    if let Some(history) = followed(&word.word) {
-                        page.sections.push(report_model::history_section(history, scorer));
-                    }
-                    page
-                }
-                None => Page::default(),
-            },
-            (Some(report), Some(Row::Sound(index))) => {
-                report.sounds.get(*index).map(report_model::sound_page).unwrap_or_default()
+            (_, Some(_), Some(word)) => page_of_word(state, &word),
+            (_, Some(Row::FoundSentence(index)), _) => {
+                let found = state.lists.found.as_ref().and_then(|found| found.sentences.get(index));
+                let transcript = found.and_then(|found| state.db.as_ref()?.transcript(found.clip_id).ok().flatten());
+                found.map(|found| report_model::found_sentence_page(found, transcript.as_ref(), app_name, day_clock)).unwrap_or_default()
             }
-            (Some(report), _) => report_model::overview(report, &local_date(now_ms())),
-            (None, _) => report_model::empty_page(),
+            (Some(report), Some(Row::Sound(index)), _) => {
+                report.sounds.get(index).map(report_model::sound_page).unwrap_or_default()
+            }
+            (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
+            (Some(report), _, _) => report_model::overview(report, &local_date(now_ms())),
+            (None, _, _) => report_model::empty_page(),
         };
+        state.best = state.page.practice.as_deref().and_then(|word| {
+            tries::best(state.db.as_ref()?, &state.paths, word, scorer.id()).ok().flatten()
+        });
         let attempt = state
             .attempt
             .as_ref()
             .filter(|(word, _)| Some(word) == state.page.practice.as_ref())
             .map(|(_, outcome)| outcome.clone());
-        (state.page.clone(), state.recording.is_some(), attempt)
+        let marked = state.page.practice.as_ref().map(|word| state.marked.contains(word));
+        let best = state.best.as_ref().map(|best| (best.rating, best.made_at));
+        let scale = report_model::text_scale(state.settings.text_size);
+        (state.page.clone(), state.recording.is_some(), attempt, marked, best, scale)
     });
-    let Some((page, recording, attempt)) = shown else { return };
+    let Some((page, recording, attempt, marked, best, scale)) = shown else { return };
+    SCALE.set(scale);
 
     for old in views.page.arrangedSubviews().iter() {
         views.page.removeArrangedSubview(&old);
@@ -645,53 +866,76 @@ fn show_page(mtm: MainThreadMarker) {
         activate(&[wide]);
     };
 
-    // The headword with its sounds beside it, on one line of writing.
+    // The headword with its sounds beside it, on one line of writing, and the bookmark
+    // after them.
     let title = headword(mtm, &page.title);
-    match &page.sounds {
-        Some((sounds, marks)) => {
-            let sounds = sounds_line(mtm, sounds, marks, 19.0);
-            // In a narrow window it is the sounds that give way.
-            sounds.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            sounds.setContentCompressionResistancePriority_forOrientation(
-                250.0,
-                objc2_app_kit::NSLayoutConstraintOrientation::Horizontal,
-            );
-            add(&row_of(mtm, &[&**title as &NSView, &**sounds as &NSView], 14.0, NSLayoutAttribute::FirstBaseline), 6.0);
-        }
-        None => add(&title, 6.0),
+    let mut line: Vec<Retained<NSView>> = vec![Retained::into_super(Retained::into_super(title.clone()))];
+    if let Some((sounds, marks)) = &page.sounds {
+        let sounds = sounds_line(mtm, sounds, marks, 19.0);
+        // In a narrow window it is the sounds that give way.
+        sounds.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        sounds.setContentCompressionResistancePriority_forOrientation(250.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+        line.push(Retained::into_super(Retained::into_super(sounds)));
+    }
+    if let Some(marked) = marked {
+        let (symbol, spoken) = if marked { ("bookmark.fill", "Remove the bookmark") } else { ("bookmark", "Bookmark this word") };
+        let mark = button(mtm, &controller, "", Some(symbol), sel!(toggleBookmark:), spoken);
+        mark.setBordered(false);
+        // SAFETY: a constant of AppKit.
+        mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(17.0, unsafe { NSFontWeightRegular })));
+        let tint = if marked { NSColor::controlAccentColor() } else { NSColor::secondaryLabelColor() };
+        mark.setContentTintColor(Some(&tint));
+        mark.setToolTip(Some(&ns(spoken)));
+        line.push(Retained::into_super(Retained::into_super(mark)));
+    }
+    if line.len() == 1 {
+        add(&title, 6.0);
+    } else {
+        let parts: Vec<&NSView> = line.iter().map(|view| &**view).collect();
+        add(&row_of(mtm, &parts, 14.0, NSLayoutAttribute::FirstBaseline), 6.0);
     }
     add(&text(mtm, &page.summary, 13.0, true), 18.0);
     if !page.tiles.is_empty() {
         add_wide(&tiles(mtm, &page.tiles), 4.0);
     }
 
-    let mut buttons: Vec<Retained<NSButton>> = Vec::new();
+    // Two rows of buttons. To listen: the Mac's voice and the person's own, out of what
+    // they really said. To practise: a try, that try again, and the best try kept.
+    let mut listen: Vec<Retained<NSButton>> = Vec::new();
     if let Some(say) = &page.say {
         let spoken = format!("Hear {say} said by the Mac");
-        buttons.push(button(mtm, &controller, "Hear It", Some("speaker.wave.2.fill"), sel!(hearIt:), &spoken));
+        listen.push(button(mtm, &controller, "Hear It", Some("speaker.wave.2.fill"), sel!(hearIt:), &spoken));
     }
-    if !page.sentences.is_empty() {
+    if page.hear_word && !page.sentences.is_empty() {
         let mine = button(mtm, &controller, "Hear Yourself", Some("person.wave.2.fill"), sel!(hearMine:), "Hear how you said it");
         mine.setTag(-1);
-        buttons.push(mine);
+        listen.push(mine);
     }
+    let mut practise: Vec<Retained<NSButton>> = Vec::new();
     if page.practice.is_some() {
         let (title, symbol, spoken) = if recording {
             ("Stop", "stop.fill", "Stop recording")
         } else {
             ("Practice", "mic.fill", "Record yourself saying the word")
         };
-        buttons.push(button(mtm, &controller, title, Some(symbol), sel!(practice:), spoken));
+        practise.push(button(mtm, &controller, title, Some(symbol), sel!(practice:), spoken));
+        if matches!(attempt, Some(Outcome::Scored(_))) {
+            practise.push(button(mtm, &controller, "Hear That Try", Some("play.fill"), sel!(hearTry:), "Hear the try you just made"));
+        }
+        if let Some((rating, made_at)) = best {
+            let which = format!("{:.0} of 100, on {}", rating * 100.0, local_time(made_at).format("%-d %b"));
+            let button = button(mtm, &controller, "Hear Best Try", Some("star.fill"), sel!(hearBest:), &format!("Hear your best try: {which}"));
+            button.setToolTip(Some(&ns(&format!("Your best try: {which}"))));
+            practise.push(button);
+        }
     }
-    if matches!(attempt, Some(Outcome::Scored(_))) {
-        buttons.push(button(mtm, &controller, "Hear That Try", Some("play.fill"), sel!(hearTry:), "Hear the try you just made"));
-    }
-    if !buttons.is_empty() {
-        for button in &buttons {
+    let rows: Vec<&Vec<Retained<NSButton>>> = [&listen, &practise].into_iter().filter(|row| !row.is_empty()).collect();
+    for (index, row) in rows.iter().enumerate() {
+        for button in row.iter() {
             button.setControlSize(NSControlSize::Large);
         }
-        let buttons: Vec<&NSView> = buttons.iter().map(|button| &***button as &NSView).collect();
-        add(&row_of(mtm, &buttons, 10.0, NSLayoutAttribute::CenterY), 14.0);
+        let buttons: Vec<&NSView> = row.iter().map(|button| &***button as &NSView).collect();
+        add(&row_of(mtm, &buttons, 10.0, NSLayoutAttribute::CenterY), if index + 1 == rows.len() { 14.0 } else { 8.0 });
     }
     let said = match (recording, &attempt) {
         (true, _) => Some("Listening… say the word.".to_owned()),
@@ -723,7 +967,7 @@ fn show_page(mtm: MainThreadMarker) {
         if let Some(lead) = &section.lead {
             let lead = prose(mtm, lead, 17.0, false);
             // SAFETY: a constant of AppKit.
-            lead.setFont(Some(&serif(17.0, unsafe { NSFontWeightSemibold }, false)));
+            lead.setFont(Some(&serif(17.0 * SCALE.get(), unsafe { NSFontWeightSemibold }, false)));
             add(&lead, 4.0);
         }
         if let Some(chart) = &section.chart {
@@ -752,6 +996,7 @@ fn show_page(mtm: MainThreadMarker) {
             add(&row_of(mtm, &[&**play as &NSView, &**words as &NSView], 10.0, NSLayoutAttribute::Top), 14.0);
         }
     }
+    SCALE.set(1.0);
 }
 
 /// Brings the foot of the list up to date: what is waiting, or going on.
@@ -770,10 +1015,56 @@ fn show_foot() {
     }
 }
 
-/// Reads the report of `date` (the newest day when `None` or gone) and shows it.
+/// Builds the list again from what the state holds.
+fn rebuild_rows(state: &mut State) {
+    let summary = state.standing.as_ref().is_some_and(|standing| !standing.days.is_empty());
+    state.rows = report_model::rows(state.report.as_ref(), summary, &state.lists, state.settings.report_words as usize);
+}
+
+/// Where the window is: the day, what is searched for, and the place chosen.
+fn place_now(state: &State) -> Option<Place> {
+    let row = *state.rows.get(state.selected)?;
+    Some(Place {
+        date: state.report.as_ref().map(|report| report.date.clone()),
+        query: state.query.clone(),
+        target: report_model::target_of(state.report.as_ref(), &state.lists, row)?,
+    })
+}
+
+/// Notes where the window is as a place visited, and brings back and forward up to date.
+fn visit() {
+    let Some((views, _)) = views() else { return };
+    let can = with_state(|state| {
+        if let Some(place) = place_now(state) {
+            state.trail.visit(place);
+        }
+        (state.trail.can_go_back(), state.trail.can_go_forward())
+    });
+    if let Some((back, forward)) = can {
+        views.nav.setEnabled_forSegment(back, 0);
+        views.nav.setEnabled_forSegment(forward, 1);
+    }
+}
+
+/// Shows the list and the page as the state has them.
+fn refill(mtm: MainThreadMarker) {
+    let Some((views, _)) = views() else { return };
+    let Some((selected, empty)) = with_state(|state| (state.selected, state.rows.is_empty())) else { return };
+    views.table.reloadData();
+    if !empty {
+        views.table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(selected), false);
+        views.table.scrollRowToVisible(selected as NSInteger);
+    }
+    show_page(mtm);
+    show_foot();
+}
+
+/// Reads the report of `date` (the newest day when `None` or gone) and shows it, on the
+/// place the window was on when that is still there.
 fn load(mtm: MainThreadMarker, date: Option<String>) {
     let Some((views, _)) = views() else { return };
     let shown = with_state(|state| {
+        let was = place_now(state).map(|place| place.target);
         let scorer = state.settings.scorer.id();
         state.dates = state.db.as_ref().and_then(|db| db.scored_dates(scorer).ok()).unwrap_or_default();
         let date = date.filter(|date| state.dates.contains(date)).or_else(|| state.dates.first().cloned());
@@ -784,39 +1075,174 @@ fn load(mtm: MainThreadMarker, date: Option<String>) {
         let today = local_date(now_ms());
         state.standing = state.db.as_ref().and_then(|db| history::load(db, &state.settings, &today).ok());
         let limit = state.settings.report_words as usize;
-        state.again =
-            state.standing.as_ref().map(|standing| report_model::again(state.report.as_ref(), standing, limit)).unwrap_or_default();
-        let progress = state.standing.as_ref().is_some_and(|standing| !standing.days.is_empty());
-        state.rows = report_model::rows(state.report.as_ref(), progress, state.again.len(), limit);
-        state.selected = report_model::first_choice(&state.rows);
+        let standing = state.standing.as_ref();
+        state.marked = standing.map(|standing| standing.bookmarks.iter().cloned().collect()).unwrap_or_default();
+        state.lists.bookmarks = standing.map(|standing| standing.bookmarks.clone()).unwrap_or_default();
+        state.lists.again = standing.map(|standing| report_model::again(state.report.as_ref(), standing, limit)).unwrap_or_default();
+        state.lists.found = match (&state.db, state.query.is_empty()) {
+            (Some(db), false) => search::search(db, scorer, &state.query, FOUND).ok(),
+            _ => None,
+        };
+        rebuild_rows(state);
+        state.selected = was
+            .and_then(|was| report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &was))
+            .unwrap_or_else(|| report_model::first_choice(&state.rows));
         state.attempt = None;
         state.recording = None;
-        let titles: Vec<String> = state.dates.iter().map(|date| report_model::day_title(date, &today)).collect();
-        let chosen = date.and_then(|date| state.dates.iter().position(|d| *d == date)).unwrap_or(0);
-        let subtitle = report_model::subtitle(state.report.as_ref(), state.settings.scorer);
-        (titles, chosen, state.selected, state.settings.report_words, state.rows.is_empty(), subtitle)
+        state.day_titles = state.dates.iter().map(|date| report_model::day_title(date, &today)).collect();
+        state.day_chosen = date.and_then(|date| state.dates.iter().position(|d| *d == date)).unwrap_or(0);
+        report_model::subtitle(state.report.as_ref(), state.settings.scorer)
     });
-    let Some((titles, chosen, selected, words, empty, subtitle)) = shown else { return };
+    let Some(subtitle) = shown else { return };
     views.window.setSubtitle(&ns(&subtitle));
+    refill(mtm);
+}
 
-    views.days.removeAllItems();
-    for title in &titles {
-        views.days.addItemWithTitle(&ns(title));
+/// Looks for `query` and puts what is found in the list's place; with nothing to look for,
+/// the list is back.
+fn look_for(mtm: MainThreadMarker, query: &str) {
+    let changed = with_state(|state| {
+        let query = search::normalized(query);
+        if query == state.query {
+            return false;
+        }
+        state.query = query;
+        state.lists.found = match (&state.db, state.query.is_empty()) {
+            (Some(db), false) => search::search(db, state.settings.scorer.id(), &state.query, FOUND).ok(),
+            _ => None,
+        };
+        rebuild_rows(state);
+        state.selected = report_model::first_choice(&state.rows);
+        state.recording = None;
+        state.attempt = None;
+        state.player.stop();
+        true
+    });
+    if changed == Some(true) {
+        refill(mtm);
     }
-    views.days.setEnabled(titles.len() > 1);
-    views.days.setHidden(titles.is_empty());
-    views.limit.setHidden(titles.is_empty());
-    if !titles.is_empty() {
-        views.days.selectItemAtIndex(chosen as NSInteger);
-    }
-    views.limit.selectItemAtIndex(if words >= 20 { 1 } else { 0 });
+}
 
-    views.table.reloadData();
-    if !empty {
-        views.table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(selected), false);
+/// Goes to a place visited before: its search, its day, its row.
+fn go(mtm: MainThreadMarker, place: Place) {
+    let Some((views, _)) = views() else { return };
+    let (query, date) = with_state(|state| (state.query.clone(), state.report.as_ref().map(|report| report.date.clone()))).unwrap_or_default();
+    if place.query != query {
+        views.search.setStringValue(&ns(&place.query));
+        look_for(mtm, &place.query);
     }
+    if place.date != date && place.date.is_some() {
+        load(mtm, place.date.clone());
+    }
+    let found = with_state(|state| {
+        let row = report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &place.target)?;
+        if row != state.selected {
+            state.selected = row;
+            state.recording = None;
+            state.attempt = None;
+            state.player.stop();
+        }
+        Some(())
+    })
+    .flatten();
+    if found.is_some() {
+        refill(mtm);
+    }
+}
+
+/// Back, or forward, along the places visited.
+fn step(mtm: MainThreadMarker, forward: bool) {
+    let place = with_state(|state| if forward { state.trail.forward() } else { state.trail.back() }).flatten();
+    if let Some(place) = place {
+        go(mtm, place);
+    }
+    // Not a new place: only what back and forward can do has changed.
+    let Some((views, _)) = views() else { return };
+    if let Some((back, forward)) = with_state(|state| (state.trail.can_go_back(), state.trail.can_go_forward())) {
+        views.nav.setEnabled_forSegment(back, 0);
+        views.nav.setEnabled_forSegment(forward, 1);
+    }
+}
+
+/// Sets the page's text a step larger or smaller, and keeps that.
+fn resize_text(mtm: MainThreadMarker, by: i32) {
+    let Some((views, _)) = views() else { return };
+    let step = with_state(|state| {
+        let (smallest, largest) = sov_core::settings::TEXT_SIZES;
+        let step = (state.settings.text_size + by).clamp(smallest, largest);
+        if step != state.settings.text_size {
+            state.settings.text_size = step;
+            (state.save)(Box::new(move |settings| settings.text_size = step));
+        }
+        step
+    });
+    let Some(step) = step else { return };
+    let (smallest, largest) = sov_core::settings::TEXT_SIZES;
+    views.text.setEnabled_forSegment(step > smallest, 0);
+    views.text.setEnabled_forSegment(step < largest, 1);
     show_page(mtm);
-    show_foot();
+}
+
+/// Puts a bookmark on the page's word, or takes it off. A word newly bookmarked joins the
+/// list of bookmarks at once; one taken off stays listed, without its mark, until the day
+/// is opened again, so that the page a person is on does not go from under them.
+fn toggle_bookmark(mtm: MainThreadMarker) {
+    let done = with_state(|state| {
+        let word = state.page.practice.clone()?;
+        let marked = !state.marked.contains(&word);
+        // A connection of its own: the window's is for reading.
+        let kept = Db::open(&state.paths.db()).and_then(|db| history::set_bookmark(&db, &word, marked, now_ms()));
+        if let Err(err) = kept {
+            tracing::warn!("a bookmark could not be kept: {err}");
+            return None;
+        }
+        let here = state.rows.get(state.selected).copied();
+        if marked {
+            state.marked.insert(word.clone());
+            if !state.lists.bookmarks.contains(&word) {
+                state.lists.bookmarks.push(word);
+                state.lists.bookmarks.sort();
+            }
+        } else {
+            state.marked.remove(&word);
+        }
+        rebuild_rows(state);
+        if let Some(row) = here.and_then(|here| state.rows.iter().position(|row| *row == here)) {
+            state.selected = row;
+        }
+        Some(())
+    })
+    .flatten();
+    if done.is_some() {
+        let Some((views, _)) = views() else { return };
+        let Some(selected) = with_state(|state| state.selected) else { return };
+        views.table.reloadData();
+        views.table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(selected), false);
+        show_page(mtm);
+    }
+}
+
+/// What the app's menus can ask of an open report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Back,
+    Forward,
+    LargerText,
+    SmallerText,
+    Find,
+}
+
+pub fn command(mtm: MainThreadMarker, command: Command) {
+    let Some((views, _)) = views() else { return };
+    match command {
+        Command::Back => step(mtm, false),
+        Command::Forward => step(mtm, true),
+        Command::LargerText => resize_text(mtm, 1),
+        Command::SmallerText => resize_text(mtm, -1),
+        Command::Find => {
+            views.window.makeFirstResponder(Some(&views.search));
+        }
+    }
 }
 
 /// Starts or stops a practice try of the page's word.
@@ -975,6 +1401,7 @@ pub fn settings_changed(mtm: MainThreadMarker, settings: &Settings) {
         state.settings.daily_goal = settings.daily_goal;
         state.settings.keep_history = settings.keep_history;
         state.settings.history_copy = settings.history_copy;
+        state.settings.retention_days = settings.retention_days;
         state.report.as_ref().map(|report| report.date.clone())
     });
     // `None`: no report window is open.
@@ -998,6 +1425,7 @@ pub fn show(mtm: MainThreadMarker, save: SaveSettings) {
         }
         None => open(mtm, save),
     }
+    visit();
     let Some((views, _)) = views() else { return };
     #[allow(deprecated)] // An accessory app is not brought forward by the cooperative call.
     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
@@ -1005,12 +1433,16 @@ pub fn show(mtm: MainThreadMarker, save: SaveSettings) {
 }
 
 /// The window as a PNG, without showing it, on `row` of its list (the row a day opens on
-/// when `None`): for looking at it from a terminal (`school-of-voice window`). Off screen
+/// when `None`), with `query` searched for when there is one: for looking at it from a terminal (`school-of-voice window`). Off screen
 /// there is nothing behind the sidebar for its material to work on, so the chosen row is
 /// drawn as a black bar; on screen it is the system's grey.
-pub fn picture(mtm: MainThreadMarker, row: Option<usize>) -> Option<Vec<u8>> {
+pub fn picture(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) -> Option<Vec<u8>> {
     open(mtm, Box::new(|_| {}));
     let (views, _) = views()?;
+    if let Some(query) = query {
+        views.search.setStringValue(&ns(query));
+        look_for(mtm, query);
+    }
     if let Some(row) = row {
         views.table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(row), false);
     }
@@ -1059,6 +1491,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     table.addTableColumn(&column);
     table.setHeaderView(None);
     table.setStyle(NSTableViewStyle::SourceList);
+    // The height a sidebar's rows have at the system's medium size, as in Mail and the Finder.
     table.setRowHeight(28.0);
     table.setFloatsGroupRows(false);
     table.setAllowsEmptySelection(false);
@@ -1074,22 +1507,36 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     list.setAutohidesScrollers(true);
     list.setDrawsBackground(false);
 
-    // The day and how many words: in the toolbar, where a window's choices of what to show go.
-    let popup = |action: Sel, spoken: &str| {
-        let popup = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), NSRect::ZERO, false);
-        popup.setBezelStyle(NSBezelStyle::Toolbar);
-        // SAFETY: the controller implements the action and outlives the control.
-        unsafe {
-            popup.setTarget(target(&controller));
-            popup.setAction(Some(action));
-        }
-        popup.setAccessibilityLabel(Some(&ns(spoken)));
-        popup
-    };
-    let days = popup(sel!(dayChanged:), "Day");
-    let limit = popup(sel!(limitChanged:), "How many words to list");
-    limit.addItemWithTitle(&ns("Top 10"));
-    limit.addItemWithTitle(&ns("Top 20"));
+    // The toolbar's own: back and forward before the title; the size of the text and the
+    // search at the trailing edge, as in the Dictionary.
+    let nav = pair(mtm, &controller, ["chevron.left", "chevron.right"], ["Back", "Forward"], sel!(navigate:));
+    nav.setEnabled_forSegment(false, 0);
+    nav.setEnabled_forSegment(false, 1);
+    let text_size = pair(
+        mtm,
+        &controller,
+        ["textformat.size.smaller", "textformat.size.larger"],
+        ["Smaller Text", "Larger Text"],
+        sel!(textSize:),
+    );
+    let search_item = NSSearchToolbarItem::initWithItemIdentifier(NSSearchToolbarItem::alloc(mtm), &ns(SEARCH_ITEM));
+    let search = search_item.searchField();
+    search_item.setPreferredWidthForSearchField(220.0);
+    search.setAccessibilityLabel(Some(&ns("Search the words scored and what you said")));
+    // SAFETY: the controller implements the action and outlives the field.
+    unsafe {
+        search.setTarget(target(&controller));
+        search.setAction(Some(sel!(search:)));
+    }
+    let nav_item = tool(mtm, NAV_ITEM, "Back and Forward", &nav);
+    nav_item.setNavigational(true);
+    TOOLS.with(|tools| {
+        *tools.borrow_mut() = vec![
+            (NAV_ITEM, nav_item),
+            (TEXT_ITEM, tool(mtm, TEXT_ITEM, "Text Size", &text_size)),
+            (SEARCH_ITEM, Retained::into_super(search_item)),
+        ];
+    });
 
     // What is waiting or going on, at the foot of the sidebar; it takes no room while
     // there is nothing to say.
@@ -1177,14 +1624,13 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     };
     let split = NSSplitViewController::new(mtm);
     let side = NSSplitViewItem::sidebarWithViewController(&holder(&sidebar));
-    side.setMinimumThickness(190.0);
-    side.setMaximumThickness(340.0);
+    side.setMinimumThickness(SIDEBAR_NARROWEST);
+    side.setMaximumThickness(SIDEBAR_WIDEST);
     side.setCanCollapse(false);
     split.addSplitViewItem(&side);
     split.addSplitViewItem(&NSSplitViewItem::splitViewItemWithViewController(&holder(&content)));
     window.setContentViewController(Some(&split));
 
-    PICKERS.with(|pickers| *pickers.borrow_mut() = Some((days.clone(), limit.clone())));
     let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), &ns("SchoolOfVoiceReport"));
     toolbar.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
     toolbar.setAllowsUserCustomization(false);
@@ -1192,11 +1638,16 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     toolbar.setDisplayMode(objc2_app_kit::NSToolbarDisplayMode::IconOnly);
     window.setToolbar(Some(&toolbar));
     window.setToolbarStyle(NSWindowToolbarStyle::Unified);
-    PICKERS.with(|pickers| pickers.borrow_mut().take());
+    TOOLS.with(|tools| tools.borrow_mut().clear());
 
     // A content view controller sizes the window to what it holds: the size is set after it.
-    window.setContentSize(NSSize::new(940.0, 620.0));
+    // No wider than the widest sidebar and the page's column: beyond that there is nothing
+    // to show but white. For the same reason it does not take the whole screen.
+    let widest = SIDEBAR_WIDEST + COLUMN + 2.0 * MARGIN;
+    window.setContentSize(NSSize::new(960.0, 640.0));
     window.setContentMinSize(NSSize::new(680.0, 420.0));
+    window.setContentMaxSize(NSSize::new(widest, 10_000.0));
+    window.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenNone);
     split.splitView().setPosition_ofDividerAtIndex(SIDEBAR, 0);
     window.center();
     window.setFrameAutosaveName(&ns("Report"));
@@ -1205,7 +1656,10 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     let paths = DataPaths::new(data_dir());
     let db = Db::open(&paths.db()).ok();
     let settings = db.as_ref().and_then(|db| db.load_settings().ok()).unwrap_or_default();
-    let views = Views { window: window.clone(), table, days, limit, page, foot, action };
+    let (smallest, largest) = sov_core::settings::TEXT_SIZES;
+    text_size.setEnabled_forSegment(settings.text_size > smallest, 0);
+    text_size.setEnabled_forSegment(settings.text_size < largest, 1);
+    let views = Views { window: window.clone(), table, nav, text: text_size, search, page, foot, action };
     let state = State {
         paths,
         db,
@@ -1213,7 +1667,13 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         save,
         dates: Vec::new(),
         standing: None,
-        again: Vec::new(),
+        lists: Lists::default(),
+        marked: HashSet::new(),
+        day_titles: Vec::new(),
+        day_chosen: 0,
+        query: String::new(),
+        trail: Trail::default(),
+        best: None,
         report: None,
         rows: Vec::new(),
         selected: 0,
@@ -1228,4 +1688,9 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     OPEN.with(|open| *open.borrow_mut() = Some(Open { views, state, controller }));
 
     load(mtm, None);
+    // A frame kept from before the window had a widest: brought inside it.
+    let size = window.contentLayoutRect().size;
+    if size.width > widest {
+        window.setContentSize(NSSize::new(widest, size.height));
+    }
 }

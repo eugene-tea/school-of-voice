@@ -21,8 +21,8 @@ practice.
 
 - **Works now:** the menu bar item, recording alongside dictation, the nightly run, the
   report window with playback and practice, two scoring engines to choose between, a
-  history of each word with charts and a daily goal, the Settings window, a Dock icon if
-  you want one, and the purge after 7 days.
+  history of each word with charts and a daily goal, bookmarks, search, the Settings
+  window, a Dock icon if you want one, and the purge after a week.
 - **Not yet:** launch at login, a first-launch setup, and choosing in Settings which apps
   are recorded. [PLAN.md](PLAN.md) has the order, and what has not been checked by a person
   yet.
@@ -32,8 +32,18 @@ There is no download yet. It builds from source (below).
 ## The report
 
 **Open Report…** in the menu (or opening the app again) shows the day in the manner of the
-Dictionary app: a sidebar of words, a word's page beside it set like a dictionary entry,
-and the day and the length of the list in the toolbar.
+Dictionary app: a sidebar of words, and a word's page beside it set like a dictionary entry.
+
+The sidebar starts with two rows that are always there: **Summary** (where you stand over
+the weeks) and the day, named by its date. The chevrons on the day's row choose another
+day. Under it are the day's words by level, **Show 20 Words** when there are more than ten,
+and the sounds that are habits; then your own lists, **Bookmarks** and **Practise again**.
+
+The toolbar has **back and forward** along the pages you visited, **smaller and larger
+text**, and **search**: type a word or a phrase to find it among the words scored and in
+what was written down of your speech, as far back as recordings are kept. A word that is
+found has a page like any other, with every time you said it; a sentence that is found can
+be played, with the ones around it.
 
 A day of dictation is thousands of words, and any scoring engine marks some of a fluent
 speaker's words down by chance. So the list is short and sorted by evidence, in four levels:
@@ -46,10 +56,14 @@ speaker's words down by chance. So the list is short and sorted by evidence, in 
 | Level 4, once | A single low score: as likely the engine's doubt as yours. |
 
 You start at the lowest level that has anything in it; the rest waits. A word's page marks
-the sound to work on, says how that sound is made, and has three buttons: **Hear It** (the
-Mac's voice), **Hear Yourself** (the word cut out of your own clip) and **Practice** (say it
-again and have it graded on the spot: a rating out of 100, clean, close or not yet, and the
-sounds to work on).
+the sound to work on, says how that sound is made, and has its buttons in two rows. To
+listen: **Hear It** (the Mac's voice) and **Hear Yourself** (the word cut out of your own
+clip). To practise: **Practice** (say it again and have it graded on the spot: a rating out
+of 100, clean, close or not yet, and the sounds to work on), **Hear That Try**, and **Hear
+Best Try**, the best try of the word that is still kept, to measure the next one against.
+
+The bookmark beside a word's name puts it under **Bookmarks**. A bookmarked word is followed
+in your history from then on, whether or not it gives trouble.
 
 ## Progress
 
@@ -143,12 +157,13 @@ verdict and shows in the rating.
   (FaceTime, the phone, WhatsApp, Signal and the like) are never recorded, whatever is
   turned on.
 - **Silence is cut.** A recording with no speech in it is not kept at all.
-- **7 days at most.** Clips, their transcripts, scores and reports are deleted after 7
-  days. Settings can shorten that, never extend it.
+- **A week, unless you choose otherwise.** Clips, their transcripts, scores and reports,
+  and the recordings of your best practice tries, are deleted after 7 days. Settings can
+  shorten that, or lengthen it to two or three weeks, and no further.
 - **What stays longer is numbers.** Averages by sound and each day's two counts, which name
   no word; and the history of words described under [Progress](#progress): a word, a day,
-  how often said and weak, and practice ratings. Only words that gave trouble or that you
-  practised are in it. No audio, no sentence, no app, no time of day. You can turn it off
+  how often said and weak, and practice ratings. Only words that gave trouble, that you
+  practised or that you bookmarked are in it. No audio, no sentence, no app, no time of day. You can turn it off
   and clear it.
 - **No recording leaves the Mac.** The app itself goes online for one thing: downloading
   the engines and their models, once each, when you ask. The nightly run and practice are
@@ -181,7 +196,8 @@ its icon opens the report. The menu bar item stays either way.
 three panes.
 
 - **General:** the microphone (the system's default unless you choose one), how long
-  recordings are kept (1 to 7 days), when the day's speech is scored, and by which engine.
+  recordings are kept (a day to a week, or two or three weeks), when the day's speech is
+  scored, and by which engine.
   When the engine chosen is not on the Mac, a row under it says so and has **Install**.
   **Show in the Dock** is here too.
 - **Meetings:** **Record my side of meetings**, and whether where the sound goes now counts

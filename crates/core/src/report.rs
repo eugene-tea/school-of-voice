@@ -15,8 +15,8 @@
 //! the level of the sound that troubles it, when that sound is a habit of its own: "think"
 //! said once badly belongs to the th habit, not to chance.
 //!
-//! The evidence is everything still kept (up to seven days); the report is of one day, and
-//! lists the words that came out weak on that day.
+//! The evidence is the week up to the day; the report is of one day, and lists the words
+//! that came out weak on that day.
 //!
 //! What a mistake *is* comes from the engine, which answers two questions with one half as
 //! the bar its authors set: the probability that a listener would accept a word or a sound,
@@ -60,8 +60,9 @@ const GRAMMAR_WORDS: &[&str] = &[
     "when", "where", "how", "why", "some", "any", "all", "up", "out", "okay", "ok", "oh", "um", "uh",
 ];
 
-/// How far back the evidence goes: no further than anything is kept.
-const WINDOW_DAYS: i64 = crate::MAX_RETENTION_DAYS as i64;
+/// How far back the evidence goes: a week, however much longer a person keeps things. The
+/// levels are counts over a week, and a habit dropped two weeks ago is not a habit.
+const WINDOW_DAYS: i64 = 7;
 /// The key of word stress among the sounds.
 pub const STRESS: &str = "stress";
 
@@ -220,6 +221,109 @@ pub fn latest_date(db: &Db, settings: &Settings) -> Result<Option<String>> {
     Ok(db.scored_dates(settings.scorer.id())?.into_iter().next())
 }
 
+/// A word as the report shows it, from every time it was said (`said`, not empty). `of_the_day`
+/// picks the times that are listed with it, and `sound_level` gives the level of a sound
+/// that is a habit of its own.
+fn focus_word(
+    word: &str,
+    said: &[&WordRow],
+    of_the_day: impl Fn(&WordRow) -> bool,
+    sound_level: &dyn Fn(&str) -> Option<u8>,
+) -> Option<FocusWord> {
+    let weak_today = said.iter().filter(|row| of_the_day(row) && is_weak(row)).count() as u32;
+    let weak = said.iter().filter(|row| is_weak(row)).count() as u32;
+
+    // The word's sounds as it was most often read (a word can have two readings).
+    let mut readings: HashMap<Vec<&str>, u32> = HashMap::new();
+    for row in said {
+        *readings.entry(row.phones.iter().map(|phone| phone.ipa.as_str()).collect()).or_default() += 1;
+    }
+    let phones = readings.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))?.0;
+    let mut weak_phones = vec![0u32; phones.len()];
+    let mut heard_at: Vec<HashMap<&str, u32>> = vec![HashMap::new(); phones.len()];
+    let mut lowest = vec![1.0f64; phones.len()];
+    let mut weak_stress = 0;
+    for row in said {
+        if row.phones.len() == phones.len() && row.phones.iter().zip(&phones).all(|(a, b)| a.ipa == *b) {
+            for (index, phone) in row.phones.iter().enumerate() {
+                weak_phones[index] += u32::from(phone.is_weak(ACCEPT));
+                if let Some(heard) = phone.heard.as_deref().filter(|_| phone.is_weak(ACCEPT)) {
+                    *heard_at[index].entry(heard).or_default() += 1;
+                }
+                lowest[index] = lowest[index].min(phone.prob).min(phone.distinct.unwrap_or(1.0));
+            }
+        }
+        weak_stress += u32::from(row.stress.is_some_and(|stress| stress < ACCEPT));
+    }
+    let worst = (0..phones.len())
+        .filter(|&index| weak_phones[index] > 0)
+        .max_by(|&a, &b| weak_phones[a].cmp(&weak_phones[b]).then(lowest[b].total_cmp(&lowest[a])));
+    let trouble = match worst {
+        Some(index) if weak_phones[index] >= weak_stress => Trouble::Sound { index, ipa: phones[index].to_owned() },
+        _ if weak_stress > 0 => Trouble::Stress,
+        _ => Trouble::Whole,
+    };
+
+    let own = match (weak, lower_share(weak, said.len() as u32)) {
+        (3.., share) if share >= EVERY_TIME => 1,
+        (2.., share) if share >= OFTEN => 2,
+        (2.., _) => 3,
+        _ => 4,
+    };
+    let habit = match &trouble {
+        Trouble::Sound { ipa, .. } => sound_level(ipa),
+        Trouble::Stress => sound_level(STRESS),
+        Trouble::Whole => None,
+    };
+
+    let mut occurrences: Vec<Occurrence> = said
+        .iter()
+        .filter(|row| of_the_day(row))
+        .map(|row| Occurrence {
+            clip_id: row.clip_id,
+            position: row.position,
+            segment: row.segment,
+            start_ms: row.start_ms,
+            end_ms: row.end_ms,
+            weak: is_weak(row),
+            score: row.score,
+            bundle_id: row.bundle_id.clone(),
+            clip_started_at: row.clip_started_at,
+        })
+        .collect();
+    occurrences.sort_by(|a, b| {
+        b.weak.cmp(&a.weak).then(a.score.total_cmp(&b.score)).then(a.clip_started_at.cmp(&b.clip_started_at))
+    });
+
+    Some(FocusWord {
+        word: word.to_owned(),
+        level: habit.map_or(own, |habit| habit.min(own)),
+        said: said.len() as u32,
+        weak,
+        said_today: occurrences.len() as u32,
+        weak_today,
+        phones: phones.into_iter().map(str::to_owned).collect(),
+        weak_phones,
+        heard: match &trouble {
+            Trouble::Sound { index, .. } => most_often(&heard_at[*index]).first().map(|(heard, _)| (*heard).to_owned()),
+            _ => None,
+        },
+        trouble,
+        occurrences,
+    })
+}
+
+/// A word looked up, whether or not it is in a day's list: every time it is still kept,
+/// as the report would show it. `None`: it was not said, or is not scored by this engine.
+pub fn find_word(db: &Db, word: &str, settings: &Settings) -> Result<Option<FocusWord>> {
+    let rows = db.scored_words_of(settings.scorer.id(), word)?;
+    let said: Vec<&WordRow> = rows.iter().filter(|row| !row.omitted && !row.phones.is_empty()).collect();
+    if said.is_empty() {
+        return Ok(None);
+    }
+    Ok(focus_word(word, &said, |_| true, &|_| None))
+}
+
 pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
     let rows: Vec<&WordRow> = rows.iter().filter(|row| counts(row, ignore)).collect();
     let today: Vec<&WordRow> = rows.iter().copied().filter(|row| row.local_date == date).collect();
@@ -285,90 +389,8 @@ pub fn build(rows: &[WordRow], date: &str, ignore: &[String]) -> Report {
     let mut focus: Vec<FocusWord> = by_word
         .into_iter()
         .filter_map(|(word, said)| {
-            let weak_today = said.iter().filter(|row| row.local_date == date && is_weak(row)).count() as u32;
-            if weak_today == 0 {
-                return None;
-            }
-            let weak = said.iter().filter(|row| is_weak(row)).count() as u32;
-
-            // The word's sounds as it was most often read (a word can have two readings).
-            let mut readings: HashMap<Vec<&str>, u32> = HashMap::new();
-            for row in &said {
-                *readings.entry(row.phones.iter().map(|phone| phone.ipa.as_str()).collect()).or_default() += 1;
-            }
-            let phones = readings.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))?.0;
-            let mut weak_phones = vec![0u32; phones.len()];
-            let mut heard_at: Vec<HashMap<&str, u32>> = vec![HashMap::new(); phones.len()];
-            let mut lowest = vec![1.0f64; phones.len()];
-            let mut weak_stress = 0;
-            for row in &said {
-                if row.phones.len() == phones.len() && row.phones.iter().zip(&phones).all(|(a, b)| a.ipa == *b) {
-                    for (index, phone) in row.phones.iter().enumerate() {
-                        weak_phones[index] += u32::from(phone.is_weak(ACCEPT));
-                        if let Some(heard) = phone.heard.as_deref().filter(|_| phone.is_weak(ACCEPT)) {
-                            *heard_at[index].entry(heard).or_default() += 1;
-                        }
-                        lowest[index] = lowest[index].min(phone.prob).min(phone.distinct.unwrap_or(1.0));
-                    }
-                }
-                weak_stress += u32::from(row.stress.is_some_and(|stress| stress < ACCEPT));
-            }
-            let worst = (0..phones.len())
-                .filter(|&index| weak_phones[index] > 0)
-                .max_by(|&a, &b| weak_phones[a].cmp(&weak_phones[b]).then(lowest[b].total_cmp(&lowest[a])));
-            let trouble = match worst {
-                Some(index) if weak_phones[index] >= weak_stress => Trouble::Sound { index, ipa: phones[index].to_owned() },
-                _ if weak_stress > 0 => Trouble::Stress,
-                _ => Trouble::Whole,
-            };
-
-            let own = match (weak, lower_share(weak, said.len() as u32)) {
-                (3.., share) if share >= EVERY_TIME => 1,
-                (2.., share) if share >= OFTEN => 2,
-                (2.., _) => 3,
-                _ => 4,
-            };
-            let habit = match &trouble {
-                Trouble::Sound { ipa, .. } => sound_level(ipa),
-                Trouble::Stress => sound_level(STRESS),
-                Trouble::Whole => None,
-            };
-
-            let mut occurrences: Vec<Occurrence> = said
-                .iter()
-                .filter(|row| row.local_date == date)
-                .map(|row| Occurrence {
-                    clip_id: row.clip_id,
-                    position: row.position,
-                    segment: row.segment,
-                    start_ms: row.start_ms,
-                    end_ms: row.end_ms,
-                    weak: is_weak(row),
-                    score: row.score,
-                    bundle_id: row.bundle_id.clone(),
-                    clip_started_at: row.clip_started_at,
-                })
-                .collect();
-            occurrences.sort_by(|a, b| {
-                b.weak.cmp(&a.weak).then(a.score.total_cmp(&b.score)).then(a.clip_started_at.cmp(&b.clip_started_at))
-            });
-
-            Some(FocusWord {
-                word: word.to_owned(),
-                level: habit.map_or(own, |habit| habit.min(own)),
-                said: said.len() as u32,
-                weak,
-                said_today: occurrences.len() as u32,
-                weak_today,
-                phones: phones.into_iter().map(str::to_owned).collect(),
-                weak_phones,
-                heard: match &trouble {
-                    Trouble::Sound { index, .. } => most_often(&heard_at[*index]).first().map(|(heard, _)| (*heard).to_owned()),
-                    _ => None,
-                },
-                trouble,
-                occurrences,
-            })
+            let on = |row: &WordRow| row.local_date == date;
+            said.iter().any(|row| on(row) && is_weak(row)).then(|| focus_word(word, &said, on, &sound_level)).flatten()
         })
         .collect();
     focus.sort_by(|a, b| {

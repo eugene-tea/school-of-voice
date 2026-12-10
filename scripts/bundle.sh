@@ -68,7 +68,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>School of Voice records what you dictate to other apps, so it can score your pronunciation overnight. The recordings stay on this Mac and are deleted after 7 days.</string>
+	<string>School of Voice records what you dictate to other apps, so it can score your pronunciation overnight. The recordings stay on this Mac and are deleted after 7 days, or after as long as you choose, three weeks at most.</string>
 	<key>NSFileProviderDomainUsageDescription</key>
 	<string>School of Voice keeps a copy of your word history in iCloud Drive, because you turned that on in its Settings. No recording goes there.</string>
 $( [ -n "$COMMIT" ] && printf '\t<key>SchoolOfVoiceCommit</key>\n\t<string>%s</string>' "$COMMIT" )

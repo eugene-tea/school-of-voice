@@ -138,6 +138,18 @@ define_class!(
         fn open_report(&self, _sender: Option<&objc2::runtime::AnyObject>) {
             with_app(|app| app.on_action(MenuAction::OpenReport));
         }
+
+        /// What the menus ask of the report window; the item's tag says which.
+        // SAFETY: action signature `- (void)name:(id)sender`.
+        #[unsafe(method(reportCommand:))]
+        fn report_command(&self, sender: Option<&objc2::runtime::AnyObject>) {
+            use crate::report_window::Command;
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSMenuItem>()).map_or(-1, |item| item.tag());
+            let command = [Command::Back, Command::Forward, Command::LargerText, Command::SmallerText, Command::Find];
+            if let Some(command) = usize::try_from(tag).ok().and_then(|index| command.get(index)) {
+                crate::report_window::command(self.mtm(), *command);
+            }
+        }
     }
 );
 
@@ -283,7 +295,9 @@ impl App {
                 // An open report is of the engine that was chosen before.
                 Change::Scorer(scorer) => crate::report_window::set_scorer(self.mtm, scorer),
                 Change::Dock(on) => show_in_dock(self.mtm, on),
-                Change::Goal(_) | Change::History(_) => crate::report_window::settings_changed(self.mtm, &self.settings),
+                Change::Goal(_) | Change::History(_) | Change::RetentionDays(_) => {
+                    crate::report_window::settings_changed(self.mtm, &self.settings);
+                }
                 Change::Copy(true) => {
                     self.drive = crate::history_copy::drive();
                     self.copy_history();
@@ -323,7 +337,9 @@ impl App {
                 for problem in &report.problems {
                     tracing::warn!("purge: {problem}");
                 }
-                let cutoff = retention::cutoff(now_ms(), sov_core::MAX_RETENTION_DAYS);
+                // The log says nothing of what was said, and is kept a week whatever is chosen
+                // for the recordings.
+                let cutoff = retention::cutoff(now_ms(), sov_core::DEFAULT_RETENTION_DAYS);
                 retention::purge_files_older_than(&log_dir(), cutoff);
                 self.count_today();
             }
@@ -440,8 +456,36 @@ fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, target: &MainMe
     // SAFETY: the target implements the action and lives as long as the app.
     unsafe { settings.setTarget(Some(target)) };
     add("School of Voice", &[settings, NSMenuItem::separatorItem(mtm), entry("Quit School of Voice", sel!(terminate:), "q")]);
+    // What the report window does from the keyboard; each goes to it by its tag.
+    let report_does = |title: &str, key: &str, tag: isize| {
+        let item = entry(title, sel!(reportCommand:), key);
+        item.setTag(tag);
+        // SAFETY: the target implements the action and lives as long as the app.
+        unsafe { item.setTarget(Some(target)) };
+        item
+    };
     add("File", &[entry("Close", sel!(performClose:), "w")]);
-    add("Edit", &[entry("Copy", sel!(copy:), "c"), entry("Select All", sel!(selectAll:), "a")]);
+    add(
+        "Edit",
+        &[
+            entry("Cut", sel!(cut:), "x"),
+            entry("Copy", sel!(copy:), "c"),
+            entry("Paste", sel!(paste:), "v"),
+            entry("Select All", sel!(selectAll:), "a"),
+            NSMenuItem::separatorItem(mtm),
+            report_does("Find…", "f", 4),
+        ],
+    );
+    add(
+        "View",
+        &[
+            report_does("Back", "[", 0),
+            report_does("Forward", "]", 1),
+            NSMenuItem::separatorItem(mtm),
+            report_does("Make Text Bigger", "+", 2),
+            report_does("Make Text Smaller", "-", 3),
+        ],
+    );
     // In the Dock the menus show, and the report is what the app is for: a way back to it.
     let report = entry("Report", sel!(openReport:), "0");
     // SAFETY: the target implements the action and lives as long as the app.

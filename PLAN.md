@@ -29,6 +29,11 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] **The copy in iCloud Drive.** Tested between two databases and a folder on disk.
       Never run against iCloud Drive itself: whether macOS asks for the folder, what it
       answers when refused, and how long a second Mac waits for the file.
+- [ ] **The report window as made over on 12-09, in use.** Seen only as pictures drawn off
+      screen from made-up days: the sidebar with its anchors, the day's chooser, Show 20
+      Words, bookmarks, search, the two rows of buttons. Not done by anyone: a click on any
+      of it, typing in the search field, back and forward, the text sizes, the window's
+      widest and narrowest, dark mode, VoiceOver, a best try kept and played.
 - [ ] **The two engines side by side, by a person.** On 12-09 both were run on files: the
       Mac's voice saying words right and as near misses, and words cut out of real clips.
       Not done yet: a person practising the same words with each engine and saying which
@@ -154,10 +159,10 @@ the first four real clips. None of it has been heard by a person yet.
       `engines/openpronounce` for the second one alone).
 - [ ] The install's progress in bytes, and a way to stop it. Today the Settings window and
       the report window name its steps.
-- [ ] **The app icon.** Six ideas were drawn on 12-09 (the bars; a speech bubble; a
-      phonetic θ; an open book; a ring that fills; a serif letter read aloud). Waiting for
-      the choice; then the artwork in `packaging/`, the `.icns` in the bundle, and the same
-      mark in the Dock and the About box.
+- [ ] **The app icon in the system's new format.** The icon is an `.icns` drawn by the
+      app's own code. Not checked: how the Dock and the Finder of the newest macOS show an
+      icon of that kind beside the system's layered ones, and whether an `.icon` made in
+      Icon Composer is wanted.
 
 ## 5. The report and practice
 
@@ -173,6 +178,10 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] Words to practise again are chosen by rule (slipping, then longest left alone). A
       schedule that spaces a word out as it gets better (a day, three, a week) would ask
       for less and keep more.
+- [ ] A word typed into the search field that was never said has no page. It could have
+      one (Hear It, Practice, a bookmark), which would make any word practisable.
+- [ ] Search looks in the words of one engine and in the transcripts. It does not search
+      the history, so a word practised three weeks ago and not said since is not found.
 - [ ] The history has no way to drop one word ("never follow this one") short of the
       leave-out list, which hides it without removing its rows.
 - [ ] The history's copy with a signed build: an iCloud container of the app's own
@@ -203,6 +212,9 @@ the first four real clips. None of it has been heard by a person yet.
   word outlived the week. Progress over weeks cannot be shown from a week. What is kept
   now: only words that gave trouble or were practised; a day and numbers, never audio, a
   sentence, an app or a time; a setting that turns it off; a button that clears it.
+- **A week by default, three at most.** The retention was seven days and no more. A person
+  who wants to look further back can choose two or three weeks; the report's evidence stays
+  the week up to the day, so the levels mean what they meant.
 - **Nothing reminds.** A goal and a run of days are counted and shown on a page a person
   opens. No notification, no badge, no menu bar change: the day is not interrupted.
 - **The copy is a file in the person's own iCloud Drive, off by default.** It is the one

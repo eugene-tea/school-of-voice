@@ -15,8 +15,10 @@ pub mod paths;
 pub mod policy;
 pub mod report;
 pub mod retention;
+pub mod search;
 pub mod settings;
 pub mod sounds;
+pub mod tries;
 
 pub use db::{Clip, Db, NewClip};
 pub use paths::DataPaths;
@@ -71,6 +73,8 @@ pub fn now_ms() -> UnixMillis {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// The longest anything about a day's speech is kept, in days. Settings may shorten it,
-/// never extend it.
-pub const MAX_RETENTION_DAYS: u32 = 7;
+/// The longest anything about a day's speech is kept, in days. Settings choose within it,
+/// never beyond it.
+pub const MAX_RETENTION_DAYS: u32 = 21;
+/// How long it is kept unless a person chooses otherwise.
+pub const DEFAULT_RETENTION_DAYS: u32 = 7;

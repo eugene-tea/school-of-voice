@@ -28,12 +28,14 @@ Notes for anyone changing this code, people and coding agents alike.
   outside the data folder. The one thing that may be is the history's copy
   (`history.json`, numbers and words), into the person's own iCloud Drive, and only while
   they have turned it on.
-- **Seven days.** Anything derived from what someone said gets a row in the purge
-  (`crates/core/src/retention.rs`) and a test there, in the same change that adds it. The
-  history (`crates/core/src/history.rs`) is the one exception, and stays one: a word, a
-  day and numbers, never audio, a sentence, an app or a time of day; only for words that
-  gave trouble or were practised; only while the person keeps a history; and cleared by
-  them whole. Anything new that is to outlive the week goes through it, with a test that
+- **A week, three at most.** Anything derived from what someone said gets a row in the purge
+  (`crates/core/src/retention.rs`) and a test there, in the same change that adds it. It
+  goes after a week unless the person chose otherwise, and never stays longer than three
+  (`MAX_RETENTION_DAYS`). The history (`crates/core/src/history.rs`) is the one exception,
+  and stays one: a word, a day and numbers, never audio, a sentence, an app or a time of
+  day; only for words that gave trouble, were practised or were bookmarked; only while the
+  person keeps a history; and cleared by them whole. (The bookmarks are the person's own
+  list and are theirs to take off.) Anything new that is to outlive the week goes through it, with a test that
   clearing takes it.
 - **Other UIs will follow.** Where a person stands (the report, the history's `Standing`)
   is worked out in `crates/core` as plain data that can be written as JSON; a UI words it
@@ -53,7 +55,10 @@ Notes for anyone changing this code, people and coding agents alike.
   `SCHOOL_OF_VOICE_HOME`, never a person's real data folder.
 - **Accessibility:** anything new on screen gets a VoiceOver label, reads without colour,
   and follows Reduce Motion.
-- **Standard look:** standard controls, system fonts and dynamic system colours only.
+- **Standard look:** standard controls, system fonts and dynamic system colours only, laid
+  out as the Mac's own apps lay them out (the Dictionary, Mail's sidebar). What is the
+  person's own speech (a word, a sound, a sentence) is set in the system's serif face;
+  everything of the app's own is in the system's plain face.
 - **Comments say why, not what,** and never what things used to be.
 - **CHANGELOG** gets a line under Unreleased for every change a user would notice, in plain
   words.

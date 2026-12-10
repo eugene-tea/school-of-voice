@@ -5,7 +5,7 @@ use sov_platform::SoundOutput;
 
 use crate::engine::ScorerKind;
 use crate::policy::{AppRules, Meetings};
-use crate::{MAX_RETENTION_DAYS, UnixMillis};
+use crate::{DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, UnixMillis};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -16,7 +16,8 @@ pub struct Settings {
     pub rules: AppRules,
     /// When the nightly run starts, local time, `HH:MM`.
     pub nightly_at: String,
-    /// Days anything about a day's speech is kept: 1 to [`MAX_RETENTION_DAYS`].
+    /// Days anything about a day's speech is kept: 1 to [`MAX_RETENTION_DAYS`], a week
+    /// unless a person chooses otherwise.
     pub retention_days: u32,
     pub pause: Pause,
     /// A recording with less speech than this is not kept.
@@ -55,6 +56,8 @@ pub struct Settings {
     pub history_copy: bool,
     /// How many words to practise in a day: what a day needs to count in a run of days.
     pub daily_goal: u32,
+    /// How large a page's text is set: steps from the size it comes in, smaller below 0.
+    pub text_size: i32,
 }
 
 impl Default for Settings {
@@ -63,7 +66,7 @@ impl Default for Settings {
             input_device: None,
             rules: AppRules::default(),
             nightly_at: "02:00".into(),
-            retention_days: MAX_RETENTION_DAYS,
+            retention_days: DEFAULT_RETENTION_DAYS,
             pause: Pause::Off,
             min_speech_ms: 400,
             max_clip_secs: 300,
@@ -78,9 +81,13 @@ impl Default for Settings {
             keep_history: true,
             history_copy: false,
             daily_goal: 10,
+            text_size: 0,
         }
     }
 }
+
+/// The smallest and the largest step of [`Settings::text_size`].
+pub const TEXT_SIZES: (i32, i32) = (-2, 6);
 
 fn known_scorer<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<ScorerKind, D::Error> {
     let id = String::deserialize(deserializer)?;
@@ -88,14 +95,15 @@ fn known_scorer<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Sco
 }
 
 impl Settings {
-    /// The same settings with every value inside its range. Retention can be shortened and
-    /// never extended past [`MAX_RETENTION_DAYS`], whatever the stored value says.
+    /// The same settings with every value inside its range. Retention is never longer than
+    /// [`MAX_RETENTION_DAYS`], whatever the stored value says.
     pub fn sanitized(mut self) -> Self {
         self.retention_days = self.retention_days.clamp(1, MAX_RETENTION_DAYS);
         self.min_speech_ms = self.min_speech_ms.clamp(100, 5_000);
         self.max_clip_secs = self.max_clip_secs.clamp(10, 900);
         self.report_words = self.report_words.clamp(5, 50);
         self.daily_goal = self.daily_goal.clamp(1, 50);
+        self.text_size = self.text_size.clamp(TEXT_SIZES.0, TEXT_SIZES.1);
         // A copy of a history that is not kept would be a copy of nothing.
         self.history_copy &= self.keep_history;
         if self.whisper_model.trim().is_empty() {
@@ -179,9 +187,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retention_is_never_longer_than_seven_days() {
+    fn retention_is_a_week_unless_chosen_and_never_longer_than_three() {
+        assert_eq!(Settings::default().retention_days, 7);
         let settings = Settings { retention_days: 30, ..Settings::default() }.sanitized();
-        assert_eq!(settings.retention_days, 7);
+        assert_eq!(settings.retention_days, 21);
+        let settings = Settings { retention_days: 14, ..Settings::default() }.sanitized();
+        assert_eq!(settings.retention_days, 14);
         let settings = Settings { retention_days: 0, ..Settings::default() }.sanitized();
         assert_eq!(settings.retention_days, 1);
         let settings = Settings { retention_days: 3, ..Settings::default() }.sanitized();

@@ -5,7 +5,7 @@
 1. **Workday: capture only.** While another app is using the microphone for dictation, record
    alongside it, cut the silence, keep an Opus clip tagged with the app the words were for.
 2. **Night: process.** Transcribe each clip, drop what the transcriber was unsure of, score
-   the rest with a pronunciation engine, delete what is older than 7 days.
+   the rest with a pronunciation engine, delete what is older than the retention (a week).
 3. **Morning: optional practice.** A report of the few things worth working on, the
    person's own clip beside the Mac's voice, a new try scored on the spot.
 
@@ -21,9 +21,11 @@
   started with the network forbidden for every run but the install. The one thing that can
   leave is the history's copy, a file of words and numbers that the app writes into the
   person's iCloud Drive once they turn that on; the app makes no connection for it.
-- **Short retention.** Clips, transcripts, word scores, daily reports and practice attempts
-  are deleted after 7 days at most (`sov_core::MAX_RETENTION_DAYS`); settings shorten that,
-  never extend it. What stays is the history (below): numbers, kept until the person clears
+- **Short retention.** Clips, transcripts, word scores, daily reports, practice attempts
+  and the recordings of best tries are deleted after a week (`DEFAULT_RETENTION_DAYS`).
+  A person can shorten that, or lengthen it to two or three weeks and no further
+  (`MAX_RETENTION_DAYS`); whatever the stored value says, the purge keeps nothing longer.
+  What stays is the history (below): numbers, kept until the person clears
   them. The files are the ground truth: a clip file
   older than the retention goes whether or not the database knows it. The data folder is
   kept out of backups, and deleted rows are overwritten (`secure_delete`), not left in the
@@ -271,7 +273,8 @@ down by chance. The report's work is to keep the list short and in the right ord
   three is 0.75; one of one is 0.5): 1, every time; 2, often; 3, sometimes; 4, once. A
   sound said ten times or more gets a level of its own, and a word takes the level of the
   sound that troubles it: "think" said badly once belongs to the th habit, not to chance.
-- **The window.** The evidence is everything still kept, up to seven days. The list is of
+- **The window.** The evidence is the week up to the day, however much longer a person keeps
+  things: the levels are counts over a week. The list is of
   one day: the words that came out weak on it.
 
 The report is worked out from the stored words each time it is shown, so a word added to
@@ -338,9 +341,37 @@ back at the next start.
 
 ## The report window (`report_window.rs`, `report_model.rs`)
 
-In the manner of the Dictionary app: a sidebar (progress, the day, the words under their
-levels, the words of the history to practise again, the sounds that are habits), a page
-beside it, and a toolbar with the day and the length of the list. The window is AppKit's split view controller with a sidebar item, so the sidebar's
+In the manner of the Dictionary app: a sidebar, a page beside it, and a toolbar with back
+and forward before the title and, at the trailing edge, the size of the text and a search.
+
+- **The sidebar** starts with two anchors, each with a symbol and in the system's face: the
+  summary, and the day, named by its date. The day's row carries the chooser of the day (a
+  pull-down whose face is two chevrons), next to the words it chooses among. Under it: the
+  day's words by level, a button that lengthens the list to 20 or shortens it to 10 when
+  there are more than 10, and the sounds that are habits. Then the person's own lists: the
+  bookmarks, and the words of the history to practise again. Words, sounds and sentences
+  are the person's own speech and are set in the page's serif face; a bookmarked word has
+  the bookmark at its trailing edge. Rows are 28 points high with small grey headings, as
+  in Mail and the Finder at the system's medium sidebar size.
+- **A search** puts what it found in the list's place (`search.rs`): the words scored that
+  hold what was typed (the word itself first, then those that begin with it, then the most
+  said), and the sentences of the transcripts that hold the phrase, the newest first. A
+  word found is looked up in everything still kept (`report::find_word`), so it has a page
+  whether or not it was ever weak. Nothing older than the retention exists to be found.
+- **Back and forward** go along the places visited (`report_model::Trail`). A place is the
+  day, the search and what was chosen, by what it holds and not by its row, so that it is
+  found again after the list changed.
+- **The size of the text** is a setting in steps of a tenth; it scales what is read on the
+  page and leaves the sidebar, the charts and the labels alone.
+- **The window is no wider** than the widest sidebar and the page's column (680 points of
+  text): beyond that there would be nothing to show but white. It does not go full screen.
+- **A bookmark** (`history::set_bookmark`) is put on from a word's page. A word newly
+  bookmarked joins the list at once; one taken off stays listed, without its mark, until
+  the day is opened again, so that the page a person is on does not go from under them.
+- **The best try** of a word (`tries.rs`) is kept as an Opus file under `tries/`, one for
+  each engine, replaced when a try beats it, and purged with the retention.
+
+The window is AppKit's split view controller with a sidebar item, so the sidebar's
 material, its full height under the title bar and the line beside it are the system's in
 every appearance; the list is a table in the source-list style. The title has a subtitle
 that counts the words to work on and names the engine. The page is set as a dictionary sets
@@ -373,7 +404,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   the same engine, is shown next to it and decides nothing, because the same recording can
   score differently through two microphones.
 
-- **Progress** is a page of the `Standing`: four numbers (today's words against the goal
+- **The summary** is a page of the `Standing`: four numbers (today's words against the goal
   with the system's round gauge, the days in a row, the words mastered, the words getting
   better), three charts of the newest 30 days, and the words that moved, each with what
   moved it ("report: 71 → 84", "weak again in your speech on 11 Dec"). A word's page ends
@@ -468,19 +499,22 @@ white (seen 12-08).
 ## Storage
 
 `~/Library/Application Support/School of Voice/` (Application Support, so there is no
-file-access prompt): `coach.db`, `clips/YYYY-MM-DD/HHMMSS-mmm.opus`, `engines/` (the Python
-environment and the models) and `work/` (one recording at a time, while an engine reads it).
+file-access prompt): `coach.db`, `clips/YYYY-MM-DD/HHMMSS-mmm.opus`, `tries/<engine>/<word>.opus`
+(the best practice try of a word), `engines/` (the Python environment and the models) and
+`work/` (one recording at a time, while an engine reads it).
 Folders are 0700, files 0600. The log is `~/Library/Logs/School of Voice/YYYY-MM-DD.log` and
 is purged with everything else.
 
 | Table | Holds | Kept |
 | --- | --- | --- |
-| clips | path, start, duration, the app, status | 7 days |
-| transcripts | text, the segments with their words, times and confidence | 7 days |
-| word_scores | word, where it is in the clip, score, its sounds, engine | 7 days |
+| clips | path, start, duration, the app, status | the retention |
+| transcripts | text, the segments with their words, times and confidence | the retention |
+| word_scores | word, where it is in the clip, score, its sounds, engine | the retention |
 | clip_skips | a clip an engine would not judge, and its reason | with the clip |
-| daily_reports | overall score, top words, problem sounds, engine | 7 days |
-| practice_attempts | word, rating, the rating before, engine | 7 days |
+| daily_reports | overall score, top words, problem sounds, engine | the retention |
+| practice_attempts | word, rating, the rating before, engine | the retention |
+| best_tries | word, engine, rating, the recording's file under `tries/` | the retention |
+| bookmarks | word, whether it is marked, when that changed | until taken off |
 | progress_stats | date, sound, average score, count | until cleared |
 | day_totals | date, engine, words counted, words accepted | until cleared |
 | word_days | date, engine, word, said, weak, tries, sum of ratings, best, last | until cleared; written only while a history is kept |

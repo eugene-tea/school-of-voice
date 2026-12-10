@@ -49,7 +49,8 @@ cargo run -p school-of-voice -- mic
 | `practice WORD [ENGINE]` | Says `WORD`, records you saying it, prints the verdict and plays the try back. `ENGINE` (`pronunciada`, `openpronounce`) names an engine other than the one chosen in Settings, for this try. |
 | `score FILE WORD [ENGINE]` | Scores a recording (a 16 kHz mono WAV, the kind `export` writes) as a try of `WORD` and prints the verdict. Nothing is kept. Run once for each engine, it puts the same recording before both. |
 | `glyph DIR` | Draws the menu bar glyph's three forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
-| `window FILE [ROW]` | Draws the report window into `FILE` as a PNG without showing it, on row `ROW` of its list. The picture holds a person's own words: keep it out of the repository. |
+| `icon DIR` | Draws the app icon into `DIR` in the sizes of an icon set. `make icon` runs it and makes `packaging/AppIcon.icns`, which is committed and which the bundle carries. |
+| `window FILE [ROW [QUERY]]` | Draws the report window into `FILE` as a PNG without showing it, on row `ROW` of its list, with `QUERY` searched for. The picture holds a person's own words: keep it out of the repository. |
 | `settings FILE [PANE]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general`, `meetings` or `progress`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
 
 ## Environment
@@ -147,9 +148,26 @@ What this taught on 12-07, on the first four real clips:
 
 ## Checking the report by hand
 
-- [ ] **Open Report…** shows the newest day; the sidebar is the day, the words under their
-      levels, then the sounds, and can be dragged wider; the toolbar has the day and Top
-      10 or 20 at its trailing edge, and under the title the count of words and the engine. Opening the app again from the Finder shows the same window.
+- [ ] **Open Report…** shows the newest day; the sidebar is Summary and the day (each with
+      a symbol), the words under their levels, the sounds, then Bookmarks and Practise
+      again, and can be dragged wider; under the title are the count of words and the
+      engine. Opening the app again from the Finder shows the same window, on the same row.
+- [ ] The chevrons on the day's row list the days, the one shown ticked; choosing another
+      changes the words under it. With more than ten words, **Show 20 Words** is under them
+      and turns into **Show 10 Words**.
+- [ ] The window cannot be dragged wider than its text, and the green button does not take
+      the whole screen.
+- [ ] **Search** (⌘F): typing puts words and sentences in the sidebar; a word never weak
+      still has a page with its sentences; a sentence plays with the ones around it;
+      clearing the field brings the list back.
+- [ ] **Back and forward** (⌘[ and ⌘]) go through the pages visited, across days and
+      searches, and are grey when there is nowhere to go.
+- [ ] **Smaller and larger text** (⌘- and ⌘+) change the page and not the sidebar, and are
+      kept after a quit.
+- [ ] The bookmark beside a word's name fills, and the word appears under Bookmarks with
+      its mark; taken off, the mark goes and the row stays until the day is opened again.
+- [ ] After a try that is the best of its word, **Hear Best Try** appears and plays it; a
+      lesser try leaves it alone and says what the best is.
 - [ ] A word's page: the sound to work on is heavier and underlined; Hear It says the word;
       Hear Yourself plays the word from the clip; a sentence's button plays the sentence.
 - [ ] Practice: the button turns to Stop, ends by itself after the word, and the verdict
@@ -211,7 +229,7 @@ What the tests cannot cover is the real microphone and real dictation. With a si
       headphones** is on without anyone turning it on.
 - [ ] A FaceTime call is not recorded with meetings on and the headset on.
 - [ ] Each clip row has its file, start, length and bundle ID.
-- [ ] `purge` deletes a clip file dated more than 7 days back (`touch -t`).
+- [ ] `purge` deletes a clip file dated more than the retention back (`touch -t`).
 - [ ] CPU time does not grow while the microphone is unused (`ps -o time -p <pid>`).
 - [ ] The microphone question names School of Voice, and no Python process runs.
 

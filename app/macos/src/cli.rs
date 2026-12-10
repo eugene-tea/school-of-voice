@@ -56,7 +56,9 @@ Looking closer:
   school-of-voice paths              where the data and the logs are
   school-of-voice glyph DIR          draw the menu bar glyph's three forms into DIR, large
   school-of-voice icon DIR           draw the app icon into DIR, in the sizes of an icon set
-  school-of-voice window FILE [ROW]  draw the report window into FILE (PNG), on ROW of its list
+  school-of-voice window FILE [ROW [QUERY]]
+                                     draw the report window into FILE (PNG), on ROW of its list,
+                                     with QUERY searched for
   school-of-voice settings FILE [PANE]
                                      draw the Settings window into FILE (PNG), on PANE
                                      (general, meetings, progress)
@@ -628,13 +630,15 @@ fn practice(args: &[String]) -> Outcome {
 }
 
 fn window(args: &[String]) -> Outcome {
-    let (file, row) = match args {
-        [file] => (file, None),
-        [file, row] => (file, Some(row.parse().map_err(|_| format!("not a row: {row}"))?)),
-        _ => return Err("usage: school-of-voice window FILE [ROW]".into()),
+    let (file, row, query) = match args {
+        [file] => (file, None, None),
+        [file, row] => (file, Some(row), None),
+        [file, row, query] => (file, Some(row), Some(query.as_str())),
+        _ => return Err("usage: school-of-voice window FILE [ROW [QUERY]]".into()),
     };
+    let row = row.map(|row| row.parse().map_err(|_| format!("not a row: {row}"))).transpose()?;
     let mtm = objc2_foundation::MainThreadMarker::new().ok_or("not on the main thread")?;
-    let png = crate::report_window::picture(mtm, row).ok_or("the window could not be drawn")?;
+    let png = crate::report_window::picture(mtm, row, query).ok_or("the window could not be drawn")?;
     std::fs::write(file, png).map_err(text)?;
     println!("{file}");
     Ok(())

@@ -10,7 +10,13 @@ use crate::{Result, UnixMillis};
 
 /// One entry per schema version, applied in order; `PRAGMA user_version` is how many ran.
 const MIGRATIONS: &[&str] =
-    &[include_str!("schema.sql"), include_str!("schema_2.sql"), include_str!("schema_3.sql"), include_str!("schema_4.sql")];
+    &[
+    include_str!("schema.sql"),
+    include_str!("schema_2.sql"),
+    include_str!("schema_3.sql"),
+    include_str!("schema_4.sql"),
+    include_str!("schema_5.sql"),
+];
 
 pub struct Db {
     conn: Connection,
@@ -427,14 +433,23 @@ impl Db {
 
     /// Every word an engine scored in clips of the days `from..=to`, in the order said.
     pub fn scored_words(&self, engine: &str, from: &str, to: &str) -> Result<Vec<WordRow>> {
-        let mut stmt = self.conn.prepare(
+        self.word_rows("w.engine = ?1 AND c.local_date BETWEEN ?2 AND ?3", params![engine, from, to])
+    }
+
+    /// Every time one word was scored by an engine, in everything still kept.
+    pub fn scored_words_of(&self, engine: &str, word: &str) -> Result<Vec<WordRow>> {
+        self.word_rows("w.engine = ?1 AND w.word = ?2", params![engine, word])
+    }
+
+    fn word_rows(&self, which: &str, values: &[&dyn rusqlite::ToSql]) -> Result<Vec<WordRow>> {
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT c.id, c.started_at, c.local_date, c.bundle_id, w.word, w.position, w.segment, w.score,
                     w.start_ms, w.end_ms, w.omitted, w.heard, w.in_dictionary, w.stress, w.phonemes
              FROM word_scores w JOIN clips c ON c.id = w.clip_id
-             WHERE w.engine = ?1 AND c.local_date BETWEEN ?2 AND ?3
-             ORDER BY c.started_at, c.id, w.position",
-        )?;
-        let rows = stmt.query_map(params![engine, from, to], |row| {
+             WHERE {which}
+             ORDER BY c.started_at, c.id, w.position"
+        ))?;
+        let rows = stmt.query_map(values, |row| {
             let phones: Option<String> = row.get(14)?;
             Ok((
                 WordRow {
@@ -620,6 +635,8 @@ mod tests {
         assert_eq!(
             tables,
             [
+                "best_tries",
+                "bookmarks",
                 "clip_skips",
                 "clips",
                 "daily_reports",
@@ -910,7 +927,7 @@ mod tests {
             .execute("INSERT INTO settings (key, value) VALUES ('settings', '{\"retention_days\": 99}')", [])
             .unwrap();
         let settings = db.load_settings().unwrap();
-        assert_eq!(settings.retention_days, crate::MAX_RETENTION_DAYS);
+        assert_eq!(settings.retention_days, crate::MAX_RETENTION_DAYS, "no longer than the longest");
         assert_eq!(settings.rules, Settings::default().rules);
     }
 }

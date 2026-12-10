@@ -36,7 +36,7 @@ use objc2_foundation::{
 };
 use sov_core::engine::ScorerKind;
 use sov_core::settings::parse_clock;
-use sov_core::{MAX_RETENTION_DAYS, Settings};
+use sov_core::Settings;
 use sov_platform::SoundOutput;
 
 use crate::engines::{Missing, install_note};
@@ -417,7 +417,7 @@ pub fn goal_at(goal: u32, index: usize) -> u32 {
 
 const HISTORY_DETAIL: &str = "For each word that gave trouble or was practised: the day, how often it was said and how \
                               often weak, and its practice ratings. No recording and no sentence. Everything else goes \
-                              after seven days; this stays until you clear it.";
+                              with the recordings; this stays until you clear it.";
 
 /// The line under the iCloud switch, and whether it says that something is wrong.
 pub fn copy_detail(drive: &Drive) -> (String, bool) {
@@ -448,8 +448,22 @@ pub fn scorer_detail(scorer: ScorerKind) -> &'static str {
     }
 }
 
+/// The lengths of time the retention pop-up offers, in days: each day of a week, then two
+/// weeks and three.
+pub const RETENTIONS: [u32; 9] = [1, 2, 3, 4, 5, 6, 7, 14, 21];
+
+/// Where `days` is in the pop-up: itself, or the nearest longer time offered.
+pub fn retention_index(days: u32) -> usize {
+    RETENTIONS.iter().position(|offered| *offered >= days).unwrap_or(RETENTIONS.len() - 1)
+}
+
 pub fn retention_title(days: u32) -> String {
-    if days == 1 { "1 day".to_owned() } else { format!("{days} days") }
+    match days {
+        1 => "1 day".to_owned(),
+        14 => "2 weeks".to_owned(),
+        21 => "3 weeks".to_owned(),
+        days => format!("{days} days"),
+    }
 }
 
 /// A time of day as seconds into a day, which is how the time field holds it.
@@ -633,7 +647,7 @@ fn change_for(open: &Open, tag: isize) -> Option<Change> {
             open.shown.microphone.as_deref(),
             index(&controls.microphone),
         )),
-        tag::RETENTION => Change::RetentionDays(index(&controls.retention) as u32 + 1),
+        tag::RETENTION => Change::RetentionDays(*RETENTIONS.get(index(&controls.retention))?),
         tag::NIGHTLY => {
             let (hour, minute) = clock_of(controls.nightly.dateValue().timeIntervalSince1970());
             Change::NightlyAt(hour, minute)
@@ -723,9 +737,8 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     let mut form = Form::new(mtm, WIDTH);
     let (items, selected) = microphone_items(&values.microphones, values.microphone.as_deref());
     let microphone = form::popup(mtm, &items, selected, target, tag::MICROPHONE);
-    let days: Vec<String> = (1..=MAX_RETENTION_DAYS).map(retention_title).collect();
-    let kept = values.retention_days.clamp(1, MAX_RETENTION_DAYS) as usize - 1;
-    let retention = form::popup(mtm, &days, kept, target, tag::RETENTION);
+    let days: Vec<String> = RETENTIONS.iter().copied().map(retention_title).collect();
+    let retention = form::popup(mtm, &days, retention_index(values.retention_days), target, tag::RETENTION);
     let nightly = time_field(mtm, values.nightly_at, target);
     let engines: Vec<String> = ScorerKind::ALL.iter().map(|kind| kind.name().to_owned()).collect();
     let scorer = form::popup(mtm, &engines, scorer_index(values.scorer), target, tag::SCORER);
@@ -749,8 +762,9 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     rows.extend([
         microphone_row,
         Row::new("Keep recordings for", Some(view(&retention))).detail(
-            "Clips, what was said in them and how each word scored are removed after this. Seven days is the \
-             longest. A shorter time takes effect within six hours.",
+            "Clips, what was said in them, how each word scored and the recordings of your best tries are removed \
+             after this. A week unless you choose otherwise; three weeks is the longest. A shorter time takes \
+             effect within six hours.",
         ),
         Row::new("Score each day's speech at", Some(view(&nightly))).detail(
             "The transcriber and the scoring engine run then, at low priority. A Mac asleep at that time runs \
@@ -990,7 +1004,7 @@ pub fn apply(values: SettingsValues) {
         let controls = &open.controls;
         let selected = microphone_items(&values.microphones, values.microphone.as_deref()).1;
         controls.microphone.selectItemAtIndex(selected as isize);
-        controls.retention.selectItemAtIndex(values.retention_days.clamp(1, MAX_RETENTION_DAYS) as isize - 1);
+        controls.retention.selectItemAtIndex(retention_index(values.retention_days) as isize);
         // Left alone while it says the same: a time being typed is not put back to its start.
         if clock_of(controls.nightly.dateValue().timeIntervalSince1970()) != values.nightly_at {
             controls.nightly.setDateValue(&NSDate::dateWithTimeIntervalSince1970(seconds_of(values.nightly_at)));
@@ -1140,9 +1154,12 @@ mod tests {
     }
 
     #[test]
-    fn retention_reads_as_days() {
-        assert_eq!(retention_title(1), "1 day");
-        assert_eq!(retention_title(7), "7 days");
+    fn retention_reads_as_days_and_past_a_week_as_weeks() {
+        let titles: Vec<String> = RETENTIONS.iter().copied().map(retention_title).collect();
+        assert_eq!(titles, ["1 day", "2 days", "3 days", "4 days", "5 days", "6 days", "7 days", "2 weeks", "3 weeks"]);
+        assert_eq!((retention_index(7), retention_index(14), retention_index(21)), (6, 7, 8));
+        assert_eq!(retention_index(10), 7, "a time between two offered shows as the longer");
+        assert_eq!(RETENTIONS.last().copied(), Some(sov_core::MAX_RETENTION_DAYS));
     }
 
     #[test]

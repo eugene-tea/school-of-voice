@@ -12,6 +12,9 @@
 //!   listener would accept. It names no word.
 //! - the averages by sound, which the report keeps (`progress_stats`).
 //!
+//! A person can also **bookmark** a word. A bookmarked word is theirs to list and to take
+//! off the list, and is followed from then on whether or not it gives trouble.
+//!
 //! Two measures run side by side and are never mixed. **Speech** is what the nightly run
 //! found: weak 2 of 5 times. **Practice** is the engine's rating of a try, on its raters'
 //! scale. A day's practice of a word is the average of that day's tries, so one lucky try
@@ -189,6 +192,8 @@ pub struct Standing {
     /// not practised today (the longest left alone first), then those never started that
     /// came out weak more than once.
     pub next: Vec<String>,
+    /// The words the person bookmarked, by word.
+    pub bookmarks: Vec<String>,
 }
 
 impl Standing {
@@ -330,7 +335,7 @@ pub fn standing(engine: &str, rows: &[WordDay], totals: &[DayTotal], today: &str
     to_start.sort_by(|a, b| b.weak.cmp(&a.weak).then(a.word.cmp(&b.word)));
     let next = slipping.into_iter().chain(in_the_works).chain(to_start).take(NEXT).map(|word| word.word.clone()).collect();
 
-    Standing { engine: engine.to_owned(), today: today.to_owned(), goal, streak: streak(&days), days, words, next }
+    Standing { engine: engine.to_owned(), today: today.to_owned(), goal, streak: streak(&days), days, words, next, bookmarks: Vec::new() }
 }
 
 /// Where a person stands with the engine chosen, from what is kept. The words they asked
@@ -340,7 +345,26 @@ pub fn load(db: &Db, settings: &Settings, today: &str) -> Result<Standing> {
     let mut rows = word_days(db, Some(engine))?;
     rows.retain(|row| !settings.ignore_words.iter().any(|ignored| ignored.eq_ignore_ascii_case(&row.word)));
     let totals = day_totals(db, Some(engine))?;
-    Ok(standing(engine, &rows, &totals, today, settings.daily_goal, settings.scorer.clean_rating()))
+    let mut standing = standing(engine, &rows, &totals, today, settings.daily_goal, settings.scorer.clean_rating());
+    standing.bookmarks = bookmarks(db)?;
+    Ok(standing)
+}
+
+/// The words bookmarked, by word.
+pub fn bookmarks(db: &Db) -> Result<Vec<String>> {
+    let mut stmt = db.conn().prepare("SELECT word FROM bookmarks WHERE marked = 1 ORDER BY word")?;
+    let rows = stmt.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Puts a bookmark on `word`, or takes it off.
+pub fn set_bookmark(db: &Db, word: &str, marked: bool, now: UnixMillis) -> Result<()> {
+    db.conn().execute(
+        "INSERT INTO bookmarks (word, marked, changed_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (word) DO UPDATE SET marked = excluded.marked, changed_at = excluded.changed_at",
+        params![word, marked, now],
+    )?;
+    Ok(())
 }
 
 /// Where a person stands as JSON: the whole model, for a UI that is not this program.
@@ -381,8 +405,8 @@ pub fn day_totals(db: &Db, engine: Option<&str>) -> Result<Vec<DayTotal>> {
 }
 
 /// Keeps what a day's speech came to: its two counts, and, when a history of words is
-/// kept, each word that was weak that day or has a history already, as `(word, said,
-/// weak)`. Doing it again for the same day replaces what the day's speech had.
+/// kept, each word that was weak that day, has a history already or is bookmarked, as
+/// `(word, said, weak)`. Doing it again for the same day replaces what the day's speech had.
 pub fn record_speech(
     db: &mut Db,
     date: &str,
@@ -405,6 +429,7 @@ pub fn record_speech(
             "INSERT INTO word_days (date, engine, word, said, weak)
              SELECT ?1, ?2, ?3, ?4, ?5
               WHERE ?5 > 0 OR EXISTS (SELECT 1 FROM word_days WHERE engine = ?2 AND word = ?3)
+                 OR EXISTS (SELECT 1 FROM bookmarks WHERE word = ?3 AND marked = 1)
              ON CONFLICT (date, engine, word) DO UPDATE SET said = excluded.said, weak = excluded.weak",
         )?;
         for (word, said, weak) in words {
@@ -460,7 +485,8 @@ pub fn record_try(db: &Db, date: &str, engine: &str, word: &str, rating: f64) ->
 }
 
 /// Forgets the history: every word's days, the days' counts and the averages by sound.
-/// Gives how many rows went.
+/// Gives how many rows went. The bookmarks stay: a person put each one there, and takes
+/// each one off.
 pub fn clear(db: &mut Db) -> Result<usize> {
     let tx = db.conn_mut().transaction()?;
     let mut gone = tx.execute("DELETE FROM word_days", [])?;
@@ -485,6 +511,9 @@ pub struct Copy {
     pub day_totals: Vec<(String, String, u32, u32)>,
     /// `[date, engine, sound, average, count]`
     pub sounds: Vec<(String, String, String, f64, i64)>,
+    /// `[word, marked, changed_at]`: a bookmark, or one taken off and when.
+    #[serde(default)]
+    pub bookmarks: Vec<(String, bool, UnixMillis)>,
 }
 
 pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
@@ -503,13 +532,17 @@ pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
             .collect(),
         day_totals: day_totals(db, None)?.into_iter().map(|day| (day.date, day.engine, day.words, day.accepted)).collect(),
         sounds,
+        bookmarks: {
+            let mut stmt = db.conn().prepare("SELECT word, marked, changed_at FROM bookmarks ORDER BY word")?;
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<rusqlite::Result<_>>()?
+        },
     })
 }
 
 /// Takes in what `copy` has and the database has not. Where both have the same word on
 /// the same day, the row with more behind it stays (more times said and tried): two Macs
 /// that both heard a day cannot be added up, since neither knows what the other counted.
-/// Gives how many rows were taken.
+/// A bookmark is as it was last changed, on whichever side. Gives how many rows were taken.
 pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
     if copy.format > COPY_FORMAT {
         return Err(crate::Error::Invalid(format!(
@@ -563,6 +596,16 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
         for (date, engine, key, average, count) in &copy.sounds {
             if day(date).is_some() && ScorerKind::from_id(engine).is_some() {
                 taken += sound.execute(params![date, engine, key, average, count])?;
+            }
+        }
+        let mut bookmark = tx.prepare(
+            "INSERT INTO bookmarks (word, marked, changed_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (word) DO UPDATE SET marked = excluded.marked, changed_at = excluded.changed_at
+             WHERE excluded.changed_at > changed_at",
+        )?;
+        for (word, marked, changed_at) in &copy.bookmarks {
+            if !word.is_empty() {
+                taken += bookmark.execute(params![word, marked, changed_at])?;
             }
         }
     }
@@ -806,6 +849,48 @@ mod tests {
         record_speech(&mut db, "2026-12-11", ENGINE, &[("thorough".to_owned(), 2, 2)], 10, 8, false).unwrap();
         assert!(word_days(&db, Some(ENGINE)).unwrap().iter().all(|day| day.word != "thorough"));
         assert_eq!(day_totals(&db, Some(ENGINE)).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_bookmarked_word_is_followed_whether_or_not_it_gives_trouble() {
+        let mut db = Db::open_in_memory().unwrap();
+        set_bookmark(&db, "morning", true, 1).unwrap();
+        set_bookmark(&db, "evening", true, 2).unwrap();
+        set_bookmark(&db, "evening", false, 3).unwrap();
+        assert_eq!(bookmarks(&db).unwrap(), ["morning"]);
+
+        let words = [("morning".to_owned(), 5, 0), ("evening".to_owned(), 4, 0)];
+        record_speech(&mut db, "2026-12-10", ENGINE, &words, 40, 40, true).unwrap();
+        let kept = word_days(&db, Some(ENGINE)).unwrap();
+        assert_eq!(kept.iter().map(|day| day.word.as_str()).collect::<Vec<_>>(), ["morning"], "said 5 times, never weak, and kept");
+        assert_eq!(load(&db, &Settings::default(), "2026-12-10").unwrap().bookmarks, ["morning"]);
+
+        // Clearing the history leaves the bookmarks where the person put them.
+        clear(&mut db).unwrap();
+        assert_eq!(bookmarks(&db).unwrap(), ["morning"]);
+    }
+
+    #[test]
+    fn a_bookmark_taken_off_is_not_brought_back_by_an_older_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut db = Db::open_in_memory().unwrap();
+        set_bookmark(&db, "morning", true, 10).unwrap();
+        sync(&mut db, folder.path(), 11).unwrap();
+        set_bookmark(&db, "morning", false, 20).unwrap();
+        assert_eq!(sync(&mut db, folder.path(), 21).unwrap(), 0, "the copy says it is marked, as of earlier");
+        assert!(bookmarks(&db).unwrap().is_empty());
+
+        // And one put on elsewhere arrives.
+        let mut other = Db::open_in_memory().unwrap();
+        set_bookmark(&other, "morning", true, 30).unwrap();
+        set_bookmark(&other, "thorough", true, 31).unwrap();
+        sync(&mut other, folder.path(), 32).unwrap();
+        assert_eq!(sync(&mut db, folder.path(), 33).unwrap(), 2);
+        assert_eq!(bookmarks(&db).unwrap(), ["morning", "thorough"]);
+
+        // A copy written before there were bookmarks still reads.
+        let old: Copy = serde_json::from_str(r#"{"format":1,"written_at":1,"word_days":[],"day_totals":[],"sounds":[]}"#).unwrap();
+        assert!(old.bookmarks.is_empty());
     }
 
     #[test]

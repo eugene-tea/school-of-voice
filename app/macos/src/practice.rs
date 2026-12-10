@@ -206,7 +206,7 @@ pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &
         .audio
         .filter(|check| check.retry_recommended)
         .map(|check| if check.issues.is_empty() { "a poor recording".into() } else { check.issues.join(", ").replace('_', " ") });
-    let (previous, best_before) = if note { remember(word, score, by, paths) } else { (None, None) };
+    let (previous, best_before) = if note { remember(word, score, &pcm, by, paths) } else { (None, None) };
     Outcome::Scored(Attempt { scorer: by.scorer, score, grade, doubt, sounds, previous, best_before, pcm })
 }
 
@@ -249,8 +249,9 @@ pub fn grade(scored: &Scored, scorer: ScorerKind) -> Option<(f64, Grade, Vec<Tri
 /// Notes the try (the word and its rating, never the sound), with a connection of this
 /// thread's own, and gives the rating of the try before it and the best one before it, by
 /// the same engine: the two engines' ratings are on different scales. The try joins the
-/// word's day in the history when one is kept.
-fn remember(word: &str, score: f64, by: &Judge, paths: &DataPaths) -> (Option<f64>, Option<f64>) {
+/// word's day in the history when one is kept, and its recording is kept when it is the
+/// best try of the word so far (`sov_core::tries`), to be heard again.
+fn remember(word: &str, score: f64, pcm: &[f32], by: &Judge, paths: &DataPaths) -> (Option<f64>, Option<f64>) {
     let now = now_ms();
     let engine = by.scorer.id();
     let noted = Db::open(&paths.db()).and_then(|db| {
@@ -267,6 +268,7 @@ fn remember(word: &str, score: f64, by: &Judge, paths: &DataPaths) -> (Option<f6
             true => sov_core::history::record_try(&db, &local_date(now), engine, word, score)?,
             false => None,
         };
+        sov_core::tries::keep_if_best(&db, paths, word, engine, score, pcm, now)?;
         Ok((previous, best))
     });
     noted.unwrap_or_else(|err| {

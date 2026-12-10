@@ -4,6 +4,30 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+- **An app icon:** a dictionary's cover with the sound of "th" written on it between
+  slashes, its bar the five level bars of the menu bar item, and a yellow bookmark.
+- **The report's sidebar is laid out like the Mac's own.** Two rows that are always there
+  come first, each with a symbol: **Summary** (it was called Progress) and the day, named by
+  its date. The chooser of the day is on the day's row, and **Show 20 Words** is under the
+  day's words, where the day and Top 10 pop-ups in the toolbar were. Words and sounds are
+  set in the page's serif face. The window no longer stretches wider than its text.
+- **Search**, in the toolbar (⌘F): a word or a phrase, looked for among the words scored and
+  in what was written down of your speech, as far back as recordings are kept. Any word
+  found has a page with every time you said it; a sentence found can be played with the
+  ones around it.
+- **Back and forward** along the pages you visited (⌘[ and ⌘]), and **smaller and larger
+  text** (⌘- and ⌘+), both in the toolbar as in the Dictionary.
+- **Bookmarks.** The bookmark beside a word's name puts the word under **Bookmarks** in the
+  sidebar and has it followed in your history from then on, whether or not it gives
+  trouble.
+- **Hear Best Try.** The best practice try of a word is kept as a recording, to hear again
+  and to measure the next try against, and a try says what your best is. Like every
+  recording it is deleted with the retention; the next try is then the best again.
+- **Recordings can be kept for two or three weeks** (Settings, General). A week is still
+  what happens unless you choose otherwise, and three weeks is the longest.
+- **The buttons of a word's page are in two rows:** to listen (Hear It, Hear Yourself) and
+  to practise (Practice, Hear That Try, Hear Best Try).
+
 - **Progress over weeks.** The app now keeps a history of the words you work on: for each
   word that gave trouble or that you practised, the day, how often it was said and weak in
   your speech, and how its practice went. **Progress**, at the top of the report's sidebar,

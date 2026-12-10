@@ -8,6 +8,7 @@ use sov_core::engine::ScorerKind;
 use sov_core::history::{self, Standing, WordStanding};
 use sov_core::nightly::{Progress, Stage};
 use sov_core::report::{FocusWord, Occurrence, Report, STRESS, SoundHabit, Trouble};
+use sov_core::search::{Found, FoundSentence};
 use sov_core::sounds;
 
 use crate::chart::{Chart, Kind, Unit};
@@ -17,27 +18,62 @@ use crate::practice::{Attempt, Grade};
 /// One line of the list on the left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
-    /// Where the person stands over the weeks.
-    Progress,
-    /// The day as a whole.
-    Overview,
+    /// Where the person stands over the weeks: the page the window is anchored on.
+    Summary,
+    /// The day as a whole. The row holds the chooser of the day.
+    Day,
     /// "Level 1 · every time": not selectable.
     Level(u8),
-    /// "Sounds": not selectable.
-    SoundsHeading,
     /// A word, by its place in the report's focus list.
     Word(usize),
+    /// "Show 20 words", or 10: a button, not a place.
+    More,
+    /// "Sounds": not selectable.
+    SoundsHeading,
     /// A sound that is a habit, by its place in the report's list.
     Sound(usize),
+    /// "Bookmarks": not selectable.
+    BookmarksHeading,
+    /// A bookmarked word, by its place in that list.
+    Bookmark(usize),
     /// "Practise again": not selectable.
     AgainHeading,
     /// A word from the history to practise again, by its place in that list.
     Again(usize),
+    /// What a search found: "Words", a word, "Said", a sentence.
+    FoundWordsHeading,
+    FoundWord(usize),
+    FoundSentencesHeading,
+    FoundSentence(usize),
 }
 
 impl Row {
     pub fn is_heading(self) -> bool {
-        matches!(self, Row::Level(_) | Row::SoundsHeading | Row::AgainHeading)
+        matches!(
+            self,
+            Row::Level(_) | Row::SoundsHeading | Row::AgainHeading | Row::BookmarksHeading | Row::FoundWordsHeading | Row::FoundSentencesHeading
+        )
+    }
+
+    /// Whether choosing the row shows a page.
+    pub fn is_place(self) -> bool {
+        !self.is_heading() && self != Row::More
+    }
+
+    /// Whether the row is something of the person's own speech (a word, a sound, a
+    /// sentence), which the list sets in the page's serif face; the rest is the app's.
+    pub fn is_content(self) -> bool {
+        matches!(self, Row::Word(_) | Row::Sound(_) | Row::Bookmark(_) | Row::Again(_) | Row::FoundWord(_) | Row::FoundSentence(_))
+    }
+
+    /// The symbol before an anchor row (SF Symbols, all on macOS 14): the two rows that are
+    /// always there, set apart from the lists that change with the day.
+    pub fn symbol(self) -> Option<&'static str> {
+        match self {
+            Row::Summary => Some("chart.bar.xaxis"),
+            Row::Day => Some("calendar"),
+            _ => None,
+        }
     }
 }
 
@@ -50,21 +86,49 @@ pub fn level_name(level: u8) -> &'static str {
     }
 }
 
-/// The words of the history to practise again that the day's list does not already have.
-pub fn again(report: Option<&Report>, standing: &Standing, limit: usize) -> Vec<String> {
-    let listed = |word: &String| report.is_some_and(|report| report.top(limit).iter().any(|focus| focus.word == *word));
-    standing.next.iter().filter(|word| !listed(word)).cloned().collect()
+/// The shorter and the longer list of a day's words.
+pub const LIST_LENGTHS: (usize, usize) = (10, 20);
+
+/// What the lists of the sidebar hold besides the day's report.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Lists {
+    /// The bookmarked words, as listed.
+    pub bookmarks: Vec<String>,
+    /// The words of the history to practise again.
+    pub again: Vec<String>,
+    /// What a search found, while one is on.
+    pub found: Option<Found>,
 }
 
-/// The list: progress, the day, the first `limit` words of the day under their levels, the
-/// words to practise again (`again`), then the sounds. Empty with nothing to show at all.
-pub fn rows(report: Option<&Report>, progress: bool, again: usize, limit: usize) -> Vec<Row> {
+/// The words of the history to practise again that neither the day's list nor the
+/// bookmarks already have.
+pub fn again(report: Option<&Report>, standing: &Standing, limit: usize) -> Vec<String> {
+    let listed = |word: &String| report.is_some_and(|report| report.top(limit).iter().any(|focus| focus.word == *word));
+    standing.next.iter().filter(|word| !listed(word) && !standing.bookmarks.contains(word)).cloned().collect()
+}
+
+/// The list. With a search on, what it found. Else: the summary and the day (the anchors),
+/// the first `limit` words of the day under their levels with the button that lengthens or
+/// shortens the list, the sounds, then the person's own lists: the bookmarks and the words
+/// to practise again. Empty with nothing to show at all.
+pub fn rows(report: Option<&Report>, summary: bool, lists: &Lists, limit: usize) -> Vec<Row> {
     let mut rows = Vec::new();
-    if progress {
-        rows.push(Row::Progress);
+    if let Some(found) = &lists.found {
+        if !found.words.is_empty() {
+            rows.push(Row::FoundWordsHeading);
+            rows.extend((0..found.words.len()).map(Row::FoundWord));
+        }
+        if !found.sentences.is_empty() {
+            rows.push(Row::FoundSentencesHeading);
+            rows.extend((0..found.sentences.len()).map(Row::FoundSentence));
+        }
+        return rows;
+    }
+    if summary {
+        rows.push(Row::Summary);
     }
     if let Some(report) = report {
-        rows.push(Row::Overview);
+        rows.push(Row::Day);
         let mut level = None;
         for (index, word) in report.top(limit).iter().enumerate() {
             if level != Some(word.level) {
@@ -73,41 +137,180 @@ pub fn rows(report: Option<&Report>, progress: bool, again: usize, limit: usize)
             }
             rows.push(Row::Word(index));
         }
+        if report.focus.len() > LIST_LENGTHS.0 {
+            rows.push(Row::More);
+        }
+        if !report.sounds.is_empty() {
+            rows.push(Row::SoundsHeading);
+            rows.extend((0..report.sounds.len()).map(Row::Sound));
+        }
     }
-    if again > 0 {
+    if !lists.bookmarks.is_empty() {
+        rows.push(Row::BookmarksHeading);
+        rows.extend((0..lists.bookmarks.len()).map(Row::Bookmark));
+    }
+    if !lists.again.is_empty() {
         rows.push(Row::AgainHeading);
-        rows.extend((0..again).map(Row::Again));
-    }
-    if let Some(report) = report.filter(|report| !report.sounds.is_empty()) {
-        rows.push(Row::SoundsHeading);
-        rows.extend((0..report.sounds.len()).map(Row::Sound));
+        rows.extend((0..lists.again.len()).map(Row::Again));
     }
     rows
 }
 
 /// The row to open on: the day's first word, else a word to practise again, else the day,
-/// else whatever is first.
+/// else whatever is first that is a place.
 pub fn first_choice(rows: &[Row]) -> usize {
     let first = |wanted: fn(&Row) -> bool| rows.iter().position(wanted);
-    first(|row| matches!(row, Row::Word(_)))
+    first(|row| matches!(row, Row::Word(_) | Row::FoundWord(_)))
         .or_else(|| first(|row| matches!(row, Row::Again(_))))
-        .or_else(|| first(|row| matches!(row, Row::Overview)))
+        .or_else(|| first(|row| matches!(row, Row::Day)))
+        .or_else(|| first(|row| row.is_place()))
         .unwrap_or(0)
 }
 
-pub fn row_title(report: Option<&Report>, again: &[String], row: Row) -> String {
+/// What the button under a day's words says, with `limit` of them listed.
+pub fn more_title(limit: usize) -> String {
+    let other = if limit > LIST_LENGTHS.0 { LIST_LENGTHS.0 } else { LIST_LENGTHS.1 };
+    format!("Show {other} Words")
+}
+
+pub fn row_title(report: Option<&Report>, lists: &Lists, today: &str, limit: usize, row: Row) -> String {
     let word = |index: usize| report.and_then(|report| report.focus.get(index)).map(|word| word.word.clone());
     let sound = |index: usize| report.and_then(|report| report.sounds.get(index)).map(|sound| sound_name(&sound.ipa));
     match row {
-        Row::Progress => "Progress".into(),
-        Row::Overview => "The Day".into(),
+        Row::Summary => "Summary".into(),
+        Row::Day => report.map(|report| day_title(&report.date, today)).unwrap_or_default(),
         Row::Level(level) => format!("Level {level} · {}", level_name(level)),
+        Row::More => more_title(limit),
         Row::SoundsHeading => "Sounds".into(),
+        Row::BookmarksHeading => "Bookmarks".into(),
         Row::AgainHeading => "Practise again".into(),
+        Row::FoundWordsHeading => "Words".into(),
+        Row::FoundSentencesHeading => "Said".into(),
         Row::Word(index) => word(index).unwrap_or_default(),
         Row::Sound(index) => sound(index).unwrap_or_default(),
-        Row::Again(index) => again.get(index).cloned().unwrap_or_default(),
+        Row::Bookmark(index) => lists.bookmarks.get(index).cloned().unwrap_or_default(),
+        Row::Again(index) => lists.again.get(index).cloned().unwrap_or_default(),
+        Row::FoundWord(index) => {
+            lists.found.as_ref().and_then(|found| found.words.get(index)).map(|word| word.word.clone()).unwrap_or_default()
+        }
+        Row::FoundSentence(index) => {
+            lists.found.as_ref().and_then(|found| found.sentences.get(index)).map(|sentence| sentence.text.clone()).unwrap_or_default()
+        }
     }
+}
+
+/// The word a row is of, when it is a word's.
+pub fn row_word(report: Option<&Report>, lists: &Lists, row: Row) -> Option<String> {
+    match row {
+        Row::Word(_) | Row::Bookmark(_) | Row::Again(_) | Row::FoundWord(_) => Some(row_title(report, lists, "", 0, row)),
+        _ => None,
+    }
+}
+
+/// A place the window can show and come back to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    Summary,
+    Day,
+    Word(String),
+    Sound(String),
+    Bookmark(String),
+    Again(String),
+    FoundWord(String),
+    /// A sentence, by its clip and its place in it.
+    FoundSentence(i64, usize),
+}
+
+/// The place a row is, by what it holds and not by where it stands in the list.
+pub fn target_of(report: Option<&Report>, lists: &Lists, row: Row) -> Option<Target> {
+    let word = || row_word(report, lists, row);
+    Some(match row {
+        Row::Summary => Target::Summary,
+        Row::Day => Target::Day,
+        Row::Word(_) => Target::Word(word()?),
+        Row::Bookmark(_) => Target::Bookmark(word()?),
+        Row::Again(_) => Target::Again(word()?),
+        Row::FoundWord(_) => Target::FoundWord(word()?),
+        Row::Sound(index) => Target::Sound(report?.sounds.get(index)?.ipa.clone()),
+        Row::FoundSentence(index) => {
+            let sentence = lists.found.as_ref()?.sentences.get(index)?;
+            Target::FoundSentence(sentence.clip_id, sentence.segment)
+        }
+        _ => return None,
+    })
+}
+
+/// The row of `target` among `rows`. A word that left the list it was in is found in
+/// another list that has it.
+pub fn row_of(report: Option<&Report>, lists: &Lists, rows: &[Row], target: &Target) -> Option<usize> {
+    let exact = rows.iter().position(|row| target_of(report, lists, *row).as_ref() == Some(target));
+    exact.or_else(|| {
+        let word = match target {
+            Target::Word(word) | Target::Bookmark(word) | Target::Again(word) | Target::FoundWord(word) => word,
+            _ => return None,
+        };
+        rows.iter().position(|row| row_word(report, lists, *row).as_ref() == Some(word))
+    })
+}
+
+/// Where the window was, to come back to: the day shown, what was searched for, and the place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub date: Option<String>,
+    pub query: String,
+    pub target: Target,
+}
+
+/// The places visited, as a browser keeps them: back and forward along them, and a new
+/// place after going back drops what was ahead.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Trail {
+    places: Vec<Place>,
+    at: usize,
+}
+
+impl Trail {
+    /// How many places are kept: the oldest go first.
+    const LONGEST: usize = 100;
+
+    pub fn visit(&mut self, place: Place) {
+        if self.places.get(self.at) == Some(&place) {
+            return;
+        }
+        self.places.truncate(self.at + 1);
+        self.places.push(place);
+        if self.places.len() > Self::LONGEST {
+            self.places.remove(0);
+        }
+        self.at = self.places.len() - 1;
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.at > 0
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.at + 1 < self.places.len()
+    }
+
+    pub fn back(&mut self) -> Option<Place> {
+        self.can_go_back().then(|| {
+            self.at -= 1;
+            self.places[self.at].clone()
+        })
+    }
+
+    pub fn forward(&mut self) -> Option<Place> {
+        self.can_go_forward().then(|| {
+            self.at += 1;
+            self.places[self.at].clone()
+        })
+    }
+}
+
+/// How much larger than it comes a page's text is set at `step` of the setting.
+pub fn text_scale(step: i32) -> f64 {
+    1.0 + 0.1 * f64::from(step)
 }
 
 /// A sound for someone who does not read phonetic symbols: "th as in think".
@@ -138,6 +341,8 @@ pub struct Page {
     pub say: Option<String>,
     /// The word "Practice" records, when the page is a word's.
     pub practice: Option<String>,
+    /// Whether "Hear Yourself" plays the word out of the first sentence: a word's page.
+    pub hear_word: bool,
     /// Numbers set large in a row under the summary: the progress page's.
     pub tiles: Vec<Tile>,
     /// Headed sections of text, in order.
@@ -315,6 +520,7 @@ pub fn word_page(
         summary: word_summary(word),
         say: Some(word.word.clone()),
         practice: Some(word.word.clone()),
+        hear_word: true,
         tiles: Vec::new(),
         sections: vec![advice(word)],
         sentences,
@@ -388,6 +594,7 @@ pub fn sound_page(habit: &SoundHabit) -> Page {
         ),
         say: known.map(|sound| sound.example.to_owned()),
         practice: None,
+        hear_word: false,
         tiles: Vec::new(),
         sections,
         sentences: Vec::new(),
@@ -441,8 +648,10 @@ pub fn attempt_text(attempt: &Attempt) -> String {
         text.push_str(&format!(" The try before: {}.", score(previous)));
     }
     // Said only when it shows in the number: 84.2 after 83.8 is the same 84.
-    if attempt.best_before.is_some_and(|best| score(attempt.score) > score(best)) {
-        text.push_str(" Your best yet for this word.");
+    match attempt.best_before {
+        Some(best) if score(attempt.score) > score(best) => text.push_str(" Your best yet for this word."),
+        Some(best) => text.push_str(&format!(" Your best: {}.", score(best))),
+        None => {}
     }
     text
 }
@@ -547,7 +756,7 @@ fn word_line(word: &WordStanding) -> String {
 /// The progress page: where the person stands over the weeks. `keeping`: whether a history
 /// of words is kept.
 pub fn progress_page(standing: &Standing, scorer: ScorerKind, keeping: bool) -> Page {
-    let mut page = Page { title: "Progress".into(), ..Page::default() };
+    let mut page = Page { title: "Summary".into(), ..Page::default() };
     let Some(first) = standing.days.first() else {
         page.summary = "Nothing is kept yet. Practise a word, or wait for tonight's run: the numbers start with the \
                         first of either."
@@ -666,6 +875,17 @@ pub fn progress_page(standing: &Standing, scorer: ScorerKind, keeping: bool) -> 
             format!("{}\n\nClean in practice on the last two days each was practised, and not weak in your speech since.", mastered.join(", ")),
         ));
     }
+    if !standing.bookmarks.is_empty() {
+        let lines: Vec<String> = standing
+            .bookmarks
+            .iter()
+            .map(|word| match standing.word(word) {
+                Some(followed) => format!("{} ({})", word_line(followed), stage_name(followed.stage).to_lowercase()),
+                None => format!("{word}: nothing yet"),
+            })
+            .collect();
+        page.sections.push(section("Bookmarks", lines.join("\n")));
+    }
     page
 }
 
@@ -706,6 +926,97 @@ pub fn history_section(word: &WordStanding, scorer: ScorerKind) -> Section {
         days_chart(Kind::Line, Unit::Hundred, "Practice by the day", &dates, ratings, scale, Some(clean))
     });
     Section { heading: "Your history".into(), lead: Some(stage_name(word.stage).to_owned()), chart, text }
+}
+
+/// The page of a bookmarked word that has no history and is not in the day's list.
+pub fn plain_word_page(word: &str) -> Page {
+    Page {
+        title: word.to_owned(),
+        summary: "Not said weak in what is kept, and not practised yet.".into(),
+        say: Some(word.to_owned()),
+        practice: Some(word.to_owned()),
+        ..Page::default()
+    }
+}
+
+/// The page of a word that was looked for: every time it is still kept, the weak ones
+/// first. `clock` writes the day as well as the time, since they are of many days.
+pub fn found_word_page(
+    word: &FocusWord,
+    transcript: impl Fn(i64) -> Option<StoredTranscript>,
+    name_of: impl Fn(&str) -> String,
+    clock: impl Fn(UnixMillis) -> String,
+) -> Page {
+    let times = |n: u32| if n == 1 { "once".to_owned() } else { format!("{n} times") };
+    let marked: Vec<usize> = match &word.trouble {
+        Trouble::Sound { index, .. } if word.weak > 0 => vec![*index],
+        _ => Vec::new(),
+    };
+    let sentences = word.occurrences.iter().take(8).filter_map(|occurrence| sentence(occurrence, &transcript, &name_of, &clock)).collect();
+    Page {
+        title: word.word.clone(),
+        sounds: Some(sounds_text(&word.phones, &marked)),
+        summary: match word.weak {
+            0 => format!("Said {} in what is kept, and never weak.", times(word.said)),
+            weak => format!("Said {} in what is kept, and weak {}.", times(word.said), times(weak)),
+        },
+        say: Some(word.word.clone()),
+        practice: Some(word.word.clone()),
+        hear_word: true,
+        sections: if word.weak > 0 { vec![advice(word)] } else { Vec::new() },
+        sentences,
+        ..Page::default()
+    }
+}
+
+/// The page of a sentence that was found: the sentence, with the one before it and the one
+/// after it, each to be played.
+pub fn found_sentence_page(
+    found: &FoundSentence,
+    transcript: Option<&StoredTranscript>,
+    name_of: impl Fn(&str) -> String,
+    clock: impl Fn(UnixMillis) -> String,
+) -> Page {
+    let when = clock(found.clip_started_at + found.start_ms);
+    let source = match found.bundle_id.as_deref() {
+        Some(app) => format!("{} · {when}", name_of(app)),
+        None => when,
+    };
+    let around: Vec<Sentence> = match transcript {
+        Some(transcript) => {
+            let first = found.segment.saturating_sub(1);
+            transcript
+                .segments
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take(found.segment - first + 2)
+                .map(|(index, segment)| Sentence {
+                    text: segment.text.trim().to_owned(),
+                    source: if index == found.segment { source.clone() } else { clock(found.clip_started_at + segment.start_ms) },
+                    clip_id: found.clip_id,
+                    start_ms: segment.start_ms,
+                    end_ms: segment.end_ms,
+                    word_start_ms: segment.start_ms,
+                    word_end_ms: segment.end_ms,
+                })
+                .collect()
+        }
+        None => Vec::new(),
+    };
+    Page { title: "As you said it".into(), summary: source, sentences: around, ..Page::default() }
+}
+
+/// When a search finds nothing.
+pub fn nothing_found_page(query: &str, days: u32) -> Page {
+    Page {
+        title: "Nothing found".into(),
+        summary: format!(
+            "“{query}” is not among the words scored or in what was written down of your speech. What is kept goes back {}.",
+            if days == 1 { "one day".to_owned() } else { format!("{days} days") }
+        ),
+        ..Page::default()
+    }
 }
 
 /// The page of a word that is not in the day's list: one from the history, to practise again.
@@ -837,6 +1148,10 @@ mod tests {
         }
     }
 
+    fn lists(bookmarks: &[&str], again: &[&str]) -> Lists {
+        Lists { bookmarks: bookmarks.iter().map(|word| (*word).to_owned()).collect(), again: again.iter().map(|word| (*word).to_owned()).collect(), found: None }
+    }
+
     #[test]
     fn the_list_is_the_day_then_the_words_under_their_levels_then_the_sounds() {
         let report = report(
@@ -844,21 +1159,151 @@ mod tests {
             vec![habit()],
         );
         use Row::*;
-        let day = Some(&report);
-        assert_eq!(rows(day, false, 0, 10), [Overview, Level(1), Word(0), Word(1), Level(4), Word(2), SoundsHeading, Sound(0)]);
+        let (day, none) = (Some(&report), Lists::default());
+        assert_eq!(rows(day, false, &none, 10), [Day, Level(1), Word(0), Word(1), Level(4), Word(2), SoundsHeading, Sound(0)]);
         // No more words than asked for, and no heading for a level that has none of them.
-        assert_eq!(rows(day, false, 0, 2), [Overview, Level(1), Word(0), Word(1), SoundsHeading, Sound(0)]);
-        assert_eq!(first_choice(&rows(day, false, 0, 10)), 2);
+        assert_eq!(rows(day, false, &none, 2), [Day, Level(1), Word(0), Word(1), SoundsHeading, Sound(0)]);
+        assert_eq!(first_choice(&rows(day, false, &none, 10)), 2);
 
-        assert_eq!(row_title(day, &[], Level(1)), "Level 1 · every time");
-        assert_eq!(row_title(day, &[], Level(4)), "Level 4 · once");
-        assert_eq!(row_title(day, &[], Word(1)), "method");
-        assert_eq!(row_title(day, &[], Sound(0)), "th as in think");
-        assert!(Level(2).is_heading() && SoundsHeading.is_heading() && !Word(0).is_heading() && !Overview.is_heading());
+        let title = |row| row_title(day, &none, "2026-12-08", 10, row);
+        assert_eq!(title(Day), "Yesterday", "the day's row is named after its day");
+        assert_eq!(title(Level(1)), "Level 1 · every time");
+        assert_eq!(title(Level(4)), "Level 4 · once");
+        assert_eq!(title(Word(1)), "method");
+        assert_eq!(title(Sound(0)), "th as in think");
+        assert!(Level(2).is_heading() && SoundsHeading.is_heading() && !Word(0).is_heading() && !Day.is_heading());
 
         let quiet = self::report(vec![], vec![]);
-        assert_eq!(rows(Some(&quiet), false, 0, 10), [Overview]);
-        assert_eq!(first_choice(&rows(Some(&quiet), false, 0, 10)), 0);
+        assert_eq!(rows(Some(&quiet), false, &none, 10), [Day]);
+        assert_eq!(first_choice(&rows(Some(&quiet), false, &none, 10)), 0);
+    }
+
+    #[test]
+    fn the_anchors_have_symbols_the_persons_own_words_the_pages_face_and_a_button_is_no_place() {
+        use Row::*;
+        assert!(Summary.symbol().is_some() && Day.symbol().is_some());
+        for row in [Word(0), Sound(0), Bookmark(0), Again(0), FoundWord(0), FoundSentence(0)] {
+            assert!(row.is_content() && row.symbol().is_none() && row.is_place(), "{row:?}");
+        }
+        for row in [Summary, Day, More, Level(1), BookmarksHeading] {
+            assert!(!row.is_content(), "{row:?}");
+        }
+        assert!(!More.is_place() && !More.is_heading() && !FoundWordsHeading.is_place() && Summary.is_place());
+    }
+
+    #[test]
+    fn a_long_day_has_a_button_that_lengthens_the_list_and_then_shortens_it() {
+        let words: Vec<FocusWord> = (0..12).map(|index| focus(&format!("word{index}"), 4, Trouble::Whole)).collect();
+        let long = report(words, vec![]);
+        use Row::*;
+        let short = rows(Some(&long), false, &Lists::default(), 10);
+        assert_eq!(short.len(), 1 + 1 + 10 + 1);
+        assert_eq!(short.last(), Some(&More));
+        assert_eq!(rows(Some(&long), false, &Lists::default(), 20).len(), 1 + 1 + 12 + 1);
+        assert_eq!((more_title(10), more_title(20)), ("Show 20 Words".to_owned(), "Show 10 Words".to_owned()));
+        // A day with no more words than the short list has nothing to lengthen.
+        let day = report(vec![focus("think", 1, th())], vec![]);
+        assert!(!rows(Some(&day), false, &Lists::default(), 10).contains(&More));
+    }
+
+    #[test]
+    fn the_places_visited_are_gone_back_and_forward_along() {
+        let place = |word: &str| Place { date: Some("2026-12-08".into()), query: String::new(), target: Target::Word(word.into()) };
+        let mut trail = Trail::default();
+        assert!(!trail.can_go_back() && !trail.can_go_forward() && trail.back().is_none());
+        for word in ["think", "method", "method", "already"] {
+            trail.visit(place(word));
+        }
+        assert_eq!(trail.back(), Some(place("method")), "the same place twice is one place");
+        assert_eq!(trail.back(), Some(place("think")));
+        assert!(!trail.can_go_back() && trail.can_go_forward());
+        assert_eq!(trail.forward(), Some(place("method")));
+        // Somewhere new from the middle: what was ahead is dropped.
+        trail.visit(place("three"));
+        assert!(!trail.can_go_forward());
+        assert_eq!(trail.back(), Some(place("method")));
+        // Arriving by going back is not a visit.
+        trail.visit(place("method"));
+        assert!(trail.can_go_forward());
+    }
+
+    #[test]
+    fn a_place_is_found_again_by_what_it_holds() {
+        let day = report(vec![focus("think", 1, th()), focus("method", 1, th())], vec![habit()]);
+        let lists = lists(&["method", "thorough"], &["version"]);
+        let rows = rows(Some(&day), true, &lists, 10);
+        use Row::*;
+        assert_eq!(rows, [Summary, Day, Level(1), Word(0), Word(1), SoundsHeading, Sound(0), BookmarksHeading, Bookmark(0), Bookmark(1), AgainHeading, Again(0)]);
+        let target = |row| target_of(Some(&day), &lists, row);
+        assert_eq!(target(Word(1)), Some(Target::Word("method".into())));
+        assert_eq!(target(Bookmark(0)), Some(Target::Bookmark("method".into())));
+        assert_eq!(target(Sound(0)), Some(Target::Sound("θ".into())));
+        assert_eq!((target(Level(1)), target(More)), (None, None));
+        let find = |target: Target| row_of(Some(&day), &lists, &rows, &target);
+        assert_eq!(find(Target::Bookmark("method".into())), Some(8), "its own row, though the word is also in the day's list");
+        assert_eq!(find(Target::Again("thorough".into())), Some(9), "no longer to practise again: found among the bookmarks");
+        assert_eq!(find(Target::Summary), Some(0));
+        assert_eq!(find(Target::Word("gone".into())), None);
+    }
+
+    #[test]
+    fn a_search_shows_what_it_found_in_place_of_the_list() {
+        use sov_core::search::{Found, FoundSentence, FoundWord};
+        let sentence = FoundSentence {
+            clip_id: 7,
+            segment: 1,
+            text: "I think the method works.".into(),
+            start_ms: 2_000,
+            end_ms: 3_800,
+            clip_started_at: 1_000_000,
+            bundle_id: Some("com.anthropic.claudefordesktop".into()),
+        };
+        let found = Found { query: "think".into(), words: vec![FoundWord { word: "think".into(), said: 3 }], sentences: vec![sentence.clone()] };
+        let lists = Lists { found: Some(found), ..lists(&["method"], &["version"]) };
+        let day = report(vec![focus("think", 1, th())], vec![habit()]);
+        use Row::*;
+        let rows = rows(Some(&day), true, &lists, 10);
+        assert_eq!(rows, [FoundWordsHeading, FoundWord(0), FoundSentencesHeading, FoundSentence(0)]);
+        assert_eq!(first_choice(&rows), 1);
+        assert_eq!(row_title(Some(&day), &lists, "", 10, FoundSentence(0)), "I think the method works.");
+        assert_eq!(target_of(Some(&day), &lists, FoundSentence(0)), Some(Target::FoundSentence(7, 1)));
+
+        let nothing = Lists { found: Some(Found::default()), ..Lists::default() };
+        assert!(self::rows(Some(&day), true, &nothing, 10).is_empty());
+        let page = nothing_found_page("xyz", 7);
+        assert!(page.summary.starts_with("“xyz” is not among") && page.summary.ends_with("goes back 7 days."), "{}", page.summary);
+
+        // The sentence's page: it, and the ones around it, each to be played.
+        let segment = |text: &str, start_ms| StoredSegment { start_ms, end_ms: start_ms + 1_800, text: text.into(), confidence: 0.9, words: Vec::<StoredWord>::new() };
+        let transcript = StoredTranscript {
+            clip_id: 7,
+            text: String::new(),
+            segments: vec![segment("First.", 0), segment("I think the method works.", 2_000), segment("Third.", 4_000), segment("Fourth.", 6_000)],
+            confidence: 0.9,
+            model: "test".into(),
+        };
+        let page = found_sentence_page(&sentence, Some(&transcript), |_| "Claude".into(), |at| format!("t{at}"));
+        assert_eq!(page.summary, "Claude · t1002000");
+        let texts: Vec<&str> = page.sentences.iter().map(|sentence| sentence.text.as_str()).collect();
+        assert_eq!(texts, ["First.", "I think the method works.", "Third."]);
+        assert_eq!((page.sentences[1].start_ms, page.sentences[1].end_ms, page.hear_word), (2_000, 3_800, false));
+        assert!(page.practice.is_none());
+    }
+
+    #[test]
+    fn a_word_looked_for_shows_every_time_it_is_kept_and_says_so_when_it_was_never_weak() {
+        let transcript = |_| None;
+        let never = FocusWord { weak: 0, weak_today: 0, said: 4, weak_phones: vec![0, 0, 0, 0], trouble: Trouble::Whole, ..focus("think", 4, Trouble::Whole) };
+        let page = found_word_page(&never, transcript, |_| String::new(), |_| String::new());
+        assert_eq!(page.summary, "Said 4 times in what is kept, and never weak.");
+        assert!(page.sections.is_empty() && page.hear_word);
+        assert_eq!(page.sounds, Some(("/θ ɪ ŋ k/".into(), vec![])), "nothing to mark");
+        assert_eq!((page.practice.as_deref(), page.say.as_deref()), (Some("think"), Some("think")));
+
+        let weak = found_word_page(&focus("think", 1, th()), transcript, |_| String::new(), |_| String::new());
+        assert_eq!(weak.summary, "Said 7 times in what is kept, and weak 5 times.");
+        assert_eq!(weak.sections.len(), 1);
+        assert_eq!(plain_word_page("morning").practice.as_deref(), Some("morning"));
     }
 
     /// A day's practice of a word: every try, in the order made.
@@ -902,33 +1347,36 @@ mod tests {
     }
 
     #[test]
-    fn the_words_to_practise_again_follow_the_days_words_and_those_already_listed_are_not_repeated() {
-        let standing = standing(&weeks(), 2);
+    fn the_words_to_practise_again_are_those_no_other_list_has() {
+        let mut standing = standing(&weeks(), 2);
         assert_eq!(standing.next, ["version", "report", "thorough"]);
         let day = report(vec![focus("thorough", 1, th())], vec![habit()]);
+        assert_eq!(again(Some(&day), &standing, 10), ["version", "report"], "thorough is in the day's list already");
+        standing.bookmarks = vec!["report".into()];
         let again = again(Some(&day), &standing, 10);
-        assert_eq!(again, ["version", "report"], "thorough is in the day's list already");
+        assert_eq!(again, ["version"], "and report among the bookmarks");
 
         use Row::*;
-        let rows = rows(Some(&day), true, again.len(), 10);
-        assert_eq!(rows, [Progress, Overview, Level(1), Word(0), AgainHeading, Again(0), Again(1), SoundsHeading, Sound(0)]);
+        let lists = Lists { bookmarks: standing.bookmarks.clone(), again, found: None };
+        let rows = rows(Some(&day), true, &lists, 10);
+        assert_eq!(rows, [Summary, Day, Level(1), Word(0), SoundsHeading, Sound(0), BookmarksHeading, Bookmark(0), AgainHeading, Again(0)]);
         assert_eq!(first_choice(&rows), 3, "the day's first word");
-        assert_eq!(row_title(Some(&day), &again, Again(1)), "report");
-        assert_eq!(row_title(Some(&day), &again, AgainHeading), "Practise again");
-        assert!(AgainHeading.is_heading() && !Again(0).is_heading() && !Progress.is_heading());
+        let title = |row| row_title(Some(&day), &lists, "", 10, row);
+        assert_eq!((title(Bookmark(0)), title(Again(0)), title(AgainHeading)), ("report".into(), "version".into(), "Practise again".into()));
+        assert_eq!((title(Summary), title(BookmarksHeading)), ("Summary".into(), "Bookmarks".into()));
 
-        // An engine with a history and no scored day: progress, and the words to practise again.
-        let rows = self::rows(None, true, 3, 10);
-        assert_eq!(rows, [Progress, AgainHeading, Again(0), Again(1), Again(2)]);
+        // An engine with a history and no scored day: the summary, and the person's lists.
+        let own = Lists { again: vec!["a".into(), "b".into()], ..Lists::default() };
+        let rows = self::rows(None, true, &own, 10);
+        assert_eq!(rows, [Summary, AgainHeading, Again(0), Again(1)]);
         assert_eq!(first_choice(&rows), 2);
-        assert_eq!(self::again(None, &standing, 10).len(), 3);
-        assert!(self::rows(None, false, 0, 10).is_empty());
+        assert!(self::rows(None, false, &Lists::default(), 10).is_empty());
     }
 
     #[test]
     fn the_progress_page_counts_today_the_days_in_a_row_and_the_words_by_stage() {
         let page = progress_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, true);
-        assert_eq!(page.title, "Progress");
+        assert_eq!(page.title, "Summary");
         assert_eq!(page.summary, "Scored by Pronunciada. Kept since Tuesday, 8 December.");
         let tiles: Vec<(&str, &str, &str)> =
             page.tiles.iter().map(|tile| (tile.value.as_str(), tile.label.as_str(), tile.detail.as_str())).collect();
@@ -966,6 +1414,12 @@ mod tests {
 
         let off = progress_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, false);
         assert!(off.summary.contains("turned off in Settings"), "{}", off.summary);
+
+        let mut marked = standing(&weeks(), 2);
+        marked.bookmarks = vec!["morning".into(), "report".into()];
+        let page = progress_page(&marked, ScorerKind::Pronunciada, true);
+        let bookmarks = page.sections.last().unwrap();
+        assert_eq!((bookmarks.heading.as_str(), bookmarks.text.as_str()), ("Bookmarks", "morning: nothing yet\nreport: 71 → 84 (getting better)"));
     }
 
     #[test]
@@ -1140,7 +1594,7 @@ mod tests {
         let best = Attempt { best_before: Some(0.80), ..tried(0.86, Grade::Clean, &[("θ", false)], Some(0.80)) };
         assert_eq!(attempt_text(&best), "Pronunciada: ✓ 86 of 100. Clean. The try before: 80. Your best yet for this word.");
         let same = Attempt { best_before: Some(0.858), ..best.clone() };
-        assert!(!attempt_text(&same).contains("best"), "86 after 86 is no news");
+        assert!(attempt_text(&same).ends_with("The try before: 80. Your best: 86."), "86 after 86 is no news: {}", attempt_text(&same));
 
         let not_yet = tried(0.45, Grade::NotYet, &[("θ", true), ("ɪ", true)], None);
         assert_eq!(
