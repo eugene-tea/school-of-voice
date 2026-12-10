@@ -633,6 +633,8 @@ fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &Shown) -> Re
 
     // The leading edge: the anchor's symbol, then the words; a word alone starts where an
     // anchor's words do not, as in a sidebar whose folders have symbols and whose tags have none.
+    // The symbols stand in a column, each in its middle, and the column is placed so that
+    // the widest of them begins on the line the words under them begin on.
     let leading = match shown.kind.symbol().and_then(|name| symbol(name, None)) {
         Some(image) => {
             // Decoration beside the name: VoiceOver reads the name.
@@ -641,11 +643,11 @@ fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &Shown) -> Re
             // SAFETY: the image view is a subview of the cell, which keeps it.
             unsafe { cell.setImageView(Some(&image)) };
             activate(&[
-                image.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), 2.0),
+                image.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), -0.5),
                 image.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
                 image.widthAnchor().constraintEqualToConstant(20.0),
             ]);
-            label.leadingAnchor().constraintEqualToAnchor_constant(&image.trailingAnchor(), 6.0)
+            label.leadingAnchor().constraintEqualToAnchor_constant(&image.trailingAnchor(), 8.5)
         }
         None => label.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), 2.0),
     };
