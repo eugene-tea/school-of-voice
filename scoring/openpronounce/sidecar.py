@@ -32,19 +32,25 @@ import sys
 _answers = os.fdopen(os.dup(1), "w", encoding="utf-8")
 os.dup2(2, 1)
 sys.stdout = sys.stderr
+# The app writes UTF-8, whatever the locale it was started in says.
+sys.stdin.reconfigure(encoding="utf-8")
 
 ONLINE = os.environ.get("SOV_ALLOW_NETWORK") == "1"
 THREADS = int(os.environ.get("SOV_THREADS", "0")) or None
 MODELS = os.environ["SOV_MODELS"]
 
-os.environ.setdefault("HF_HOME", os.path.join(MODELS, "huggingface"))
+# The model is in the app's folder and nowhere else, whatever the environment the app was
+# started in names: deleting that folder removes all of it.
+os.environ["HF_HOME"] = os.path.join(MODELS, "huggingface")
+os.environ["OPENPRONOUNCE_CACHE_DIR"] = os.path.join(MODELS, "cache")
+for elsewhere in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "HF_XET_CACHE", "TRANSFORMERS_CACHE"):
+    os.environ.pop(elsewhere, None)
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 if not ONLINE:
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
 # On the CPU: the same answer on every Mac, and the nightly run is in no hurry.
 os.environ.setdefault("OPENPRONOUNCE_DEVICE", "cpu")
-os.environ.setdefault("OPENPRONOUNCE_CACHE_DIR", os.path.join(MODELS, "cache"))
 
 _ready = False
 
@@ -57,8 +63,18 @@ class Setup(Exception):
 
 
 def answer(obj):
-    _answers.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    # allow_nan=False: NaN is not JSON, and the app could not read the line. A result with
+    # one in it is that recording's error instead.
+    _answers.write(json.dumps(obj, ensure_ascii=False, allow_nan=False) + "\n")
     _answers.flush()
+
+
+def field(request, key):
+    """What a request must carry. Without it the request is wrong, not the setup."""
+    try:
+        return request[key]
+    except KeyError:
+        raise ValueError(f"the request has no {key!r}") from None
 
 
 def version(package):
@@ -115,21 +131,20 @@ def prepare(_request):
 
 
 def score(request):
+    wav, text = field(request, "wav"), field(request, "text")
     import soundfile
 
     openpronounce = engine()
     # Read here and handed over as samples: the app writes 16 kHz mono, which is what the
     # engine works in, so its own decoder (which may start another program) is not needed.
     try:
-        samples, rate = soundfile.read(request["wav"], dtype="float32")
+        samples, rate = soundfile.read(wav, dtype="float32")
     except RuntimeError as error:
         # This recording cannot be read; the next one may be fine.
         raise ValueError(str(error)) from error
     if rate != 16000 or samples.ndim != 1:
         raise ValueError(f"expected 16 kHz mono, got {rate} Hz with shape {samples.shape}")
-    result = openpronounce.compare_audio_with_text(
-        samples, request["text"], acoustic=False, transcription=False, prosody=False
-    )
+    result = openpronounce.compare_audio_with_text(samples, text, acoustic=False, transcription=False, prosody=False)
     differences = result["differences"]
 
     words, warnings = [], []
@@ -163,7 +178,7 @@ def score(request):
     scores = result.get("scores") or {}
     return {
         "engine": "openpronounce " + version("openpronounce"),
-        "text": request["text"],
+        "text": text,
         # The raters' scale for how accurately the whole recording was said, 0 to 1.
         "rating": None if scores.get("accuracy") is None else scores["accuracy"] / 100.0,
         "scores": scores,
@@ -184,10 +199,13 @@ def main():
             continue
         try:
             request = json.loads(line)
-            result = OPS[request["op"]](request)
-            answer({"ok": True, **result})
+            op = request.get("op") if isinstance(request, dict) else None
+            if not isinstance(op, str) or op not in OPS:
+                raise ValueError("not a request this script answers")
+            answer({"ok": True, **OPS[op](request)})
         except (ValueError, OSError) as error:
-            # This recording or this text cannot be read. The next request may be fine.
+            # This request, this recording or this text cannot be read. The next request
+            # may be fine.
             answer({"ok": False, "error": f"{type(error).__name__}: {error}"})
         except Exception as error:
             # Anything else is the setup: a missing model, or packages that do not fit

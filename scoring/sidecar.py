@@ -28,13 +28,19 @@ import sys
 _answers = os.fdopen(os.dup(1), "w", encoding="utf-8")
 os.dup2(2, 1)
 sys.stdout = sys.stderr
+# The app writes UTF-8, whatever the locale it was started in says.
+sys.stdin.reconfigure(encoding="utf-8")
 
 ONLINE = os.environ.get("SOV_ALLOW_NETWORK") == "1"
 THREADS = int(os.environ.get("SOV_THREADS", "0")) or None
 MODELS = os.environ["SOV_MODELS"]
 
-os.environ.setdefault("PRONUNCIADA_CACHE", os.path.join(MODELS, "pronunciada"))
-os.environ.setdefault("HF_HOME", os.path.join(MODELS, "huggingface"))
+# The models are in the app's folder and nowhere else, whatever the environment the app was
+# started in names: deleting that folder removes all of them.
+os.environ["PRONUNCIADA_CACHE"] = os.path.join(MODELS, "pronunciada")
+os.environ["HF_HOME"] = os.path.join(MODELS, "huggingface")
+for elsewhere in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "HF_XET_CACHE"):
+    os.environ.pop(elsewhere, None)
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 if not ONLINE:
     os.environ["HF_HUB_OFFLINE"] = "1"
@@ -54,8 +60,18 @@ class Setup(Exception):
 
 
 def answer(obj):
-    _answers.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    # allow_nan=False: NaN is not JSON, and the app could not read the line. A result with
+    # one in it is that recording's error instead.
+    _answers.write(json.dumps(obj, ensure_ascii=False, allow_nan=False) + "\n")
     _answers.flush()
+
+
+def field(request, key):
+    """What a request must carry. Without it the request is wrong, not the setup."""
+    try:
+        return request[key]
+    except KeyError:
+        raise ValueError(f"the request has no {key!r}") from None
 
 
 def version(package):
@@ -161,7 +177,7 @@ def hello(_request):
 def prepare(request):
     if not ONLINE:
         raise RuntimeError("prepare needs SOV_ALLOW_NETWORK=1")
-    name = request["whisper_model"]
+    name = field(request, "whisper_model")
     whisper(name)
     scorer()
     drop_other_whisper_models(name)
@@ -173,13 +189,17 @@ def prepare(request):
 
 
 def transcribe(request):
+    name, wav = field(request, "model"), field(request, "wav")
     import soundfile
 
-    name = request["model"]
     model = whisper(name)
     # Read here and handed over as samples: the app writes 16 kHz mono, which is what the
     # transcriber works in, so its own decoder is not needed.
-    samples, rate = soundfile.read(request["wav"], dtype="float32")
+    try:
+        samples, rate = soundfile.read(wav, dtype="float32")
+    except RuntimeError as error:
+        # This recording cannot be read; the next one may be fine.
+        raise ValueError(str(error)) from error
     if rate != 16000 or samples.ndim != 1:
         raise ValueError(f"expected 16 kHz mono, got {rate} Hz with shape {samples.shape}")
     segments, info = model.transcribe(
@@ -219,10 +239,11 @@ def transcribe(request):
 
 
 def score(request):
+    wav, text = field(request, "wav"), field(request, "text")
     from pronunciada.report import payload
     from pronunciada.text.ipa import is_vowel
 
-    result = scorer().score(request["wav"], request["text"])
+    result = scorer().score(wav, text)
     out = payload(result, debug=False)
     out.pop("timing_ms", None)
     # The engine's second question, for each consonant that was said: the probability that it
@@ -252,11 +273,13 @@ def main():
             continue
         try:
             request = json.loads(line)
-            result = OPS[request["op"]](request)
-            answer({"ok": True, **result})
+            op = request.get("op") if isinstance(request, dict) else None
+            if not isinstance(op, str) or op not in OPS:
+                raise ValueError("not a request this script answers")
+            answer({"ok": True, **OPS[op](request)})
         except (ValueError, OSError) as error:
-            # This recording or this text cannot be read (the engines raise ValueError for
-            # both). The next request may be fine.
+            # This request, this recording or this text cannot be read (the engines raise
+            # ValueError for the last two). The next request may be fine.
             answer({"ok": False, "error": f"{type(error).__name__}: {error}"})
         except Exception as error:
             # Anything else is the setup: a missing model, or packages that do not fit
