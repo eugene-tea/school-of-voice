@@ -57,7 +57,7 @@ use crate::chart::{self, ChartView};
 use crate::engines;
 use crate::names::app_name;
 use crate::practice::{self, Outcome, Recording, SharedEngine};
-use crate::report_model::{self, Borrowed, Glossary, Lists, Page, Place, Practice, Row, Speech, Target, Tile, Trail, Work};
+use crate::report_model::{self, Engines, Glossary, Lists, Page, Place, Practice, Row, Speech, Target, Tile, Trail, Work};
 use crate::sound::{self, Player};
 
 /// The sidebar's width when the window first opens; a person can drag it between the two
@@ -1343,39 +1343,19 @@ fn page_of_word(state: &State, word: &str) -> Page {
     let db = state.db.as_ref();
     let transcript = |clip| db.and_then(|db| db.transcript(clip).ok().flatten());
     // The word's history by the engine shown, else by another that has one of it.
-    let followed = state
+    let history = state
         .standing
         .iter()
         .chain(&state.elsewhere)
         .find_map(|standing| Some((standing.word(word)?, engine_of(standing, chosen))));
-    let whose = |engine| report_model::borrowed(Borrowed::Word, engine, chosen);
     let of_the_day = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == word));
-    let mut page = match of_the_day {
-        Some(focus) => report_model::word_page(focus, transcript, app_name, crate::app::clock),
-        None => match db.and_then(|db| report::find_word(db, word, &reading(state)).ok().flatten()) {
-            Some(found) => report_model::found_word_page(&found, transcript, app_name, day_clock),
-            None => {
-                return followed.map_or_else(
-                    || report_model::plain_word_page(word),
-                    |(word, engine)| {
-                        let mut page = report_model::again_page(word, engine);
-                        if let (Some(whose), Some(section)) = (whose(engine), page.sections.last_mut()) {
-                            section.text = format!("{} {whose}", section.text).trim().to_owned();
-                        }
-                        page
-                    },
-                );
-            }
-        },
+    let said = match of_the_day {
+        Some(focus) => Some(report_model::word_page(focus, transcript, app_name, crate::app::clock)),
+        None => db
+            .and_then(|db| report::find_word(db, word, &reading(state)).ok().flatten())
+            .map(|found| report_model::found_word_page(&found, transcript, app_name, day_clock)),
     };
-    if let Some((history, engine)) = followed {
-        let mut section = report_model::history_section(history, engine);
-        if let Some(whose) = whose(engine) {
-            section.text = format!("{} {whose}", section.text).trim().to_owned();
-        }
-        page.sections.push(section);
-    }
-    page
+    report_model::word_with_history(word, said, history, Engines { chosen, day: reading(state).scorer })
 }
 
 /// Fills the page on the right from the state.
@@ -1392,10 +1372,7 @@ fn show_page(mtm: MainThreadMarker) {
             (_, Some(Row::Summary), _) => match &state.standing {
                 Some(standing) => {
                     let kept = engine_of(standing, scorer);
-                    let mut page = report_model::progress_page(standing, kept, state.settings.keep_history);
-                    if let Some(whose) = report_model::borrowed(Borrowed::History, kept, scorer) {
-                        page.summary = format!("{} {whose}", page.summary);
-                    }
+                    let mut page = report_model::progress_page(standing, kept, scorer, state.settings.keep_history);
                     page.speech = speech_of(state, standing);
                     page
                 }
@@ -1417,13 +1394,7 @@ fn show_page(mtm: MainThreadMarker) {
                 report.sounds.get(index).map(report_model::sound_page).unwrap_or_default()
             }
             (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
-            (Some(report), _, _) => {
-                let mut page = report_model::overview(report, &local_date(now_ms()));
-                if let Some(whose) = report_model::borrowed(Borrowed::Day, report.engine, scorer) {
-                    page.summary = format!("{} {whose}", page.summary);
-                }
-                page
-            }
+            (Some(report), _, _) => report_model::overview(report, &local_date(now_ms()), scorer),
             (None, _, _) => report_model::empty_page(),
         };
         state.best = state.page.practice.as_deref().and_then(|word| {

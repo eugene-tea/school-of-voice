@@ -688,18 +688,48 @@ pub fn borrowed(what: Borrowed, shown: ScorerKind, chosen: ScorerKind) -> Option
     })
 }
 
-/// The day as a whole.
-pub fn overview(report: &Report, today: &str) -> Page {
+/// Which engines the numbers on a page can be of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Engines {
+    /// The engine chosen in Settings: the one that scores tonight, and a practice try now.
+    pub chosen: ScorerKind,
+    /// The engine whose scores the day shown is made of: the one the window's title names.
+    pub day: ScorerKind,
+}
+
+/// The sentence after a word's history where it is not plain whose ratings those are:
+/// another engine's than the one chosen, or the chosen one's on a page whose day another
+/// engine scored.
+fn rated_by(rated: ScorerKind, engines: Engines) -> Option<String> {
+    borrowed(Borrowed::Word, rated, engines.chosen)
+        .or_else(|| (rated != engines.day).then(|| format!("Rated by {}.", rated.name())))
+}
+
+/// `text` with the sentence that says whose its numbers are, when there is one.
+fn with_whose(text: &str, whose: Option<String>) -> String {
+    match whose {
+        Some(whose) => format!("{text} {whose}").trim().to_owned(),
+        None => text.to_owned(),
+    }
+}
+
+/// The day as a whole. `chosen` is the engine chosen in Settings: a day another engine
+/// scored says so.
+pub fn overview(report: &Report, today: &str, chosen: ScorerKind) -> Page {
+    let whose = borrowed(Borrowed::Day, report.engine, chosen);
     let mut page = Page { title: day_title(&report.date, today), ..Page::default() };
     let Some(overall) = report.overall() else {
-        page.summary = "No words were scored on this day.".into();
+        page.summary = with_whose("No words were scored on this day.", whose);
         return page;
     };
-    page.summary = format!(
-        "{} words counted in {}. A listener would accept {:.0}% of them.",
-        report.words,
-        if report.clips == 1 { "one clip".to_owned() } else { format!("{} clips", report.clips) },
-        (overall * 100.0).floor()
+    page.summary = with_whose(
+        &format!(
+            "{} words counted in {}. A listener would accept {:.0}% of them.",
+            report.words,
+            if report.clips == 1 { "one clip".to_owned() } else { format!("{} clips", report.clips) },
+            (overall * 100.0).floor()
+        ),
+        whose,
     );
     let count = if report.focus.len() == 1 { "One word".to_owned() } else { format!("{} words", report.focus.len()) };
     let work = match report.level {
@@ -1138,9 +1168,10 @@ fn word_line(word: &WordStanding) -> String {
     format!("{}: {moved}", word.word)
 }
 
-/// The progress page: where the person stands over the weeks. `keeping`: whether a history
-/// of words is kept.
-pub fn progress_page(standing: &Standing, scorer: ScorerKind, keeping: bool) -> Page {
+/// The progress page: where the person stands over the weeks, by `scorer`'s numbers.
+/// `chosen` is the engine chosen in Settings: another one's history says whose it is.
+/// `keeping`: whether a history of words is kept.
+pub fn progress_page(standing: &Standing, scorer: ScorerKind, chosen: ScorerKind, keeping: bool) -> Page {
     let mut page = Page { title: "Summary".into(), ..Page::default() };
     let Some(first) = standing.days.first() else {
         page.summary = "Nothing is kept yet. Practise a word, or wait for tonight's run: the numbers start with the \
@@ -1152,6 +1183,7 @@ pub fn progress_page(standing: &Standing, scorer: ScorerKind, keeping: bool) -> 
     if !keeping {
         page.summary.push_str(" A history of words is turned off in Settings, so no word is followed from here on.");
     }
+    page.summary = with_whose(&page.summary, borrowed(Borrowed::History, scorer, chosen));
 
     let goal = standing.goal.max(1);
     let today = standing.today();
@@ -1367,6 +1399,24 @@ pub fn again_page(word: &WordStanding, scorer: ScorerKind) -> Page {
         practice: Some(word.word.clone()),
         sections: vec![history_section(word, scorer)],
         ..Page::default()
+    }
+}
+
+/// A word's page, from whatever is known of the word. `said` is its page from what is kept
+/// of its speech (the day's list, or every time it is still kept), when anything is;
+/// `history` is what the history has of it, and whose ratings those are. A word of the
+/// history alone gets the page of a word to practise again, and a word nothing is known of
+/// its name and the buttons.
+pub fn word_with_history(word: &str, said: Option<Page>, history: Option<(&WordStanding, ScorerKind)>, engines: Engines) -> Page {
+    let Some((history, rated)) = history else { return said.unwrap_or_else(|| plain_word_page(word)) };
+    let mut section = history_section(history, rated);
+    section.text = with_whose(&section.text, rated_by(rated, engines));
+    match said {
+        Some(mut page) => {
+            page.sections.push(section);
+            page
+        }
+        None => Page { sections: vec![section], ..again_page(history, rated) },
     }
 }
 
@@ -1809,7 +1859,7 @@ mod tests {
 
     #[test]
     fn the_progress_page_counts_today_the_days_in_a_row_and_the_words_by_stage() {
-        let page = progress_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, true);
+        let page = progress_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::Pronunciada, true);
         assert_eq!(page.title, "Summary");
         assert_eq!(page.summary, "Scored by Pronunciada. Kept since Tuesday, 8 December.");
         let tiles: Vec<(&str, &str, &str)> =
@@ -1835,12 +1885,19 @@ mod tests {
         assert!(page.sections[2].text.starts_with("never\n\n"), "{}", page.sections[2].text);
 
         let nothing = history::standing("pronunciada", &[], &[], "2026-12-11", 10, 0.85);
-        let page = progress_page(&nothing, ScorerKind::Pronunciada, true);
+        let page = progress_page(&nothing, ScorerKind::Pronunciada, ScorerKind::Pronunciada, true);
         assert!(page.summary.starts_with("Nothing is kept yet."), "{}", page.summary);
         assert!(page.tiles.is_empty() && page.sections.is_empty());
 
-        let off = progress_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, false);
-        assert!(off.summary.contains("turned off in Settings"), "{}", off.summary);
+        let off = progress_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::Pronunciada, false);
+        assert!(off.summary.ends_with("turned off in Settings, so no word is followed from here on."), "{}", off.summary);
+        // Another engine's history than the chosen one's says whose it is, after all else.
+        let other = progress_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::OpenPronounce, true);
+        assert_eq!(
+            other.summary,
+            "Scored by Pronunciada. Kept since Tuesday, 8 December. OpenPronounce, chosen in Settings, has no history \
+             yet: this is Pronunciada's."
+        );
     }
 
     fn day(text: &str) -> NaiveDate {
@@ -1967,6 +2024,36 @@ mod tests {
         assert_eq!(page.sections[0].text, "Not practised yet. In your speech it was weak 3 of the 4 times it was counted.");
         let slipping = again_page(standing.word("version").unwrap(), ScorerKind::Pronunciada);
         assert_eq!(slipping.summary, "Slipping. Last practised on Thursday, 10 December.");
+    }
+
+    #[test]
+    fn a_words_page_says_whose_its_history_is_where_that_is_not_plain() {
+        let standing = standing(&weeks(), 2);
+        let (first, second) = (ScorerKind::Pronunciada, ScorerKind::OpenPronounce);
+        let history = Some((standing.word("report").unwrap(), first));
+        let said = || word_page(&focus("report", 1, th()), |_| None, |_| String::new(), |_| String::new());
+        let last = |page: &Page| page.sections.last().map(|section| section.text.clone()).unwrap_or_default();
+        let practised = "Practised on 2 days, 4 tries: 71 on the first day and 84 on the last. Your best try: 88.";
+
+        // One engine for everything on the page: the window's title has named it.
+        let plain = word_with_history("report", Some(said()), history, Engines { chosen: first, day: first });
+        assert_eq!((plain.sections.len(), last(&plain).as_str()), (2, practised), "what to work on, then the history");
+        // The history of another engine than the one chosen.
+        let borrowed = word_with_history("report", Some(said()), history, Engines { chosen: second, day: first });
+        assert_eq!(last(&borrowed), format!("{practised} Rated by Pronunciada: OpenPronounce has not rated this word yet."));
+        // The chosen engine's history under a day the other one scored: two scales on one page.
+        let mixed = word_with_history("report", Some(said()), history, Engines { chosen: first, day: second });
+        assert_eq!(last(&mixed), format!("{practised} Rated by Pronunciada."));
+
+        // A word of the history alone is a word to practise again, and says the same.
+        let again = word_with_history("report", None, history, Engines { chosen: second, day: second });
+        assert_eq!(again.summary, "Getting better. Last practised on Thursday, 10 December.");
+        assert_eq!((again.sections.len(), again.sounds.as_ref()), (1, None));
+        assert!(last(&again).ends_with("OpenPronounce has not rated this word yet."), "{}", last(&again));
+        // Without a history the page is what speech gave, and without that a name and the buttons.
+        let engines = Engines { chosen: first, day: first };
+        assert_eq!(word_with_history("report", Some(said()), None, engines), said());
+        assert_eq!(word_with_history("morning", None, None, engines), plain_word_page("morning"));
     }
 
     #[test]
@@ -2098,20 +2185,29 @@ mod tests {
 
     #[test]
     fn the_days_page_counts_and_points_at_the_level_to_start_with() {
-        let page = overview(&report(vec![focus("think", 2, th())], vec![]), "2026-12-07");
+        let chosen = ScorerKind::Pronunciada;
+        let page = overview(&report(vec![focus("think", 2, th())], vec![]), "2026-12-07", chosen);
         assert_eq!(page.title, "Today");
         assert_eq!(page.summary, "34 words counted in 4 clips. A listener would accept 82% of them.");
         assert!(page.sections[0].text.starts_with("One word came out weak. Start with level 2, often"));
-        let once = overview(&report(vec![focus("a", 4, th()), focus("b", 4, th())], vec![]), "2026-12-07");
+        let once = overview(&report(vec![focus("a", 4, th()), focus("b", 4, th())], vec![]), "2026-12-07", chosen);
         assert!(once.sections[0].text.starts_with("2 words came out weak, and none of them more than once."));
 
-        let clean = overview(&report(vec![], vec![]), "2026-12-08");
+        let clean = overview(&report(vec![], vec![]), "2026-12-08", chosen);
         assert_eq!(clean.title, "Yesterday");
         assert_eq!(clean.sections[0].text, "Nothing came out weak.");
 
-        let empty = overview(&Report { words: 0, accepted: 0, ..report(vec![], vec![]) }, "2026-12-07");
+        let empty = overview(&Report { words: 0, accepted: 0, ..report(vec![], vec![]) }, "2026-12-07", chosen);
         assert_eq!(empty.summary, "No words were scored on this day.");
         assert!(empty.sections.is_empty());
+
+        // A day the chosen engine has not scored is shown by the one that has, under its name.
+        let borrowed = overview(&report(vec![], vec![]), "2026-12-08", ScorerKind::OpenPronounce);
+        assert_eq!(
+            borrowed.summary,
+            "34 words counted in 4 clips. A listener would accept 82% of them. Scored by Pronunciada: OpenPronounce, \
+             chosen in Settings, has not scored this day yet."
+        );
     }
 
     #[test]
