@@ -33,7 +33,7 @@ use objc2_app_kit::{
     NSLayoutAttribute, NSLayoutConstraint, NSLineBreakMode, NSPopUpButton, NSProgressIndicator,
     NSProgressIndicatorStyle, NSScrollView, NSSearchField, NSSearchToolbarItem, NSSegmentSwitchTracking,
     NSSegmentedControl, NSSplitViewController,
-    NSSplitViewItem, NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
+    NSSplitViewItem, NSStackView, NSTableCellView, NSTableColumn, NSTableRowView, NSTableView, NSTableViewDataSource,
     NSTableViewDelegate, NSTableViewStyle, NSTextField, NSTintProminence, NSToolbar, NSToolbarDelegate,
     NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSToolbarSidebarTrackingSeparatorItemIdentifier,
     NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSViewController, NSWindow,
@@ -184,6 +184,25 @@ define_class!(
 );
 
 define_class!(
+    // SAFETY: NSTableRowView allows subclassing; the one override has the signature AppKit
+    // declares.
+    #[unsafe(super = NSTableRowView)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SOVQuietRow"]
+    struct QuietRow;
+
+    impl QuietRow {
+        /// The chosen row stays in the grey of a sidebar's selection while the list has the
+        /// keyboard too, as the chosen mailbox is in Mail: filled with the accent colour it
+        /// is as loud as the page's main button beside it.
+        #[unsafe(method(isEmphasized))]
+        fn is_emphasized(&self) -> bool {
+            false
+        }
+    }
+);
+
+define_class!(
     // SAFETY: NSObject has no subclassing requirements; Controller does not implement Drop.
     #[unsafe(super = NSObject)]
     #[thread_kind = MainThreadOnly]
@@ -210,6 +229,14 @@ define_class!(
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn view_for_row(&self, _table: &NSTableView, _column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
             row_shown(row).map(|shown| row_view(self.mtm(), self, &shown))
+        }
+
+        #[unsafe(method_id(tableView:rowViewForRow:))]
+        fn row_holder(&self, _table: &NSTableView, _row: NSInteger) -> Option<Retained<NSTableRowView>> {
+            let this = QuietRow::alloc(self.mtm()).set_ivars(());
+            // SAFETY: NSTableRowView's designated initializer is `init`.
+            let row: Retained<QuietRow> = unsafe { msg_send![super(this), init] };
+            Some(row.into_super())
         }
 
         #[unsafe(method(tableView:isGroupRow:))]
