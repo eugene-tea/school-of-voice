@@ -14,7 +14,7 @@ use sov_core::trend::{Span, Trend};
 
 use crate::chart::{Chart, Kind};
 use crate::engines::Missing;
-use crate::practice::{Attempt, Grade};
+use crate::practice::{Attempt, Grade, TriedSound};
 
 /// One line of the list on the left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -953,6 +953,46 @@ pub fn attempt_text(attempt: &Attempt) -> String {
     text
 }
 
+/// Whether one of `page`'s sections is about the sound of this name.
+fn explains(page: &Page, name: &str) -> bool {
+    page.sections.iter().any(|section| section.lead.as_deref() == Some(name))
+}
+
+/// The practice try that takes the most room on `page`: close, with a try before it and a
+/// best, and to work on the sounds of the word whose advice is longest. A page keeps room
+/// for it under its buttons, so that nothing under them moves as tries come and go.
+pub fn fullest_try(page: &Page, scorer: ScorerKind) -> Attempt {
+    let phones: Vec<&str> = match &page.sounds {
+        Some((text, _)) => text.trim_matches('/').split(' ').filter(|phone| !phone.is_empty()).collect(),
+        None => Vec::new(),
+    };
+    let room = |ipa: &str| {
+        let name = sound_name(ipa);
+        match sounds::lookup(ipa) {
+            Some(known) if !explains(page, &name) => name.len() + known.how.len(),
+            _ => 0,
+        }
+    };
+    let mut longest: Vec<&str> = Vec::new();
+    for phone in &phones {
+        if !longest.contains(phone) {
+            longest.push(phone);
+        }
+    }
+    longest.sort_by_key(|phone| std::cmp::Reverse(room(phone)));
+    longest.truncate(TRY_ADVICE);
+    Attempt {
+        scorer,
+        score: 0.88,
+        grade: Grade::Close,
+        doubt: None,
+        sounds: phones.iter().map(|phone| TriedSound { ipa: (*phone).to_owned(), weak: longest.contains(phone), heard: None }).collect(),
+        previous: Some(0.88),
+        best_before: Some(0.5),
+        pcm: Vec::new(),
+    }
+}
+
 /// How many of a try's sounds are explained under it: what one more try can hold in mind.
 const TRY_ADVICE: usize = 2;
 
@@ -964,8 +1004,7 @@ pub fn attempt_advice(attempt: &Attempt, page: &Page) -> Vec<(String, String)> {
     let mut advice: Vec<(String, String)> = Vec::new();
     for sound in attempt.sounds.iter().filter(|sound| sound.weak) {
         let name = sound_name(&sound.ipa);
-        let explained = page.sections.iter().any(|section| section.lead.as_deref() == Some(name.as_str()));
-        if explained || advice.iter().any(|(known, _)| *known == name) {
+        if explains(page, &name) || advice.iter().any(|(known, _)| *known == name) {
             continue;
         }
         if let Some(known) = sounds::lookup(&sound.ipa) {
@@ -1357,7 +1396,6 @@ mod tests {
     use sov_core::db::{StoredSegment, StoredWord};
     use sov_core::report::ACCEPT;
 
-    use crate::practice::TriedSound;
 
     fn occurrence(score: f64) -> Occurrence {
         Occurrence {
@@ -1976,6 +2014,23 @@ mod tests {
         assert_eq!(advice.len(), 1);
         assert_eq!(advice[0].0, "ng as in sing");
         assert!(advice[0].1.starts_with("The back of the tongue"));
+        // The room a page keeps is for the try with the most to say: the two sounds of the
+        // word with the longest advice that the page has not given already.
+        let think = Page { sounds: Some(("/θ ɪ ŋ k/".into(), vec![])), ..about("θ") };
+        let fullest = fullest_try(&think, ScorerKind::Pronunciada);
+        assert_eq!(fullest.sounds.len(), 4);
+        let weak: Vec<&str> = fullest.sounds.iter().filter(|sound| sound.weak).map(|sound| sound.ipa.as_str()).collect();
+        assert_eq!(weak.len(), 2);
+        assert!(!weak.contains(&"θ"), "the page explains it already");
+        let room = |advice: Vec<(String, String)>| advice.iter().map(|(name, how)| name.len() + how.len()).sum::<usize>();
+        let kept = room(attempt_advice(&fullest, &think));
+        for pair in [["ɪ", "ŋ"], ["ɪ", "k"], ["ŋ", "k"]] {
+            let sounds: Vec<(&str, bool)> = ["θ", "ɪ", "ŋ", "k"].iter().map(|ipa| (*ipa, pair.contains(ipa))).collect();
+            assert!(room(attempt_advice(&tried(0.7, Grade::Close, &sounds, None), &think)) <= kept, "{pair:?}");
+        }
+        assert!(attempt_text(&fullest).ends_with("The try before: 88. Your best yet for this word."));
+        assert!(fullest_try(&Page::default(), ScorerKind::Pronunciada).sounds.is_empty());
+
         let many = tried(0.5, Grade::NotYet, &[("θ", true), ("ɪ", true), ("ŋ", true), ("?", true)], None);
         let names: Vec<String> = attempt_advice(&many, &Page::default()).into_iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["th as in think", "i as in sit"]);

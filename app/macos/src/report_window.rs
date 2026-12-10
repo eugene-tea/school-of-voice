@@ -1158,6 +1158,40 @@ fn hide_from_voiceover(view: &NSView) {
 }
 
 /// How a practice try came out, in a sentence.
+/// Views one under another from their leading edge, each with the space after it.
+fn column_of(mtm: MainThreadMarker, views: &[(&NSView, f64)]) -> Retained<NSStackView> {
+    let column = NSStackView::new(mtm);
+    column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    column.setAlignment(NSLayoutAttribute::Leading);
+    column.setSpacing(0.0);
+    for (view, space_after) in views {
+        column.addArrangedSubview(view);
+        column.setCustomSpacing_afterView(*space_after, view);
+    }
+    column
+}
+
+/// What a practice try came to, as it stands under the buttons: the verdict; for a try
+/// that was scored, the word's sounds as under the headword, marked as this try came out
+/// (the verdict names them in words, for a reader who cannot see the marks); and what to do
+/// about them on the next try, set as the page's own advice is, a size down.
+fn try_views(mtm: MainThreadMarker, outcome: &Outcome, page: &Page) -> Retained<NSStackView> {
+    let mut views: Vec<(Retained<NSTextField>, f64)> = vec![(prose(mtm, &outcome_text(outcome), 15.0, false), 6.0)];
+    if let Outcome::Scored(attempt) = outcome {
+        let (sounds, marks) = report_model::attempt_sounds(attempt);
+        views.push((sounds_line(mtm, &sounds, &marks, 16.0), 12.0));
+        for (name, how) in report_model::attempt_advice(attempt, page) {
+            let lead = prose(mtm, &name, 15.0, false);
+            // SAFETY: a constant of AppKit.
+            lead.setFont(Some(&serif(15.0 * SCALE.get(), unsafe { NSFontWeightSemibold }, false)));
+            views.push((lead, 2.0));
+            views.push((prose(mtm, &how, 15.0, false), 10.0));
+        }
+    }
+    let views: Vec<(&NSView, f64)> = views.iter().map(|(view, space)| (&***view as &NSView, *space)).collect();
+    column_of(mtm, &views)
+}
+
 fn outcome_text(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Scored(attempt) => report_model::attempt_text(attempt),
@@ -1258,9 +1292,9 @@ fn show_page(mtm: MainThreadMarker) {
         let marked = state.page.practice.as_ref().map(|word| state.marked.contains(word));
         let best = state.best.as_ref().map(|best| (best.rating, best.made_at));
         let scale = report_model::text_scale(state.settings.text_size);
-        (state.page.clone(), state.recording.is_some(), attempt, marked, best, scale)
+        (state.page.clone(), state.recording.is_some(), attempt, marked, best, scale, scorer)
     });
-    let Some((page, recording, attempt, marked, best, scale)) = shown else { return };
+    let Some((page, recording, attempt, marked, best, scale, scorer)) = shown else { return };
     SCALE.set(scale);
 
     for old in views.page.arrangedSubviews().iter() {
@@ -1379,7 +1413,10 @@ fn show_page(mtm: MainThreadMarker) {
         };
         practise.push(button(mtm, &controller, title, Some(symbol), sel!(practice:), spoken));
         if matches!(attempt, Some(Outcome::Scored(_))) {
-            practise.push(button(mtm, &controller, "Hear That Try", Some("play.fill"), sel!(hearTry:), "Hear the try you just made"));
+            let again = button(mtm, &controller, "Hear That Try", Some("play.fill"), sel!(hearTry:), "Hear the try you just made");
+            // It keeps its place while the next try is recorded, so the row does not move.
+            again.setEnabled(!recording);
+            practise.push(again);
         }
         if let Some((rating, made_at)) = best {
             let which = format!("{:.0} of 100, on {}", rating * 100.0, local_time(made_at).format("%-d %b"));
@@ -1394,30 +1431,55 @@ fn show_page(mtm: MainThreadMarker) {
             button.setControlSize(NSControlSize::Large);
             raised(button, button.action() == Some(sel!(practice:)));
         }
-        let buttons: Vec<&NSView> = row.iter().map(|button| &***button as &NSView).collect();
-        add(&row_of(mtm, &buttons, 10.0, NSLayoutAttribute::CenterY), if index + 1 == rows.len() { 14.0 } else { 8.0 });
-    }
-    let said = match (recording, &attempt) {
-        (true, _) => Some("Listening… say the word.".to_owned()),
-        (false, Some(outcome)) => Some(outcome_text(outcome)),
-        (false, None) => None,
-    };
-    if let Some(said) = said {
-        add(&prose(mtm, &said, 15.0, false), 6.0);
-    }
-    // The same sounds as under the headword, marked as this try came out; the line above
-    // names them in words, for a reader who cannot see the marks.
-    if let (false, Some(Outcome::Scored(attempt))) = (recording, &attempt) {
-        let (sounds, marks) = report_model::attempt_sounds(attempt);
-        add(&sounds_line(mtm, &sounds, &marks, 16.0), 12.0);
-        // What to do about them on the next try, set as the page's own advice is, a size down.
-        for (name, how) in report_model::attempt_advice(attempt, &page) {
-            let lead = prose(mtm, &name, 15.0, false);
-            // SAFETY: a constant of AppKit.
-            lead.setFont(Some(&serif(15.0 * SCALE.get(), unsafe { NSFontWeightSemibold }, false)));
-            add(&lead, 2.0);
-            add(&prose(mtm, &how, 15.0, false), 10.0);
+        let mut line: Vec<Retained<NSView>> = row.iter().map(|button| Retained::into_super(Retained::into_super(button.clone()))).collect();
+        if recording && row.iter().any(|button| button.action() == Some(sel!(practice:))) {
+            // Stop is as wide as Practice was, so the buttons after it stay where they are.
+            let before = button(mtm, &controller, "Practice", Some("mic.fill"), sel!(practice:), "");
+            before.setControlSize(NSControlSize::Large);
+            raised(&before, true);
+            activate(&[row[0].widthAnchor().constraintEqualToConstant(before.fittingSize().width)]);
+            // Said beside the button: under it is the last try, which stays to be read.
+            let listening = NSTextField::labelWithString(&ns("Listening… say the word."), mtm);
+            listening.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            line.push(Retained::into_super(Retained::into_super(listening)));
         }
+        let line: Vec<&NSView> = line.iter().map(|view| &**view).collect();
+        add(&row_of(mtm, &line, 10.0, NSLayoutAttribute::CenterY), if index + 1 == rows.len() { 14.0 } else { 8.0 });
+    }
+    // Under the buttons, a practice try's result, in room that is kept for it: as high as
+    // the fullest try this word can have, whatever is in it, so that the page under it
+    // stays where it is while tries come and go.
+    if page.practice.is_some() {
+        let room = NSView::new(mtm);
+        let fullest = try_views(mtm, &Outcome::Scored(report_model::fullest_try(&page, scorer)), &page);
+        // Only its height is wanted: it is not drawn, clicked or read out.
+        fullest.setHidden(true);
+        let shown = match (&attempt, recording) {
+            (Some(outcome), _) => try_views(mtm, outcome, &page),
+            (None, true) => column_of(mtm, &[]),
+            (None, false) => {
+                let hint = NSTextField::wrappingLabelWithString(&ns("Press Practice and say the word. Its rating and the sounds to work on appear here."), mtm);
+                hint.setTextColor(Some(&NSColor::secondaryLabelColor()));
+                column_of(mtm, &[(&hint, 0.0)])
+            }
+        };
+        // The last try stands back while the next one is being said.
+        shown.setAlphaValue(if recording { 0.5 } else { 1.0 });
+        let tight = room.heightAnchor().constraintEqualToConstant(0.0);
+        tight.setPriority(1.0);
+        let mut constraints = vec![tight];
+        for column in [&fullest, &shown] {
+            column.setTranslatesAutoresizingMaskIntoConstraints(false);
+            room.addSubview(column);
+            constraints.extend([
+                column.leadingAnchor().constraintEqualToAnchor(&room.leadingAnchor()),
+                column.trailingAnchor().constraintEqualToAnchor(&room.trailingAnchor()),
+                column.topAnchor().constraintEqualToAnchor(&room.topAnchor()),
+                column.bottomAnchor().constraintLessThanOrEqualToAnchor(&room.bottomAnchor()),
+            ]);
+        }
+        activate(&constraints);
+        add_wide(&room, 12.0);
     }
 
     for section in &page.sections {
@@ -1820,6 +1882,7 @@ fn other_length(mtm: MainThreadMarker) {
 
 /// Starts or stops a practice try of the page's word.
 fn practise(mtm: MainThreadMarker) {
+    // `Some(true)`: a try is being recorded. `Some(false)`: it could not start.
     let started = with_state(|state| {
         if state.recording.take().is_some() {
             return None;
@@ -1829,10 +1892,10 @@ fn practise(mtm: MainThreadMarker) {
         if !engines::scorer_installed(state.settings.scorer, &state.settings) {
             let why = format!("{} is not installed", state.settings.scorer.name());
             state.attempt = Some((word, Outcome::Failed(why)));
-            return None;
+            return Some(false);
         }
         let said = word.clone();
-        state.attempt = None;
+        // The last try stays on the page until this one has its result.
         state.recording = Some(practice::start(
             word,
             state.settings.input_device.clone(),
@@ -1863,19 +1926,18 @@ fn practise(mtm: MainThreadMarker) {
                 });
             },
         ));
-        Some(())
-    });
+        Some(true)
+    })
+    .flatten();
     if started.is_some() {
         show_page(mtm);
     }
     // A try that could not start says why on the page, and to VoiceOver.
-    let refused = with_state(|state| match (&state.recording, &state.attempt) {
-        (None, Some((_, outcome @ Outcome::Failed(_)))) => Some(outcome_text(outcome)),
-        _ => None,
-    })
-    .flatten();
-    if let (Some(refused), Some((views, _))) = (refused, views()) {
-        announce(&views.window, &refused);
+    if started == Some(false) {
+        let refused = with_state(|state| state.attempt.as_ref().map(|(_, outcome)| outcome_text(outcome))).flatten();
+        if let (Some(refused), Some((views, _))) = (refused, views()) {
+            announce(&views.window, &refused);
+        }
     }
 }
 
