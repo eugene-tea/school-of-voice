@@ -2,76 +2,72 @@
 //! the chosen one beside it, and a toolbar with back and forward, the size of the text and
 //! a search.
 //!
-//! The list starts with two anchors, each with a symbol: the summary of the weeks, and the
-//! day, whose row also chooses the day. Under the day are its words to work on by level
-//! (and the button that lengthens the list) and the sounds that are habits; then the
-//! person's own lists, the bookmarks and the words to practise again. Words and sounds are
-//! set in the page's serif face, the app's own rows in the system's. A search puts what it
-//! found in the list's place. A word's page says what to work on in it and how the sound is made, plays
-//! the word as the Mac says it and as the person said it, and takes a practice try. What
-//! the pages say is decided in `report_model.rs`; this file lays it out and plays it.
+//! The list starts with three anchors, each with a symbol and a page of its own: the
+//! summary of the weeks, the day (whose row also chooses the day) and the bookmarks. They
+//! stay in sight; under them scroll the day's words to work on by level (and the button
+//! that lengthens the list), the sounds that are habits, and the words of the history to
+//! practise again. A search puts what it found in the list's place. A word's page says
+//! what to work on in it and how the sound is made, plays the word as the Mac says it and
+//! as the person said it, and takes a practice try.
+//!
+//! What the pages say is decided in `report_model.rs`. Here is the window itself: what it
+//! holds (`State`), what its controls do (`Controller`), and how it gets from one place to
+//! another. Its modules lay things out: `list` the sidebar's two tables, `page` a page in
+//! its column, `parts` the pieces both are built of.
 //!
 //! The window is AppKit's own split view with a sidebar item, so the sidebar's material,
-//! its full height and the line beside it are the system's. The page is set as a dictionary
-//! sets an entry: the system's serif face for what is read, the plain face for labels.
-//!
-//! Standard controls, system fonts and system colours only. Main thread only.
+//! its full height and the line beside it are the system's. Standard controls, system
+//! fonts and system colours only. Main thread only.
+
+mod list;
+mod page;
+mod parts;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
-
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{AnyThread, MainThreadOnly, define_class, msg_send, sel};
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBackingStoreType, NSBezelStyle, NSBox, NSBoxType, NSButton,
-    NSCellImagePosition, NSColor, NSControl, NSControlSize, NSControlTextEditingDelegate, NSFont, NSFontAttributeName,
-    NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
-    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSKernAttributeName,
-    NSLayoutAttribute, NSLayoutConstraint, NSLineBreakMode, NSPopUpButton, NSProgressIndicator,
-    NSProgressIndicatorStyle, NSScrollView, NSSearchField, NSSearchToolbarItem, NSSegmentSwitchTracking,
-    NSSegmentedControl, NSSplitViewController,
-    NSSplitViewItem, NSStackView, NSTableCellView, NSTableColumn, NSTableRowView, NSTableView, NSTableViewDataSource,
-    NSTableViewDelegate, NSTableViewStyle, NSTextField, NSTintProminence, NSToolbar, NSToolbarDelegate,
+    NSAccessibility, NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
+    NSControlTextEditingDelegate, NSLayoutAttribute, NSLayoutConstraint, NSPopUpButton, NSScrollView, NSSearchField,
+    NSSearchToolbarItem, NSSegmentedControl, NSSplitViewController, NSSplitViewItem, NSStackView, NSTableColumn,
+    NSTableRowView, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextField, NSToolbar, NSToolbarDelegate,
     NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSToolbarSidebarTrackingSeparatorItemIdentifier,
-    NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSViewController, NSWindow,
-    NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
+    NSUserInterfaceLayoutOrientation, NSView, NSViewController, NSWindow, NSWindowCollectionBehavior, NSWindowDelegate,
+    NSWindowStyleMask, NSWindowToolbarStyle,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSEdgeInsets, NSIndexSet, NSInteger, NSMutableAttributedString, NSNotification, NSNumber,
-    NSObject, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString,
+    MainThreadMarker, NSArray, NSEdgeInsets, NSInteger, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
+    NSString,
 };
+use sov_core::engine::ScorerKind;
 use sov_core::history::{self, Standing};
 use sov_core::nightly::Progress;
 use sov_core::paths::{local_date, local_time};
 use sov_core::report::{self, Report};
 use sov_core::tries::{self, BestTry};
-use sov_core::engine::ScorerKind;
 use sov_core::trend::{self, Span};
 use sov_core::{DataPaths, Db, Settings, UnixMillis, audio, now_ms, search};
 use sov_platform_macos::data_dir;
 
-use crate::chart::{self, ChartView};
 use crate::engines;
 use crate::names::app_name;
 use crate::practice::{self, Outcome, Recording, SharedEngine};
-use crate::report_model::{
-    self, Engines, FootAction, Glossary, Lists, Page, Place, Practice, Row, Section, Sentence, Speech, Target, Tile, Trail, Work,
-};
+use crate::report_model::{self, Engines, FootAction, Lists, Page, Place, Practice, Row, Speech, Target, Trail, Work};
 use crate::sound::{self, Player};
+
+use list::{HEAD, QuietRow, RELOADING, choose, first_row, is_heading, is_place, line, list_table, reload_list, row_view, select};
+use page::{COLUMN, MARGIN, Shown, lay_out};
+use parts::{activate, announce, button, ns, pair, raised, target, text, tool};
 
 /// The sidebar's width when the window first opens; a person can drag it between the two
 /// others.
 const SIDEBAR: f64 = 230.0;
 const SIDEBAR_NARROWEST: f64 = 190.0;
 const SIDEBAR_WIDEST: f64 = 340.0;
-const MARGIN: f64 = 30.0;
-/// The page's text is no wider than this: a longer line is hard to read back from. The
-/// window is no wider than the widest sidebar and this column, so that it cannot be pulled
-/// out into white.
-const COLUMN: f64 = 680.0;
 
 /// The toolbar's own items.
 const NAV_ITEM: &str = "nav";
@@ -138,9 +134,11 @@ struct State {
     speech_settled: bool,
     /// The best try kept of the page's word.
     best: Option<BestTry>,
+    /// The list, as its two tables show it, and the row of it that is chosen.
     rows: Vec<Row>,
     selected: usize,
     page: Page,
+    /// What goes on behind the window, and what went wrong with the last of it.
     work: Work,
     problem: Option<String>,
     player: Player,
@@ -161,11 +159,6 @@ thread_local! {
     /// The toolbar's own items, for the moment the toolbar asks for them: that is while the
     /// window is being built, before it is in `OPEN`.
     static TOOLS: RefCell<Vec<(&'static str, Retained<NSToolbarItem>)>> = const { RefCell::new(Vec::new()) };
-    /// Set while the window itself reloads its list and puts the selection back: the table
-    /// tells of that as it tells of a click, and it is no choice of the person's.
-    static RELOADING: Cell<bool> = const { Cell::new(false) };
-    /// How much larger than it comes the page's text is set, while a page is being laid out.
-    static SCALE: Cell<f64> = const { Cell::new(1.0) };
     /// How many practice tries were started, in every window there was: a try's number
     /// is its own, so that its result is not taken for another's.
     static TRIES: Cell<u64> = const { Cell::new(0) };
@@ -193,92 +186,6 @@ define_class!(
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
-        }
-    }
-);
-
-/// The tag of the table that holds the anchors; the one that scrolls has none.
-const HEAD: NSInteger = 1;
-
-/// Which of the list's rows is `table`'s first: the list is one, shown in two tables.
-fn first_row(table: &NSTableView) -> NSInteger {
-    if table.tag() == HEAD { 0 } else { with_state(|state| report_model::anchors(&state.rows) as NSInteger).unwrap_or(0) }
-}
-
-/// The table that shows `row` of the list, and where in it. `None` for a row the list
-/// does not have.
-fn shown_in(views: &Views, row: usize) -> Option<(&NSTableView, NSInteger)> {
-    let anchors = with_state(|state| report_model::anchors(&state.rows)).unwrap_or(0);
-    let (table, at) = if row < anchors { (&views.head, row) } else { (&views.table, row - anchors) };
-    let at = NSInteger::try_from(at).ok()?;
-    (at < table.numberOfRows()).then_some((&**table, at))
-}
-
-/// Puts the selection on `row` of the list, in the table that has it; the other has none.
-/// As if the person had chosen it: the tables tell of it.
-fn choose(views: &Views, row: usize) {
-    if let Some((table, at)) = shown_in(views, row) {
-        table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(at as usize), false);
-    }
-}
-
-define_class!(
-    // SAFETY: NSTableView allows subclassing; the one override has the signature AppKit
-    // declares and hands on to it what it does not take.
-    #[unsafe(super = NSTableView)]
-    #[thread_kind = MainThreadOnly]
-    #[name = "SOVListTable"]
-    struct ListTable;
-
-    impl ListTable {
-        /// The arrow keys go from one of the list's two tables into the other, as they
-        /// would down one list: up from the first row under the anchors, down from the
-        /// last anchor.
-        #[unsafe(method(keyDown:))]
-        fn key_down(&self, event: &objc2_app_kit::NSEvent) {
-            const DOWN: u16 = 125;
-            const UP: u16 = 126;
-            let key = event.keyCode();
-            let crossing = views().and_then(|(views, _)| {
-                let (anchors, rows) = with_state(|state| (report_model::anchors(&state.rows), state.rows.clone()))?;
-                let chosen = usize::try_from(self.selectedRow()).ok()?;
-                let below = (anchors..rows.len()).find(|row| rows[*row].is_place())?;
-                let to = match (self.tag() == HEAD, key) {
-                    (true, DOWN) if chosen + 1 == anchors => below,
-                    (false, UP) if anchors > 0 && chosen + anchors == below => anchors - 1,
-                    _ => return None,
-                };
-                Some((views, to, anchors))
-            });
-            match crossing {
-                Some((views, to, anchors)) => {
-                    // The keyboard goes with the selection (`select`).
-                    choose(&views, to);
-                    let other = if to < anchors { &views.head } else { &views.table };
-                    other.scrollRowToVisible(other.selectedRow());
-                }
-                // SAFETY: the superclass's own method, with the event it was sent.
-                None => unsafe { msg_send![super(self), keyDown: event] },
-            }
-        }
-    }
-);
-
-define_class!(
-    // SAFETY: NSTableRowView allows subclassing; the one override has the signature AppKit
-    // declares.
-    #[unsafe(super = NSTableRowView)]
-    #[thread_kind = MainThreadOnly]
-    #[name = "SOVQuietRow"]
-    struct QuietRow;
-
-    impl QuietRow {
-        /// The chosen row stays in the grey of a sidebar's selection while the list has the
-        /// keyboard too, as the chosen mailbox is in Mail: filled with the accent colour it
-        /// is as loud as the page's main button beside it.
-        #[unsafe(method(isEmphasized))]
-        fn is_emphasized(&self) -> bool {
-            false
         }
     }
 );
@@ -596,16 +503,6 @@ impl Controller {
     }
 }
 
-/// What the list shows on a row.
-struct Line {
-    kind: Row,
-    title: String,
-    /// The row is a word that is bookmarked.
-    marked: bool,
-    /// For the day's row: the days to choose from as they are named, and the one shown.
-    days: Option<(Vec<String>, usize)>,
-}
-
 /// Does `then` once the click in hand is done with. For a control in a row of the list
 /// whose action builds the list again: the row's views, the control among them, go with the
 /// old list, and the control is still sending its action.
@@ -615,37 +512,6 @@ fn after_the_click(then: impl FnOnce(MainThreadMarker) + Send + 'static) {
             then(mtm);
         }
     });
-}
-
-fn line(row: NSInteger) -> Option<Line> {
-    with_state(|state| {
-        let kind = *state.rows.get(usize::try_from(row).ok()?)?;
-        let report = state.report.as_ref();
-        let title = report_model::row_title(report, &state.lists, &local_date(now_ms()), state.settings.report_words as usize, kind);
-        let marked = report_model::row_word(report, &state.lists, kind).is_some_and(|word| state.marked.contains(&word));
-        let days = (kind == Row::Day && state.day_titles.len() > 1).then(|| (state.day_titles.clone(), state.day_chosen));
-        Some(Line { kind, title, marked, days })
-    })?
-}
-
-fn row_is(row: NSInteger, what: fn(Row) -> bool) -> bool {
-    with_state(|state| usize::try_from(row).ok().and_then(|row| state.rows.get(row)).is_some_and(|row| what(*row))).unwrap_or(false)
-}
-
-fn is_heading(row: NSInteger) -> bool {
-    row_is(row, Row::is_heading)
-}
-
-fn is_place(row: NSInteger) -> bool {
-    row_is(row, Row::is_place)
-}
-
-fn ns(text: &str) -> Retained<NSString> {
-    NSString::from_str(text)
-}
-
-fn activate(constraints: &[Retained<NSLayoutConstraint>]) {
-    NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(constraints));
 }
 
 /// The toolbar from its leading edge: the line that follows the sidebar's edge (what comes
@@ -660,431 +526,6 @@ fn toolbar_ids() -> Retained<NSArray<NSString>> {
 /// One of the toolbar's own items; the system's (the separator, the space) it makes itself.
 fn toolbar_item(id: &str) -> Option<Retained<NSToolbarItem>> {
     TOOLS.with(|tools| tools.borrow().iter().find(|(name, _)| *name == id).map(|(_, item)| item.clone()))
-}
-
-/// Two symbols side by side that each do something when pressed: back and forward, smaller
-/// and larger. `spoken` is what VoiceOver calls each.
-fn pair(mtm: MainThreadMarker, controller: &Controller, symbols: [&str; 2], spoken: [&str; 2], action: Sel) -> Retained<NSSegmentedControl> {
-    let pair = NSSegmentedControl::new(mtm);
-    pair.setSegmentCount(2);
-    pair.setTrackingMode(NSSegmentSwitchTracking::Momentary);
-    for (segment, (symbol, spoken)) in symbols.into_iter().zip(spoken).enumerate() {
-        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(symbol), Some(&ns(spoken)));
-        pair.setImage_forSegment(image.as_deref(), segment as NSInteger);
-        pair.setToolTip_forSegment(Some(&ns(spoken)), segment as NSInteger);
-        pair.setWidth_forSegment(34.0, segment as NSInteger);
-    }
-    // SAFETY: the controller implements the action and outlives the control.
-    unsafe {
-        pair.setTarget(target(controller));
-        pair.setAction(Some(action));
-    }
-    pair
-}
-
-/// A toolbar item that shows `view`.
-fn tool(mtm: MainThreadMarker, id: &str, label: &str, view: &NSView) -> Retained<NSToolbarItem> {
-    let item = NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(mtm), &ns(id));
-    item.setLabel(&ns(label));
-    item.setPaletteLabel(&ns(label));
-    item.setView(Some(view));
-    item
-}
-
-/// One of the list's two tables, in the sidebar's own style; `spoken` is what VoiceOver
-/// calls it.
-fn list_table(mtm: MainThreadMarker, controller: &Controller, spoken: &str) -> Retained<NSTableView> {
-    let this = ListTable::alloc(mtm).set_ivars(());
-    // SAFETY: NSTableView's designated initializer, with a frame it resizes itself.
-    let table: Retained<ListTable> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
-    let table = table.into_super();
-    let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), &ns("word"));
-    table.addTableColumn(&column);
-    table.setHeaderView(None);
-    table.setStyle(NSTableViewStyle::SourceList);
-    // The height a sidebar's rows have at the system's medium size, as in Mail and the Finder.
-    table.setRowHeight(28.0);
-    table.setFloatsGroupRows(false);
-    // Each of the two is without a selection while the place chosen is in the other.
-    table.setAllowsEmptySelection(true);
-    table.setAccessibilityLabel(Some(&ns(spoken)));
-    // SAFETY: the controller implements the action and outlives the table.
-    unsafe {
-        table.setTarget(target(controller));
-        table.setAction(Some(sel!(rowClicked:)));
-    }
-    // SAFETY: the controller outlives the table (both live in OPEN).
-    unsafe {
-        table.setDataSource(Some(ProtocolObject::from_ref(controller)));
-        table.setDelegate(Some(ProtocolObject::from_ref(controller)));
-    }
-    table
-}
-
-/// A line of the list, as a sidebar of the Mac's own apps sets one (Mail, the Finder): a
-/// small grey heading over each group; an anchor with its symbol before it; and the words,
-/// which are the person's own and set in the page's serif face. A bookmarked word has the
-/// bookmark at its trailing edge. The day's row has the chooser of the day there, and the
-/// row under a day's words is the button that lengthens the list.
-fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &Line) -> Retained<NSView> {
-    let cell = NSTableCellView::new(mtm);
-    let symbol = |name: &str, spoken: Option<&str>| {
-        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), spoken.map(ns).as_deref())?;
-        let view = NSImageView::imageViewWithImage(&image, mtm);
-        view.setTranslatesAutoresizingMaskIntoConstraints(false);
-        cell.addSubview(&view);
-        Some(view)
-    };
-    if shown.kind == Row::More {
-        let more = button(mtm, controller, &shown.title, None, sel!(limitChanged:), &shown.title);
-        more.setBordered(false);
-        more.setFont(Some(&NSFont::systemFontOfSize(12.0)));
-        more.setContentTintColor(Some(&NSColor::controlAccentColor()));
-        more.setTranslatesAutoresizingMaskIntoConstraints(false);
-        cell.addSubview(&more);
-        activate(&[
-            more.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), 2.0),
-            more.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
-        ]);
-        return Retained::into_super(cell);
-    }
-
-    let label = NSTextField::labelWithString(&ns(&shown.title), mtm);
-    if shown.kind.is_heading() {
-        // SAFETY: a constant of AppKit.
-        // The grey is AppKit's: it colours the words of a group row itself, as in the
-        // Finder's sidebar, and darkens them with Increase Contrast.
-        label.setFont(Some(&NSFont::systemFontOfSize_weight(11.0, unsafe { NSFontWeightSemibold })));
-    } else if shown.kind.is_content() {
-        // SAFETY: a constant of AppKit.
-        label.setFont(Some(&serif(14.0, unsafe { NSFontWeightRegular }, false)));
-    } else {
-        label.setFont(Some(&NSFont::systemFontOfSize(13.0)));
-    }
-    label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    label.setTranslatesAutoresizingMaskIntoConstraints(false);
-    cell.addSubview(&label);
-    // SAFETY: the label is a subview of the cell, which keeps it.
-    unsafe { cell.setTextField(Some(&label)) };
-
-    // The leading edge: the anchor's symbol, then the words; a word alone starts where an
-    // anchor's words do not, as in a sidebar whose folders have symbols and whose tags have none.
-    // The symbols stand in a column, each in its middle, and the column is placed so that
-    // the widest of them begins on the line the words under them begin on.
-    let leading = match shown.kind.symbol().and_then(|name| symbol(name, None)) {
-        Some(image) => {
-            // Decoration beside the name: VoiceOver reads the name.
-            hide_from_voiceover(&image);
-            image.setContentTintColor(Some(&NSColor::controlAccentColor()));
-            // SAFETY: the image view is a subview of the cell, which keeps it.
-            unsafe { cell.setImageView(Some(&image)) };
-            activate(&[
-                image.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), -0.5),
-                image.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
-                image.widthAnchor().constraintEqualToConstant(20.0),
-            ]);
-            label.leadingAnchor().constraintEqualToAnchor_constant(&image.trailingAnchor(), 8.5)
-        }
-        None => label.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), 2.0),
-    };
-
-    // The trailing edge: the day's chooser, or a word's bookmark, or nothing.
-    let trailing: Option<Retained<NSView>> = if let Some((days, chosen)) = &shown.days {
-        // A pull-down whose face is the two chevrons: the row says which day, this chooses another.
-        let chooser = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), NSRect::ZERO, true);
-        chooser.setBordered(false);
-        chooser.setControlSize(NSControlSize::Small);
-        chooser.addItemWithTitle(&ns(""));
-        if let (Some(face), Some(image)) =
-            (chooser.itemAtIndex(0), NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("chevron.up.chevron.down"), None))
-        {
-            face.setImage(Some(&image));
-        }
-        if let Some(cell) = chooser.cell().and_then(|cell| cell.downcast::<objc2_app_kit::NSPopUpButtonCell>().ok()) {
-            cell.setArrowPosition(objc2_app_kit::NSPopUpArrowPosition::NoArrow);
-        }
-        if let Some(menu) = chooser.menu() {
-            for (index, day) in days.iter().enumerate() {
-                let item = objc2_app_kit::NSMenuItem::new(mtm);
-                item.setTitle(&ns(day));
-                item.setState(if index == *chosen { objc2_app_kit::NSControlStateValueOn } else { objc2_app_kit::NSControlStateValueOff });
-                menu.addItem(&item);
-            }
-        }
-        // SAFETY: the controller implements the action and outlives the control.
-        unsafe {
-            chooser.setTarget(target(controller));
-            chooser.setAction(Some(sel!(dayChanged:)));
-        }
-        chooser.setAccessibilityLabel(Some(&ns("Choose the day")));
-        chooser.setToolTip(Some(&ns("Choose the day")));
-        chooser.setTranslatesAutoresizingMaskIntoConstraints(false);
-        cell.addSubview(&chooser);
-        activate(&[chooser.widthAnchor().constraintEqualToConstant(24.0)]);
-        Some(Retained::into_super(Retained::into_super(Retained::into_super(chooser))))
-    } else if shown.marked {
-        symbol("bookmark.fill", Some("bookmarked")).map(|mark| {
-            mark.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
-            mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithScale(objc2_app_kit::NSImageSymbolScale::Small)));
-            Retained::into_super(Retained::into_super(mark))
-        })
-    } else {
-        None
-    };
-    let mut constraints = vec![leading, label.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor())];
-    match &trailing {
-        Some(view) => constraints.extend([
-            label.trailingAnchor().constraintLessThanOrEqualToAnchor_constant(&view.leadingAnchor(), -4.0),
-            view.trailingAnchor().constraintEqualToAnchor_constant(&cell.trailingAnchor(), -2.0),
-            view.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
-        ]),
-        None => constraints.push(label.trailingAnchor().constraintLessThanOrEqualToAnchor_constant(&cell.trailingAnchor(), -2.0)),
-    }
-    activate(&constraints);
-    Retained::into_super(cell)
-}
-
-/// Gives one of a page's buttons an edge and a shadow, and the page's main one the accent
-/// colour: among lines of text a plain button's flat grey capsule reads, from a little
-/// away, as one more label.
-fn raised(button: &NSButton, main: bool) {
-    // Glass and a tint's prominence came with macOS 26. Before it a push button has an edge
-    // of its own, and the main one takes the accent as its bezel's colour.
-    if button.respondsToSelector(sel!(setTintProminence:)) {
-        button.setBezelStyle(NSBezelStyle::Glass);
-        if main {
-            button.setTintProminence(NSTintProminence::Primary);
-        }
-    } else if main {
-        button.setBezelColor(Some(&NSColor::controlAccentColor()));
-    }
-}
-
-fn target(controller: &Controller) -> Option<&AnyObject> {
-    Some(controller)
-}
-
-fn button(
-    mtm: MainThreadMarker,
-    controller: &Controller,
-    title: &str,
-    symbol: Option<&str>,
-    action: Sel,
-    spoken: &str,
-) -> Retained<NSButton> {
-    // SAFETY: the controller implements `action` and outlives the button (both live in OPEN).
-    let button = unsafe { NSButton::buttonWithTitle_target_action(&ns(title), target(controller), Some(action), mtm) };
-    if let Some(image) = symbol.and_then(|name| NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), None)) {
-        button.setImage(Some(&image));
-        button.setImagePosition(if title.is_empty() {
-            NSCellImagePosition::ImageOnly
-        } else {
-            NSCellImagePosition::ImageLeading
-        });
-    }
-    // A button with words on it is called by them, by VoiceOver and by Voice Control alike
-    // ("Click Practice"); what it does is the sentence that follows. One with a symbol alone
-    // is called by what it does, and says so under the pointer.
-    // Left alone, a button with a symbol is called by the symbol's own description
-    // ("volume high").
-    if title.is_empty() {
-        button.setAccessibilityLabel(Some(&ns(spoken)));
-        button.setToolTip(Some(&ns(spoken)));
-    } else {
-        button.setAccessibilityLabel(Some(&ns(title)));
-        if spoken != title {
-            button.setAccessibilityHelp(Some(&ns(spoken)));
-        }
-    }
-    button
-}
-
-/// The system's serif face, the one a dictionary's entries are set in.
-fn serif(size: f64, weight: NSFontWeight, italic: bool) -> Retained<NSFont> {
-    let plain = NSFont::systemFontOfSize_weight(size, weight);
-    // SAFETY: a constant of AppKit.
-    let mut descriptor = plain.fontDescriptor().fontDescriptorWithDesign(unsafe { NSFontDescriptorSystemDesignSerif });
-    if italic {
-        // The traits asked for replace the ones it has, its weight among them.
-        // SAFETY: a constant of AppKit.
-        let heavy = weight >= unsafe { NSFontWeightSemibold };
-        let traits = if heavy {
-            NSFontDescriptorSymbolicTraits::TraitItalic | NSFontDescriptorSymbolicTraits::TraitBold
-        } else {
-            NSFontDescriptorSymbolicTraits::TraitItalic
-        };
-        descriptor = descriptor.map(|upright| upright.fontDescriptorWithSymbolicTraits(traits));
-    }
-    descriptor.and_then(|descriptor| NSFont::fontWithDescriptor_size(&descriptor, size)).unwrap_or(plain)
-}
-
-/// The label over a part of the page: small, grey and spaced out, as over a dictionary's
-/// "phrases" and "origin".
-fn heading(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
-    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&text.to_uppercase()));
-    let whole = NSRange::new(0, string.length());
-    // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
-    unsafe {
-        string.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize_weight(11.0, NSFontWeightSemibold), whole);
-        string.addAttribute_value_range(NSKernAttributeName, &NSNumber::new_f64(0.6), whole);
-    }
-    let label = NSTextField::labelWithAttributedString(&string, mtm);
-    label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    label
-}
-
-/// A hairline, under a heading.
-fn rule(mtm: MainThreadMarker) -> Retained<NSBox> {
-    let line = NSBox::new(mtm);
-    line.setBoxType(NSBoxType::Separator);
-    line
-}
-
-/// A label of the plain face: what the page says about the entry, not the entry.
-fn text(mtm: MainThreadMarker, text: &str, size: f64, secondary: bool) -> Retained<NSTextField> {
-    let label = NSTextField::wrappingLabelWithString(&ns(text), mtm);
-    label.setFont(Some(&NSFont::systemFontOfSize(size * SCALE.get())));
-    label.setSelectable(true);
-    if secondary {
-        label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    }
-    label
-}
-
-/// Text to be read, in the serif face.
-fn prose(mtm: MainThreadMarker, text: &str, size: f64, italic: bool) -> Retained<NSTextField> {
-    let label = NSTextField::wrappingLabelWithString(&ns(text), mtm);
-    // SAFETY: a constant of AppKit.
-    label.setFont(Some(&serif(size * SCALE.get(), unsafe { NSFontWeightRegular }, italic)));
-    label.setSelectable(true);
-    label
-}
-
-/// A person's own sentence, set as a dictionary sets its examples, with the page's word
-/// heavier where it was said, as a dictionary sets the headword in an example: marked by
-/// its weight, not by colour. The underline is kept for the sound that came out weak.
-fn sentence_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>, size: f64) -> Retained<NSTextField> {
-    let label = prose(mtm, text, size, true);
-    let Some((start, length)) = mark else { return label };
-    let size = size * SCALE.get();
-    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
-    let whole = NSRange::new(0, string.length());
-    if start + length > whole.length {
-        return label;
-    }
-    // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
-    // and the ranges are inside the string.
-    unsafe {
-        string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, true), whole);
-        string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightBold, true), NSRange::new(start, length));
-    }
-    label.setAttributedStringValue(&string);
-    label
-}
-
-fn row_of(mtm: MainThreadMarker, views: &[&NSView], spacing: f64, alignment: NSLayoutAttribute) -> Retained<NSStackView> {
-    let row = NSStackView::new(mtm);
-    row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-    row.setAlignment(alignment);
-    row.setSpacing(spacing);
-    for view in views {
-        row.addArrangedSubview(view);
-    }
-    row
-}
-
-/// The headword, heavy and in the serif face, as a dictionary sets it.
-fn headword(mtm: MainThreadMarker, title: &str) -> Retained<NSTextField> {
-    let label = NSTextField::wrappingLabelWithString(&ns(title), mtm);
-    // SAFETY: a constant of AppKit.
-    label.setFont(Some(&serif(30.0 * SCALE.get(), unsafe { NSFontWeightBold }, false)));
-    label.setSelectable(true);
-    label
-}
-
-/// The word's sounds, grey and in the serif face like the pronunciation beside a headword,
-/// with the one to work on heavier and underlined (not by colour alone).
-fn sounds_line(mtm: MainThreadMarker, text: &str, marks: &[(usize, usize)], size: f64) -> Retained<NSTextField> {
-    let size = size * SCALE.get();
-    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
-    let whole = NSRange::new(0, string.length());
-    // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
-    // and the ranges are inside the string.
-    unsafe {
-        string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, false), whole);
-        for (start, length) in marks.iter().copied().filter(|(start, length)| start + length <= whole.length) {
-            let range = NSRange::new(start, length);
-            string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightBold, false), range);
-            string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(1), range);
-        }
-    }
-    let label = NSTextField::labelWithAttributedString(&string, mtm);
-    label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    label.setSelectable(true);
-    label
-}
-
-/// A round play button without a frame, in the accent colour: the one beside a sentence.
-fn play_button(mtm: MainThreadMarker, controller: &Controller, action: Sel, spoken: &str) -> Retained<NSButton> {
-    let play = button(mtm, controller, "", Some("play.circle.fill"), action, spoken);
-    play.setBordered(false);
-    // SAFETY: a constant of AppKit.
-    let larger = NSImageSymbolConfiguration::configurationWithPointSize_weight(22.0, unsafe { NSFontWeightRegular });
-    play.setSymbolConfiguration(Some(&larger));
-    play.setContentTintColor(Some(&NSColor::controlAccentColor()));
-    play
-}
-
-/// The numbers of the progress page, side by side: each large, with what it counts under
-/// it. A number that is a part of a goal has the system's round gauge beside it.
-fn tiles(mtm: MainThreadMarker, tiles: &[Tile]) -> Retained<NSStackView> {
-    let row = NSStackView::new(mtm);
-    row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-    row.setAlignment(NSLayoutAttribute::Top);
-    row.setDistribution(objc2_app_kit::NSStackViewDistribution::FillEqually);
-    row.setSpacing(12.0);
-    for tile in tiles {
-        let column = NSStackView::new(mtm);
-        column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-        column.setAlignment(NSLayoutAttribute::Leading);
-        column.setSpacing(2.0);
-        let value = NSTextField::labelWithString(&ns(&tile.value), mtm);
-        // SAFETY: a constant of AppKit.
-        value.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(24.0, unsafe { NSFontWeightSemibold })));
-        value.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        match tile.part {
-            Some(part) => {
-                let gauge = NSProgressIndicator::new(mtm);
-                gauge.setStyle(NSProgressIndicatorStyle::Spinning);
-                gauge.setControlSize(NSControlSize::Small);
-                gauge.setIndeterminate(false);
-                gauge.setMinValue(0.0);
-                gauge.setMaxValue(1.0);
-                gauge.setDoubleValue(part);
-                // The number beside it says the same; twice is once too often for VoiceOver.
-                gauge.setAccessibilityElement(false);
-                column.addArrangedSubview(&row_of(mtm, &[&**value as &NSView, &**gauge as &NSView], 8.0, NSLayoutAttribute::CenterY));
-            }
-            None => column.addArrangedSubview(&value),
-        }
-        let label = heading(mtm, &tile.label);
-        label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        column.addArrangedSubview(&label);
-        let detail = NSTextField::wrappingLabelWithString(&ns(&tile.detail), mtm);
-        detail.setFont(Some(&NSFont::systemFontOfSize(11.0)));
-        detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        column.addArrangedSubview(&detail);
-        // One thing to VoiceOver, read as a line of text: "3 days in a row. Longest: 5 days."
-        for part in column.arrangedSubviews().iter() {
-            hide_from_voiceover(&part);
-        }
-        column.setAccessibilityElement(true);
-        // SAFETY: a constant of AppKit.
-        column.setAccessibilityRole(Some(unsafe { objc2_app_kit::NSAccessibilityStaticTextRole }));
-        column.setAccessibilityLabel(Some(&ns(&format!("{} {}. {}.", tile.value, tile.label, tile.detail))));
-        row.addArrangedSubview(&column);
-    }
-    row
 }
 
 /// The day weeks begin on, as the person's Mac has it.
@@ -1160,212 +601,6 @@ fn speech_of(state: &State, standing: &Standing) -> Option<Speech> {
     Some(report_model::speech(&trend, report_model::engine_of(standing, state.settings.scorer), &hour_name, state.settings.retention_days, rated_ever))
 }
 
-/// A row of words side by side, each a choice of one: the spans of the chart, the orders
-/// of the bookmarks. `spoken` is what VoiceOver calls the whole.
-fn choice(mtm: MainThreadMarker, controller: &Controller, names: &[&str], chosen: usize, action: Sel, spoken: &str) -> Retained<NSSegmentedControl> {
-    let choice = NSSegmentedControl::new(mtm);
-    choice.setSegmentCount(names.len() as NSInteger);
-    choice.setTrackingMode(NSSegmentSwitchTracking::SelectOne);
-    for (segment, name) in names.iter().enumerate() {
-        choice.setLabel_forSegment(&ns(name), segment as NSInteger);
-    }
-    choice.setSelectedSegment(chosen as NSInteger);
-    // SAFETY: the controller implements the action and outlives the control.
-    unsafe {
-        choice.setTarget(target(controller));
-        choice.setAction(Some(action));
-    }
-    choice.setAccessibilityLabel(Some(&ns(spoken)));
-    choice
-}
-
-/// Over the chart of speech: how much time it holds, and the stretch shown with the way to
-/// the one before and the one after.
-fn speech_controls(mtm: MainThreadMarker, controller: &Controller, speech: &Speech) -> Retained<NSStackView> {
-    let names: Vec<&str> = Span::ALL.iter().map(|span| report_model::span_name(*span)).collect();
-    let chosen = Span::ALL.iter().position(|span| *span == speech.span).unwrap_or(0);
-    let spans = choice(mtm, controller, &names, chosen, sel!(spanChanged:), "How much time the chart holds");
-    let whole = report_model::span_name(speech.span).to_lowercase();
-    let steps = pair(
-        mtm,
-        controller,
-        ["chevron.left", "chevron.right"],
-        [&format!("The {whole} before"), &format!("The {whole} after")],
-        sel!(periodStep:),
-    );
-    steps.setEnabled_forSegment(speech.earlier, 0);
-    steps.setEnabled_forSegment(speech.later, 1);
-    let period = NSTextField::labelWithString(&ns(&speech.period), mtm);
-    // SAFETY: a constant of AppKit.
-    period.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold })));
-    period.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    row_of(mtm, &[&**spans as &NSView, &**steps as &NSView, &**period as &NSView], 12.0, NSLayoutAttribute::CenterY)
-}
-
-/// The rating of the stretch shown, set large, with a dot of its colour and what it is of.
-fn speech_value(mtm: MainThreadMarker, speech: &Speech) -> Retained<NSStackView> {
-    let value = NSTextField::labelWithString(&ns(&speech.value), mtm);
-    // SAFETY: a constant of AppKit.
-    value.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(34.0, unsafe { NSFontWeightSemibold })));
-    let detail = NSTextField::labelWithString(&ns(&speech.detail), mtm);
-    detail.setFont(Some(&NSFont::systemFontOfSize(12.0)));
-    detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    detail.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    let mut views: Vec<Retained<NSView>> = vec![Retained::into_super(Retained::into_super(value))];
-    if let Some(grade) = speech.grade {
-        let dot = NSTextField::labelWithString(&ns("●"), mtm);
-        dot.setFont(Some(&NSFont::systemFontOfSize(13.0)));
-        dot.setTextColor(Some(&chart::graded(grade)));
-        // The number beside it says what the colour repeats.
-        hide_from_voiceover(&dot);
-        views.push(Retained::into_super(Retained::into_super(dot)));
-    }
-    views.push(Retained::into_super(Retained::into_super(detail)));
-    let parts: Vec<&NSView> = views.iter().map(|view| &**view).collect();
-    let row = row_of(mtm, &parts, 8.0, NSLayoutAttribute::FirstBaseline);
-    // One thing to VoiceOver: "84, average of the week".
-    for part in row.arrangedSubviews().iter() {
-        hide_from_voiceover(&part);
-    }
-    row.setAccessibilityElement(true);
-    // SAFETY: a constant of AppKit.
-    row.setAccessibilityRole(Some(unsafe { objc2_app_kit::NSAccessibilityStaticTextRole }));
-    row.setAccessibilityLabel(Some(&ns(&format!("{}, {}", speech.value, speech.detail.replace(" · ", ", ")))));
-    row
-}
-
-/// How many words the page of bookmarks sets side by side: fewer as the text grows.
-fn glossary_columns() -> usize {
-    if SCALE.get() > 1.25 { 2 } else { 3 }
-}
-
-/// The order of the bookmarked words, over them.
-fn order_control(mtm: MainThreadMarker, controller: &Controller, glossary: &Glossary) -> Retained<NSSegmentedControl> {
-    let names: Vec<&str> = history::WordOrder::ALL.iter().map(|order| report_model::order_name(*order)).collect();
-    let chosen = history::WordOrder::ALL.iter().position(|order| *order == glossary.order).unwrap_or(0);
-    choice(mtm, controller, &names, chosen, sel!(orderChanged:), "The order of the words")
-}
-
-/// One line of the page of bookmarks: words side by side in columns of one width, each a
-/// button that opens the word's page, with the rating of its practice after it. `first` is
-/// the place of the line's first word among all of them.
-fn glossary_line(mtm: MainThreadMarker, controller: &Controller, words: &[report_model::GlossaryWord], first: usize) -> Retained<NSStackView> {
-    let line = NSStackView::new(mtm);
-    line.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-    line.setAlignment(NSLayoutAttribute::FirstBaseline);
-    line.setDistribution(objc2_app_kit::NSStackViewDistribution::FillEqually);
-    line.setSpacing(16.0);
-    for column in 0..glossary_columns() {
-        let Some(word) = words.get(column) else {
-            // An empty place keeps the columns of a short line where the others have them.
-            line.addArrangedSubview(&NSView::new(mtm));
-            continue;
-        };
-        let open = button(mtm, controller, &word.word, None, sel!(openWord:), &word.word);
-        open.setBordered(false);
-        // In the colour of text: a button without a frame would set its words in grey.
-        let title = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&word.word));
-        let whole = NSRange::new(0, title.length());
-        // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
-        unsafe {
-            title.addAttribute_value_range(NSFontAttributeName, &serif(16.0 * SCALE.get(), NSFontWeightRegular, false), whole);
-            title.addAttribute_value_range(objc2_app_kit::NSForegroundColorAttributeName, &NSColor::labelColor(), whole);
-        }
-        open.setAttributedTitle(&title);
-        open.setTag((first + column) as NSInteger);
-        open.setAccessibilityLabel(Some(&ns(&word.spoken)));
-        open.setAccessibilityHelp(Some(&ns("Opens the word's page")));
-        let mut parts: Vec<Retained<NSView>> = vec![Retained::into_super(Retained::into_super(open))];
-        if let (Some(score), Some(grade)) = (&word.score, word.grade) {
-            let dot = NSTextField::labelWithString(&ns("●"), mtm);
-            dot.setFont(Some(&NSFont::systemFontOfSize(8.0)));
-            dot.setTextColor(Some(&chart::graded(grade)));
-            let number = NSTextField::labelWithString(&ns(score), mtm);
-            number.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(11.0 * SCALE.get(), 0.0)));
-            number.setTextColor(Some(&NSColor::secondaryLabelColor()));
-            // The button says the rating with the word.
-            hide_from_voiceover(&dot);
-            hide_from_voiceover(&number);
-            parts.push(Retained::into_super(Retained::into_super(dot)));
-            parts.push(Retained::into_super(Retained::into_super(number)));
-        }
-        let views: Vec<&NSView> = parts.iter().map(|view| &**view).collect();
-        let cell = row_of(mtm, &views, 4.0, NSLayoutAttribute::FirstBaseline);
-        // The word and its number stay together at the cell's leading edge.
-        cell.setDistribution(objc2_app_kit::NSStackViewDistribution::GravityAreas);
-        let filler = NSView::new(mtm);
-        filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
-        cell.addArrangedSubview(&filler);
-        line.addArrangedSubview(&cell);
-    }
-    line
-}
-
-/// Takes `view` and everything in it out of what VoiceOver stops on: for the parts of
-/// something that is read as one.
-fn hide_from_voiceover(view: &NSView) {
-    view.setAccessibilityElement(false);
-    if let Some(cell) = view.downcast_ref::<NSControl>().and_then(NSControl::cell) {
-        cell.setAccessibilityElement(false);
-    }
-    for inner in view.subviews().iter() {
-        hide_from_voiceover(&inner);
-    }
-}
-
-/// Views one under another from their leading edge, each with the space after it.
-fn column_of(mtm: MainThreadMarker, views: &[(&NSView, f64)]) -> Retained<NSStackView> {
-    let column = NSStackView::new(mtm);
-    column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-    column.setAlignment(NSLayoutAttribute::Leading);
-    column.setSpacing(0.0);
-    for (view, space_after) in views {
-        column.addArrangedSubview(view);
-        column.setCustomSpacing_afterView(*space_after, view);
-    }
-    column
-}
-
-/// What a practice try came to, as it stands under the buttons: the verdict; for a try
-/// that was scored, the word's sounds as under the headword, marked as this try came out
-/// (the verdict names them in words, for a reader who cannot see the marks); and, on a
-/// `page`, what to do about them on the next try, set as the page's own advice is, a size
-/// down.
-fn try_views(mtm: MainThreadMarker, outcome: &Outcome, page: Option<&Page>) -> Retained<NSStackView> {
-    let mut views: Vec<(Retained<NSTextField>, f64)> = vec![(prose(mtm, &report_model::outcome_text(outcome), 15.0, false), 6.0)];
-    if let Outcome::Scored(attempt) = outcome {
-        let (sounds, marks) = report_model::attempt_sounds(attempt);
-        views.push((sounds_line(mtm, &sounds, &marks, 16.0), 12.0));
-        for (name, how) in page.map(|page| report_model::attempt_advice(attempt, page)).unwrap_or_default() {
-            let lead = prose(mtm, &name, 15.0, false);
-            // SAFETY: a constant of AppKit.
-            lead.setFont(Some(&serif(15.0 * SCALE.get(), unsafe { NSFontWeightSemibold }, false)));
-            views.push((lead, 2.0));
-            views.push((prose(mtm, &how, 15.0, false), 10.0));
-        }
-    }
-    let views: Vec<(&NSView, f64)> = views.iter().map(|(view, space)| (&***view as &NSView, *space)).collect();
-    column_of(mtm, &views)
-}
-
-/// Has VoiceOver say `text` now: for what appears on the page by itself, some seconds
-/// after a button was pressed. Nothing is said to anyone who has no VoiceOver on.
-fn announce(window: &NSWindow, text: &str) {
-    // SAFETY: constants of AppKit; the keys are the announcement's own, with a string and
-    // a priority number as their values, and the element is a window.
-    unsafe {
-        let keys: [&NSString; 2] = [objc2_app_kit::NSAccessibilityAnnouncementKey, objc2_app_kit::NSAccessibilityPriorityKey];
-        let priority = NSNumber::new_isize(objc2_app_kit::NSAccessibilityPriorityLevel::High.0);
-        let values: [&AnyObject; 2] = [&ns(text), &priority];
-        let info = objc2_foundation::NSDictionary::from_slices(&keys, &values);
-        objc2_app_kit::NSAccessibilityPostNotificationWithUserInfo(
-            window,
-            objc2_app_kit::NSAccessibilityAnnouncementRequestedNotification,
-            Some(&info),
-        );
-    }
-}
-
 /// A day and a time of day, for a sentence among those of many days.
 fn day_clock(at: UnixMillis) -> String {
     format!("{}, {}", local_time(at).format("%-d %b"), crate::app::clock(at))
@@ -1436,24 +671,6 @@ fn page_now(state: &State) -> Page {
     }
 }
 
-/// What a page is laid out from: what it says, and what the window knows beside that.
-struct Shown {
-    page: Page,
-    /// Whether the page's word is bookmarked; `None` on a page that is no word's.
-    marked: Option<bool>,
-    /// Whether the microphone is open for a try, and whether a try's result is on its way.
-    recording: bool,
-    awaited: bool,
-    /// The last try of the page's word that has its result.
-    attempt: Option<Outcome>,
-    /// The best try kept of the page's word: its rating, and when it was made.
-    best: Option<(f64, UnixMillis)>,
-    /// How much larger than it comes the page's text is set.
-    scale: f64,
-    /// The engine chosen: the one a try is scored by.
-    scorer: ScorerKind,
-}
-
 /// Makes the place chosen the page shown, and gives what it is laid out from.
 fn page_shown(state: &mut State) -> Shown {
     settle_speech(state);
@@ -1471,290 +688,6 @@ fn page_shown(state: &mut State) -> Shown {
         best: state.best.as_ref().map(|best| (best.rating, best.made_at)),
         scale: report_model::text_scale(state.settings.text_size),
         scorer,
-    }
-}
-
-/// The page's column while it is filled, from the top down.
-struct Column<'a> {
-    mtm: MainThreadMarker,
-    stack: &'a NSStackView,
-    controller: &'a Controller,
-}
-
-impl Column<'_> {
-    /// Puts `view` under what is there, with `space_after` it.
-    fn add(&self, view: &NSView, space_after: f64) {
-        self.stack.addArrangedSubview(view);
-        self.stack.setCustomSpacing_afterView(space_after, view);
-        // No wider than the page, so that text wraps instead of running off its edge, and
-        // no wider than a column that reads well.
-        activate(&[
-            view.widthAnchor().constraintLessThanOrEqualToAnchor_constant(&self.stack.widthAnchor(), -2.0 * MARGIN),
-            view.widthAnchor().constraintLessThanOrEqualToConstant(COLUMN),
-        ]);
-    }
-
-    /// The same, as wide as the column: for a line under a heading.
-    fn add_wide(&self, view: &NSView, space_after: f64) {
-        self.add(view, space_after);
-        let wide = view.widthAnchor().constraintEqualToConstant(COLUMN);
-        wide.setPriority(700.0);
-        activate(&[wide]);
-    }
-
-    /// Sets what was added last `space` from what comes next.
-    fn space(&self, space: f64) {
-        if let Some(above) = self.stack.arrangedSubviews().lastObject() {
-            self.stack.setCustomSpacing_afterView(space, &above);
-        }
-    }
-
-    /// A part of the page: its label, a line under it, then what it holds.
-    fn part(&self, title: &str) {
-        self.space(26.0);
-        self.add(&heading(self.mtm, title), 5.0);
-        self.add_wide(&rule(self.mtm), 12.0);
-    }
-}
-
-/// Lays `shown` out in the page's column, in place of what was there.
-fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &Controller, shown: &Shown) {
-    let old = stack.arrangedSubviews().to_vec();
-    for view in &old {
-        stack.removeArrangedSubview(view);
-        view.removeFromSuperview();
-    }
-    // The button that asked for this page is among them, and is still sending its action.
-    crate::form::release_later(old);
-
-    SCALE.set(shown.scale);
-    let column = Column { mtm, stack, controller };
-    let page = &shown.page;
-    title_line(&column, page, shown.marked);
-    column.add(&text(mtm, &page.summary, 13.0, true), 18.0);
-    if let Some(speech) = &page.speech {
-        speech_part(&column, speech);
-    }
-    if let Some(glossary) = &page.glossary {
-        glossary_part(&column, glossary);
-    }
-    if !page.tiles.is_empty() {
-        column.add_wide(&tiles(mtm, &page.tiles), 4.0);
-    }
-    buttons(&column, shown);
-    if page.practice.is_some() {
-        column.add_wide(&try_room(mtm, shown), 12.0);
-    }
-    for section in &page.sections {
-        section_part(&column, section);
-    }
-    if !page.sentences.is_empty() {
-        sentences_part(&column, &page.sentences);
-    }
-    SCALE.set(1.0);
-}
-
-/// The headword with its sounds beside it, on one line of writing, and the bookmark after
-/// them.
-fn title_line(column: &Column, page: &Page, marked: Option<bool>) {
-    let mtm = column.mtm;
-    let title = headword(mtm, &page.title);
-    let mut line: Vec<Retained<NSView>> = vec![Retained::into_super(Retained::into_super(title.clone()))];
-    if let Some((sounds, marks)) = &page.sounds {
-        let sounds = sounds_line(mtm, sounds, marks, 19.0);
-        // In a narrow window it is the sounds that give way.
-        sounds.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        sounds.setContentCompressionResistancePriority_forOrientation(250.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
-        line.push(Retained::into_super(Retained::into_super(sounds)));
-    }
-    if let Some(marked) = marked {
-        let (symbol, spoken) = if marked { ("bookmark.fill", "Remove the bookmark") } else { ("bookmark", "Bookmark this word") };
-        let mark = button(mtm, column.controller, "", Some(symbol), sel!(toggleBookmark:), spoken);
-        mark.setBordered(false);
-        // SAFETY: a constant of AppKit.
-        mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(17.0, unsafe { NSFontWeightRegular })));
-        let tint = if marked { NSColor::controlAccentColor() } else { NSColor::secondaryLabelColor() };
-        mark.setContentTintColor(Some(&tint));
-        line.push(Retained::into_super(Retained::into_super(mark)));
-    }
-    if line.len() == 1 {
-        column.add(&title, 6.0);
-    } else {
-        let parts: Vec<&NSView> = line.iter().map(|view| &**view).collect();
-        column.add(&row_of(mtm, &parts, 14.0, NSLayoutAttribute::FirstBaseline), 6.0);
-    }
-}
-
-/// The chart of speech: what it holds and of when, its rating set large, the chart, and
-/// what the number is.
-fn speech_part(column: &Column, speech: &Speech) {
-    let mtm = column.mtm;
-    column.part("Your speech");
-    column.add_wide(&speech_controls(mtm, column.controller, speech), 10.0);
-    column.add(&speech_value(mtm, speech), 4.0);
-    let chart = ChartView::new(mtm, speech.chart.clone());
-    chart.setTranslatesAutoresizingMaskIntoConstraints(false);
-    activate(&[chart.heightAnchor().constraintEqualToConstant(speech.chart.height())]);
-    column.add_wide(&chart, 8.0);
-    column.add(&text(mtm, &speech.note, 11.0, true), 22.0);
-}
-
-/// The bookmarked words: their order, then the words under their letters, or in one run.
-fn glossary_part(column: &Column, glossary: &Glossary) {
-    let mtm = column.mtm;
-    column.add(&order_control(mtm, column.controller, glossary), 6.0);
-    let mut at = 0;
-    for group in &glossary.groups {
-        if let Some(letter) = &group.letter {
-            column.space(22.0);
-            let letter = prose(mtm, letter, 22.0, false);
-            // SAFETY: a constant of AppKit.
-            letter.setFont(Some(&serif(22.0 * SCALE.get(), unsafe { NSFontWeightBold }, false)));
-            column.add(&letter, 3.0);
-            column.add_wide(&rule(mtm), 8.0);
-        } else {
-            column.space(16.0);
-        }
-        for line in group.words.chunks(glossary_columns()) {
-            column.add_wide(&glossary_line(mtm, column.controller, line, at), 6.0);
-            at += line.len();
-        }
-    }
-}
-
-/// Two rows of buttons. To listen: the Mac's voice and the person's own, out of what they
-/// really said. To practise: a try, that try again, and the best try kept.
-fn buttons(column: &Column, shown: &Shown) {
-    let (mtm, controller, page, recording) = (column.mtm, column.controller, &shown.page, shown.recording);
-    let mut listen: Vec<Retained<NSButton>> = Vec::new();
-    if let Some(say) = &page.say {
-        let spoken = format!("Hear {say} said by the Mac");
-        listen.push(button(mtm, controller, "Hear It", Some("speaker.wave.2.fill"), sel!(hearIt:), &spoken));
-    }
-    if page.hear_word && !page.sentences.is_empty() {
-        let mine = button(mtm, controller, "Hear Yourself", Some("person.wave.2.fill"), sel!(hearMine:), "Hear how you said it");
-        mine.setTag(-1);
-        listen.push(mine);
-    }
-    let mut practise: Vec<Retained<NSButton>> = Vec::new();
-    if page.practice.is_some() {
-        let (title, symbol, spoken) = if recording {
-            ("Stop", "stop.fill", "Stop recording")
-        } else {
-            ("Practice", "mic.fill", "Record yourself saying the word")
-        };
-        practise.push(button(mtm, controller, title, Some(symbol), sel!(practice:), spoken));
-        if matches!(shown.attempt, Some(Outcome::Scored(_))) {
-            let again = button(mtm, controller, "Hear That Try", Some("play.fill"), sel!(hearTry:), "Hear the try you just made");
-            // It keeps its place while the next try is recorded, so the row does not move.
-            again.setEnabled(!recording);
-            practise.push(again);
-        }
-        if let Some((rating, made_at)) = shown.best {
-            let which = format!("{:.0} of 100, on {}", rating * 100.0, local_time(made_at).format("%-d %b"));
-            let button = button(mtm, controller, "Hear Best Try", Some("star.fill"), sel!(hearBest:), &format!("Hear your best try: {which}"));
-            button.setToolTip(Some(&ns(&format!("Your best try: {which}"))));
-            practise.push(button);
-        }
-    }
-    let rows: Vec<&Vec<Retained<NSButton>>> = [&listen, &practise].into_iter().filter(|row| !row.is_empty()).collect();
-    for (index, row) in rows.iter().enumerate() {
-        for button in row.iter() {
-            button.setControlSize(NSControlSize::Large);
-            raised(button, button.action() == Some(sel!(practice:)));
-        }
-        let mut line: Vec<Retained<NSView>> = row.iter().map(|button| Retained::into_super(Retained::into_super(button.clone()))).collect();
-        if recording && row.iter().any(|button| button.action() == Some(sel!(practice:))) {
-            // Stop is as wide as Practice was, so the buttons after it stay where they are.
-            let before = button(mtm, controller, "Practice", Some("mic.fill"), sel!(practice:), "");
-            before.setControlSize(NSControlSize::Large);
-            raised(&before, true);
-            activate(&[row[0].widthAnchor().constraintEqualToConstant(before.fittingSize().width)]);
-            // Said beside the button: under it is the last try, which stays to be read.
-            let listening = NSTextField::labelWithString(&ns("Listening… say the word."), mtm);
-            listening.setTextColor(Some(&NSColor::secondaryLabelColor()));
-            line.push(Retained::into_super(Retained::into_super(listening)));
-        }
-        let line: Vec<&NSView> = line.iter().map(|view| &**view).collect();
-        column.add(&row_of(mtm, &line, 10.0, NSLayoutAttribute::CenterY), if index + 1 == rows.len() { 14.0 } else { 8.0 });
-    }
-}
-
-/// Under the buttons, a practice try's result, in room that is kept for it: as high as the
-/// longest verdict this word can have and its line of sounds, whatever is in it, so that
-/// the page under it stays where it is while tries come and go. Only a try with advice
-/// under it, which a good one has none of, takes more and moves the page down.
-fn try_room(mtm: MainThreadMarker, shown: &Shown) -> Retained<NSView> {
-    let room = NSView::new(mtm);
-    let fullest = try_views(mtm, &Outcome::Scored(report_model::fullest_try(&shown.page, shown.scorer)), None);
-    // Only its height is wanted: it is not drawn, clicked or read out.
-    fullest.setHidden(true);
-    let result = match (&shown.attempt, shown.awaited) {
-        (Some(outcome), _) => try_views(mtm, outcome, Some(&shown.page)),
-        (None, true) => column_of(mtm, &[]),
-        (None, false) => {
-            let hint = NSTextField::wrappingLabelWithString(&ns("Press Practice and say the word. Its rating and the sounds to work on appear here."), mtm);
-            hint.setTextColor(Some(&NSColor::secondaryLabelColor()));
-            column_of(mtm, &[(&hint, 0.0)])
-        }
-    };
-    // The last try stands back until the next one, said or being said, has its result.
-    result.setAlphaValue(if shown.awaited { 0.5 } else { 1.0 });
-    let tight = room.heightAnchor().constraintEqualToConstant(0.0);
-    tight.setPriority(1.0);
-    let mut constraints = vec![tight];
-    for column in [&fullest, &result] {
-        column.setTranslatesAutoresizingMaskIntoConstraints(false);
-        room.addSubview(column);
-        constraints.extend([
-            column.leadingAnchor().constraintEqualToAnchor(&room.leadingAnchor()),
-            column.trailingAnchor().constraintEqualToAnchor(&room.trailingAnchor()),
-            column.topAnchor().constraintEqualToAnchor(&room.topAnchor()),
-            column.bottomAnchor().constraintLessThanOrEqualToAnchor(&room.bottomAnchor()),
-        ]);
-    }
-    activate(&constraints);
-    room
-}
-
-/// A headed part of the page: the name of what it is about, a chart, and its text.
-fn section_part(column: &Column, section: &Section) {
-    let mtm = column.mtm;
-    column.part(&section.heading);
-    if let Some(lead) = &section.lead {
-        let lead = prose(mtm, lead, 17.0, false);
-        // SAFETY: a constant of AppKit.
-        lead.setFont(Some(&serif(17.0 * SCALE.get(), unsafe { NSFontWeightSemibold }, false)));
-        column.add(&lead, 4.0);
-    }
-    if let Some(chart) = &section.chart {
-        let view = ChartView::new(mtm, chart.clone());
-        view.setTranslatesAutoresizingMaskIntoConstraints(false);
-        activate(&[view.heightAnchor().constraintEqualToConstant(chart.height())]);
-        column.add_wide(&view, 8.0);
-    }
-    if !section.text.is_empty() {
-        column.add(&prose(mtm, &section.text, 16.0, false), 10.0);
-    }
-}
-
-/// Where the word was said: each sentence with the button that plays it.
-fn sentences_part(column: &Column, sentences: &[Sentence]) {
-    let mtm = column.mtm;
-    column.part("Where you said it");
-    for (index, sentence) in sentences.iter().enumerate() {
-        let play = play_button(mtm, column.controller, sel!(hearMine:), "Play the sentence as you said it");
-        play.setTag(index as NSInteger);
-        // Among several play buttons, VoiceOver says which sentence each one plays.
-        play.setAccessibilityLabel(Some(&ns(&format!("Play: {}", sentence.text))));
-        let words = NSStackView::new(mtm);
-        words.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-        words.setAlignment(NSLayoutAttribute::Leading);
-        words.setSpacing(3.0);
-        // A person's own sentence, set as a dictionary sets its examples.
-        words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, 16.0));
-        words.addArrangedSubview(&text(mtm, &sentence.source, 11.0, true));
-        column.add(&row_of(mtm, &[&**play as &NSView, &**words as &NSView], 10.0, NSLayoutAttribute::Top), 14.0);
     }
 }
 
@@ -1809,48 +742,6 @@ fn visit() {
     if let Some((back, forward)) = can {
         views.nav.setEnabled_forSegment(back, 0);
         views.nav.setEnabled_forSegment(forward, 1);
-    }
-}
-
-/// Has the two tables read their rows again and puts the selection where the state has
-/// it. A table whose rows changed under its selection tells of that, and of the selection
-/// put back; neither is a place the person went to.
-fn reload_list(views: &Views, selected: Option<usize>) {
-    RELOADING.set(true);
-    views.head.reloadData();
-    views.table.reloadData();
-    RELOADING.set(false);
-    // The anchors stand as tall as their rows. A search has none: then their table keeps
-    // no room, and is out of the way of the keyboard and of VoiceOver.
-    let anchors = views.head.numberOfRows();
-    let height = if anchors > 0 { views.head.rectOfRow(anchors - 1).max().y } else { 0.0 };
-    views.head_height.setConstant(height);
-    views.head.setHidden(anchors == 0);
-    select(views, selected);
-}
-
-/// Shows the selection on `row` of the list, in the table that has it, and on none in the
-/// other. Not a place the person went to: the tables' telling of it is not heard.
-fn select(views: &Views, row: Option<usize>) {
-    let chosen = row.and_then(|row| shown_in(views, row));
-    let was = RELOADING.replace(true);
-    for table in [&views.head, &views.table] {
-        match chosen.filter(|(holder, _)| std::ptr::eq(*holder, &**table)) {
-            Some((_, at)) => table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(at as usize), false),
-            // SAFETY: an action of the table's own, which takes any sender or none.
-            None => unsafe { table.deselectAll(None) },
-        }
-    }
-    RELOADING.set(was);
-    // The keyboard goes with the selection: left in the table that has just lost it, the
-    // arrow keys would start from nowhere.
-    let Some((holder, _)) = chosen else { return };
-    let other = if std::ptr::eq(holder, &*views.head) { &views.table } else { &views.head };
-    let has_keyboard = views.window.firstResponder().is_some_and(|responder| {
-        std::ptr::eq(Retained::as_ptr(&responder).cast::<AnyObject>(), Retained::as_ptr(other).cast::<AnyObject>())
-    });
-    if has_keyboard {
-        views.window.makeFirstResponder(Some(holder));
     }
 }
 
