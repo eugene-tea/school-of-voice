@@ -99,6 +99,8 @@ struct Recording {
     /// At [`CLIP_RATE`].
     pcm: Vec<f32>,
     peak: f32,
+    /// What the device had lost before this recording began.
+    lost_before: u64,
 }
 
 pub struct Engine {
@@ -165,7 +167,7 @@ impl Engine {
             Command::PurgeNow => self.purge(now),
             Command::Shutdown => {
                 // Told apart from a pause: what was said so far is kept.
-                self.finish(now);
+                self.finish();
                 return;
             }
         }
@@ -190,10 +192,10 @@ impl Engine {
             recording.pull(self.audio.as_mut());
             if let Some(err) = self.audio.take_error() {
                 self.problem(format!("The microphone stopped: {err}"));
-                self.finish(now);
+                self.finish();
             } else if recording.pcm.len() >= self.settings.max_clip_secs as usize * CLIP_RATE as usize {
                 // Cut here; `reconcile` starts the next clip while the tool is still listening.
-                self.finish(now);
+                self.finish();
             }
         }
         self.reconcile(now);
@@ -202,16 +204,17 @@ impl Engine {
         }
     }
 
-    /// How long the service may sleep when nothing else wakes it. `None`: for good.
-    pub fn sleep(&self, now: UnixMillis) -> Option<Duration> {
+    /// How long the service may sleep when nothing else wakes it: a step while recording,
+    /// else until a pause runs out or the purge is due.
+    pub fn sleep(&self, now: UnixMillis) -> Duration {
         if self.recording.is_some() {
-            return Some(TICK);
+            return TICK;
         }
         let mut wake = self.next_purge;
         if let Pause::Until { at } = self.settings.pause {
             wake = wake.min(at);
         }
-        Some(Duration::from_millis((wake - now).max(0) as u64))
+        Duration::from_millis((wake - now).max(0) as u64)
     }
 
     fn reconcile(&mut self, now: UnixMillis) {
@@ -242,14 +245,14 @@ impl Engine {
             // The verdict is a meeting only once no dictation is left. The dictation's clip
             // ends with the dictation, and what follows is the meeting's, under its name.
             (Some(Verdict::Meeting { app, trigger }), Some(false)) => {
-                self.finish(now);
+                self.finish();
                 self.start(Some(app.clone()), trigger.clone(), front, true, now);
             }
             // Recording goes on for the app it began for, whoever else joins.
             (Some(Verdict::Record { .. } | Verdict::Meeting { .. }), Some(_)) | (_, None) => {}
             // Among the rest: the headphones came off in a meeting. What follows would have
             // the others in it.
-            (_, Some(_)) => self.finish(now),
+            (_, Some(_)) => self.finish(),
         }
 
         let status = match (&self.recording, pause, verdict) {
@@ -287,6 +290,7 @@ impl Engine {
                     raw: Vec::new(),
                     pcm: Vec::new(),
                     peak: 0.0,
+                    lost_before: self.audio.dropped_samples(),
                 });
             }
             Err(err) => self.problem(format!("The microphone could not be opened: {err}")),
@@ -294,12 +298,16 @@ impl Engine {
     }
 
     /// Ends the recording, if any, and keeps it as a clip when there is speech in it.
-    fn finish(&mut self, _now: UnixMillis) {
+    fn finish(&mut self) {
         let Some(mut recording) = self.recording.take() else { return };
         self.audio.stop();
         recording.pull(self.audio.as_mut());
         recording.resampler.finish(&mut recording.pcm);
         let recorded_ms = samples_to_ms(recording.pcm.len());
+        let lost = self.audio.dropped_samples().saturating_sub(recording.lost_before);
+        if lost > 0 {
+            tracing::warn!(lost, recorded_ms, "the device gave samples faster than they were taken; the clip has gaps");
+        }
 
         match self.keep(&recording) {
             Ok(Ok(clip)) => (self.events)(Event::ClipSaved { clip }),
@@ -471,11 +479,7 @@ pub fn spawn(deps: Deps) -> Result<CaptureHandle> {
                 Err(err) => engine.problem(format!("The microphone cannot be watched: {err}")),
             }
             loop {
-                let now = now_ms();
-                let input = match engine.sleep(now) {
-                    Some(wait) => rx.recv_timeout(wait),
-                    None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                };
+                let input = rx.recv_timeout(engine.sleep(now_ms()));
                 let now = now_ms();
                 match input {
                     Ok(Input::Holders(holders)) => engine.set_holders(holders, now),
@@ -930,7 +934,7 @@ mod tests {
         let mut rig = rig();
         rig.engine.command(Command::Pause(Pause::Until { at: T0 + 60_000 }), T0);
         assert_eq!(rig.statuses().last(), Some(&Status::Paused { until: Some(T0 + 60_000) }));
-        assert_eq!(rig.engine.sleep(T0), Some(Duration::from_millis(60_000)));
+        assert_eq!(rig.engine.sleep(T0), Duration::from_millis(60_000));
         assert_eq!(
             Db::open(&rig.paths.db()).unwrap().load_settings().unwrap().pause,
             Pause::Until { at: T0 + 60_000 }
