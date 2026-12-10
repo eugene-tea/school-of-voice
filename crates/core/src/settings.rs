@@ -33,7 +33,7 @@ pub struct Settings {
     pub whisper_model: String,
     /// The engine that scores the night's clips and the practice tries. A value this build
     /// does not know reads as the first engine.
-    #[serde(deserialize_with = "known_scorer")]
+    #[serde(deserialize_with = "known")]
     pub scorer: ScorerKind,
     /// How many words the report puts forward for a day.
     pub report_words: u32,
@@ -59,8 +59,10 @@ pub struct Settings {
     /// How large a page's text is set: steps from the size it comes in, smaller below 0.
     pub text_size: i32,
     /// How much time the chart of speech holds when it is opened.
+    #[serde(deserialize_with = "known")]
     pub speech_span: crate::trend::Span,
     /// The order the bookmarked words are listed in.
+    #[serde(deserialize_with = "known")]
     pub bookmarks_order: crate::history::WordOrder,
 }
 
@@ -95,9 +97,15 @@ impl Default for Settings {
 /// The smallest and the largest step of [`Settings::text_size`].
 pub const TEXT_SIZES: (i32, i32) = (-2, 6);
 
-fn known_scorer<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<ScorerKind, D::Error> {
-    let id = String::deserialize(deserializer)?;
-    Ok(ScorerKind::from_id(&id).unwrap_or_default())
+/// A choice among a few names. A name this build does not know reads as the default: with
+/// settings a newer build wrote, the rest must still load, or nothing could be recorded.
+fn known<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 impl Settings {
@@ -155,7 +163,8 @@ impl Settings {
 /// `HH:MM` as (hour, minute).
 pub fn parse_clock(text: &str) -> Option<(u32, u32)> {
     let (h, m) = text.split_once(':')?;
-    if h.len() != 2 || m.len() != 2 {
+    // Digits alone: a number may be written with a sign, and a clock may not.
+    if h.len() != 2 || m.len() != 2 || !text.bytes().all(|byte| byte.is_ascii_digit() || byte == b':') {
         return None;
     }
     let (h, m) = (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?);
@@ -257,6 +266,20 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_a_newer_build_wrote_reads_as_the_default_and_the_rest_still_loads() {
+        let stored = r#"{"speech_span":"decade","bookmarks_order":"newest","scorer":7,"record_meetings":true}"#;
+        let settings: Settings = serde_json::from_str(stored).unwrap();
+        assert_eq!(settings.speech_span, crate::trend::Span::default());
+        assert_eq!(settings.bookmarks_order, crate::history::WordOrder::default());
+        assert_eq!(settings.scorer, ScorerKind::default());
+        assert!(settings.record_meetings);
+
+        let kept = r#"{"speech_span":"year","bookmarks_order":"lowest"}"#;
+        let settings: Settings = serde_json::from_str(kept).unwrap();
+        assert_eq!((settings.speech_span, settings.bookmarks_order), (crate::trend::Span::Year, crate::history::WordOrder::Lowest));
+    }
+
+    #[test]
     fn a_history_is_kept_and_nothing_leaves_the_mac_until_asked() {
         let settings = Settings::default();
         assert!(settings.keep_history && !settings.history_copy && !settings.show_in_dock);
@@ -284,6 +307,7 @@ mod tests {
         assert_eq!(parse_clock("23:59"), Some((23, 59)));
         assert_eq!(parse_clock("24:00"), None);
         assert_eq!(parse_clock("2:00"), None);
+        assert_eq!(parse_clock("+2:+5"), None);
         assert_eq!(parse_clock("night"), None);
         let settings = Settings { nightly_at: "25:99".into(), ..Settings::default() }.sanitized();
         assert_eq!(settings.nightly_at, "02:00");
