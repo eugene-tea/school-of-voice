@@ -29,15 +29,16 @@ where it stands and how to report a barrier.
   | ⌘0 | The report window |
   | ⌘, | Settings |
 
-  The arrow keys move through the sidebar. Settings, the report and the About panel work
-  with Full Keyboard Access.
+  The arrow keys move through the sidebar. The windows are built of the system's own
+  controls, which Full Keyboard Access reaches; the two controls inside the sidebar's rows
+  (the day's chooser and Show 20 Words) have the menu commands above.
 - **Voice Control.** A button is called by the words on it ("Click Practice").
 - **Light and dark.** Every colour is one of the system's, so each window follows the
   appearance of the Mac.
 - **Increase Contrast.** The system's greys darken, and the charts are drawn in the colour
   of text in place of the accent colour.
-- **Reduce Motion.** The Settings window takes the height of a pane at once. Nothing else
-  in the app moves.
+- **Reduce Motion.** The Settings window takes the height of a pane at once. The app has
+  no other animation of its own.
 - **Without colour.** Nothing is told by colour alone. The three states of the menu bar
   item differ by shape. The sound to work on is heavier and underlined. The levels are
   named.
