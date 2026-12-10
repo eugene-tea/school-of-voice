@@ -2,5 +2,7 @@
 *.log
 .DS_Store
 __pycache__/
+.venv/
 /tmp/
 /local.mk
+/.claude/worktrees/
