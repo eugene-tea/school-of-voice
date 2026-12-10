@@ -323,6 +323,12 @@ impl EnginePaths {
         serde_json::from_slice(&std::fs::read(self.marker()).ok()?).ok()
     }
 
+    /// Leaves word of a finished install, for [`EnginePaths::marked`] to find.
+    fn mark(&self, installed: &impl Serialize) -> Result<()> {
+        let marker = self.marker();
+        std::fs::write(&marker, serde_json::to_vec_pretty(installed)?).at(&marker)
+    }
+
     fn write_project(&self) -> Result<()> {
         let project = self.project();
         std::fs::create_dir_all(&project).at(&project)?;
@@ -364,15 +370,7 @@ pub fn install(paths: &EnginePaths, uv: &Path, launch: &Launch, say: &mut dyn Fn
     sync(paths, uv, launch)?;
 
     say("the models");
-    let mut sidecar = Sidecar::start(paths, &Launch { online: true, ..launch.clone() })?;
-    let prepared = sidecar.call(
-        json!({"op": "prepare", "whisper_model": launch.whisper_model}),
-        Duration::from_secs(3 * 3600),
-    )?;
-    let hello = sidecar.call(json!({"op": "hello"}), Duration::from_secs(120))?;
-    drop(sidecar);
-
-    let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
+    let (prepared, hello) = prepare(paths, launch, json!({"op": "prepare", "whisper_model": launch.whisper_model}))?;
     let installed = Installed {
         python: text(&hello, "python"),
         pronunciada: text(&hello, "pronunciada"),
@@ -381,8 +379,7 @@ pub fn install(paths: &EnginePaths, uv: &Path, launch: &Launch, say: &mut dyn Fn
         whisper_bytes: prepared["whisper_bytes"].as_u64().unwrap_or(0),
         scorer_bytes: prepared["scorer_bytes"].as_u64().unwrap_or(0),
     };
-    let marker = paths.marker();
-    std::fs::write(&marker, serde_json::to_vec_pretty(&installed)?).at(&marker)?;
+    paths.mark(&installed)?;
     Ok(installed)
 }
 
@@ -398,20 +395,27 @@ pub fn install_scorer(
     sync(paths, uv, launch)?;
 
     say("the model");
-    let mut sidecar = Sidecar::start(paths, &Launch { online: true, ..launch.clone() })?;
-    let prepared = sidecar.call(json!({"op": "prepare"}), Duration::from_secs(3 * 3600))?;
-    let hello = sidecar.call(json!({"op": "hello"}), Duration::from_secs(120))?;
-    drop(sidecar);
-
-    let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
+    let (prepared, hello) = prepare(paths, launch, json!({"op": "prepare"}))?;
     let installed = InstalledScorer {
         python: text(&hello, "python"),
         version: text(&hello, "openpronounce"),
         scorer_bytes: prepared["scorer_bytes"].as_u64().unwrap_or(0),
     };
-    let marker = paths.marker();
-    std::fs::write(&marker, serde_json::to_vec_pretty(&installed)?).at(&marker)?;
+    paths.mark(&installed)?;
     Ok(installed)
+}
+
+/// Has the engine process download what `request` names, in the one run that may open a
+/// connection, and then say what it is made of. Gives both answers.
+fn prepare(paths: &EnginePaths, launch: &Launch, request: Value) -> Result<(Value, Value)> {
+    let mut sidecar = Sidecar::start(paths, &Launch { online: true, ..launch.clone() })?;
+    let prepared = sidecar.call(request, Duration::from_secs(3 * 3600))?;
+    let hello = sidecar.call(json!({"op": "hello"}), Duration::from_secs(120))?;
+    Ok((prepared, hello))
+}
+
+fn text(answer: &Value, key: &str) -> String {
+    answer[key].as_str().unwrap_or_default().to_owned()
 }
 
 /// Has uv build the environment of `paths` from its lock file.
