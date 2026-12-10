@@ -233,13 +233,13 @@ every app has it. The menu bar item stays either way.
 **Settings…** in the menu (⌘, while a window of the app is in front) opens a window of
 three panes.
 
-- **General:** the microphone (the system's default unless you choose one), how long
-  recordings are kept (a day to a week, or two or three weeks), when the day's speech is
-  scored, and by which engine. When the engine chosen is not on the Mac, a row under it
-  says so and has **Install**. **Show in Finder** opens the folder of the recordings.
-  **Show in the Dock** and **Show Pause in the menu** are here too.
-- **Meetings:** **Record my side of meetings**, and whether where the sound goes now counts
-  as headphones. A line under them says what would happen to a meeting held now.
+- **General:** how long recordings are kept (a day to a week, or two or three weeks), when
+  the day's speech is scored, and by which engine. When the engine chosen is not on the
+  Mac, a row under it says so and has **Install**. **Show in Finder** opens the folder of
+  the recordings. **Show in the Dock** and **Show Pause in the menu** are here too.
+- **Audio:** the microphone (the system's default unless you choose one), **Record my side
+  of meetings**, and whether where the sound goes now counts as headphones. A line under
+  them says what would happen to a meeting held now.
 - **Progress:** the daily goal, **Keep a history of words**, **Keep a copy in iCloud
   Drive**, and **Clear…**.
 

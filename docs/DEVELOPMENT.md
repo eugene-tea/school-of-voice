@@ -52,7 +52,7 @@ cargo run -p school-of-voice -- mic
 | `icon DIR` | Draws the app icon into `DIR` in the sizes of an icon set. `make icon` runs it and makes `packaging/AppIcon.icns`, which is committed and which the bundle carries for systems before macOS 26. |
 | `icon-document DIR` | Writes the app icon into `DIR` as an Icon Composer document: `icon.json` and its layers as SVG. `make icon` runs it into `packaging/AppIcon.icon` and compiles that into `packaging/Assets.car` (needs Xcode 26 or later); both are committed. |
 | `window FILE [ROW [QUERY]] [--dark\|--light]` | Draws the report window into `FILE` as a PNG without showing it, on row `ROW` of its list, with `QUERY` searched for, in the appearance named (the Mac's own when none is). The picture holds a person's own words: keep it out of the repository. |
-| `settings FILE [PANE] [--dark\|--light]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general`, `meetings` or `progress`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
+| `settings FILE [PANE] [--dark\|--light]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general`, `audio` or `progress`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
 | `about FILE [--dark\|--light]` | Draws the About panel into `FILE` as a PNG. Outside a bundle it shows the crate's version and a plain icon. |
 | `voiceover report [ROW [QUERY]]`, `voiceover settings [PANE]`, `voiceover about` | Prints what the window hands to VoiceOver, a line for each thing it stops on: the kind, the name in double quotes, what it holds in single quotes, the help in brackets. A control without a name is marked `NO NAME` and the command fails. Run it after a change to a window. The output holds a person's own words. |
 
@@ -216,7 +216,7 @@ What this taught on 12-07, on the first four real clips:
 - [ ] A switch, a pop-up and the time each keep what they were set to after the window is
       closed and opened again, and after the app is quit and opened again.
 - [ ] A new time for the nightly run: the log says "nightly run scheduled" with it.
-- [ ] A Bluetooth headset put on while the Meetings pane shows: the row names the headset,
+- [ ] A Bluetooth headset put on while the Audio pane shows: the row names the headset,
       its switch is on, and the line under it says a meeting would be recorded.
 - [ ] The menu bar glyph has the colour of the items beside it in all four forms, over a
       light wallpaper and over a dark one.

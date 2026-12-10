@@ -503,16 +503,16 @@ In the shape of a Mac app's Settings: a toolbar of panes, one shown at a time, t
 titled after it and as tall as it. A pane is a column of rows: a title, a grey line that
 says what the setting does, and a standard control at the trailing edge.
 
-- **General:** the microphone, the days recordings are kept, the time of the nightly run,
-  the scoring engine, a button that shows the folder of the recordings in the Finder,
-  whether the app is in the Dock, and whether the menu offers to pause. While what the engine chosen
-  needs is not installed, a row under it says so and has an Install button; during the
-  install the row names each step beside a spinner, and a failure is shown there with its
-  reason. The app runs the install (`engines::install_missing`, one at a time whoever
-  asks) and the window only shows it.
-- **Meetings:** whether a person's own side of meetings is recorded, whether where the
-  sound goes now counts as headphones, and a line that says what would happen to a meeting
-  held now.
+- **General:** the days recordings are kept, a button that shows their folder in the
+  Finder, the time of the nightly run, the scoring engine, whether the app is in the Dock,
+  and whether the menu offers to pause. While what the engine chosen needs is not
+  installed, a row under it says so and has an Install button; during the install the row
+  names each step beside a spinner, and a failure is shown there with its reason. The app
+  runs the install (`engines::install_missing`, one at a time whoever asks) and the window
+  only shows it.
+- **Audio:** everything about sound in one place. The microphone, whether a person's own
+  side of meetings is recorded, whether where the sound goes now counts as headphones, and
+  a line that says what would happen to a meeting held now.
 - **Progress:** the daily goal, whether a history of words is kept, whether a copy of it
   goes to iCloud Drive (the row says where the file is, or that iCloud Drive is off, or in
   red why the last copy failed), and a button that clears the history after asking.

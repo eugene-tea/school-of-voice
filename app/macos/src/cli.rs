@@ -67,7 +67,7 @@ Looking closer:
                                      with QUERY searched for
   school-of-voice settings FILE [PANE] [--dark|--light]
                                      draw the Settings window into FILE (PNG), on PANE
-                                     (general, meetings, progress)
+                                     (general, audio, progress)
   school-of-voice about FILE [--dark|--light]
                                      draw the About panel into FILE (PNG)
   school-of-voice voiceover report [ROW [QUERY]] | settings [PANE] | about
@@ -700,8 +700,8 @@ fn settings_pane(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWi
     use crate::settings_window::{Microphone, Pane, SettingsValues, prepared};
     let pane = match args {
         [] => Pane::default(),
-        [pane] => Pane::from_id(pane).ok_or("the panes are general, meetings and progress")?,
-        _ => return Err("the Settings window takes one pane: general, meetings or progress".into()),
+        [pane] => Pane::from_id(pane).ok_or("the panes are general, audio and progress")?,
+        _ => return Err("the Settings window takes one pane: general, audio or progress".into()),
     };
     let microphones = input_devices()
         .unwrap_or_default()
@@ -736,7 +736,7 @@ fn window(args: &[String]) -> Outcome {
 }
 
 fn settings_window(args: &[String]) -> Outcome {
-    draw(args, "settings FILE [general|meetings|progress] [--dark|--light]", settings_pane)
+    draw(args, "settings FILE [general|audio|progress] [--dark|--light]", settings_pane)
 }
 
 fn about_panel(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWindow>, String> {

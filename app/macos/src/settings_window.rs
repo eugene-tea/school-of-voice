@@ -2,11 +2,11 @@
 //! of panes, one shown at a time, the window titled after it. Each pane is a plain form
 //! (`form.rs`).
 //!
-//! - **General:** the microphone, how long recordings are kept, when the day's speech is
-//!   scored and by which engine, the folder of the recordings, and whether the app is in
-//!   the Dock and its menu offers to pause.
-//! - **Meetings:** whether a person's own side of meetings is recorded, and whether where
-//!   the sound goes now counts as headphones.
+//! - **General:** how long recordings are kept and the folder they are in, when the day's
+//!   speech is scored and by which engine, and whether the app is in the Dock and its menu
+//!   offers to pause.
+//! - **Audio:** the microphone, whether a person's own side of meetings is recorded, and
+//!   whether where the sound goes now counts as headphones.
 //! - **Progress:** the day's goal, whether a history of words is kept, whether a copy of it
 //!   goes to iCloud Drive, and clearing it.
 //!
@@ -51,18 +51,18 @@ const WIDTH: f64 = 560.0;
 pub enum Pane {
     #[default]
     General,
-    Meetings,
+    Audio,
     Progress,
 }
 
 impl Pane {
-    pub const ALL: [Pane; 3] = [Pane::General, Pane::Meetings, Pane::Progress];
+    pub const ALL: [Pane; 3] = [Pane::General, Pane::Audio, Pane::Progress];
 
     /// Its toolbar item identifier.
     pub fn id(self) -> &'static str {
         match self {
             Pane::General => "general",
-            Pane::Meetings => "meetings",
+            Pane::Audio => "audio",
             Pane::Progress => "progress",
         }
     }
@@ -75,7 +75,7 @@ impl Pane {
     pub fn title(self) -> &'static str {
         match self {
             Pane::General => "General",
-            Pane::Meetings => "Meetings",
+            Pane::Audio => "Audio",
             Pane::Progress => "Progress",
         }
     }
@@ -84,7 +84,7 @@ impl Pane {
     fn symbol(self) -> &'static str {
         match self {
             Pane::General => "gearshape",
-            Pane::Meetings => "headphones",
+            Pane::Audio => "mic",
             Pane::Progress => "chart.line.uptrend.xyaxis",
         }
     }
@@ -743,11 +743,10 @@ fn time_field(mtm: MainThreadMarker, at: (u32, u32), target: &ActionTarget) -> R
     field
 }
 
-/// The General pane and its controls: the microphone, the retention, the time, the engine,
-/// and the switches of the Dock and of the menu's pauses.
+/// The General pane and its controls: the retention, the time, the engine, and the switches
+/// of the Dock and of the menu's pauses.
 type General = (
     Form,
-    Retained<NSPopUpButton>,
     Retained<NSPopUpButton>,
     Retained<NSDatePicker>,
     Retained<NSPopUpButton>,
@@ -761,32 +760,20 @@ fn scorer_index(scorer: ScorerKind) -> usize {
 
 fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> General {
     let mut form = Form::new(mtm, WIDTH);
-    let (items, selected) = microphone_items(&values.microphones, values.microphone.as_deref());
-    let microphone = form::popup(mtm, &items, selected, target, tag::MICROPHONE);
     let days: Vec<String> = RETENTIONS.iter().copied().map(retention_title).collect();
     let retention = form::popup(mtm, &days, retention_index(values.retention_days), target, tag::RETENTION);
     let nightly = time_field(mtm, values.nightly_at, target);
     let engines: Vec<String> = ScorerKind::ALL.iter().map(|kind| kind.name().to_owned()).collect();
     let scorer = form::popup(mtm, &engines, scorer_index(values.scorer), target, tag::SCORER);
-    for control in [&**microphone as &objc2_app_kit::NSControl, &**retention, &**nightly, &**scorer] {
+    for control in [&**retention as &objc2_app_kit::NSControl, &**nightly, &**scorer] {
         control.setEnabled(values.running);
     }
 
-    let mut microphone_row = Row::new("Microphone", Some(view(&microphone)));
-    if microphone_missing(values) {
-        microphone_row = microphone_row
-            .detail("The microphone chosen is not connected. Nothing is recorded until it is, or another is chosen.");
-        microphone_row.detail_color = Some(NSColor::systemRedColor());
-    } else {
-        microphone_row = microphone_row
-            .detail("Follow the system's default unless your dictation tool is set to another microphone.");
-    }
     let mut rows = Vec::new();
     if !values.running {
         rows.push(stopped_row());
     }
     rows.extend([
-        microphone_row,
         Row::new("Keep recordings for", Some(view(&retention))).detail(
             "Clips, what was said in them, how each word scored and the recordings of your best tries are removed \
              after this. A week unless you choose otherwise; three weeks is the longest. A shorter time takes \
@@ -827,7 +814,7 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
         ),
     ]);
     form.footnote("Recordings stay on this Mac.", None);
-    (form, microphone, retention, nightly, scorer, dock, pauses)
+    (form, retention, nightly, scorer, dock, pauses)
 }
 
 /// The Progress pane and its controls: the goal, the history and its copy.
@@ -875,18 +862,34 @@ fn progress(
     (form, goal, history, copy)
 }
 
-fn meetings(
-    mtm: MainThreadMarker,
-    values: &SettingsValues,
-    target: &ActionTarget,
-) -> (Form, Retained<NSSwitch>, Option<Retained<NSSwitch>>, Retained<NSTextField>) {
+/// The Audio pane and its controls: the microphone, the switch of the meetings, the switch
+/// that says the output is headphones (absent without an output), and the line under them.
+type Audio = (Form, Retained<NSPopUpButton>, Retained<NSSwitch>, Option<Retained<NSSwitch>>, Retained<NSTextField>);
+
+fn audio(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> Audio {
     let mut form = Form::new(mtm, WIDTH);
-    let meetings = form::switch(mtm, values.meetings, target, tag::MEETINGS);
-    meetings.setEnabled(values.running);
+    let (items, selected) = microphone_items(&values.microphones, values.microphone.as_deref());
+    let microphone = form::popup(mtm, &items, selected, target, tag::MICROPHONE);
+    microphone.setEnabled(values.running);
+    let mut microphone_row = Row::new("Microphone", Some(view(&microphone)));
+    if microphone_missing(values) {
+        microphone_row = microphone_row
+            .detail("The microphone chosen is not connected. Nothing is recorded until it is, or another is chosen.");
+        microphone_row.detail_color = Some(NSColor::systemRedColor());
+    } else {
+        microphone_row = microphone_row
+            .detail("Follow the system's default unless your dictation tool is set to another microphone.");
+    }
     let mut rows = Vec::new();
     if !values.running {
         rows.push(stopped_row());
     }
+    rows.push(microphone_row);
+    form.group(rows);
+
+    let meetings = form::switch(mtm, values.meetings, target, tag::MEETINGS);
+    meetings.setEnabled(values.running);
+    let mut rows = Vec::new();
     rows.push(Row::new("Record my side of meetings", Some(view(&meetings))).detail(MEETINGS_DETAIL));
     let headphones = values.output.as_ref().map(|output| {
         let headphones = form::switch(mtm, output.headphones, target, tag::HEADPHONES);
@@ -901,7 +904,7 @@ fn meetings(
     form.group(rows);
     let longest = NOW_LINES.iter().max_by_key(|line| line.len()).copied();
     let now = form.footnote(now_line(values.meetings, values.output.as_ref()), longest);
-    (form, meetings, headphones, now)
+    (form, microphone, meetings, headphones, now)
 }
 
 /// Builds every pane for `values`; returns them and their controls.
@@ -910,11 +913,11 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
         let (view, height) = form.finish();
         PaneView { pane, view: view.into_super(), height }
     };
-    let (general_form, microphone, retention, nightly, scorer, dock, pauses) = general(mtm, values, target);
-    let (meetings_form, meetings, headphones, now) = meetings(mtm, values, target);
+    let (general_form, retention, nightly, scorer, dock, pauses) = general(mtm, values, target);
+    let (audio_form, microphone, meetings, headphones, now) = audio(mtm, values, target);
     let (progress_form, goal, history, copy) = progress(mtm, values, target);
     let panes =
-        vec![pane(Pane::General, general_form), pane(Pane::Meetings, meetings_form), pane(Pane::Progress, progress_form)];
+        vec![pane(Pane::General, general_form), pane(Pane::Audio, audio_form), pane(Pane::Progress, progress_form)];
     let controls =
         Controls { microphone, retention, nightly, scorer, meetings, headphones, now, dock, pauses, goal, history, copy };
     (panes, controls)
@@ -1030,7 +1033,7 @@ fn install_pane(pane: Pane, animate: bool) {
     }
 }
 
-/// Shows fresh values on both panes: the controls change in place, or the panes are rebuilt
+/// Shows fresh values on every pane: the controls change in place, or the panes are rebuilt
 /// when their rows or words change. Values equal to the ones shown still set the controls:
 /// a click whose change could not be kept moved a control away from them.
 pub fn apply(values: SettingsValues) {
