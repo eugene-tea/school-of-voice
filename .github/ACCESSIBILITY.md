@@ -7,18 +7,17 @@ where it stands and how to report a barrier.
 
 - **VoiceOver.** The report's sidebar is two tables whose rows read by their words: the
   three rows that stay in sight, and the list under them that scrolls. A bookmarked word
-  says so, and the day's row has a **Choose the day** menu. On a word's
-  page each button is called by the words on it and adds what it does; the play button of
-  a sentence names its sentence. A chart reads as one sentence: what it shows, over how
-  many days, its first and last value. Each number of the Summary reads as one line with
-  what it counts. The chart of speech says its stretch, its average and its lowest and
-  highest bar; its choice of Day, Week, Month and Year and the choice of order on the
-  Bookmarks page are radio groups with names, and each word of that page is a button that
-  says the word and its rating. The result of a practice try is spoken when it arrives. In Settings a
-  switch or a pop-up reads the name of its row, then the row's explanation. The menu bar
-  item says in words whether it is waiting, recording, paused or not recording.
-- **Keyboard.** Everything in the report window has a menu command, so nothing needs a
-  pointer:
+  says so, and the day's row has a **Choose the day** menu. On a word's page each button
+  is called by the words on it and adds what it does; the play button of a sentence names
+  its sentence. A chart reads as one sentence: what it shows, over how many days, its
+  first and last value. Each number of the Summary reads as one line with what it counts.
+  The chart of speech says its stretch, its average and its lowest and highest bar; its
+  choice of Day, Week, Month and Year and the choice of order on the Bookmarks page are
+  radio groups with names, and each word of that page is a button that says the word and
+  its rating. The result of a practice try is spoken when it arrives. In Settings a switch
+  or a pop-up reads the name of its row, then the row's explanation. The menu bar item
+  says in words whether it is waiting, recording, paused or not recording.
+- **Keyboard.** What the report window does most has a menu command, with a key:
 
   | | |
   |---|---|
@@ -34,9 +33,9 @@ where it stands and how to report a barrier.
   | ⌘, | Settings |
 
   The arrow keys move through the sidebar, from its three fixed rows into the list under
-  them and back. The windows are built of the system's own
-  controls, which Full Keyboard Access reaches; the two controls inside the sidebar's rows
-  (the day's chooser and Show 20 Words) have the menu commands above.
+  them and back. The windows are built of the system's own controls, which Full Keyboard
+  Access reaches; the two controls inside the sidebar's rows (the day's chooser and Show
+  20 Words) have the menu commands above.
 - **Voice Control.** A button is called by the words on it ("Click Practice").
 - **Light and dark.** Every colour is one of the system's, so each window follows the
   appearance of the Mac.
@@ -66,8 +65,10 @@ where it stands and how to report a barrier.
   Increase Contrast is on. In the chart of speech the yellow bars of a middling day are
   faint there too, and in a month or a day by the hour no number is written over a bar:
   VoiceOver's sentence gives the average, the lowest and the highest, not every bar.
-- The choices over the chart of speech and on the Bookmarks page have no menu command;
-  they are reached with Full Keyboard Access or VoiceOver.
+- Some controls have no menu command and are reached with Full Keyboard Access or
+  VoiceOver: Hear Yourself, Hear That Try, Hear Best Try, the play button of a sentence,
+  the button at the sidebar's foot that scores the clips that wait, and the choices over
+  the chart of speech and on the Bookmarks page.
 - With the sound on speakers, what VoiceOver says during a practice try can end up in the
   recording of the try.
 - Practice is spoken. There is no other way to do it.

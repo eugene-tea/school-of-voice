@@ -14,7 +14,8 @@
 - **Zero interference.** Nothing is shown, played or asked during the day. Daytime work is
   saving clips and nothing else: no transcription, no scoring, no model in memory. While no
   dictation is going on the app sleeps: it does not poll. The engines run at night at
-  background priority, and during the day only while a person practises.
+  background priority, and during the day only when a person asks: for a practice try, or
+  with the button that scores the clips that wait.
 - **Delayed review.** All analysis runs at night; practice is optional.
 - **Fully local.** Audio, transcripts and sentences never leave the Mac. The network is for
   downloading engines and models, on request, and for nothing else: the engine process is
@@ -25,11 +26,10 @@
   and the recordings of best tries are deleted after a week (`DEFAULT_RETENTION_DAYS`).
   A person can shorten that, or lengthen it to two or three weeks and no further
   (`MAX_RETENTION_DAYS`); whatever the stored value says, the purge keeps nothing longer.
-  What stays is the history (below): numbers, kept until the person clears
-  them. The files are the ground truth: a clip file
-  older than the retention goes whether or not the database knows it. The data folder is
-  kept out of backups, and deleted rows are overwritten (`secure_delete`), not left in the
-  database file's free pages.
+  What stays is the history (below): numbers, kept until the person clears them. The files
+  are the ground truth: a clip file older than the retention goes whether or not the
+  database knows it. The data folder is kept out of backups, and deleted rows are
+  overwritten (`secure_delete`), not left in the database file's free pages.
 - **Other people are not recorded.** Call apps and browsers are blocked by default, by who
   holds the microphone and by what is in front. A person's own side of a meeting is
   recorded only when they asked for it, and only while the sound is on headphones, where
@@ -40,8 +40,8 @@
 - **Portable core.** Everything that is the same on every OS is in `crates/core`, written
   against the traits of `crates/platform`. An OS adds implementations of those traits and an
   app of its own with a native UI; it does not touch the core.
-- **Lean install.** The app is a few megabytes. Engines and models are downloaded at the
-  first launch, not shipped.
+- **Lean install.** The app is a few megabytes. Engines and models are downloaded when a
+  person asks for them, not shipped.
 - **Nothing private in the repo or the log.** No clips, no transcripts. The log says what
   the app did (a clip of so many seconds, for such an app), never what was said.
 
@@ -50,17 +50,20 @@
 ```
 app/macos            the macOS app: AppKit through objc2, and the subcommands
   status_item.rs       the menu bar item and its menu
+  glyph.rs             the menu bar glyph, drawn in code
+  icon.rs              the app icon, drawn in code (`make icon` makes its files of it)
   about.rs             the About panel: AppKit's own, with the version and the build
   look.rs              a window as a picture, light or dark, and what it hands to VoiceOver
-  glyph.rs             the menu bar glyph, drawn in code
   app.rs               NSApplication, the capture service's handle, the nightly timer
   report_window.rs     the report window: the list, a word's page, the buttons
   report_model.rs      what the window says, as plain data and plain words
+  chart.rs             a chart: a line or bars, drawn from plain data
   settings_window.rs   the Settings window: a toolbar of panes
   form.rs              that window's rows: a title, an explanation, a control
   sound.rs             playing a stretch of a clip; the Mac's voice
   practice.rs          a practice try: record a word, score it
   engines.rs           where the engines are on this Mac, and starting the nightly run
+  history_copy.rs      the history's copy in iCloud Drive
   mic_access.rs        asking for microphone access, and reading whether it was given
   cli.rs               the subcommands
 crates/core          the same on every OS
@@ -70,15 +73,20 @@ crates/core          the same on every OS
   engine.rs            the engines as two traits; the process that runs them; the install
   nightly.rs           the nightly run: clips to transcripts to scores
   report.rs            a day's scores sorted into levels
+  search.rs            a word or a phrase among the scores and the transcripts
   history.rs           what outlives the week: a word's days, a day's counts and rating
   trend.rs             the day's rating by the hour, the week, the month and the year
+  tries.rs             the best practice try of a word, as a recording
   sounds.rs            the sounds of English: how each is spelled and made
   db.rs, schema*.sql   coach.db
+  paths.rs             where things are in the data folder
   retention.rs         the purge
   settings.rs          what a person can change
 crates/platform      what the core needs from an OS, as traits; audio capture on cpal
 crates/platform-macos  Core Audio (who has the microphone), NSWorkspace (the app in front)
 scoring/             the Python side: the pinned packages and the script that calls them
+  openpronounce/       the same for the second scoring engine, apart from the first
+scripts/, packaging/ the bundle, signing, the DMG, a release (docs/RELEASING.md)
 ```
 
 The UI is native to each OS. On macOS it is AppKit driven from Rust, with standard controls,
@@ -168,7 +176,7 @@ that length.
 
 The transcriber (Whisper, through faster-whisper) and the scorer (Pronunciada) are the
 upstream packages as published. `scoring/pyproject.toml` pins one version of each and
-`scoring/uv.lock` the version and checksum of everything they pull in. The three files of
+`scoring/uv.lock` the version and checksum of everything they pull in. The files of
 `scoring/` are compiled into the app; the install writes them into the data folder, has uv
 build a Python environment from the lock there (with a Python of its own, so nothing else
 on the Mac can change it), and downloads the two models there. Deleting the folder removes
@@ -177,8 +185,11 @@ all of it.
 The app talks to `scoring/sidecar.py` over its standard input and output, a line of JSON
 each way. The script calls the two packages and hands back what they return: it judges
 nothing. It is started without the network unless the install is running, so a missing
-model is an error and never a download. An answer says whether a failure is this
-recording's (the run goes on) or the setup's (the run ends, and the clips wait).
+model is an error and never a download, and it keeps the models in the app's folder
+whatever the environment it was started in names. What a library prints goes to standard
+error, never into an answer. An answer says whether a failure is this request's (a
+recording that cannot be read; the run goes on) or the setup's (a model or a package that
+is missing; the run ends, and the clips wait).
 
 The core sees two traits, `Transcriber` and `Scorer`. Another engine, or one that runs in
 the app's own process, is a new implementation of a trait.
@@ -215,6 +226,12 @@ chosen every clip that has a transcript and no scores of that engine: the ones j
 transcribed, and after a change the ones only the other engine has scored. Transcripts are
 made once and serve both. A clip one engine scored and the other will not judge stays as it
 is, with a note (`clip_skips`) that the other has looked.
+
+Until the engine chosen has numbers of its own, what is shown is another engine's, under
+that engine's name: a day it has not scored (`report::engine_of`), the standing while it
+has no history (`history::load`), a word it has not rated. `ScorerKind::first` gives the
+order to look in, and the window says whose numbers they are (`report_model::borrowed`).
+Two engines' numbers are never put into one average or one chart.
 
 Measured on 2026-12-09, on twelve clips of the first person to use the app and on a voice of
 the Mac (59 single words, then 17 words said right and 18 near misses of them):
@@ -370,14 +387,19 @@ and forward before the title and, at the trailing edge, the size of the text and
   the summary, the day, named by its date, and the bookmarks. They stay in sight while
   the rest scrolls: the list is one (`rows`), shown in two tables, the anchors' and the
   one in the scroll view, with one selection between them and the arrow keys crossing
-  from one to the other. The day's row carries the
-  chooser of the day (a pull-down whose face is two chevrons), next to the words it chooses
-  among. Under them: the day's words by level, a button that lengthens the list to 20 or
-  shortens it to 10 when there are more than 10, the sounds that are habits, and the words
-  of the history to practise again. Words, sounds and sentences are the person's own
-  speech and are set in the page's serif face; a bookmarked word has the bookmark at its
-  trailing edge. Rows are 28 points high with small grey headings, as
-  in Mail and the Finder at the system's medium sidebar size.
+  from one to the other. The day's row carries the chooser of the day (a pull-down whose
+  face is two chevrons), next to the words it chooses among. Under them: the day's words
+  by level, a button that lengthens the list to 20 or shortens it to 10 when there are
+  more than 10, the sounds that are habits, and the words of the history to practise
+  again. Words, sounds and sentences are the person's own speech and are set in the
+  page's serif face; a bookmarked word has the bookmark at its trailing edge. Rows are 28
+  points high with small grey headings, as in Mail and the Finder at the system's medium
+  sidebar size.
+- **The sidebar's foot** (`report_model::footer`) stays under the list. It is empty when
+  there is nothing to do. While clips wait it is one button that says how many and scores
+  them now (**Score Today's 12 Clips** when all of them are today's); while what the
+  engine chosen needs is not installed it is a line that says so and **Install**; while
+  either runs it names the step or the clip in hand.
 - **A search** puts what it found in the list's place (`search.rs`): the words scored that
   hold what was typed (the word itself first, then those that begin with it, then the most
   said), and the sentences of the transcripts that hold the phrase, the newest first. A
@@ -432,7 +454,17 @@ the one to work on marked, how that sound is made, and the sentences it was said
   itself, the try says so. The grade is against the bar; the rating of the try before, by
   the same engine, is shown next to it and decides nothing, because the same recording can
   score differently through two microphones.
-
+- **Under a try, how to make the sounds it came out weak in**
+  (`report_model::attempt_advice`): for two sounds at most, and not for a sound the page
+  explains already. A try goes wrong in another sound than the day's speech did as often
+  as in the same one, and the name of a sound alone is no direction.
+- **The result has room kept for it under the buttons** (`report_model::fullest_try`): as
+  high as the longest verdict the word can have, with its line of sounds, so that the
+  page under it stays where it is while tries come and go. Only a try with advice takes
+  more. The last try stays there, dimmed, while the next one is said.
+- **The buttons** are in two rows, to listen and to practise. On macOS 26 and later they
+  are glass, and Practice, the page's main one, is tinted with the accent colour; before
+  it they are push buttons, and Practice takes the accent as its bezel's colour.
 - **The summary** is a page of the `Standing`. It opens with the chart of speech
   (`report_model::speech` over a `Trend`): a choice of Day, Week, Month and Year, the way
   to the stretch before and after, the stretch's rating set large, and bars on one scale
@@ -466,10 +498,11 @@ titled after it and as tall as it. A pane is a column of rows: a title, a grey l
 says what the setting does, and a standard control at the trailing edge.
 
 - **General:** the microphone, the days recordings are kept, the time of the nightly run,
-  the scoring engine, and whether the app is in the Dock. While what the engine chosen needs is not installed, a row under
-  it says so and has an Install button; during the install the row names each step beside
-  a spinner, and a failure is shown there with its reason. The app runs the install
-  (`engines::install_missing`, one at a time whoever asks) and the window only shows it.
+  the scoring engine, and whether the app is in the Dock. While what the engine chosen
+  needs is not installed, a row under it says so and has an Install button; during the
+  install the row names each step beside a spinner, and a failure is shown there with its
+  reason. The app runs the install (`engines::install_missing`, one at a time whoever
+  asks) and the window only shows it.
 - **Meetings:** whether a person's own side of meetings is recorded, whether where the
   sound goes now counts as headphones, and a line that says what would happen to a meeting
   held now.
@@ -507,9 +540,12 @@ window into a PNG without showing it.
 - **What arrives by itself is said.** The rating of a practice try comes seconds after the
   button was pressed; the window posts it as an announcement. Nothing is announced while a
   try is being recorded, since the microphone would hear it.
-- **The keyboard.** Whatever a control in the report window does, a menu entry does too
-  (`report_window::Command`), and the entry is offered only while the window can do it
-  (`report_window::offer`, through the menu target's `validateMenuItem:`).
+- **The keyboard.** What the report window does most, a menu entry does too
+  (`report_window::Command`: search, back and forward, the days, the length of the list,
+  the size of the text, Hear It, Practice, the bookmark), and the entry is offered only
+  while the window can do it (`report_window::offer`, through the menu target's
+  `validateMenuItem:`). The other buttons are standard controls, reached with Full
+  Keyboard Access.
 - **Colours** are the system's dynamic ones, resolved when drawn, so light, dark and
   Increase Contrast need no code; the one exception is a chart, which draws its values in
   the colour of text under Increase Contrast because an accent colour can be pale. The grey
@@ -554,6 +590,8 @@ white (seen 12-08).
 - **nightly**, **report-work**: the nightly run, started by the timer or from the report
   window. Writes transcripts and scores through a connection of its own, and holds
   `nightly.lock` so that two runs never overlap.
+- **install**: an install asked for in the Settings window (one asked for in the report
+  window runs on **report-work**). One at a time, whoever asks.
 - **practice**: one per try. Opens the microphone, records a word, has it scored.
 - **history**, **history copy**, **clear history**: short-lived, each with a connection of
   its own: taking scored days into the history at the start, bringing the copy up to date,
@@ -571,9 +609,9 @@ white (seen 12-08).
 `~/Library/Application Support/School of Voice/` (Application Support, so there is no
 file-access prompt): `coach.db`, `clips/YYYY-MM-DD/HHMMSS-mmm.opus`, `tries/<engine>/<word>.opus`
 (the best practice try of a word), `engines/` (the Python environment and the models) and
-`work/` (one recording at a time, while an engine reads it).
-Folders are 0700, files 0600. The log is `~/Library/Logs/School of Voice/YYYY-MM-DD.log` and
-is purged with everything else.
+`work/` (one recording at a time, while an engine reads it). Folders are 0700, files 0600.
+The log is `~/Library/Logs/School of Voice/YYYY-MM-DD.log`; a day's log goes after a week,
+whatever is chosen for the recordings, since it says nothing of what was said.
 
 | Table | Holds | Kept |
 | --- | --- | --- |
@@ -610,12 +648,12 @@ process tree.
   editor in front.
 - **Native UI instead of a web view.** AppKit from Rust, as a menu bar app this small
   should be, and no web runtime in the bundle. Other systems get their own native UI.
-- **No `pmset` wake.** It needs root. A launchd calendar job already runs at the next wake
-  when the Mac slept through its time, so "02:00 or the next wake" needs nothing more. On a
-  laptop the run will often happen in the morning; it must then run at background priority.
+- **No `pmset` wake and no launchd job.** The first needs root, and the app runs all day
+  anyway: a timer on the wall clock starts the run at its hour, or at the first wake after
+  it. On a laptop the run will often happen in the morning, so it runs at background
+  priority.
 - **Speech detection without a model, for now.** Silero through ONNX Runtime would add
-  about 20 MB to a 5 MB app for a job the level threshold does. whisper.cpp, which the
-  nightly run needs anyway, has Silero built in: that is the plan for it.
+  about 20 MB to an app of a few megabytes for a job the level threshold does.
 - **OpenPronounce's license.** Its repository says AGPL-3.0 from version 1.0 on, not MIT
   as the plan had it. So it is an engine the person downloads and that runs as a separate
   process, never bundled or linked into an MIT app. Pronunciada (Apache-2.0) stays the
@@ -631,7 +669,6 @@ process tree.
   environment: one install, one lock file, and no C++ toolchain in the app's build.
 - **The large Whisper model.** The plan had a mid-size one. On the first real clips the
   small model's mishearings came back as mispronunciations.
-- **No launchd job.** The app runs all day anyway; a timer on the wall clock starts the run.
 - **The Mac's voice as the model.** The plan had Kokoro or Piper, a download each. The
   system's voices are there already; a better one is a later choice.
 - **Levels, and a second question.** The plan ranked "weakest words". A day has too many

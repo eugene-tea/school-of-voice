@@ -45,7 +45,7 @@ cargo run -p school-of-voice -- mic
 | `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. |
 | `nightly` | Transcribes and scores the clips that are waiting, now. `nightly --again` forgets every transcript and score first and does all the clips again: for after the model or an engine changed. |
 | `report [DATE]` | What to work on, for the newest day with scores or `DATE`. |
-| `progress [ENGINE] [--json]` | Where the person stands over the weeks, from the history: today's words against the goal, the days in a row, the words to practise next, and each word's stage and numbers. `--json` prints the whole model (`history::Standing`), the same data the Progress page is laid out from. |
+| `progress [ENGINE] [--json]` | Where the person stands over the weeks, from the history: today's words against the goal, the days in a row, the words to practise next, and each word's stage and numbers. `--json` prints the whole model (`history::Standing`), the same data the Summary page is laid out from. |
 | `practice WORD [ENGINE]` | Says `WORD`, records you saying it, prints the verdict and plays the try back. `ENGINE` (`pronunciada`, `openpronounce`) names an engine other than the one chosen in Settings, for this try. |
 | `score FILE WORD [ENGINE]` | Scores a recording (a 16 kHz mono WAV, the kind `export` writes) as a try of `WORD` and prints the verdict. Nothing is kept. Run once for each engine, it puts the same recording before both. |
 | `glyph DIR` | Draws the menu bar glyph's four forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
@@ -151,13 +151,18 @@ What this taught on 12-07, on the first four real clips:
 
 ## Checking the report by hand
 
-- [ ] **Open Report…** shows the newest day; the sidebar is Summary and the day (each with
-      a symbol), the words under their levels, the sounds, then Bookmarks and Practise
+- [ ] **Open Report…** shows the newest day; the sidebar is Summary, the day and Bookmarks
+      (each with a symbol), then the words under their levels, the sounds and Practise
       again, and can be dragged wider; under the title are the count of words and the
       engine. Opening the app again from the Finder shows the same window, on the same row.
+- [ ] With a list longer than the window, Summary, the day and Bookmarks stay in sight
+      while the rest scrolls, and the arrow keys go from one part into the other.
 - [ ] The chevrons on the day's row list the days, the one shown ticked; choosing another
       changes the words under it. With more than ten words, **Show 20 Words** is under them
       and turns into **Show 10 Words**.
+- [ ] With clips that wait, the button at the sidebar's foot says how many (**Score
+      Today's 3 Clips** when all are today's, **Score 3 Clips** otherwise); pressed, the
+      foot names the clip in hand, and the button is gone when none waits.
 - [ ] The window cannot be dragged wider than its text, and the green button does not take
       the whole screen.
 - [ ] **Search** (⌘F): typing puts words and sentences in the sidebar; a word never weak
@@ -167,25 +172,33 @@ What this taught on 12-07, on the first four real clips:
       searches, and are grey when there is nowhere to go.
 - [ ] **Smaller and larger text** (⌘- and ⌘+) change the page and not the sidebar, and are
       kept after a quit.
-- [ ] The bookmark beside a word's name fills, and the word appears under Bookmarks with
-      its mark; taken off, the mark goes and the row stays until the day is opened again.
+- [ ] The bookmark beside a word's name fills, the word's row in the sidebar gets the
+      mark, and the word is on the **Bookmarks** page under its first letter; a click on it
+      there opens its page. Taken off, the mark goes and the word leaves that page.
 - [ ] After a try that is the best of its word, **Hear Best Try** appears and plays it; a
       lesser try leaves it alone and says what the best is.
 - [ ] A word's page: the sound to work on is heavier and underlined; Hear It says the word;
       Hear Yourself plays the word from the clip; a sentence's button plays the sentence.
+      Practice is the one button in the accent colour.
 - [ ] Practice: the button turns to Stop, ends by itself after the word, and the verdict
-      appears: the engine's name, a rating, a grade, what a fluent voice gets, the sounds
-      to work on, and the word's sounds with those marked. Hear That Try plays it back.
-      Nothing is recorded as a clip meanwhile.
+      appears under the buttons: the engine's name, a rating, a grade, what a fluent voice
+      gets, the sounds to work on, and the word's sounds with those marked. Under a try
+      that came out weak in a sound the page does not explain: how that sound is made, for
+      two sounds at most. Hear That Try plays it back. The page under the buttons stays
+      where it is from try to try, unless a try has such advice. Nothing is recorded as a
+      clip meanwhile.
 - [ ] With an engine chosen that is not installed, Settings shows a row under it with
       Install; pressed, the row names the steps beside a spinner and goes away when the
       engine is there. Without uv the row says so in red and offers Try Again.
-- [ ] With the other engine chosen in Settings while the report is open: the list becomes
-      that engine's (empty until it has scored), the foot offers Install or to score the clips that wait, and
-      the next practice try carries the other engine's name.
-- [ ] **Progress**, at the top of the sidebar: today's count goes up by one with the first
-      try of a new word, and the gauge with it; the three charts show a point or a bar for
-      today; in dark mode nothing is drawn in black on dark.
+- [ ] With the other engine chosen in Settings while the report is open: a day it has not
+      scored, the Summary while it has no history and a word it has not rated go on
+      showing the first engine's numbers, each with a line that says whose they are; the
+      foot offers Install or to score the clips that wait, and the next practice try
+      carries the other engine's name.
+- [ ] **Summary**, at the top of the sidebar: the chart of speech changes with Day, Week,
+      Month and Year and goes to the stretch before and after; today's count goes up by
+      one with the first try of a new word, and the gauge with it; in dark mode nothing is
+      drawn in black on dark.
 - [ ] A word practised on two days has **Your history** at the foot of its page, with a
       chart; a try that beats the word's best says so.
 - [ ] A word under **Practise again** opens a page with Hear It and Practice, and stays in
