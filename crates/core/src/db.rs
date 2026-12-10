@@ -376,6 +376,7 @@ impl Db {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM transcripts", [])?;
         tx.execute("DELETE FROM word_scores", [])?;
+        tx.execute("DELETE FROM clip_ratings", [])?;
         tx.execute("DELETE FROM clip_skips", [])?;
         tx.execute("DELETE FROM daily_reports", [])?;
         let clips = tx.execute("UPDATE clips SET status = 'captured', drop_reason = NULL WHERE status != 'captured'", [])?;
@@ -905,8 +906,11 @@ mod tests {
         let scored = clip(&db, 1);
         let dropped = clip(&db, 2);
         db.save_transcript(&transcript(scored), 10).unwrap();
-        db.save_word_scores(scored, "pronunciada", &[word(0, "think", 0.2)], 0.0, 0).unwrap();
+        db.save_word_scores(scored, "pronunciada", &[word(0, "think", 0.2)], 0.4, 1).unwrap();
         db.set_clip_status(dropped, "dropped", Some("not English")).unwrap();
+        assert_eq!(db.clip(dropped).unwrap().unwrap().status, "dropped");
+        assert_eq!(db.drop_reason(dropped).unwrap().as_deref(), Some("not English"));
+        assert_eq!(db.count_clips_with_status("captured").unwrap(), 0);
 
         assert_eq!(db.forget_processing().unwrap(), 2);
 
@@ -914,16 +918,9 @@ mod tests {
         assert_eq!(db.transcript(scored).unwrap(), None);
         assert_eq!(db.drop_reason(dropped).unwrap(), None);
         assert!(db.scored_dates("pronunciada").unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_dropped_clip_keeps_its_reason() {
-        let db = Db::open_in_memory().unwrap();
-        let id = clip(&db, 5);
-        db.set_clip_status(id, "dropped", Some("not English")).unwrap();
-        assert_eq!(db.clip(id).unwrap().unwrap().status, "dropped");
-        assert_eq!(db.drop_reason(id).unwrap().as_deref(), Some("not English"));
-        assert_eq!(db.count_clips_with_status("captured").unwrap(), 0);
+        // A clip that is dropped the second time must not go on counting in its day's hours.
+        let ratings: i64 = db.conn().query_row("SELECT COUNT(*) FROM clip_ratings", [], |row| row.get(0)).unwrap();
+        assert_eq!(ratings, 0);
     }
 
     #[test]
