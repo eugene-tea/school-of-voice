@@ -329,19 +329,30 @@ impl EnginePaths {
         std::fs::write(&marker, serde_json::to_vec_pretty(installed)?).at(&marker)
     }
 
+    /// Writes what uv builds the environment from, and the script.
     fn write_project(&self) -> Result<()> {
         let project = self.project();
         std::fs::create_dir_all(&project).at(&project)?;
         for (name, text) in [
             ("pyproject.toml", self.project.pyproject),
             ("uv.lock", self.project.lock),
-            ("sidecar.py", self.project.sidecar),
             (".python-version", self.project.python_version),
         ] {
             let file = project.join(name);
             std::fs::write(&file, text).at(&file)?;
         }
-        Ok(())
+        self.write_script().map(drop)
+    }
+
+    /// Writes the script this build talks to, and gives where it is. The script alone: the
+    /// lock on the disk says which lock the environment was built from ([`Self::marked`]),
+    /// and only an install may change it.
+    fn write_script(&self) -> Result<PathBuf> {
+        let project = self.project();
+        std::fs::create_dir_all(&project).at(&project)?;
+        let script = project.join("sidecar.py");
+        std::fs::write(&script, self.project.sidecar).at(&script)?;
+        Ok(script)
     }
 }
 
@@ -462,10 +473,9 @@ impl Sidecar {
             .interpreter()
             .ok_or_else(|| Error::EngineDown("the engines are not installed".into()))?;
         // The script of this build, whatever build made the environment.
-        paths.write_project()?;
+        let script = paths.write_script()?;
         std::fs::create_dir_all(paths.models()).at(paths.models())?;
 
-        let script = paths.project().join("sidecar.py");
         let mut command = match launch.wrapper.split_first() {
             Some((wrapper, args)) => {
                 let mut command = Command::new(wrapper);
@@ -631,6 +641,10 @@ mod tests {
 
         std::fs::write(paths.project().join("uv.lock"), "another lock").unwrap();
         assert_eq!(paths.installed("small"), None);
+        // Starting the engine brings its script up to date and vouches for nothing.
+        assert!(Sidecar::start(&paths, &Launch::default()).is_err(), "the interpreter here is an empty file");
+        assert_eq!(std::fs::read_to_string(paths.project().join("sidecar.py")).unwrap(), MAIN.sidecar);
+        assert_eq!(paths.installed("small"), None, "the environment is still of another lock");
     }
 
     #[test]
