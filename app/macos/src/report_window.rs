@@ -19,7 +19,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+
 
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
@@ -57,7 +57,7 @@ use crate::chart::{self, ChartView};
 use crate::engines;
 use crate::names::app_name;
 use crate::practice::{self, Outcome, Recording, SharedEngine};
-use crate::report_model::{self, Borrowed, Glossary, Lists, Page, Place, Row, Speech, Target, Tile, Trail, Work};
+use crate::report_model::{self, Borrowed, Glossary, Lists, Page, Place, Practice, Row, Speech, Target, Tile, Trail, Work};
 use crate::sound::{self, Player};
 
 /// The sidebar's width when the window first opens; a person can drag it between the two
@@ -142,9 +142,9 @@ struct State {
     work: Work,
     problem: Option<String>,
     player: Player,
-    recording: Option<Recording>,
-    /// The last practice try, and the word it was of.
-    attempt: Option<(String, Outcome)>,
+    /// The practice of the page's word: the try on its way and the last one that came.
+    practice: Practice<Recording>,
+    /// The process of the engine chosen, once a try has started it.
     engine: SharedEngine,
 }
 
@@ -164,6 +164,9 @@ thread_local! {
     static RELOADING: Cell<bool> = const { Cell::new(false) };
     /// How much larger than it comes the page's text is set, while a page is being laid out.
     static SCALE: Cell<f64> = const { Cell::new(1.0) };
+    /// How many practice tries were started, in every window there was: a try's number
+    /// is its own, so that its result is not taken for another's.
+    static TRIES: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Runs `f` with the window's state. `None` when no window is open, or when the state is in
@@ -343,8 +346,6 @@ define_class!(
                 state.selected = row;
                 if changed {
                     state.opened = None;
-                    state.recording = None;
-                    state.attempt = None;
                     state.player.stop();
                 }
                 changed
@@ -378,19 +379,24 @@ define_class!(
     unsafe impl NSWindowDelegate for Controller {
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _notification: &NSNotification) {
-            // Sound stops with the window; the window itself is let go once AppKit is done
-            // closing it.
-            let settings = with_state(|state| {
-                state.recording = None;
+            // Sound and practice stop with the window; the window itself is let go once
+            // AppKit is done closing it.
+            let closed = with_state(|state| {
+                state.practice = Practice::default();
                 state.player.stop();
-                state.settings.clone()
+                (state.settings.clone(), std::mem::take(&mut state.engine))
             });
+            let Some((settings, engine)) = closed else { return };
+            retire(engine);
             // What was practised is in the history: its copy follows, when one is kept.
-            if let Some(settings) = settings {
-                crate::history_copy::sync_later(&settings, |_| {});
-            }
+            crate::history_copy::sync_later(&settings, |_| {});
             DispatchQueue::main().exec_async(|| {
-                OPEN.with(|open| open.borrow_mut().take());
+                // Unless it was opened again meanwhile: then it is on screen, and in use.
+                let gone = OPEN.with(|open| {
+                    let mut open = open.borrow_mut();
+                    open.take_if(|open| !open.views.window.isVisible())
+                });
+                drop(gone);
             });
         }
     }
@@ -449,11 +455,7 @@ define_class!(
             let clicked = usize::try_from(table.clickedRow()).ok().map(|row| row + first_row(table) as usize);
             let closed = with_state(|state| {
                 let on_bookmarks = clicked.is_some() && clicked == Some(state.selected) && state.rows.get(state.selected) == Some(&Row::Bookmarks);
-                (on_bookmarks && state.opened.take().is_some()).then(|| {
-                    state.recording = None;
-                    state.attempt = None;
-                    state.player.stop();
-                })
+                (on_bookmarks && state.opened.take().is_some()).then(|| state.player.stop())
             })
             .flatten();
             if closed.is_some() {
@@ -469,8 +471,7 @@ define_class!(
             let opened = with_state(|state| {
                 let word = state.page.glossary.as_ref()?.words().nth(usize::try_from(tag).ok()?)?.word.clone();
                 state.opened = Some(word);
-                state.recording = None;
-                state.attempt = None;
+                state.player.stop();
                 Some(())
             })
             .flatten();
@@ -551,7 +552,7 @@ define_class!(
         #[unsafe(method(hearTry:))]
         fn hear_try(&self, _sender: Option<&AnyObject>) {
             with_state(|state| {
-                if let Some((_, Outcome::Scored(attempt))) = &state.attempt {
+                if let Some(Outcome::Scored(attempt)) = state.practice.last() {
                     let pcm = attempt.pcm.clone();
                     state.player.play(&pcm);
                 }
@@ -1428,17 +1429,16 @@ fn show_page(mtm: MainThreadMarker) {
         state.best = state.page.practice.as_deref().and_then(|word| {
             tries::best(state.db.as_ref()?, &state.paths, word, scorer.id()).ok().flatten()
         });
-        let attempt = state
-            .attempt
-            .as_ref()
-            .filter(|(word, _)| Some(word) == state.page.practice.as_ref())
-            .map(|(_, outcome)| outcome.clone());
+        // A try belongs to the page of its word: on another page it is over, and unheard.
+        state.practice.keep_to(state.page.practice.as_deref());
+        let attempt = state.practice.last().cloned();
+        let (recording, awaited) = (state.practice.is_recording(), state.practice.is_awaited());
         let marked = state.page.practice.as_ref().map(|word| state.marked.contains(word));
         let best = state.best.as_ref().map(|best| (best.rating, best.made_at));
         let scale = report_model::text_scale(state.settings.text_size);
-        (state.page.clone(), state.recording.is_some(), attempt, marked, best, scale, scorer)
+        (state.page.clone(), recording, awaited, attempt, marked, best, scale, scorer)
     });
-    let Some((page, recording, attempt, marked, best, scale, scorer)) = shown else { return };
+    let Some((page, recording, awaited, attempt, marked, best, scale, scorer)) = shown else { return };
     SCALE.set(scale);
 
     for old in views.page.arrangedSubviews().iter() {
@@ -1599,7 +1599,7 @@ fn show_page(mtm: MainThreadMarker) {
         let fullest = try_views(mtm, &Outcome::Scored(report_model::fullest_try(&page, scorer)), None);
         // Only its height is wanted: it is not drawn, clicked or read out.
         fullest.setHidden(true);
-        let shown = match (&attempt, recording) {
+        let shown = match (&attempt, awaited) {
             (Some(outcome), _) => try_views(mtm, outcome, Some(&page)),
             (None, true) => column_of(mtm, &[]),
             (None, false) => {
@@ -1608,8 +1608,8 @@ fn show_page(mtm: MainThreadMarker) {
                 column_of(mtm, &[(&hint, 0.0)])
             }
         };
-        // The last try stands back while the next one is being said.
-        shown.setAlphaValue(if recording { 0.5 } else { 1.0 });
+        // The last try stands back until the next one, said or being said, has its result.
+        shown.setAlphaValue(if awaited { 0.5 } else { 1.0 });
         let tight = room.heightAnchor().constraintEqualToConstant(0.0);
         tight.setPriority(1.0);
         let mut constraints = vec![tight];
@@ -1790,8 +1790,6 @@ fn load(mtm: MainThreadMarker, date: Option<String>) {
         state.selected = was
             .and_then(|was| report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &was))
             .unwrap_or_else(|| report_model::first_choice(&state.rows));
-        state.attempt = None;
-        state.recording = None;
         state.day_titles = state.dates.iter().map(|date| report_model::day_title(date, &today)).collect();
         state.day_chosen = date.and_then(|date| state.dates.iter().position(|d| *d == date)).unwrap_or(0);
         report_model::subtitle(state.report.as_ref(), reading(state).scorer)
@@ -1816,8 +1814,6 @@ fn look_for(mtm: MainThreadMarker, query: &str) {
         };
         rebuild_rows(state);
         state.selected = report_model::first_choice(&state.rows);
-        state.recording = None;
-        state.attempt = None;
         state.player.stop();
         true
     });
@@ -1846,8 +1842,6 @@ fn go(mtm: MainThreadMarker, place: Place) {
         if row != state.selected || opened != state.opened {
             state.selected = row;
             state.opened = opened;
-            state.recording = None;
-            state.attempt = None;
             state.player.stop();
         }
         Some(())
@@ -2006,7 +2000,7 @@ pub fn offer(command: Command) -> (bool, Option<String>) {
                 (state.rows.contains(&Row::More), Some(report_model::more_title(state.settings.report_words as usize)))
             }
             Command::HearIt => (state.page.say.is_some(), None),
-            Command::Practise => (word.is_some(), Some(if state.recording.is_some() { "Stop" } else { "Practice" }.to_owned())),
+            Command::Practise => (word.is_some(), Some(if state.practice.is_recording() { "Stop" } else { "Practice" }.to_owned())),
             Command::Bookmark => {
                 let marked = word.is_some_and(|word| state.marked.contains(word));
                 (word.is_some(), Some(if marked { "Remove Bookmark" } else { "Add Bookmark" }.to_owned()))
@@ -2049,47 +2043,30 @@ fn other_length(mtm: MainThreadMarker) {
 
 /// Starts or stops a practice try of the page's word.
 fn practise(mtm: MainThreadMarker) {
-    // `Some(true)`: a try is being recorded. `Some(false)`: it could not start.
+    // `Some(false)`: the try could not start. `None`: the page is no word's.
     let started = with_state(|state| {
-        if state.recording.take().is_some() {
-            return None;
+        // Stop: the microphone closes, and what was said is scored.
+        if state.practice.stop() {
+            return Some(true);
         }
         let word = state.page.practice.clone()?;
         state.player.stop();
         if !engines::scorer_installed(state.settings.scorer, &state.settings) {
             let why = format!("{} is not installed", state.settings.scorer.name());
-            state.attempt = Some((word, Outcome::Failed(why)));
+            state.practice.refuse(word, Outcome::Failed(why));
             return Some(false);
         }
-        let said = word.clone();
+        let number = TRIES.replace(TRIES.get() + 1);
         // The last try stays on the page until this one has its result.
-        state.recording = Some(practice::start(
-            word,
+        let recording = practice::start(
+            word.clone(),
             state.settings.input_device.clone(),
             state.paths.clone(),
             engines::judge(&state.settings),
             state.engine.clone(),
-            move |outcome| {
-                DispatchQueue::main().exec_async(move || {
-                    with_state(|state| {
-                        state.recording = None;
-                        state.attempt = Some((said, outcome));
-                        // The try is in the history now: the word's page and the progress
-                        // page count it.
-                        read_standing(state);
-                    });
-                    if let Some(mtm) = MainThreadMarker::new() {
-                        show_page(mtm);
-                    }
-                    // The rating comes seconds after the try: VoiceOver says it, where
-                    // otherwise a person would have to go and look for it.
-                    let said = with_state(|state| state.attempt.as_ref().map(|(_, outcome)| outcome_text(outcome))).flatten();
-                    if let (Some(said), Some((views, _))) = (said, views()) {
-                        announce(&views.window, &said);
-                    }
-                });
-            },
-        ));
+            move |outcome| DispatchQueue::main().exec_async(move || tried(number, outcome)),
+        );
+        state.practice.begin(number, word, recording);
         Some(true)
     })
     .flatten();
@@ -2098,10 +2075,45 @@ fn practise(mtm: MainThreadMarker) {
     }
     // A try that could not start says why on the page, and to VoiceOver.
     if started == Some(false) {
-        let refused = with_state(|state| state.attempt.as_ref().map(|(_, outcome)| outcome_text(outcome))).flatten();
-        if let (Some(refused), Some((views, _))) = (refused, views()) {
-            announce(&views.window, &refused);
-        }
+        say_try();
+    }
+}
+
+/// The result of try `number` is here, seconds after the try and on the main thread.
+fn tried(number: u64, outcome: Outcome) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let waited_for = with_state(|state| {
+        let waited_for = state.practice.arrived(number, outcome);
+        // Waited for or not, the try is in the history now: the word's page and the
+        // summary count it.
+        read_standing(state);
+        waited_for
+    });
+    if waited_for.is_none() {
+        return;
+    }
+    show_page(mtm);
+    // VoiceOver says the rating, where otherwise a person would have to go and look for
+    // it. A try the person left behind is not theirs to hear of.
+    if waited_for == Some(true) {
+        say_try();
+    }
+}
+
+/// Has VoiceOver say how the last try came out.
+fn say_try() {
+    let said = with_state(|state| state.practice.last().map(outcome_text)).flatten();
+    if let (Some(said), Some((views, _))) = (said, views()) {
+        announce(&views.window, &said);
+    }
+}
+
+/// Lets go of the engine's process on a thread of its own: the process is given seconds
+/// to end, and a try that is still being scored holds it until it has its answer.
+fn retire(engine: SharedEngine) {
+    let spawned = std::thread::Builder::new().name("engine-exit".into()).spawn(move || drop(engine));
+    if let Err(err) = spawned {
+        tracing::warn!("the thread that ends the engine did not start: {err}");
     }
 }
 
@@ -2196,10 +2208,12 @@ pub fn set_scorer(mtm: MainThreadMarker, scorer: ScorerKind) {
             return false;
         }
         state.settings.scorer = scorer;
-        // The process that is running is the other engine's, and so is the last try.
-        *state.engine.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-        state.recording = None;
-        state.attempt = None;
+        // The process that is running is the other engine's, and so are the last try and
+        // the one on its way. A new place for the new engine's process: a try of the other
+        // engine that is still being scored keeps the old one, and may start its process
+        // there yet.
+        retire(std::mem::take(&mut state.engine));
+        state.practice = Practice::default();
         state.problem = None;
         true
     });
@@ -2515,9 +2529,8 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         work: Work::Idle,
         problem: None,
         player: Player::new(),
-        recording: None,
-        attempt: None,
-        engine: Arc::new(Mutex::new(None)),
+        practice: Practice::default(),
+        engine: SharedEngine::default(),
     };
     OPEN.with(|open| *open.borrow_mut() = Some(Open { views, state, controller }));
 

@@ -14,7 +14,7 @@ use sov_core::trend::{Span, Trend};
 
 use crate::chart::{Chart, Kind};
 use crate::engines::Missing;
-use crate::practice::{Attempt, Grade, TriedSound};
+use crate::practice::{Attempt, Grade, Outcome, TriedSound};
 
 /// One line of the list on the left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1370,6 +1370,80 @@ pub fn again_page(word: &WordStanding, scorer: ScorerKind) -> Page {
     }
 }
 
+/// The practice of the page's word: the try that is on its way, and the last one that has
+/// its result. `R` is the open microphone, which closes when it is let go of.
+///
+/// A try's result comes seconds after its recording ended, on another thread's word, and
+/// the page may be another's by then, or a later try may be on its way: a result is taken
+/// only from the try that is waited for.
+#[derive(Debug)]
+pub struct Practice<R> {
+    /// The try on its way: which of the tries it is, its word, and the microphone while it
+    /// is open. After that the try is being scored.
+    pending: Option<(u64, String, Option<R>)>,
+    /// The last try that has its result, and the word it was of.
+    last: Option<(String, Outcome)>,
+}
+
+impl<R> Default for Practice<R> {
+    fn default() -> Self {
+        Self { pending: None, last: None }
+    }
+}
+
+impl<R> Practice<R> {
+    /// A try of `word` has begun: the one before it, if its result is still out, is no
+    /// longer waited for.
+    pub fn begin(&mut self, number: u64, word: String, recording: R) {
+        self.pending = Some((number, word, Some(recording)));
+    }
+
+    /// Closes the microphone of the try being recorded; its result is still waited for.
+    /// `false` when nothing was being recorded.
+    pub fn stop(&mut self) -> bool {
+        self.pending.as_mut().and_then(|(_, _, recording)| recording.take()).is_some()
+    }
+
+    /// A try of `word` could not begin, and why is what there is to show of it.
+    pub fn refuse(&mut self, word: String, why: Outcome) {
+        self.pending = None;
+        self.last = Some((word, why));
+    }
+
+    /// The result of try `number` is here. `false`: nobody waits for it, and it is dropped.
+    pub fn arrived(&mut self, number: u64, outcome: Outcome) -> bool {
+        match self.pending.take_if(|(waited, _, _)| *waited == number) {
+            Some((_, word, _)) => {
+                self.last = Some((word, outcome));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The page is `word`'s now, or no word's: a try of another word goes, its microphone
+    /// closed and its result not waited for.
+    pub fn keep_to(&mut self, word: Option<&str>) {
+        self.pending.take_if(|(_, tried, _)| Some(tried.as_str()) != word);
+        self.last.take_if(|(tried, _)| Some(tried.as_str()) != word);
+    }
+
+    /// Whether the microphone is open.
+    pub fn is_recording(&self) -> bool {
+        matches!(self.pending, Some((_, _, Some(_))))
+    }
+
+    /// Whether a try is on its way: being recorded, or being scored.
+    pub fn is_awaited(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// The last try that has its result.
+    pub fn last(&self) -> Option<&Outcome> {
+        self.last.as_ref().map(|(_, outcome)| outcome)
+    }
+}
+
 /// What the app is doing behind the window, or needs before it can do anything.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Work {
@@ -2102,6 +2176,47 @@ mod tests {
             "Pronunciada: ✗ 45 of 100. Not yet: a listener would not take it for the word. A fluent voice gets about \
              90. Work on: th as in think, i as in sit."
         );
+    }
+
+    #[test]
+    fn a_result_is_taken_only_from_the_try_that_is_waited_for() {
+        use std::rc::Rc;
+        // The microphone is open for as long as someone holds it.
+        let microphone = Rc::new(());
+        let open = |microphone: &Rc<()>| Rc::strong_count(microphone) > 1;
+        let mut practice: Practice<Rc<()>> = Practice::default();
+        assert!(!practice.is_awaited() && !practice.stop() && practice.last().is_none());
+
+        practice.begin(1, "think".into(), microphone.clone());
+        assert!(practice.is_recording() && practice.is_awaited() && open(&microphone));
+        // Stop closes the microphone; what was said is still being scored.
+        assert!(practice.stop());
+        assert!(!practice.is_recording() && practice.is_awaited() && !open(&microphone));
+        assert!(!practice.stop(), "a second Stop finds nothing to stop, and starts nothing");
+
+        // The next try begins before that result is here: the result is nobody's, and the
+        // try being said goes on.
+        practice.begin(2, "think".into(), microphone.clone());
+        assert!(!practice.arrived(1, Outcome::Failed("late".into())));
+        assert!(practice.is_recording() && open(&microphone) && practice.last().is_none());
+        assert!(practice.arrived(2, Outcome::NothingHeard));
+        assert_eq!((practice.last(), practice.is_awaited(), open(&microphone)), (Some(&Outcome::NothingHeard), false, false));
+
+        // The page shown again keeps its try; another word's page ends it and is not told
+        // how it came out.
+        practice.begin(3, "think".into(), microphone.clone());
+        practice.keep_to(Some("think"));
+        assert!(practice.is_recording() && practice.last().is_some());
+        practice.keep_to(Some("method"));
+        assert!(!practice.is_awaited() && practice.last().is_none() && !open(&microphone));
+        assert!(!practice.arrived(3, Outcome::NothingHeard));
+        assert!(practice.last().is_none());
+
+        // A try that could not begin says why where a result would be, on its word's page.
+        practice.refuse("method".into(), Outcome::Failed("no engine".into()));
+        assert_eq!(practice.last(), Some(&Outcome::Failed("no engine".into())));
+        practice.keep_to(None);
+        assert!(practice.last().is_none());
     }
 
     #[test]
