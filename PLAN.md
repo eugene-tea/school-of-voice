@@ -18,9 +18,9 @@ the first four real clips. None of it has been heard by a person yet.
       over on 12-09 after the Dictionary app and seen on screen in light and dark, in a
       copy that was not in front. Still open: the window in front and in use by a person,
       at its narrowest, and with VoiceOver.
-- [ ] **Progress, in use.** Built on 12-09 and seen as pictures drawn off screen from
-      made-up history, and from a copy of the real one. Not seen by a person: the page in
-      front, in dark mode, at its narrowest (four numbers side by side), with VoiceOver;
+- [ ] **The Summary page, in use.** Built on 12-09 and seen as pictures drawn off screen
+      from made-up history, and from a copy of the real one. Not seen by a person: the page
+      in front, in dark mode, at its narrowest (four numbers side by side), with VoiceOver;
       the numbers after a week of real practice and real nights.
 - [ ] **Show in the Dock.** macOS reported the app as a Dock app with the setting on at
       launch and as a menu bar app with it off. Not seen: the switch flipped in the
@@ -40,14 +40,14 @@ the first four real clips. None of it has been heard by a person yet.
       menu commands.
 - [ ] **The day's score, on real nights.** Built on 12-09 and seen on made-up days, as
       pictures in light and dark; its controls and those of the Bookmarks page were pressed
-      inside the program, never on screen. Open:
-      what numbers real dictation gets over weeks (a rehearsal on a copy of real clips,
-      12-09: three days at 66 to 74, single clips from 46 to 87, a hundred clips rated in
-      a minute), whether a stretch of fifteen seconds is rated as steadily as a single
-      word, whether the scale (forty points under a fluent voice to 100) and the colours
-      fit them, and how OpenPronounce's ratings of long stretches compare. Not built: a
-      click on a bar going to that day, and an average by the hour over many days (it would
-      keep hours past the retention, which the rules do not allow as they stand).
+      inside the program, never on screen. Open: what numbers real dictation gets over
+      weeks (a rehearsal on a copy of real clips, 12-09: three days at 66 to 74, single
+      clips from 46 to 87, a hundred clips rated in a minute), whether a stretch of fifteen
+      seconds is rated as steadily as a single word, whether the scale (forty points under
+      a fluent voice to 100) and the colours fit them, and how OpenPronounce's ratings of
+      long stretches compare. Not built: a click on a bar going to that day, and an average
+      by the hour over many days (it would keep hours past the retention, which the rules
+      do not allow as they stand).
 - [ ] **The Bookmarks page, in use:** with a hundred words, at the largest text sizes, and
       whether the average of every try is the number to show or the latest day's.
 - [ ] **Accessibility, by a person.** Reviewed on 12-09 by reading what each window hands
@@ -166,10 +166,10 @@ the first four real clips. None of it has been heard by a person yet.
 ## 4. Settings and setup
 
 - [ ] **More in the Settings window.** It has the microphone, retention, the time of the
-      nightly run, the scoring engine, meetings, and whether the output in use is
-      headphones. Still to come:
-      the four lists of apps, every output a person has said something about (today only
-      the one in use, while it is in use), the transcriber's model, the words to leave out.
+      nightly run, the scoring engine, the Dock, meetings, whether the output in use is
+      headphones, the daily goal and the history. Still to come: the four lists of apps,
+      every output a person has said something about (today only the one in use, while it
+      is in use), the transcriber's model, the words to leave out.
 - [ ] A shorter retention takes effect at the next purge, up to six hours later. Should it
       ask and purge at once?
 - [ ] Launch at login.
@@ -222,17 +222,21 @@ the first four real clips. None of it has been heard by a person yet.
 
 ## 6. Release
 
+- [ ] Third-party notices for what the binary is built from (the Rust crates, libopus
+      among them), inside the bundle: their licences ask for the notice wherever the
+      binary goes.
+- [ ] The DMG tried on a Mac that never had the app: Gatekeeper, the microphone question,
+      and **Install** with and without uv there.
+- [ ] `master` as the repository's default branch, with pull requests opened against it
+      moved to `dev`, and contributing and security notes: the maintainer's call.
+- [ ] The Homebrew cask, in the tap.
+- [ ] A background for the DMG's window that says what the app will ask for.
+
+## 7. Later
+
 - [ ] Both engines on one try in practice, side by side, in place of changing the setting
       between tries.
 - [ ] Tips from a local model through Ollama.
-- [ ] Third-party notices for what the binary is built from (the Rust crates), inside the
-      bundle.
-- [ ] The Homebrew cask, in the tap.
-- [ ] `master` as the repository's default branch, with pull requests opened against it
-      moved to `dev`, and contributing and security notes: the maintainer's call.
-- [ ] The DMG tried on a Mac that never had the app: Gatekeeper, the microphone question,
-      and **Install** with and without uv there.
-- [ ] A background for the DMG's window that says what the app will ask for.
 - [ ] The engine's C++ core in place of Python, once it turns text into sounds as well
       (today that part is Python only).
 
@@ -241,8 +245,9 @@ the first four real clips. None of it has been heard by a person yet.
 - **A history of words is kept, as little of it as shows progress.** A list of the words
   someone says is content, not an anonymous number, so for a while nothing that named a
   word outlived the week. Progress over weeks cannot be shown from a week. What is kept
-  now: only words that gave trouble or were practised; a day and numbers, never audio, a
-  sentence, an app or a time; a setting that turns it off; a button that clears it.
+  now: only words that gave trouble, were practised or were bookmarked; a day and numbers,
+  never audio, a sentence, an app or a time; a setting that turns it off; a button that
+  clears it.
 - **A week by default, three at most.** The retention was seven days and no more. A person
   who wants to look further back can choose two or three weeks; the report's evidence stays
   the week up to the day, so the levels mean what they meant.

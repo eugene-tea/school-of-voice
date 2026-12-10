@@ -20,7 +20,8 @@ Notes for anyone changing this code, people and coding agents alike.
 - **`master`** is for releases: one commit per release, with dev's files at that release
   and its CHANGELOG section as the message, tagged `vX.Y.Z` (annotated) with a GitHub
   release and the DMG. It shares no history with `dev`; `scripts/master-commit.sh` writes
-  its commits. Nothing reaches `master`, a tag or a release except on the maintainer's
+  its commits, and between releases can give it a change to the repository's own pages
+  (`.github`). Nothing reaches `master`, a tag or a release except on the maintainer's
   word, after they have read the release notes.
 - Versions: a change users can notice bumps the minor; a patch is for fixes that change no
   behaviour.
