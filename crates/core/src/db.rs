@@ -16,6 +16,7 @@ const MIGRATIONS: &[&str] =
     include_str!("schema_3.sql"),
     include_str!("schema_4.sql"),
     include_str!("schema_5.sql"),
+    include_str!("schema_6.sql"),
 ];
 
 pub struct Db {
@@ -173,9 +174,10 @@ pub struct ClipTotals {
     pub oldest_started_at: Option<UnixMillis>,
 }
 
-/// The clips an engine (`?1`) has still to score.
+/// The clips an engine (`?1`) has still to score: those it has not looked at, and those it
+/// scored before a clip's rating was kept, which it scores once more for the rating.
 const TO_SCORE: &str = "status = 'transcribed' OR (status = 'scored'
-    AND NOT EXISTS (SELECT 1 FROM word_scores w WHERE w.clip_id = clips.id AND w.engine = ?1)
+    AND NOT EXISTS (SELECT 1 FROM clip_ratings r WHERE r.clip_id = clips.id AND r.engine = ?1)
     AND NOT EXISTS (SELECT 1 FROM clip_skips s WHERE s.clip_id = clips.id AND s.engine = ?1))";
 
 impl Db {
@@ -399,9 +401,17 @@ impl Db {
     }
 
     /// Replaces what an engine said about a clip's words and marks the clip scored, together.
-    pub fn save_word_scores(&mut self, clip_id: i64, engine: &str, words: &[NewWordScore]) -> Result<()> {
+    /// Keeps an engine's words of a clip and its rating of the clip (`rating_sum` over
+    /// `rated` words; none of either when the engine gave no rating), in place of what it
+    /// made of the clip before.
+    pub fn save_word_scores(&mut self, clip_id: i64, engine: &str, words: &[NewWordScore], rating_sum: f64, rated: u32) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM word_scores WHERE clip_id = ?1 AND engine = ?2", params![clip_id, engine])?;
+        tx.execute(
+            "INSERT INTO clip_ratings (clip_id, engine, rating_sum, words) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (clip_id, engine) DO UPDATE SET rating_sum = excluded.rating_sum, words = excluded.words",
+            params![clip_id, engine, rating_sum, rated],
+        )?;
         {
             let mut insert = tx.prepare(
                 "INSERT INTO word_scores (clip_id, engine, word, position, score, phonemes, segment, start_ms, end_ms,
@@ -637,6 +647,7 @@ mod tests {
             [
                 "best_tries",
                 "bookmarks",
+                "clip_ratings",
                 "clip_skips",
                 "clips",
                 "daily_reports",
@@ -752,7 +763,7 @@ mod tests {
         let clips = db.recent_clips(10).unwrap();
         assert_eq!(clips.len(), 1);
         db.save_transcript(&transcript(clips[0].id), 10).unwrap();
-        db.save_word_scores(clips[0].id, "pronunciada", &[word(0, "think", 0.2)]).unwrap();
+        db.save_word_scores(clips[0].id, "pronunciada", &[word(0, "think", 0.2)], 0.0, 0).unwrap();
         assert_eq!(db.scored_words("pronunciada", "2026-12-07", "2026-12-07").unwrap().len(), 1);
         // A try kept as a probability is not put next to one kept as a rating.
         assert_eq!(db.last_practice_attempt("never", "pronunciada").unwrap(), None);
@@ -798,11 +809,11 @@ mod tests {
         assert_eq!(db.count_clips_to_score("pronunciada").unwrap(), 1);
         assert_eq!(db.count_clips_to_score("openpronounce").unwrap(), 1);
 
-        db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.2)]).unwrap();
+        db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.2)], 0.0, 0).unwrap();
         assert_eq!(db.count_clips_to_score("pronunciada").unwrap(), 0);
         assert_eq!(db.clips_to_score("openpronounce").unwrap().iter().map(|clip| clip.id).collect::<Vec<_>>(), [id]);
 
-        db.save_word_scores(id, "openpronounce", &[word(0, "think", 0.7)]).unwrap();
+        db.save_word_scores(id, "openpronounce", &[word(0, "think", 0.7)], 0.0, 0).unwrap();
         assert_eq!(db.count_clips_to_score("openpronounce").unwrap(), 0);
 
         // A clip an engine would not judge waits for it no longer, and still waits for another.
@@ -814,7 +825,7 @@ mod tests {
         let skips: i64 = db.conn().query_row("SELECT COUNT(*) FROM clip_skips", [], |row| row.get(0)).unwrap();
         assert_eq!(skips, 0, "doing every clip again forgets who would not judge it");
         db.save_transcript(&transcript(id), 10).unwrap();
-        db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.2)]).unwrap();
+        db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.2)], 0.0, 0).unwrap();
 
         // A clip that was dropped is nobody's to score.
         db.set_clip_status(id, "dropped", Some("not English")).unwrap();
@@ -831,7 +842,7 @@ mod tests {
         assert_eq!(db.clip(id).unwrap().unwrap().status, "transcribed");
         assert_eq!(db.transcript(id).unwrap().unwrap(), transcript(id));
 
-        db.save_word_scores(id, "pronunciada", &[word(0, "i", 0.9), word(1, "think", 0.2)]).unwrap();
+        db.save_word_scores(id, "pronunciada", &[word(0, "i", 0.9), word(1, "think", 0.2)], 0.0, 0).unwrap();
         assert_eq!(db.clip(id).unwrap().unwrap().status, "scored");
         let date = crate::paths::local_date(1_796_666_095_217);
         let words = db.scored_words("pronunciada", &date, &date).unwrap();
@@ -842,7 +853,7 @@ mod tests {
         assert!(db.scored_words("another", &date, &date).unwrap().is_empty());
 
         // Scoring again replaces, it does not add.
-        db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.8)]).unwrap();
+        db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.8)], 0.0, 0).unwrap();
         assert_eq!(db.scored_words("pronunciada", &date, &date).unwrap().len(), 1);
     }
 
@@ -852,7 +863,7 @@ mod tests {
         let scored = clip(&db, 1);
         let dropped = clip(&db, 2);
         db.save_transcript(&transcript(scored), 10).unwrap();
-        db.save_word_scores(scored, "pronunciada", &[word(0, "think", 0.2)]).unwrap();
+        db.save_word_scores(scored, "pronunciada", &[word(0, "think", 0.2)], 0.0, 0).unwrap();
         db.set_clip_status(dropped, "dropped", Some("not English")).unwrap();
 
         assert_eq!(db.forget_processing().unwrap(), 2);

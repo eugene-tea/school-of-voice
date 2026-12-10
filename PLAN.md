@@ -38,6 +38,18 @@ the first four real clips. None of it has been heard by a person yet.
       window's widest and narrowest, the light appearance on screen (seen as pictures
       only), a best try kept and played, Hear It and Hear Yourself by ear from the new
       menu commands.
+- [ ] **The day's score, on real nights.** Built on 12-09 and seen on made-up days, as
+      pictures in light and dark; its controls and those of the Bookmarks page were pressed
+      inside the program, never on screen. Open:
+      what numbers real dictation gets over weeks (a rehearsal on a copy of real clips,
+      12-09: three days at 66 to 74, single clips from 46 to 87, a hundred clips rated in
+      a minute), whether a stretch of fifteen seconds is rated as steadily as a single
+      word, whether the scale (forty points under a fluent voice to 100) and the colours
+      fit them, and how OpenPronounce's ratings of long stretches compare. Not built: a
+      click on a bar going to that day, and an average by the hour over many days (it would
+      keep hours past the retention, which the rules do not allow as they stand).
+- [ ] **The Bookmarks page, in use:** with a hundred words, at the largest text sizes, and
+      whether the average of every try is the number to show or the latest day's.
 - [ ] **Accessibility, by a person.** Reviewed on 12-09 by reading what each window hands
       to VoiceOver (`school-of-voice voiceover`, and the system's own view of the running
       app) and by measuring pictures. Nobody has listened to VoiceOver read it, used

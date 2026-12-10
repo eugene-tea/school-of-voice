@@ -25,8 +25,15 @@ notarized.
   marks the sound to work on and says how it is made. **Hear It** is the Mac's voice,
   **Hear Yourself** the word out of your own clip, **Practice** a try that is rated out of
   100 on the spot, and **Hear Best Try** the best try still kept.
-- **Search**, back and forward, smaller and larger text, and **bookmarks** for words to
-  keep an eye on.
+- **Search**, back and forward, and smaller and larger text.
+- **Bookmarks**, a page of the words to keep an eye on: a glossary under their first
+  letters, each word with the average rating of its practice, or one list by that rating,
+  lowest or highest first.
+- **The day's score.** Everything dictated on a day is rated as one number out of 100, on
+  the scale of a practice try. **Summary** opens with it as a chart by the week, the month
+  or the year, its bars coloured from red to green, and by the hours of one day. The
+  number is kept for as long as the history is, so the chart shows whether your speech is
+  getting better over months; the hours of a day go with its recordings.
 - **Progress over weeks.** A history of each word that gave trouble, was practised or is
   bookmarked: numbers only, no recording and no sentence. **Summary** shows today's words
   against a daily goal, the days in a row, each word's stage from *to start* to *mastered*,

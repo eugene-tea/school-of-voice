@@ -485,7 +485,8 @@ pub fn save_day(db: &mut Db, date: &str, settings: &Settings, now: UnixMillis) -
     averages.sort_by(|a, b| a.0.cmp(&b.0));
     db.save_sound_progress(date, engine, &averages)?;
     let tally = tally(&rows, date, &settings.ignore_words);
-    crate::history::record_speech(db, date, engine, &tally.words, tally.counted, tally.accepted, settings.keep_history)
+    crate::history::record_speech(db, date, engine, &tally.words, tally.counted, tally.accepted, settings.keep_history)?;
+    crate::history::record_rating(db, date, engine)
 }
 
 #[cfg(test)]
@@ -745,7 +746,7 @@ mod tests {
             stress: None,
             phones: vec![StoredPhone { ipa: "θ".into(), prob: th, start_ms: 0, end_ms: 50, distinct: None, heard: None }],
         };
-        db.save_word_scores(clip, "pronunciada", &[row(0, 0.2), row(1, 0.4)]).unwrap();
+        db.save_word_scores(clip, "pronunciada", &[row(0, 0.2), row(1, 0.4)], 0.0, 0).unwrap();
 
         save_day(&mut db, &date, &Settings::default(), 5).unwrap();
 

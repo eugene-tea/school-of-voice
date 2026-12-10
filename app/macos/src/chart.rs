@@ -4,8 +4,9 @@
 //! goes is plain math ([`plot`]); the view only draws. It reads without colour: a line
 //! with a dot at every day that has a value, the newest value written at the line's end,
 //! the scale's two ends and the level to reach written beside them, and the whole chart
-//! said in words to VoiceOver. System colours only, so light and dark come from AppKit.
-//! Nothing moves.
+//! said in words to VoiceOver. Bars may be coloured by their value, from red to green: the
+//! colour repeats what the bar's height and the number over it say. System colours only,
+//! so light and dark come from AppKit. Nothing moves.
 
 use std::cell::RefCell;
 
@@ -20,8 +21,11 @@ use objc2_foundation::{
     MainThreadMarker, NSAttributedString, NSDictionary, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 
-/// The chart's height in points.
+/// The chart's height in points, and that of a chart set large.
 pub const HEIGHT: f64 = 150.0;
+pub const TALL: f64 = 210.0;
+/// Up to this many bars each have their value written over them.
+const WRITTEN: usize = 12;
 /// Room for the scale's numbers at the left, and for the newest value at the right.
 const LEFT: f64 = 30.0;
 const RIGHT: f64 = 34.0;
@@ -70,11 +74,30 @@ pub struct Chart {
     /// The first and the last day, as written under the plot.
     pub first: String,
     pub last: String,
+    /// In place of the first and the last: names under some of the slots, by their place
+    /// among the values ("Mon" under the first of a week). With these, a chart of few bars
+    /// has each value written over its bar.
+    pub ticks: Vec<(usize, String)>,
+    /// Colours each bar by its value: red at the first of these and below, green at the
+    /// second and above, through orange and yellow between. Without it, the accent colour.
+    pub graded: Option<(f64, f64)>,
+    /// Set large: the page's main chart.
+    pub tall: bool,
     /// The chart in words, for VoiceOver.
     pub spoken: String,
 }
 
 impl Chart {
+    pub fn height(&self) -> f64 {
+        if self.tall { TALL } else { HEIGHT }
+    }
+
+    /// Where `value` stands between the red end and the green end of a graded chart, 0 to 1.
+    pub fn grade(&self, value: f64) -> Option<f64> {
+        let (red, green) = self.graded?;
+        Some(((value - red) / (green - red).max(f64::EPSILON)).clamp(0.0, 1.0))
+    }
+
     /// A scale that holds every value and `also`, its ends on whole `step`s, and never flat.
     pub fn scale(values: &[Option<f64>], also: &[f64], step: f64) -> (f64, f64) {
         let all = || values.iter().flatten().chain(also).copied();
@@ -104,7 +127,9 @@ pub struct Plot {
 }
 
 pub fn plot(chart: &Chart, width: f64, height: f64) -> Plot {
-    let area = (LEFT, TOP, (width - LEFT - RIGHT).max(1.0), (height - TOP - BOTTOM).max(1.0));
+    // A bar with its number over it needs room for the number.
+    let top = if chart.ticks.is_empty() { TOP } else { TOP + 12.0 };
+    let area = (LEFT, top, (width - LEFT - RIGHT).max(1.0), (height - top - BOTTOM).max(1.0));
     let span = (chart.high - chart.low).max(f64::EPSILON);
     let y_of = |value: f64| area.1 + area.3 * (1.0 - ((value - chart.low) / span).clamp(0.0, 1.0));
     let slot = area.2 / chart.values.len().max(1) as f64;
@@ -114,7 +139,9 @@ pub fn plot(chart: &Chart, width: f64, height: f64) -> Plot {
         .enumerate()
         .map(|(index, value)| (area.0 + slot * (index as f64 + 0.5), value.map(y_of)))
         .collect();
-    Plot { area, points, mark_y: chart.mark.map(y_of), bar: (slot * 0.6).clamp(2.0, BAR) }
+    // The page's main chart has room for broader bars.
+    let widest = if chart.tall { 2.0 * BAR } else { BAR };
+    Plot { area, points, mark_y: chart.mark.map(y_of), bar: (slot * 0.6).clamp(2.0, widest) }
 }
 
 define_class!(
@@ -150,13 +177,28 @@ impl ChartView {
         let this = Self::alloc(mtm).set_ivars(RefCell::new(chart));
         // SAFETY: NSView's designated initializer on a freshly allocated instance.
         let this: Retained<Self> =
-            unsafe { msg_send![super(this), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, HEIGHT))] };
+            unsafe { msg_send![super(this), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, TALL))] };
         // To VoiceOver it is one picture with a description: the marks are not controls.
         this.setAccessibilityElement(true);
         // SAFETY: a constant of AppKit.
         this.setAccessibilityRole(Some(unsafe { NSAccessibilityImageRole }));
         this.setAccessibilityLabel(Some(&spoken));
         this
+    }
+}
+
+/// The colour of a bar that stands at `grade` between poor (0) and fluent (1): the system's
+/// red, orange, yellow and green, blended between neighbours, as the appearance has them.
+pub fn graded(grade: f64) -> Retained<NSColor> {
+    let stops = [NSColor::systemRedColor(), NSColor::systemOrangeColor(), NSColor::systemYellowColor(), NSColor::systemGreenColor()];
+    let along = grade.clamp(0.0, 1.0) * (stops.len() - 1) as f64;
+    let below = (along.floor() as usize).min(stops.len() - 2);
+    let srgb = objc2_app_kit::NSColorSpace::sRGBColorSpace();
+    // A system colour is blended as what it is in this appearance.
+    let (from, to) = (stops[below].colorUsingColorSpace(&srgb), stops[below + 1].colorUsingColorSpace(&srgb));
+    match (from, to) {
+        (Some(from), Some(to)) => from.blendedColorWithFraction_ofColor(along - below as f64, &to).unwrap_or(from),
+        _ => stops[below].clone(),
     }
 }
 
@@ -222,7 +264,12 @@ fn draw(chart: &Chart, width: f64, height: f64) {
     }
     match chart.kind {
         Kind::Bars => {
-            for (middle, top) in plot.points.iter().filter_map(|(middle, top)| Some((*middle, (*top)?))) {
+            for ((middle, top), value) in plot.points.iter().zip(&chart.values) {
+                let (Some(top), Some(value)) = (*top, *value) else { continue };
+                let middle = *middle;
+                if let Some(grade) = chart.grade(value) {
+                    graded(grade).set();
+                }
                 // A day with something in it always shows, however small beside the others.
                 let tall = (y + h - top).max(2.0);
                 let rect = NSRect::new(NSPoint::new(middle - plot.bar / 2.0, y + h - tall), NSSize::new(plot.bar, tall));
@@ -251,6 +298,25 @@ fn draw(chart: &Chart, width: f64, height: f64) {
                 NSBezierPath::bezierPathWithOvalInRect(dot).fill();
             }
         }
+    }
+
+    if !chart.ticks.is_empty() {
+        // Named slots: each name under the middle of its slot, and with few bars each
+        // bar's value over it.
+        for (slot, name) in &chart.ticks {
+            let Some((middle, _)) = plot.points.get(*slot) else { continue };
+            let name = label(name, &grey);
+            name.drawAtPoint(NSPoint::new(middle - name.size().width / 2.0, y + h + 5.0));
+        }
+        if chart.values.len() <= WRITTEN {
+            for ((middle, top), value) in plot.points.iter().zip(&chart.values) {
+                let (Some(top), Some(value)) = (*top, *value) else { continue };
+                let text = label(&chart.unit.write(value), &NSColor::labelColor());
+                let size = text.size();
+                text.drawAtPoint(NSPoint::new(middle - size.width / 2.0, (top - size.height - 2.0).max(0.0)));
+            }
+        }
+        return;
     }
 
     // The newest value, written where the eye ends.
@@ -321,6 +387,15 @@ mod tests {
         assert_eq!(plot.bar, 12.0, "six tenths of a day's slot");
         let few = Chart { values: vec![Some(1.0); 3], ..month };
         assert_eq!(super::plot(&few, 664.0, HEIGHT).bar, BAR, "and never fat");
+    }
+
+    #[test]
+    fn a_graded_bar_stands_between_the_red_end_and_the_green_end() {
+        let chart = Chart { graded: Some((0.6, 0.9)), ..Chart::default() };
+        let grade = |value: f64| (chart.grade(value).unwrap() * 100.0).round() / 100.0;
+        assert_eq!((grade(0.4), grade(0.6), grade(0.75), grade(0.9), grade(0.97)), (0.0, 0.0, 0.5, 1.0, 1.0));
+        assert_eq!(Chart::default().grade(0.8), None, "a plain chart has one colour");
+        assert_eq!((Chart::default().height(), Chart { tall: true, ..Chart::default() }.height()), (HEIGHT, TALL));
     }
 
     #[test]

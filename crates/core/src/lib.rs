@@ -18,6 +18,7 @@ pub mod retention;
 pub mod search;
 pub mod settings;
 pub mod sounds;
+pub mod trend;
 pub mod tries;
 
 pub use db::{Clip, Db, NewClip};

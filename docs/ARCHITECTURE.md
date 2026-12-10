@@ -70,6 +70,8 @@ crates/core          the same on every OS
   engine.rs            the engines as two traits; the process that runs them; the install
   nightly.rs           the nightly run: clips to transcripts to scores
   report.rs            a day's scores sorted into levels
+  history.rs           what outlives the week: a word's days, a day's counts and rating
+  trend.rs             the day's rating by the hour, the week, the month and the year
   sounds.rs            the sounds of English: how each is spelled and made
   db.rs, schema*.sql   coach.db
   retention.rs         the purge
@@ -293,8 +295,26 @@ numbers, in three tables:
   day, or when it already has a row. A word that never gave trouble and was never practised
   is never listed, so the table is the words a person works on and not the words they say.
 - **`day_totals`**: a day, an engine, the words that counted and how many a listener would
-  accept. It names no word, and is kept whether or not a history of words is.
+  accept, and the day's rating (below). It names no word, and is kept whether or not a
+  history of words is.
 - **`progress_stats`**: the averages by sound.
+
+**The day's rating** is the number meant to be looked at years later. An engine rates each
+stretch of a clip it scores (up to 15 seconds, read against its transcript) on the scale of
+a practice try. The nightly run keeps the clip's rating as two numbers, the sum over its
+stretches of rating times words and those words (`clip_ratings`), so that clips add up to
+an hour or a day with every word weighing the same. The day's rating is that sum over the
+day's clips, kept in `day_totals` (`history::record_rating`) and never replaced by one
+made of fewer words: a day's clips go a few at a time once they are a week old, and what is
+left of the day must not become the day. A clip's rating says when someone spoke, so it
+goes with its clip; the hours of a day (`history::hours`) exist only while its clips do. A
+clip scored before ratings were kept is scored once more at the next run, for its rating.
+
+`trend.rs` lays the days out as a UI shows them: a day by its hours, a week or a month by
+its days, a year by its months, each with the rating of the whole stretch, and whether
+there is an earlier and a later stretch to go to. A week begins on the day the UI says
+weeks begin on. `ScorerKind::grade` says where a rating stands between poor (thirty points
+under a fluent voice) and fluent, which a UI turns into a colour.
 
 The nightly run writes a day's speech when it saves the day (`report::save_day`); doing a
 day again replaces its speech and leaves its practice. A practice try joins its day as it
@@ -346,14 +366,14 @@ back at the next start.
 In the manner of the Dictionary app: a sidebar, a page beside it, and a toolbar with back
 and forward before the title and, at the trailing edge, the size of the text and a search.
 
-- **The sidebar** starts with two anchors, each with a symbol and in the system's face: the
-  summary, and the day, named by its date. The day's row carries the chooser of the day (a
-  pull-down whose face is two chevrons), next to the words it chooses among. Under it: the
-  day's words by level, a button that lengthens the list to 20 or shortens it to 10 when
-  there are more than 10, and the sounds that are habits. Then the person's own lists: the
-  bookmarks, and the words of the history to practise again. Words, sounds and sentences
-  are the person's own speech and are set in the page's serif face; a bookmarked word has
-  the bookmark at its trailing edge. Rows are 28 points high with small grey headings, as
+- **The sidebar** starts with three anchors, each with a symbol and in the system's face:
+  the summary, the day, named by its date, and the bookmarks. The day's row carries the
+  chooser of the day (a pull-down whose face is two chevrons), next to the words it chooses
+  among. Under them: the day's words by level, a button that lengthens the list to 20 or
+  shortens it to 10 when there are more than 10, the sounds that are habits, and the words
+  of the history to practise again. Words, sounds and sentences are the person's own
+  speech and are set in the page's serif face; a bookmarked word has the bookmark at its
+  trailing edge. Rows are 28 points high with small grey headings, as
   in Mail and the Finder at the system's medium sidebar size.
 - **A search** puts what it found in the list's place (`search.rs`): the words scored that
   hold what was typed (the word itself first, then those that begin with it, then the most
@@ -367,9 +387,13 @@ and forward before the title and, at the trailing edge, the size of the text and
   page and leaves the sidebar, the charts and the labels alone.
 - **The window is no wider** than the widest sidebar and the page's column (680 points of
   text): beyond that there would be nothing to show but white. It does not go full screen.
-- **A bookmark** (`history::set_bookmark`) is put on from a word's page. A word newly
-  bookmarked joins the list at once; one taken off stays listed, without its mark, until
-  the day is opened again, so that the page a person is on does not go from under them.
+- **A bookmark** (`history::set_bookmark`) is put on from a word's page.
+- **The bookmarks** are a page of their own (`history::marked`,
+  `report_model::bookmarks_page`): a glossary under first letters, three words to a line,
+  each a button that opens the word's page, with the average rating of its practice and a
+  dot of that rating's colour after it; or one run by rating, lowest or highest first. The
+  order is a setting. A word opened from the page is shown with the list still on
+  Bookmarks (`Target::Marked`), so that back, or a click on Bookmarks, returns to the words.
 - **The best try** of a word (`tries.rs`) is kept as an Opus file under `tries/`, one for
   each engine, replaced when a try beats it, and purged with the retention.
 
@@ -406,9 +430,16 @@ the one to work on marked, how that sound is made, and the sentences it was said
   the same engine, is shown next to it and decides nothing, because the same recording can
   score differently through two microphones.
 
-- **The summary** is a page of the `Standing`: four numbers (today's words against the goal
-  with the system's round gauge, the days in a row, the words mastered, the words getting
-  better), three charts of the newest 30 days, and the words that moved, each with what
+- **The summary** is a page of the `Standing`. It opens with the chart of speech
+  (`report_model::speech` over a `Trend`): a choice of Day, Week, Month and Year, the way
+  to the stretch before and after, the stretch's rating set large, and bars on one scale
+  whatever the stretch (forty points under a fluent voice to 100), coloured by
+  `ScorerKind::grade` from the system's red through orange and yellow to its green, with a
+  dashed line at a fluent voice. The span is a setting; a day by the hour opens on the
+  newest day that has a rating, since today's speech is rated tonight. Then four numbers
+  (today's words against the goal with the system's round gauge, the days in a row, the
+  words mastered, the words getting better), two charts of the newest 30 days, and the
+  words that moved, each with what
   moved it ("report: 71 → 84", "weak again in your speech on 11 Dec"). A word's page ends
   with its history: its stage, its practice by the day as a chart, and what speech said
   after the last practice. A word of the history that is not in the day's list has a page
@@ -419,7 +450,9 @@ the one to work on marked, how that sound is made, and the sentences it was said
   that has a value, or bars; a day with nothing breaks the line. It reads without colour:
   the scale's two ends, the level to reach (dashed) and the newest value are written as
   numbers, and VoiceOver gets the chart as one sentence. It is drawn in the accent colour
-  and the label colours, so light and dark are AppKit's.
+  and the label colours, so light and dark are AppKit's. A chart may name its slots (the
+  days of a week) and colour each bar by its value; then a chart of up to twelve bars has
+  each value written over its bar, so the colour only repeats a number.
 
 What the window says is decided in `report_model.rs`, as plain data, and tested there; the
 window lays it out. `school-of-voice window` draws it into a PNG without showing it.
@@ -544,12 +577,13 @@ is purged with everything else.
 | transcripts | text, the segments with their words, times and confidence | the retention |
 | word_scores | word, where it is in the clip, score, its sounds, engine | the retention |
 | clip_skips | a clip an engine would not judge, and its reason | with the clip |
+| clip_ratings | a clip's rating by an engine, as a sum over its words, and the words | with the clip |
 | daily_reports | overall score, top words, problem sounds, engine | the retention |
 | practice_attempts | word, rating, the rating before, engine | the retention |
 | best_tries | word, engine, rating, the recording's file under `tries/` | the retention |
 | bookmarks | word, whether it is marked, when that changed | until taken off |
 | progress_stats | date, sound, average score, count | until cleared |
-| day_totals | date, engine, words counted, words accepted | until cleared |
+| day_totals | date, engine, words counted, words accepted, the day's rating as a sum and its words | until cleared |
 | word_days | date, engine, word, said, weak, tries, sum of ratings, best, last | until cleared; written only while a history is kept |
 | settings | one JSON value | |
 

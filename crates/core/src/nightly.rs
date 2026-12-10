@@ -228,6 +228,8 @@ fn score(
     let chunks = chunks(&transcript.segments);
     let mut words: Vec<NewWordScore> = Vec::new();
     let mut issues: Vec<String> = Vec::new();
+    // The clip's rating: each stretch's, weighted by its words.
+    let (mut rating_sum, mut rated) = (0.0, 0u32);
     for (index, chunk) in chunks.iter().enumerate() {
         // No further than halfway into the silence shared with the neighbouring chunk.
         let earliest = if index == 0 { 0 } else { (chunks[index - 1].end_ms + chunk.start_ms) / 2 };
@@ -261,6 +263,11 @@ fn score(
         }
         let first = words.len() as i64;
         words.extend(words_of(&scored, &transcript.segments, chunk.segments.clone(), from_ms, first));
+        let said = (words.len() as i64 - first) as u32;
+        if let Some(rating) = scored.rating.filter(|rating| rating.is_finite()) {
+            rating_sum += rating.clamp(0.0, 1.0) * f64::from(said);
+            rated += said;
+        }
     }
 
     if words.is_empty() {
@@ -269,7 +276,7 @@ fn score(
         return Ok(Err(if issues.is_empty() { "nothing to score".into() } else { issues.join("; ") }));
     }
     let count = words.len() as u32;
-    db.save_word_scores(clip.id, engine, &words)?;
+    db.save_word_scores(clip.id, engine, &words, rating_sum, rated)?;
     Ok(Ok(count))
 }
 
@@ -781,6 +788,28 @@ mod tests {
         // Chosen again, each engine finds nothing left to do.
         let summary = night_of(&mut home, vec![], &mut Judge::default(), ScorerKind::OpenPronounce).unwrap();
         assert_eq!((summary.scored, summary.dropped), (0, 0));
+    }
+
+    #[test]
+    fn a_clips_rating_is_kept_and_one_scored_before_ratings_were_kept_is_scored_once_more() {
+        let mut home = home();
+        clip(&home, NOON, 3.0);
+        let date = crate::paths::local_date(NOON);
+        night(&mut home, vec![english(vec![segment(0.2, "I think so")])], &mut Judge::default()).unwrap();
+
+        // The judge rates every stretch 0.5; the clip has three words.
+        let day = &crate::history::day_totals(&home.db, Some(FIRST)).unwrap()[0];
+        assert_eq!((day.date.as_str(), day.rated, day.score()), (date.as_str(), 3, Some(0.5)));
+        let hours = crate::history::hours(&home.db, FIRST, &date).unwrap();
+        assert_eq!(hours.len(), 1, "the clip's hour");
+        assert_eq!((hours[0].score_words, hours[0].score_sum), (3, 1.5));
+
+        home.db.conn().execute("DELETE FROM clip_ratings", []).unwrap();
+        let summary = night(&mut home, vec![], &mut Judge::default()).unwrap();
+        assert_eq!((summary.transcribed, summary.scored), (0, 1), "scored again, from the transcript it has");
+        assert_eq!(crate::history::hours(&home.db, FIRST, &date).unwrap().len(), 1);
+        let summary = night(&mut home, vec![], &mut Judge::default()).unwrap();
+        assert_eq!(summary.scored, 0, "and then left alone");
     }
 
     #[test]

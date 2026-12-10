@@ -49,6 +49,7 @@ use sov_core::paths::{local_date, local_time};
 use sov_core::report::{self, Report};
 use sov_core::tries::{self, BestTry};
 use sov_core::engine::ScorerKind;
+use sov_core::trend::{self, Span};
 use sov_core::{DataPaths, Db, Settings, audio, now_ms, search};
 use sov_platform_macos::data_dir;
 
@@ -56,7 +57,7 @@ use crate::chart::{self, ChartView};
 use crate::engines;
 use crate::names::app_name;
 use crate::practice::{self, Outcome, Recording, SharedEngine};
-use crate::report_model::{self, Lists, Page, Place, Row, Tile, Trail, Work};
+use crate::report_model::{self, Glossary, Lists, Page, Place, Row, Speech, Target, Tile, Trail, Work};
 use crate::sound::{self, Player};
 
 /// The sidebar's width when the window first opens; a person can drag it between the two
@@ -117,6 +118,13 @@ struct State {
     query: String,
     /// The places visited, for back and forward.
     trail: Trail,
+    /// A word opened from the page of bookmarks: the list stays on Bookmarks while the
+    /// page is the word's.
+    opened: Option<String>,
+    /// A day in the stretch the chart of speech shows, and whether the chart has been put
+    /// on a day worth opening on since its span was chosen.
+    speech_anchor: chrono::NaiveDate,
+    speech_settled: bool,
     /// The best try kept of the page's word.
     best: Option<BestTry>,
     rows: Vec<Row>,
@@ -142,6 +150,9 @@ thread_local! {
     /// The toolbar's own items, for the moment the toolbar asks for them: that is while the
     /// window is being built, before it is in `OPEN`.
     static TOOLS: RefCell<Vec<(&'static str, Retained<NSToolbarItem>)>> = const { RefCell::new(Vec::new()) };
+    /// Set while the window itself reloads its list and puts the selection back: the table
+    /// tells of that as it tells of a click, and it is no choice of the person's.
+    static RELOADING: Cell<bool> = const { Cell::new(false) };
     /// How much larger than it comes the page's text is set, while a page is being laid out.
     static SCALE: Cell<f64> = const { Cell::new(1.0) };
 }
@@ -213,12 +224,16 @@ define_class!(
 
         #[unsafe(method(tableViewSelectionDidChange:))]
         fn selection_changed(&self, _notification: &NSNotification) {
+            if RELOADING.get() {
+                return;
+            }
             let Some((views, _)) = views() else { return };
             let Ok(row) = usize::try_from(views.table.selectedRow()) else { return };
             let changed = with_state(|state| {
                 let changed = state.selected != row;
                 state.selected = row;
                 if changed {
+                    state.opened = None;
                     state.recording = None;
                     state.attempt = None;
                     state.player.stop();
@@ -315,6 +330,81 @@ define_class!(
         #[unsafe(method(toggleBookmark:))]
         fn toggle_bookmark(&self, _sender: Option<&AnyObject>) {
             toggle_bookmark(self.mtm());
+        }
+
+        /// A click on a row of the list. Choosing a row is the table's own doing; this is
+        /// for the row already chosen: on Bookmarks, with a word open, back to the words.
+        #[unsafe(method(rowClicked:))]
+        fn row_clicked(&self, _sender: Option<&AnyObject>) {
+            let Some((views, _)) = views() else { return };
+            let clicked = usize::try_from(views.table.clickedRow()).ok();
+            let closed = with_state(|state| {
+                let on_bookmarks = clicked.is_some() && clicked == Some(state.selected) && state.rows.get(state.selected) == Some(&Row::Bookmarks);
+                (on_bookmarks && state.opened.take().is_some()).then(|| {
+                    state.recording = None;
+                    state.attempt = None;
+                    state.player.stop();
+                })
+            })
+            .flatten();
+            if closed.is_some() {
+                show_page(self.mtm());
+                visit();
+            }
+        }
+
+        /// A word of the page of bookmarks: the button's tag is its place among them.
+        #[unsafe(method(openWord:))]
+        fn open_word(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
+            let opened = with_state(|state| {
+                let word = state.page.glossary.as_ref()?.words().nth(usize::try_from(tag).ok()?)?.word.clone();
+                state.opened = Some(word);
+                state.recording = None;
+                state.attempt = None;
+                Some(())
+            })
+            .flatten();
+            if opened.is_some() {
+                show_page(self.mtm());
+                visit();
+            }
+        }
+
+        /// The order of the bookmarked words: the segment chosen.
+        #[unsafe(method(orderChanged:))]
+        fn order_changed(&self, sender: Option<&AnyObject>) {
+            let Some(chosen) = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).map(|control| control.selectedSegment()) else { return };
+            let Some(order) = usize::try_from(chosen).ok().and_then(|at| history::WordOrder::ALL.get(at).copied()) else { return };
+            with_state(|state| {
+                state.settings.bookmarks_order = order;
+                (state.save)(Box::new(move |settings| settings.bookmarks_order = order));
+            });
+            show_page(self.mtm());
+        }
+
+        /// How much time the chart of speech holds: the segment chosen.
+        #[unsafe(method(spanChanged:))]
+        fn span_changed(&self, sender: Option<&AnyObject>) {
+            let Some(chosen) = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).map(|control| control.selectedSegment()) else { return };
+            let Some(span) = usize::try_from(chosen).ok().and_then(|at| Span::ALL.get(at).copied()) else { return };
+            with_state(|state| {
+                state.settings.speech_span = span;
+                state.speech_settled = false;
+                (state.save)(Box::new(move |settings| settings.speech_span = span));
+            });
+            show_page(self.mtm());
+        }
+
+        /// The stretch before the one the chart of speech shows (the first segment), or after.
+        #[unsafe(method(periodStep:))]
+        fn period_step(&self, sender: Option<&AnyObject>) {
+            let later = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).is_some_and(|step| step.selectedSegment() == 1);
+            with_state(|state| {
+                let today = local_time(now_ms()).date_naive();
+                state.speech_anchor = trend::step(state.settings.speech_span, state.speech_anchor, if later { 1 } else { -1 }, today);
+            });
+            show_page(self.mtm());
         }
 
         #[unsafe(method(hearBest:))]
@@ -786,6 +876,200 @@ fn tiles(mtm: MainThreadMarker, tiles: &[Tile]) -> Retained<NSStackView> {
     row
 }
 
+/// The day weeks begin on, as the person's Mac has it.
+fn week_start() -> chrono::Weekday {
+    use chrono::Weekday::*;
+    // 1 is Sunday.
+    match objc2_foundation::NSCalendar::currentCalendar().firstWeekday() {
+        2 => Mon,
+        3 => Tue,
+        4 => Wed,
+        5 => Thu,
+        6 => Fri,
+        7 => Sat,
+        _ => Sun,
+    }
+}
+
+/// An hour of the clock as the person's Mac writes the time of day, without its minutes:
+/// "9 AM", or "09".
+fn hour_name(hour: u32) -> String {
+    use chrono::TimeZone;
+    let at = local_time(now_ms()).date_naive().and_hms_opt(hour, 0, 0).and_then(|at| chrono::Local.from_local_datetime(&at).earliest());
+    at.map_or_else(|| hour.to_string(), |at| crate::app::clock(at.timestamp_millis()).replace(":00", ""))
+}
+
+/// A day by the hour opens on the newest day that has a rating: today's speech is rated
+/// tonight, so today would open empty every time. Once, until the span is chosen again:
+/// after that the stretch is the person's to move.
+fn settle_speech(state: &mut State) {
+    if std::mem::replace(&mut state.speech_settled, true) || state.settings.speech_span != Span::Day {
+        return;
+    }
+    let anchor = state.speech_anchor.format("%Y-%m-%d").to_string();
+    let rated = state.standing.as_ref().and_then(|standing| {
+        standing.days.iter().rev().find(|day| day.score_words > 0 && day.date <= anchor).map(|day| day.date.clone())
+    });
+    if let Some(day) = rated.and_then(|date| chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok()) {
+        state.speech_anchor = day;
+    }
+}
+
+/// The chart of speech for the stretch the window is on.
+fn speech_of(state: &State, standing: &Standing) -> Option<Speech> {
+    let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
+    let span = state.settings.speech_span;
+    let anchor = state.speech_anchor.min(today);
+    let hours = match (span, &state.db) {
+        (Span::Day, Some(db)) => history::hours(db, state.settings.scorer.id(), &anchor.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let trend = trend::trend(span, anchor, today, &standing.days, &hours, week_start());
+    let rated_ever = standing.days.iter().any(|day| day.score_words > 0);
+    Some(report_model::speech(&trend, state.settings.scorer, &hour_name, state.settings.retention_days, rated_ever))
+}
+
+/// A row of words side by side, each a choice of one: the spans of the chart, the orders
+/// of the bookmarks. `spoken` is what VoiceOver calls the whole.
+fn choice(mtm: MainThreadMarker, controller: &Controller, names: &[&str], chosen: usize, action: Sel, spoken: &str) -> Retained<NSSegmentedControl> {
+    let choice = NSSegmentedControl::new(mtm);
+    choice.setSegmentCount(names.len() as NSInteger);
+    choice.setTrackingMode(NSSegmentSwitchTracking::SelectOne);
+    for (segment, name) in names.iter().enumerate() {
+        choice.setLabel_forSegment(&ns(name), segment as NSInteger);
+    }
+    choice.setSelectedSegment(chosen as NSInteger);
+    // SAFETY: the controller implements the action and outlives the control.
+    unsafe {
+        choice.setTarget(target(controller));
+        choice.setAction(Some(action));
+    }
+    choice.setAccessibilityLabel(Some(&ns(spoken)));
+    choice
+}
+
+/// Over the chart of speech: how much time it holds, and the stretch shown with the way to
+/// the one before and the one after.
+fn speech_controls(mtm: MainThreadMarker, controller: &Controller, speech: &Speech) -> Retained<NSStackView> {
+    let names: Vec<&str> = Span::ALL.iter().map(|span| report_model::span_name(*span)).collect();
+    let chosen = Span::ALL.iter().position(|span| *span == speech.span).unwrap_or(0);
+    let spans = choice(mtm, controller, &names, chosen, sel!(spanChanged:), "How much time the chart holds");
+    let whole = report_model::span_name(speech.span).to_lowercase();
+    let steps = pair(
+        mtm,
+        controller,
+        ["chevron.left", "chevron.right"],
+        [&format!("The {whole} before"), &format!("The {whole} after")],
+        sel!(periodStep:),
+    );
+    steps.setEnabled_forSegment(speech.earlier, 0);
+    steps.setEnabled_forSegment(speech.later, 1);
+    let period = NSTextField::labelWithString(&ns(&speech.period), mtm);
+    // SAFETY: a constant of AppKit.
+    period.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold })));
+    period.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    row_of(mtm, &[&**spans as &NSView, &**steps as &NSView, &**period as &NSView], 12.0, NSLayoutAttribute::CenterY)
+}
+
+/// The rating of the stretch shown, set large, with a dot of its colour and what it is of.
+fn speech_value(mtm: MainThreadMarker, speech: &Speech) -> Retained<NSStackView> {
+    let value = NSTextField::labelWithString(&ns(&speech.value), mtm);
+    // SAFETY: a constant of AppKit.
+    value.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(34.0, unsafe { NSFontWeightSemibold })));
+    let detail = NSTextField::labelWithString(&ns(&speech.detail), mtm);
+    detail.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+    detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    detail.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    let mut views: Vec<Retained<NSView>> = vec![Retained::into_super(Retained::into_super(value))];
+    if let Some(grade) = speech.grade {
+        let dot = NSTextField::labelWithString(&ns("●"), mtm);
+        dot.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+        dot.setTextColor(Some(&chart::graded(grade)));
+        // The number beside it says what the colour repeats.
+        hide_from_voiceover(&dot);
+        views.push(Retained::into_super(Retained::into_super(dot)));
+    }
+    views.push(Retained::into_super(Retained::into_super(detail)));
+    let parts: Vec<&NSView> = views.iter().map(|view| &**view).collect();
+    let row = row_of(mtm, &parts, 8.0, NSLayoutAttribute::FirstBaseline);
+    // One thing to VoiceOver: "84, average of the week".
+    for part in row.arrangedSubviews().iter() {
+        hide_from_voiceover(&part);
+    }
+    row.setAccessibilityElement(true);
+    // SAFETY: a constant of AppKit.
+    row.setAccessibilityRole(Some(unsafe { objc2_app_kit::NSAccessibilityStaticTextRole }));
+    row.setAccessibilityLabel(Some(&ns(&format!("{}, {}", speech.value, speech.detail.replace(" · ", ", ")))));
+    row
+}
+
+/// How many words the page of bookmarks sets side by side: fewer as the text grows.
+fn glossary_columns() -> usize {
+    if SCALE.get() > 1.25 { 2 } else { 3 }
+}
+
+/// The order of the bookmarked words, over them.
+fn order_control(mtm: MainThreadMarker, controller: &Controller, glossary: &Glossary) -> Retained<NSSegmentedControl> {
+    let names: Vec<&str> = history::WordOrder::ALL.iter().map(|order| report_model::order_name(*order)).collect();
+    let chosen = history::WordOrder::ALL.iter().position(|order| *order == glossary.order).unwrap_or(0);
+    choice(mtm, controller, &names, chosen, sel!(orderChanged:), "The order of the words")
+}
+
+/// One line of the page of bookmarks: words side by side in columns of one width, each a
+/// button that opens the word's page, with the rating of its practice after it. `first` is
+/// the place of the line's first word among all of them.
+fn glossary_line(mtm: MainThreadMarker, controller: &Controller, words: &[report_model::GlossaryWord], first: usize) -> Retained<NSStackView> {
+    let line = NSStackView::new(mtm);
+    line.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+    line.setAlignment(NSLayoutAttribute::FirstBaseline);
+    line.setDistribution(objc2_app_kit::NSStackViewDistribution::FillEqually);
+    line.setSpacing(16.0);
+    for column in 0..glossary_columns() {
+        let Some(word) = words.get(column) else {
+            // An empty place keeps the columns of a short line where the others have them.
+            line.addArrangedSubview(&NSView::new(mtm));
+            continue;
+        };
+        let open = button(mtm, controller, &word.word, None, sel!(openWord:), &word.word);
+        open.setBordered(false);
+        // In the colour of text: a button without a frame would set its words in grey.
+        let title = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&word.word));
+        let whole = NSRange::new(0, title.length());
+        // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
+        unsafe {
+            title.addAttribute_value_range(NSFontAttributeName, &serif(16.0 * SCALE.get(), NSFontWeightRegular, false), whole);
+            title.addAttribute_value_range(objc2_app_kit::NSForegroundColorAttributeName, &NSColor::labelColor(), whole);
+        }
+        open.setAttributedTitle(&title);
+        open.setTag((first + column) as NSInteger);
+        open.setAccessibilityLabel(Some(&ns(&word.spoken)));
+        open.setAccessibilityHelp(Some(&ns("Opens the word's page")));
+        let mut parts: Vec<Retained<NSView>> = vec![Retained::into_super(Retained::into_super(open))];
+        if let (Some(score), Some(grade)) = (&word.score, word.grade) {
+            let dot = NSTextField::labelWithString(&ns("●"), mtm);
+            dot.setFont(Some(&NSFont::systemFontOfSize(8.0)));
+            dot.setTextColor(Some(&chart::graded(grade)));
+            let number = NSTextField::labelWithString(&ns(score), mtm);
+            number.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(11.0 * SCALE.get(), 0.0)));
+            number.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            // The button says the rating with the word.
+            hide_from_voiceover(&dot);
+            hide_from_voiceover(&number);
+            parts.push(Retained::into_super(Retained::into_super(dot)));
+            parts.push(Retained::into_super(Retained::into_super(number)));
+        }
+        let views: Vec<&NSView> = parts.iter().map(|view| &**view).collect();
+        let cell = row_of(mtm, &views, 4.0, NSLayoutAttribute::FirstBaseline);
+        // The word and its number stay together at the cell's leading edge.
+        cell.setDistribution(objc2_app_kit::NSStackViewDistribution::GravityAreas);
+        let filler = NSView::new(mtm);
+        filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+        cell.addArrangedSubview(&filler);
+        line.addArrangedSubview(&cell);
+    }
+    line
+}
+
 /// Takes `view` and everything in it out of what VoiceOver stops on: for the parts of
 /// something that is read as one.
 fn hide_from_voiceover(view: &NSView) {
@@ -857,13 +1141,25 @@ fn show_page(mtm: MainThreadMarker) {
     let shown = with_state(|state| {
         let scorer = state.settings.scorer;
         let row = state.rows.get(state.selected).copied();
-        let word = row.and_then(|row| report_model::row_word(state.report.as_ref(), &state.lists, row));
+        settle_speech(state);
+        let word = row
+            .and_then(|row| report_model::row_word(state.report.as_ref(), &state.lists, row))
+            .or_else(|| state.opened.clone().filter(|_| row == Some(Row::Bookmarks)));
         state.page = match (&state.report, row, word) {
             (_, Some(Row::Summary), _) => match &state.standing {
-                Some(standing) => report_model::progress_page(standing, scorer, state.settings.keep_history),
+                Some(standing) => {
+                    let mut page = report_model::progress_page(standing, scorer, state.settings.keep_history);
+                    page.speech = speech_of(state, standing);
+                    page
+                }
                 None => Page::default(),
             },
             (_, Some(_), Some(word)) => page_of_word(state, &word),
+            (_, Some(Row::Bookmarks), None) => {
+                let order = state.settings.bookmarks_order;
+                let marked = state.standing.as_ref().map(|standing| history::marked(standing, order)).unwrap_or_default();
+                report_model::bookmarks_page(&marked, order, scorer)
+            }
             (_, Some(Row::FoundSentence(index)), _) => {
                 let found = state.lists.found.as_ref().and_then(|found| found.sentences.get(index));
                 let transcript = found.and_then(|found| state.db.as_ref()?.transcript(found.clip_id).ok().flatten());
@@ -943,6 +1239,46 @@ fn show_page(mtm: MainThreadMarker) {
         add(&row_of(mtm, &parts, 14.0, NSLayoutAttribute::FirstBaseline), 6.0);
     }
     add(&text(mtm, &page.summary, 13.0, true), 18.0);
+    // A part of the page: its label, a line under it, then what it holds.
+    let part = |title: &str| {
+        if let Some(above) = views.page.arrangedSubviews().lastObject() {
+            views.page.setCustomSpacing_afterView(26.0, &above);
+        }
+        add(&heading(mtm, title), 5.0);
+        add_wide(&rule(mtm), 12.0);
+    };
+    if let Some(speech) = &page.speech {
+        part("Your speech");
+        add_wide(&speech_controls(mtm, &controller, speech), 10.0);
+        add(&speech_value(mtm, speech), 4.0);
+        let chart = ChartView::new(mtm, speech.chart.clone());
+        chart.setTranslatesAutoresizingMaskIntoConstraints(false);
+        activate(&[chart.heightAnchor().constraintEqualToConstant(speech.chart.height())]);
+        add_wide(&chart, 8.0);
+        add(&text(mtm, &speech.note, 11.0, true), 22.0);
+    }
+    if let Some(glossary) = &page.glossary {
+        add(&order_control(mtm, &controller, glossary), 6.0);
+        let mut at = 0;
+        for group in &glossary.groups {
+            if let Some(letter) = &group.letter {
+                if let Some(above) = views.page.arrangedSubviews().lastObject() {
+                    views.page.setCustomSpacing_afterView(22.0, &above);
+                }
+                let letter = prose(mtm, letter, 22.0, false);
+                // SAFETY: a constant of AppKit.
+                letter.setFont(Some(&serif(22.0 * SCALE.get(), unsafe { NSFontWeightBold }, false)));
+                add(&letter, 3.0);
+                add_wide(&rule(mtm), 8.0);
+            } else if let Some(above) = views.page.arrangedSubviews().lastObject() {
+                views.page.setCustomSpacing_afterView(16.0, &above);
+            }
+            for line in group.words.chunks(glossary_columns()) {
+                add_wide(&glossary_line(mtm, &controller, line, at), 6.0);
+                at += line.len();
+            }
+        }
+    }
     if !page.tiles.is_empty() {
         add_wide(&tiles(mtm, &page.tiles), 4.0);
     }
@@ -1000,14 +1336,6 @@ fn show_page(mtm: MainThreadMarker) {
         add(&sounds_line(mtm, &sounds, &marks, 16.0), 12.0);
     }
 
-    // A part of the page: its label, a line under it, then what it holds.
-    let part = |title: &str| {
-        if let Some(above) = views.page.arrangedSubviews().lastObject() {
-            views.page.setCustomSpacing_afterView(26.0, &above);
-        }
-        add(&heading(mtm, title), 5.0);
-        add_wide(&rule(mtm), 12.0);
-    };
     for section in &page.sections {
         part(&section.heading);
         if let Some(lead) = &section.lead {
@@ -1019,7 +1347,7 @@ fn show_page(mtm: MainThreadMarker) {
         if let Some(chart) = &section.chart {
             let chart = ChartView::new(mtm, chart.clone());
             chart.setTranslatesAutoresizingMaskIntoConstraints(false);
-            activate(&[chart.heightAnchor().constraintEqualToConstant(chart::HEIGHT)]);
+            activate(&[chart.heightAnchor().constraintEqualToConstant(section.chart.as_ref().map_or(chart::HEIGHT, crate::chart::Chart::height))]);
             add_wide(&chart, 8.0);
         }
         if !section.text.is_empty() {
@@ -1075,11 +1403,11 @@ fn rebuild_rows(state: &mut State) {
 /// Where the window is: the day, what is searched for, and the place chosen.
 fn place_now(state: &State) -> Option<Place> {
     let row = *state.rows.get(state.selected)?;
-    Some(Place {
-        date: state.report.as_ref().map(|report| report.date.clone()),
-        query: state.query.clone(),
-        target: report_model::target_of(state.report.as_ref(), &state.lists, row)?,
-    })
+    let target = match (&state.opened, row) {
+        (Some(word), Row::Bookmarks) => Target::Marked(word.clone()),
+        _ => report_model::target_of(state.report.as_ref(), &state.lists, row)?,
+    };
+    Some(Place { date: state.report.as_ref().map(|report| report.date.clone()), query: state.query.clone(), target })
 }
 
 /// Notes where the window is as a place visited, and brings back and forward up to date.
@@ -1097,13 +1425,24 @@ fn visit() {
     }
 }
 
+/// Has the table read its rows again and puts the selection where the state has it. A
+/// table that may not be without a selection chooses its first row on a reload, and tells
+/// of that and of the selection put back; neither is a place the person went to.
+fn reload_list(views: &Views, selected: Option<usize>) {
+    RELOADING.set(true);
+    views.table.reloadData();
+    if let Some(selected) = selected {
+        views.table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(selected), false);
+    }
+    RELOADING.set(false);
+}
+
 /// Shows the list and the page as the state has them.
 fn refill(mtm: MainThreadMarker) {
     let Some((views, _)) = views() else { return };
     let Some((selected, empty)) = with_state(|state| (state.selected, state.rows.is_empty())) else { return };
-    views.table.reloadData();
+    reload_list(&views, (!empty).then_some(selected));
     if !empty {
-        views.table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(selected), false);
         views.table.scrollRowToVisible(selected as NSInteger);
     }
     show_page(mtm);
@@ -1187,8 +1526,13 @@ fn go(mtm: MainThreadMarker, place: Place) {
     }
     let found = with_state(|state| {
         let row = report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &place.target)?;
-        if row != state.selected {
+        let opened = match &place.target {
+            Target::Marked(word) => Some(word.clone()),
+            _ => None,
+        };
+        if row != state.selected || opened != state.opened {
             state.selected = row;
+            state.opened = opened;
             state.recording = None;
             state.attempt = None;
             state.player.stop();
@@ -1234,9 +1578,8 @@ fn resize_text(mtm: MainThreadMarker, by: i32) {
     show_page(mtm);
 }
 
-/// Puts a bookmark on the page's word, or takes it off. A word newly bookmarked joins the
-/// list of bookmarks at once; one taken off stays listed, without its mark, until the day
-/// is opened again, so that the page a person is on does not go from under them.
+/// Puts a bookmark on the page's word, or takes it off. The page of bookmarks has it, or
+/// no longer has it, the next time it is shown; the word's own page stays where it is.
 fn toggle_bookmark(mtm: MainThreadMarker) {
     let done = with_state(|state| {
         let word = state.page.practice.clone()?;
@@ -1247,16 +1590,18 @@ fn toggle_bookmark(mtm: MainThreadMarker) {
             tracing::warn!("a bookmark could not be kept: {err}");
             return None;
         }
-        let here = state.rows.get(state.selected).copied();
         if marked {
-            state.marked.insert(word.clone());
-            if !state.lists.bookmarks.contains(&word) {
-                state.lists.bookmarks.push(word);
-                state.lists.bookmarks.sort();
-            }
+            state.marked.insert(word);
         } else {
             state.marked.remove(&word);
         }
+        let mut bookmarks: Vec<String> = state.marked.iter().cloned().collect();
+        bookmarks.sort();
+        if let Some(standing) = &mut state.standing {
+            standing.bookmarks = bookmarks.clone();
+        }
+        state.lists.bookmarks = bookmarks;
+        let here = state.rows.get(state.selected).copied();
         rebuild_rows(state);
         if let Some(row) = here.and_then(|here| state.rows.iter().position(|row| *row == here)) {
             state.selected = row;
@@ -1267,8 +1612,7 @@ fn toggle_bookmark(mtm: MainThreadMarker) {
     if done.is_some() {
         let Some((views, _)) = views() else { return };
         let Some(selected) = with_state(|state| state.selected) else { return };
-        views.table.reloadData();
-        views.table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(selected), false);
+        reload_list(&views, Some(selected));
         show_page(mtm);
     }
 }
@@ -1644,6 +1988,11 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     table.setFloatsGroupRows(false);
     table.setAllowsEmptySelection(false);
     table.setAccessibilityLabel(Some(&ns("Words and sounds to work on")));
+    // SAFETY: the controller implements the action and outlives the table.
+    unsafe {
+        table.setTarget(target(&controller));
+        table.setAction(Some(sel!(rowClicked:)));
+    }
     // SAFETY: the controller outlives the table (both live in OPEN).
     unsafe {
         table.setDataSource(Some(ProtocolObject::from_ref(&*controller)));
@@ -1821,6 +2170,9 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         day_chosen: 0,
         query: String::new(),
         trail: Trail::default(),
+        opened: None,
+        speech_anchor: local_time(now_ms()).date_naive(),
+        speech_settled: false,
         best: None,
         report: None,
         rows: Vec::new(),

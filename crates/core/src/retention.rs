@@ -255,6 +255,23 @@ mod tests {
     }
 
     #[test]
+    fn a_clips_rating_goes_with_the_clip_and_the_days_rating_stays() {
+        let mut fx = fixture();
+        let (old_id, _) = fx.clip(7.01);
+        fx.db.save_word_scores(old_id, "pronunciada", &[], 45.0, 50).unwrap();
+        let date = crate::paths::local_date(NOW - (7.01 * DAY_MS as f64) as i64);
+        crate::history::record_rating(&fx.db, &date, "pronunciada").unwrap();
+
+        purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+
+        let kept: i64 = fx.db.conn().query_row("SELECT COUNT(*) FROM clip_ratings", [], |row| row.get(0)).unwrap();
+        assert_eq!(kept, 0, "it says when someone spoke");
+        assert!(crate::history::hours(&fx.db, "pronunciada", &date).unwrap().is_empty());
+        let day = &crate::history::day_totals(&fx.db, Some("pronunciada")).unwrap()[0];
+        assert_eq!(day.score(), Some(0.9), "the day's one number is history");
+    }
+
+    #[test]
     fn a_shorter_retention_is_honoured_and_a_longer_one_is_not() {
         let fx = fixture();
         let (_, two_days) = fx.clip(2.0);

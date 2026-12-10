@@ -58,6 +58,10 @@ pub struct Settings {
     pub daily_goal: u32,
     /// How large a page's text is set: steps from the size it comes in, smaller below 0.
     pub text_size: i32,
+    /// How much time the chart of speech holds when it is opened.
+    pub speech_span: crate::trend::Span,
+    /// The order the bookmarked words are listed in.
+    pub bookmarks_order: crate::history::WordOrder,
 }
 
 impl Default for Settings {
@@ -82,6 +86,8 @@ impl Default for Settings {
             history_copy: false,
             daily_goal: 10,
             text_size: 0,
+            speech_span: crate::trend::Span::default(),
+            bookmarks_order: crate::history::WordOrder::default(),
         }
     }
 }

@@ -100,6 +100,17 @@ pub struct DayTotal {
     pub engine: String,
     pub words: u32,
     pub accepted: u32,
+    /// How the day's speech was said: the sum over its clips of rating times words, and
+    /// those words. No rating was kept of a day scored before 2026-12.
+    pub rating_sum: f64,
+    pub rated: u32,
+}
+
+impl DayTotal {
+    /// The day's rating: every stretch of speech weighed by its words.
+    pub fn score(&self) -> Option<f64> {
+        (self.rated > 0).then(|| self.rating_sum / f64::from(self.rated))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -124,6 +135,8 @@ pub struct WordStanding {
     pub latest: Option<f64>,
     pub before: Option<f64>,
     pub best: Option<f64>,
+    /// Practice: the average rating of every try kept.
+    pub average: Option<f64>,
     pub tries: u32,
     pub practised_days: u32,
     pub last_practised: Option<String>,
@@ -157,10 +170,18 @@ pub struct DayPoint {
     pub rating: Option<f64>,
     /// Speech: the words that counted and how many were accepted, when the day was scored.
     pub spoken: Option<(u32, u32)>,
+    /// Speech: the day's rating, as the sum of rating times words and those words.
+    pub score_sum: f64,
+    pub score_words: u32,
     pub goal_met: bool,
 }
 
 impl DayPoint {
+    /// How the day's speech was said, on the scale of a practice try.
+    pub fn score(&self) -> Option<f64> {
+        (self.score_words > 0).then(|| self.score_sum / f64::from(self.score_words))
+    }
+
     /// The share of the day's words a listener would accept.
     pub fn accepted_share(&self) -> Option<f64> {
         self.spoken.filter(|(words, _)| *words > 0).map(|(words, accepted)| f64::from(accepted) / f64::from(words))
@@ -214,6 +235,63 @@ impl Standing {
     }
 }
 
+/// The order a list of words is put in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WordOrder {
+    /// By the word, as a dictionary has them.
+    #[default]
+    Alphabet,
+    /// By the average rating of the word's practice, the lowest first.
+    Lowest,
+    /// The same, the highest first.
+    Highest,
+}
+
+impl WordOrder {
+    pub const ALL: [WordOrder; 3] = [WordOrder::Alphabet, WordOrder::Lowest, WordOrder::Highest];
+}
+
+/// A bookmarked word and where the person stands with it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Marked {
+    pub word: String,
+    /// The average rating of every practice try kept; `None` for a word never practised.
+    pub average: Option<f64>,
+    pub tries: u32,
+    pub stage: Option<Stage>,
+}
+
+/// The bookmarked words in `order`. A word never practised has no rating to be placed by:
+/// it comes after the rated ones, by the word.
+pub fn marked(standing: &Standing, order: WordOrder) -> Vec<Marked> {
+    let mut words: Vec<Marked> = standing
+        .bookmarks
+        .iter()
+        .map(|word| {
+            let known = standing.word(word);
+            Marked {
+                word: word.clone(),
+                average: known.and_then(|known| known.average),
+                tries: known.map_or(0, |known| known.tries),
+                stage: known.map(|known| known.stage),
+            }
+        })
+        .collect();
+    let by_word = |a: &Marked, b: &Marked| a.word.to_lowercase().cmp(&b.word.to_lowercase());
+    match order {
+        WordOrder::Alphabet => words.sort_by(by_word),
+        WordOrder::Lowest | WordOrder::Highest => words.sort_by(|a, b| match (a.average, b.average) {
+            (Some(x), Some(y)) if order == WordOrder::Lowest => x.total_cmp(&y).then_with(|| by_word(a, b)),
+            (Some(x), Some(y)) => y.total_cmp(&x).then_with(|| by_word(a, b)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => by_word(a, b),
+        }),
+    }
+    words
+}
+
 fn day(date: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()
 }
@@ -248,6 +326,9 @@ fn stand(days: Vec<WordDay>, clean: f64) -> WordStanding {
         latest: latest.and_then(WordDay::rating),
         before,
         best: practised.iter().filter_map(|day| day.best).reduce(f64::max),
+        average: (!practised.is_empty()).then(|| {
+            practised.iter().map(|day| day.rating_sum).sum::<f64>() / f64::from(practised.iter().map(|day| day.tries).sum::<u32>())
+        }),
         tries: practised.iter().map(|day| day.tries).sum(),
         practised_days: practised.len() as u32,
         last_practised: latest.map(|day| day.date.clone()),
@@ -302,8 +383,7 @@ pub fn standing(engine: &str, rows: &[WordDay], totals: &[DayTotal], today: &str
         day.words += 1;
         day.sum += row.rating_sum;
     }
-    let spoken: BTreeMap<&str, (u32, u32)> =
-        totals.iter().map(|total| (total.date.as_str(), (total.words, total.accepted))).collect();
+    let spoken: BTreeMap<&str, &DayTotal> = totals.iter().map(|total| (total.date.as_str(), total)).collect();
     let first = practice.keys().chain(spoken.keys()).min().and_then(|date| day(date));
     let mut days = Vec::new();
     if let (Some(first), Some(last)) = (first, day(today)) {
@@ -315,7 +395,9 @@ pub fn standing(engine: &str, rows: &[WordDay], totals: &[DayTotal], today: &str
                 tries: tried.map_or(0, |day| day.tries),
                 words_tried: tried.map_or(0, |day| day.words),
                 rating: tried.map(|day| day.sum / f64::from(day.tries)),
-                spoken: spoken.get(date.as_str()).copied(),
+                spoken: spoken.get(date.as_str()).filter(|total| total.words > 0).map(|total| (total.words, total.accepted)),
+                score_sum: spoken.get(date.as_str()).map_or(0.0, |total| total.rating_sum),
+                score_words: spoken.get(date.as_str()).map_or(0, |total| total.rated),
                 goal_met: tried.is_some_and(|day| day.words >= goal.max(1)),
                 date,
             });
@@ -396,10 +478,18 @@ pub fn word_days(db: &Db, engine: Option<&str>) -> Result<Vec<WordDay>> {
 
 pub fn day_totals(db: &Db, engine: Option<&str>) -> Result<Vec<DayTotal>> {
     let mut stmt = db.conn().prepare(
-        "SELECT date, engine, words, accepted FROM day_totals WHERE ?1 IS NULL OR engine = ?1 ORDER BY engine, date",
+        "SELECT date, engine, words, accepted, rating_sum, rated FROM day_totals
+         WHERE ?1 IS NULL OR engine = ?1 ORDER BY engine, date",
     )?;
     let rows = stmt.query_map([engine], |row| {
-        Ok(DayTotal { date: row.get(0)?, engine: row.get(1)?, words: row.get(2)?, accepted: row.get(3)? })
+        Ok(DayTotal {
+            date: row.get(0)?,
+            engine: row.get(1)?,
+            words: row.get(2)?,
+            accepted: row.get(3)?,
+            rating_sum: row.get(4)?,
+            rated: row.get(5)?,
+        })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -444,7 +534,56 @@ pub fn record_speech(
 pub fn record_day(db: &mut Db, date: &str, engine: &str, settings: &Settings) -> Result<()> {
     let rows = db.scored_words(engine, date, date)?;
     let tally = report::tally(&rows, date, &settings.ignore_words);
-    record_speech(db, date, engine, &tally.words, tally.counted, tally.accepted, settings.keep_history)
+    record_speech(db, date, engine, &tally.words, tally.counted, tally.accepted, settings.keep_history)?;
+    record_rating(db, date, engine)
+}
+
+/// Keeps how a day's speech was said: the ratings of its clips, added up. It is the one
+/// number of a day meant to be looked at years later, so a day's rating is never replaced
+/// by one made of fewer words (the day's clips go a few at a time once they are a week old).
+pub fn record_rating(db: &Db, date: &str, engine: &str) -> Result<()> {
+    let (sum, words): (f64, u32) = db.conn().query_row(
+        "SELECT COALESCE(SUM(r.rating_sum), 0.0), COALESCE(SUM(r.words), 0) FROM clip_ratings r
+           JOIN clips c ON c.id = r.clip_id WHERE c.local_date = ?1 AND r.engine = ?2",
+        params![date, engine],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if words > 0 {
+        db.conn().execute(
+            "INSERT INTO day_totals (date, engine, words, accepted, rating_sum, rated) VALUES (?1, ?2, 0, 0, ?3, ?4)
+             ON CONFLICT (date, engine) DO UPDATE SET rating_sum = excluded.rating_sum, rated = excluded.rated
+             WHERE excluded.rated >= rated",
+            params![date, engine, sum, words],
+        )?;
+    }
+    Ok(())
+}
+
+/// An hour of a day's speech: the hour on the clock (0 to 23) and its rating, as the sum
+/// of rating times words and those words.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct HourPoint {
+    pub hour: u32,
+    pub score_sum: f64,
+    pub score_words: u32,
+}
+
+/// A day's speech by the hour, from the clips of the day that are still kept: the hours
+/// go with the recordings, and only the day's own rating stays.
+pub fn hours(db: &Db, engine: &str, date: &str) -> Result<Vec<HourPoint>> {
+    let mut stmt = db.conn().prepare(
+        "SELECT c.started_at, r.rating_sum, r.words FROM clip_ratings r JOIN clips c ON c.id = r.clip_id
+          WHERE c.local_date = ?1 AND r.engine = ?2 AND r.words > 0",
+    )?;
+    let clips = stmt.query_map(params![date, engine], |row| Ok((row.get::<_, UnixMillis>(0)?, row.get::<_, f64>(1)?, row.get::<_, u32>(2)?)))?;
+    let mut by_hour: BTreeMap<u32, (f64, u32)> = BTreeMap::new();
+    for clip in clips {
+        let (started_at, sum, words) = clip?;
+        let hour = by_hour.entry(chrono::Timelike::hour(&crate::paths::local_time(started_at))).or_default();
+        hour.0 += sum;
+        hour.1 += words;
+    }
+    Ok(by_hour.into_iter().map(|(hour, (score_sum, score_words))| HourPoint { hour, score_sum, score_words }).collect())
 }
 
 /// Keeps every scored day that has no totals yet: the days scored before there was a
@@ -514,6 +653,9 @@ pub struct Copy {
     /// `[word, marked, changed_at]`: a bookmark, or one taken off and when.
     #[serde(default)]
     pub bookmarks: Vec<(String, bool, UnixMillis)>,
+    /// `[date, engine, rating_sum, rated]`: how a day's speech was said.
+    #[serde(default)]
+    pub day_ratings: Vec<(String, String, f64, u32)>,
 }
 
 pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
@@ -531,6 +673,11 @@ pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
             .map(|day| (day.date, day.engine, day.word, day.said, day.weak, day.tries, day.rating_sum, day.best, day.last))
             .collect(),
         day_totals: day_totals(db, None)?.into_iter().map(|day| (day.date, day.engine, day.words, day.accepted)).collect(),
+        day_ratings: day_totals(db, None)?
+            .into_iter()
+            .filter(|day| day.rated > 0)
+            .map(|day| (day.date, day.engine, day.rating_sum, day.rated))
+            .collect(),
         sounds,
         bookmarks: {
             let mut stmt = db.conn().prepare("SELECT word, marked, changed_at FROM bookmarks ORDER BY word")?;
@@ -586,6 +733,17 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
         for (date, engine, words, accepted) in &copy.day_totals {
             if day(date).is_some() && ScorerKind::from_id(engine).is_some() {
                 taken += total.execute(params![date, engine, words, (*accepted).min(*words)])?;
+            }
+        }
+        let mut rating = tx.prepare(
+            "INSERT INTO day_totals (date, engine, words, accepted, rating_sum, rated) VALUES (?1, ?2, 0, 0, ?3, ?4)
+             ON CONFLICT (date, engine) DO UPDATE SET rating_sum = excluded.rating_sum, rated = excluded.rated
+             WHERE excluded.rated > rated",
+        )?;
+        for (date, engine, sum, rated) in &copy.day_ratings {
+            let whole = sum.is_finite() && *sum >= 0.0 && *sum <= f64::from(*rated) && *rated > 0;
+            if whole && day(date).is_some() && ScorerKind::from_id(engine).is_some() {
+                taken += rating.execute(params![date, engine, sum, rated])?;
             }
         }
         let mut sound = tx.prepare(
@@ -771,7 +929,7 @@ mod tests {
             rows.push(tried(date, "report", &[0.7, 0.9]));
         }
         rows.push(tried("2026-12-11", "never", &[0.8]));
-        let totals = [DayTotal { date: "2026-12-08".into(), engine: ENGINE.into(), words: 200, accepted: 150 }];
+        let totals = [DayTotal { date: "2026-12-08".into(), engine: ENGINE.into(), words: 200, accepted: 150, rating_sum: 164.0, rated: 200 }];
 
         let at = |today: &str| standing(ENGINE, &rows, &totals, today, 2, CLEAN);
         let standing = at("2026-12-12");
@@ -935,6 +1093,89 @@ mod tests {
         sync(&mut second, folder.path(), 6).unwrap();
         assert_eq!(word_days(&second, None).unwrap(), word_days(&first, None).unwrap(), "and both end the same");
         assert!(!folder.path().join(format!(".{COPY_FILE}.partial")).exists());
+    }
+
+    /// A clip of `words` words that began at `hour`:`minute` on 9 December by the clock on
+    /// the wall, rated `rating` throughout.
+    fn rated_clip(db: &mut Db, hour: u32, minute: u32, rating: f64, words: u32) -> i64 {
+        use chrono::TimeZone;
+        let at = chrono::Local.with_ymd_and_hms(2026, 12, 9, hour, minute, 0).unwrap().timestamp_millis();
+        let id = db
+            .insert_clip(&crate::db::NewClip {
+                path: &format!("clips/2026-12-09/{hour:02}{minute:02}.opus"),
+                started_at: at,
+                duration_ms: 3_000,
+                bundle_id: None,
+                frontmost_bundle_id: None,
+                trigger: None,
+            })
+            .unwrap();
+        db.save_word_scores(id, ENGINE, &[], rating * f64::from(words), words).unwrap();
+        id
+    }
+
+    #[test]
+    fn a_days_rating_is_its_clips_weighed_by_their_words_and_outlives_them() {
+        let mut db = Db::open_in_memory().unwrap();
+        let morning = rated_clip(&mut db, 9, 15, 0.9, 100);
+        rated_clip(&mut db, 9, 40, 0.8, 100);
+        rated_clip(&mut db, 21, 30, 0.6, 200);
+        record_rating(&db, "2026-12-09", ENGINE).unwrap();
+
+        let day = day_totals(&db, Some(ENGINE)).unwrap().remove(0);
+        assert!((day.score().unwrap() - 0.725).abs() < 1e-9, "the long evening counts for more");
+        let by_hour = hours(&db, ENGINE, "2026-12-09").unwrap();
+        let read: Vec<(u32, u32)> = by_hour.iter().map(|hour| (hour.hour, hour.score_words)).collect();
+        assert_eq!(read, [(9, 200), (21, 200)], "two clips of one hour are one hour");
+        assert!((by_hour[0].score_sum / 200.0 - 0.85).abs() < 1e-9);
+        let standing = standing(ENGINE, &[], &[day], "2026-12-09", 10, CLEAN);
+        assert!((standing.days[0].score().unwrap() - 0.725).abs() < 1e-9);
+        assert_eq!(standing.days[0].spoken, None, "a rating alone is no count of words accepted");
+
+        // A clip goes with its week. What is left of the day does not become the day.
+        db.conn().execute("DELETE FROM clips WHERE id = ?1", [morning]).unwrap();
+        assert_eq!(hours(&db, ENGINE, "2026-12-09").unwrap()[0].score_words, 100);
+        record_rating(&db, "2026-12-09", ENGINE).unwrap();
+        let day = day_totals(&db, Some(ENGINE)).unwrap().remove(0);
+        assert_eq!(day.rated, 400);
+        assert!((day.score().unwrap() - 0.725).abs() < 1e-9);
+
+        // It is in the copy, and the fuller of two ratings of a day stays.
+        let copy = export(&db, 1).unwrap();
+        assert_eq!(copy.day_ratings.len(), 1);
+        let mut other = Db::open_in_memory().unwrap();
+        rated_clip(&mut other, 10, 0, 0.5, 50);
+        record_rating(&other, "2026-12-09", ENGINE).unwrap();
+        assert_eq!(merge(&mut other, &copy).unwrap(), 1);
+        assert_eq!(day_totals(&other, Some(ENGINE)).unwrap()[0].rated, 400);
+        assert_eq!(merge(&mut db, &export(&other, 2).unwrap()).unwrap(), 0);
+        // A copy written before ratings were kept has none, and reads.
+        let old: Copy = serde_json::from_str(r#"{"format":1,"written_at":1,"word_days":[],"day_totals":[],"sounds":[]}"#).unwrap();
+        assert!(old.day_ratings.is_empty());
+
+        // Clearing the history takes it.
+        clear(&mut db).unwrap();
+        assert!(day_totals(&db, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn bookmarked_words_are_listed_by_the_word_or_by_how_their_practice_went() {
+        let rows = [
+            tried("2026-12-08", "thorough", &[0.70, 0.80]),
+            tried("2026-12-09", "thorough", &[0.90]),
+            tried("2026-12-09", "Author", &[0.60]),
+            spoken("2026-12-09", "width", 3, 2),
+        ];
+        let mut standing = standing(ENGINE, &rows, &[], "2026-12-09", 10, CLEAN);
+        standing.bookmarks = vec!["width".into(), "thorough".into(), "morning".into(), "Author".into()];
+        let words = |order| marked(&standing, order).into_iter().map(|word| word.word).collect::<Vec<_>>();
+
+        assert_eq!(words(WordOrder::Alphabet), ["Author", "morning", "thorough", "width"], "whatever the case");
+        assert_eq!(words(WordOrder::Lowest), ["Author", "thorough", "morning", "width"], "the unrated last, by the word");
+        assert_eq!(words(WordOrder::Highest), ["thorough", "Author", "morning", "width"]);
+        let thorough = &marked(&standing, WordOrder::Highest)[0];
+        assert!((thorough.average.unwrap() - 0.8).abs() < 1e-9, "every try alike, not every day");
+        assert_eq!((thorough.tries, marked(&standing, WordOrder::Alphabet)[1].average), (3, None));
     }
 
     #[test]

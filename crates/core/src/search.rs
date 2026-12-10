@@ -167,7 +167,7 @@ mod tests {
                 phones: Vec::new(),
             })
             .collect();
-        db.save_word_scores(id, "pronunciada", &words).unwrap();
+        db.save_word_scores(id, "pronunciada", &words, 0.0, 0).unwrap();
         id
     }
 

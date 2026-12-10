@@ -535,6 +535,16 @@ fn progress(args: &[String]) -> Outcome {
         );
     }
     println!("days in a row: {} (longest {})", standing.streak.days, standing.streak.longest);
+    // How the speech itself was said: the week, the month and the year today is in.
+    if let Ok(today) = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d") {
+        use sov_core::trend::{Span, trend};
+        for (span, name) in [(Span::Week, "week"), (Span::Month, "month"), (Span::Year, "year")] {
+            let stretch = trend(span, today, today, &standing.days, &[], chrono::Weekday::Mon);
+            if let Some(average) = stretch.average {
+                println!("speech this {name}: {:.0} ({} words on {} days)", average * 100.0, stretch.words, stretch.days);
+            }
+        }
+    }
     if !standing.next.is_empty() {
         println!("practise next: {}", standing.next.join(", "));
     }

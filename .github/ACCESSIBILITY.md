@@ -10,7 +10,10 @@ where it stands and how to report a barrier.
   page each button is called by the words on it and adds what it does; the play button of
   a sentence names its sentence. A chart reads as one sentence: what it shows, over how
   many days, its first and last value. Each number of the Summary reads as one line with
-  what it counts. The result of a practice try is spoken when it arrives. In Settings a
+  what it counts. The chart of speech says its stretch, its average and its lowest and
+  highest bar; its choice of Day, Week, Month and Year and the choice of order on the
+  Bookmarks page are radio groups with names, and each word of that page is a button that
+  says the word and its rating. The result of a practice try is spoken when it arrives. In Settings a
   switch or a pop-up reads the name of its row, then the row's explanation. The menu bar
   item says in words whether it is waiting, recording or not recording.
 - **Keyboard.** Everything in the report window has a menu command, so nothing needs a
@@ -41,7 +44,8 @@ where it stands and how to report a barrier.
   no other animation of its own.
 - **Without colour.** Nothing is told by colour alone. The three states of the menu bar
   item differ by shape. The sound to work on is heavier and underlined. The levels are
-  named.
+  named. The red-to-green bars of the chart of speech repeat their own height, and the
+  dot beside a bookmarked word repeats the number after it.
 - **Text size.** The report's page has its own smaller and larger text, from 0.8 to 1.6
   times the usual size, and keeps what was chosen.
 
@@ -57,7 +61,11 @@ where it stands and how to report a barrier.
   Finder's sidebar. Without Increase Contrast they are fainter than the 4.5 to 1 that
   WCAG asks of text.
 - With a pale accent colour (yellow) the charts are faint in the light appearance, unless
-  Increase Contrast is on.
+  Increase Contrast is on. In the chart of speech the yellow bars of a middling day are
+  faint there too, and in a month or a day by the hour no number is written over a bar:
+  VoiceOver's sentence gives the average, the lowest and the highest, not every bar.
+- The choices over the chart of speech and on the Bookmarks page have no menu command;
+  they are reached with Full Keyboard Access or VoiceOver.
 - With the sound on speakers, what VoiceOver says during a practice try can end up in the
   recording of the try.
 - Practice is spoken. There is no other way to do it.

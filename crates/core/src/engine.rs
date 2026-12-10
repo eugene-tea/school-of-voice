@@ -69,6 +69,14 @@ impl ScorerKind {
         }
     }
 
+    /// Where a rating stands between poor and fluent, 0 to 1: 0 for a rating thirty points
+    /// under a fluent voice's or lower, 1 for a fluent voice's or higher. A chart colours by
+    /// it, from red to green.
+    pub fn grade(self, rating: f64) -> f64 {
+        const BELOW: f64 = 0.3;
+        ((rating - (self.fluent_rating() - BELOW)) / BELOW).clamp(0.0, 1.0)
+    }
+
     /// A practice try is clean from this rating up: where the lowest tenth of the same
     /// voice's words began (0.87 and 0.69).
     pub fn clean_rating(self) -> f64 {

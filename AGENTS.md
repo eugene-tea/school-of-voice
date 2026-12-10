@@ -41,8 +41,11 @@ Notes for anyone changing this code, people and coding agents alike.
   and stays one: a word, a day and numbers, never audio, a sentence, an app or a time of
   day; only for words that gave trouble, were practised or were bookmarked; only while the
   person keeps a history; and cleared by them whole. (The bookmarks are the person's own
-  list and are theirs to take off.) Anything new that is to outlive the week goes through it, with a test that
-  clearing takes it.
+  list and are theirs to take off.) A day's own numbers, its counts and its one rating,
+  name no word and no hour and are kept whatever is set. The hours of a day are made of
+  its clips' ratings and go with the clips: no hour outlives the retention, as an average
+  or otherwise. Anything new that is to outlive the week goes through the history, with a
+  test that clearing takes it.
 - **Other UIs will follow.** Where a person stands (the report, the history's `Standing`)
   is worked out in `crates/core` as plain data that can be written as JSON; a UI words it
   and lays it out, and decides nothing.

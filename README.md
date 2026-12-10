@@ -44,10 +44,10 @@ are on the [releases page](https://github.com/eugene-tea/school-of-voice/release
 **Open Report…** in the menu (or opening the app again) shows the day in the manner of the
 Dictionary app: a sidebar of words, and a word's page beside it set like a dictionary entry.
 
-The sidebar starts with two rows that are always there: **Summary** (where you stand over
-the weeks) and the day, named by its date. The chevrons on the day's row choose another
-day. Under it are the day's words by level, **Show 20 Words** when there are more than ten,
-and the sounds that are habits; then your own lists, **Bookmarks** and **Practise again**.
+The sidebar starts with three rows that are always there: **Summary** (where you stand over
+the weeks), the day, named by its date, and **Bookmarks**. The chevrons on the day's row
+choose another day. Under them are the day's words by level, **Show 20 Words** when there
+are more than ten, the sounds that are habits, and the words to **practise again**.
 
 The toolbar has **back and forward** along the pages you visited, **smaller and larger
 text**, and **search**: type a word or a phrase to find it among the words scored and in
@@ -72,8 +72,11 @@ clip). To practise: **Practice** (say it again and have it graded on the spot: a
 of 100, clean, close or not yet, and the sounds to work on), **Hear That Try**, and **Hear
 Best Try**, the best try of the word that is still kept, to measure the next one against.
 
-The bookmark beside a word's name puts it under **Bookmarks**. A bookmarked word is followed
-in your history from then on, whether or not it gives trouble.
+The bookmark beside a word's name puts the word on the **Bookmarks** page: a glossary of
+the words you are keeping an eye on, under their first letters as a dictionary has them,
+each with the average rating of its practice. The same words can be listed by that rating,
+lowest or highest first. A click on a word opens its page. A bookmarked word is followed in
+your history from then on, whether or not it gives trouble.
 
 ## Progress
 
@@ -84,10 +87,18 @@ best). No recording and no sentence is part of it.
 
 **Summary**, at the top of the report's sidebar, shows where you stand:
 
+- **Your speech**, the chart the page opens with: how everything you dictated on a day was
+  said, as one number out of 100 on the scale of a practice try. It can be looked at by
+  the **week**, the **month** or the **year**, a bar for each day or month, coloured from
+  red through yellow to green where a fluent voice is (about 90), with the average of the
+  stretch above it. **Day** shows one day by the hour, to see whether the morning goes
+  better than the evening. The day's number is kept until you clear the history, so the
+  chart goes back as far as you have used the app; the hours of a day go with its
+  recordings.
 - **Today:** how many words you practised, against a daily goal (10 unless you change it).
 - **Days in a row** on which the goal was met, and the longest run so far.
-- **Charts** of the last 30 days: the average rating of each day's practice, the words
-  practised, and the share of each day's speech a listener would accept.
+- **Charts** of the last 30 days: the average rating of each day's practice, and the words
+  practised.
 - **Each word's stage.** *To start*: weak in your speech, never practised. *In the works*.
   *Getting better*: the last day's practice beats the days before it, or the word came out
   right in your speech after practice. *Slipping*: the opposite, or clean in practice and
@@ -170,8 +181,8 @@ verdict and shows in the rating.
 - **A week, unless you choose otherwise.** Clips, their transcripts, scores and reports,
   and the recordings of your best practice tries, are deleted after 7 days. Settings can
   shorten that, or lengthen it to two or three weeks, and no further.
-- **What stays longer is numbers.** Averages by sound and each day's two counts, which name
-  no word; and the history of words described under [Progress](#progress): a word, a day,
+- **What stays longer is numbers.** Averages by sound, and each day's counts and its one
+  rating, which name no word and no hour; and the history of words described under [Progress](#progress): a word, a day,
   how often said and weak, and practice ratings. Only words that gave trouble, that you
   practised or that you bookmarked are in it. No audio, no sentence, no app, no time of day. You can turn it off
   and clear it.
