@@ -14,9 +14,10 @@
 //! - off (a call in progress, or a meeting on speakers): a slash, as on a sign that forbids.
 //!   Nothing is heard, and it is not the person's doing.
 //!
-//! Proportions follow the SF Symbols beside it at the menu bar's default size: ink 12 pt
-//! tall. The ring is heavier at its sides than at its top and bottom, as a serif face draws
-//! the letter. Every upright or level edge sits on a whole pixel at 2x.
+//! Its ink is 16 pt tall, the height of the round icons other apps put in the menu bar. The
+//! system's own symbols are 12 pt tall and much wider; a ring that is taller than wide reads
+//! small at their height. The ring is heavier at its sides than at its top and bottom, as a
+//! serif face draws the letter. Every upright or level edge sits on a whole pixel at 2x.
 
 use block2::RcBlock;
 use objc2::AnyThread;
@@ -29,28 +30,28 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
 /// The image's size in points (width, height).
-pub const SIZE: (f64, f64) = (12.0, 15.0);
-/// The ink's height in points: the median of the SF Symbols beside it in the menu bar.
-pub const INK_HEIGHT: f64 = 12.0;
+pub const SIZE: (f64, f64) = (15.0, 18.0);
+/// The ink's height in points: that of the round icons beside it in the menu bar.
+pub const INK_HEIGHT: f64 = 16.0;
 
 const MIDDLE: (f64, f64) = (SIZE.0 / 2.0, SIZE.1 / 2.0);
 /// The ring: its outer oval and the oval cut out of it (half widths and half heights).
-pub const OUTER: (f64, f64) = (5.0, INK_HEIGHT / 2.0);
-pub const INNER: (f64, f64) = (3.5, 5.0);
+pub const OUTER: (f64, f64) = (6.5, INK_HEIGHT / 2.0);
+pub const INNER: (f64, f64) = (4.5, 6.5);
 
 /// The level bars while waiting: their width, the distance from one to the next, and their
 /// heights, a syllable that is louder early than late.
 const BAR_WIDTH: f64 = 1.0;
-const BAR_PITCH: f64 = 2.0;
-const SYLLABLE: [f64; 3] = [3.0, 6.0, 4.0];
+const BAR_PITCH: f64 = 2.5;
+const SYLLABLE: [f64; 3] = [4.0, 8.0, 5.0];
 /// The record dot's diameter.
-const DOT: f64 = 4.0;
+const DOT: f64 = 5.0;
 /// A pause button's bars: their width, their height, and the gap between them.
-const PAUSE: (f64, f64, f64) = (1.5, 5.0, 1.0);
+const PAUSE: (f64, f64, f64) = (2.0, 7.0, 1.0);
 /// The slash: how far its ends are from the middle (to the right and up, to the left and
 /// down), and its width. It leans as the slashes on the icon do.
-const SLASH: (f64, f64) = (1.75, 3.0);
-const SLASH_WIDTH: f64 = 1.25;
+const SLASH: (f64, f64) = (2.25, 4.0);
+const SLASH_WIDTH: f64 = 1.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Glyph {
