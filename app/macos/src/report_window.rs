@@ -50,14 +50,16 @@ use sov_core::report::{self, Report};
 use sov_core::tries::{self, BestTry};
 use sov_core::engine::ScorerKind;
 use sov_core::trend::{self, Span};
-use sov_core::{DataPaths, Db, Settings, audio, now_ms, search};
+use sov_core::{DataPaths, Db, Settings, UnixMillis, audio, now_ms, search};
 use sov_platform_macos::data_dir;
 
 use crate::chart::{self, ChartView};
 use crate::engines;
 use crate::names::app_name;
 use crate::practice::{self, Outcome, Recording, SharedEngine};
-use crate::report_model::{self, Engines, Glossary, Lists, Page, Place, Practice, Row, Speech, Target, Tile, Trail, Work};
+use crate::report_model::{
+    self, Engines, FootAction, Glossary, Lists, Page, Place, Practice, Row, Section, Sentence, Speech, Target, Tile, Trail, Work,
+};
 use crate::sound::{self, Player};
 
 /// The sidebar's width when the window first opens; a person can drag it between the two
@@ -312,7 +314,7 @@ define_class!(
     unsafe impl NSTableViewDelegate for Controller {
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn view_for_row(&self, table: &NSTableView, _column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
-            row_shown(first_row(table) + row).map(|shown| row_view(self.mtm(), self, &shown))
+            line(first_row(table) + row).map(|line| row_view(self.mtm(), self, &line))
         }
 
         #[unsafe(method_id(tableView:rowViewForRow:))]
@@ -577,10 +579,9 @@ define_class!(
 
         #[unsafe(method(footAction:))]
         fn foot_action(&self, _sender: Option<&AnyObject>) {
-            let missing = with_state(|state| engines::missing(&state.settings).is_some());
-            match missing {
-                Some(false) => score_now(self.mtm()),
-                Some(true) => install(self.mtm()),
+            match with_state(|state| foot(state).1).flatten() {
+                Some((_, FootAction::Score)) => score_now(),
+                Some((_, FootAction::Install)) => install(),
                 None => {}
             }
         }
@@ -596,7 +597,7 @@ impl Controller {
 }
 
 /// What the list shows on a row.
-struct Shown {
+struct Line {
     kind: Row,
     title: String,
     /// The row is a word that is bookmarked.
@@ -616,14 +617,14 @@ fn after_the_click(then: impl FnOnce(MainThreadMarker) + Send + 'static) {
     });
 }
 
-fn row_shown(row: NSInteger) -> Option<Shown> {
+fn line(row: NSInteger) -> Option<Line> {
     with_state(|state| {
         let kind = *state.rows.get(usize::try_from(row).ok()?)?;
         let report = state.report.as_ref();
         let title = report_model::row_title(report, &state.lists, &local_date(now_ms()), state.settings.report_words as usize, kind);
         let marked = report_model::row_word(report, &state.lists, kind).is_some_and(|word| state.marked.contains(&word));
         let days = (kind == Row::Day && state.day_titles.len() > 1).then(|| (state.day_titles.clone(), state.day_chosen));
-        Some(Shown { kind, title, marked, days })
+        Some(Line { kind, title, marked, days })
     })?
 }
 
@@ -690,12 +691,42 @@ fn tool(mtm: MainThreadMarker, id: &str, label: &str, view: &NSView) -> Retained
     item
 }
 
+/// One of the list's two tables, in the sidebar's own style; `spoken` is what VoiceOver
+/// calls it.
+fn list_table(mtm: MainThreadMarker, controller: &Controller, spoken: &str) -> Retained<NSTableView> {
+    let this = ListTable::alloc(mtm).set_ivars(());
+    // SAFETY: NSTableView's designated initializer, with a frame it resizes itself.
+    let table: Retained<ListTable> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+    let table = table.into_super();
+    let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), &ns("word"));
+    table.addTableColumn(&column);
+    table.setHeaderView(None);
+    table.setStyle(NSTableViewStyle::SourceList);
+    // The height a sidebar's rows have at the system's medium size, as in Mail and the Finder.
+    table.setRowHeight(28.0);
+    table.setFloatsGroupRows(false);
+    // Each of the two is without a selection while the place chosen is in the other.
+    table.setAllowsEmptySelection(true);
+    table.setAccessibilityLabel(Some(&ns(spoken)));
+    // SAFETY: the controller implements the action and outlives the table.
+    unsafe {
+        table.setTarget(target(controller));
+        table.setAction(Some(sel!(rowClicked:)));
+    }
+    // SAFETY: the controller outlives the table (both live in OPEN).
+    unsafe {
+        table.setDataSource(Some(ProtocolObject::from_ref(controller)));
+        table.setDelegate(Some(ProtocolObject::from_ref(controller)));
+    }
+    table
+}
+
 /// A line of the list, as a sidebar of the Mac's own apps sets one (Mail, the Finder): a
 /// small grey heading over each group; an anchor with its symbol before it; and the words,
 /// which are the person's own and set in the page's serif face. A bookmarked word has the
 /// bookmark at its trailing edge. The day's row has the chooser of the day there, and the
 /// row under a day's words is the button that lengthens the list.
-fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &Shown) -> Retained<NSView> {
+fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &Line) -> Retained<NSView> {
     let cell = NSTableCellView::new(mtm);
     let symbol = |name: &str, spoken: Option<&str>| {
         let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), spoken.map(ns).as_deref())?;
@@ -1086,18 +1117,9 @@ fn settle_speech(state: &mut State) {
     if std::mem::replace(&mut state.speech_settled, true) || state.settings.speech_span != Span::Day {
         return;
     }
-    let anchor = state.speech_anchor.format("%Y-%m-%d").to_string();
-    let rated = state.standing.as_ref().and_then(|standing| {
-        standing.days.iter().rev().find(|day| day.score_words > 0 && day.date <= anchor).map(|day| day.date.clone())
-    });
-    if let Some(day) = rated.and_then(|date| chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok()) {
+    if let Some(day) = state.standing.as_ref().and_then(|standing| report_model::rated_day(standing, state.speech_anchor)) {
         state.speech_anchor = day;
     }
-}
-
-/// The engine whose numbers `standing` is made of.
-fn engine_of(standing: &Standing, chosen: ScorerKind) -> ScorerKind {
-    ScorerKind::from_id(&standing.engine).unwrap_or(chosen)
 }
 
 /// Reads where the person stands: by the engine to show, and by the others that have a
@@ -1105,7 +1127,7 @@ fn engine_of(standing: &Standing, chosen: ScorerKind) -> ScorerKind {
 fn read_standing(state: &mut State) {
     let today = local_date(now_ms());
     state.standing = state.db.as_ref().and_then(|db| history::load(db, &state.settings, &today).ok());
-    let shown = state.standing.as_ref().map(|standing| engine_of(standing, state.settings.scorer));
+    let shown = state.standing.as_ref().map(|standing| report_model::engine_of(standing, state.settings.scorer));
     state.elsewhere = match &state.db {
         Some(db) => ScorerKind::ALL
             .into_iter()
@@ -1135,7 +1157,7 @@ fn speech_of(state: &State, standing: &Standing) -> Option<Speech> {
     };
     let trend = trend::trend(span, anchor, today, &standing.days, &hours, week_start());
     let rated_ever = standing.days.iter().any(|day| day.score_words > 0);
-    Some(report_model::speech(&trend, engine_of(standing, state.settings.scorer), &hour_name, state.settings.retention_days, rated_ever))
+    Some(report_model::speech(&trend, report_model::engine_of(standing, state.settings.scorer), &hour_name, state.settings.retention_days, rated_ever))
 }
 
 /// A row of words side by side, each a choice of one: the spans of the chart, the orders
@@ -1310,7 +1332,7 @@ fn column_of(mtm: MainThreadMarker, views: &[(&NSView, f64)]) -> Retained<NSStac
 /// `page`, what to do about them on the next try, set as the page's own advice is, a size
 /// down.
 fn try_views(mtm: MainThreadMarker, outcome: &Outcome, page: Option<&Page>) -> Retained<NSStackView> {
-    let mut views: Vec<(Retained<NSTextField>, f64)> = vec![(prose(mtm, &outcome_text(outcome), 15.0, false), 6.0)];
+    let mut views: Vec<(Retained<NSTextField>, f64)> = vec![(prose(mtm, &report_model::outcome_text(outcome), 15.0, false), 6.0)];
     if let Outcome::Scored(attempt) = outcome {
         let (sounds, marks) = report_model::attempt_sounds(attempt);
         views.push((sounds_line(mtm, &sounds, &marks, 16.0), 12.0));
@@ -1324,15 +1346,6 @@ fn try_views(mtm: MainThreadMarker, outcome: &Outcome, page: Option<&Page>) -> R
     }
     let views: Vec<(&NSView, f64)> = views.iter().map(|(view, space)| (&***view as &NSView, *space)).collect();
     column_of(mtm, &views)
-}
-
-/// How a practice try came out, in a sentence.
-fn outcome_text(outcome: &Outcome) -> String {
-    match outcome {
-        Outcome::Scored(attempt) => report_model::attempt_text(attempt),
-        Outcome::NothingHeard => "Nothing was heard. Try again, a little closer to the microphone.".into(),
-        Outcome::Failed(why) => format!("That try could not be scored: {why}"),
-    }
 }
 
 /// Has VoiceOver say `text` now: for what appears on the page by itself, some seconds
@@ -1354,7 +1367,7 @@ fn announce(window: &NSWindow, text: &str) {
 }
 
 /// A day and a time of day, for a sentence among those of many days.
-fn day_clock(at: sov_core::UnixMillis) -> String {
+fn day_clock(at: UnixMillis) -> String {
     format!("{}, {}", local_time(at).format("%-d %b"), crate::app::clock(at))
 }
 
@@ -1369,7 +1382,7 @@ fn page_of_word(state: &State, word: &str) -> Page {
         .standing
         .iter()
         .chain(&state.elsewhere)
-        .find_map(|standing| Some((standing.word(word)?, engine_of(standing, chosen))));
+        .find_map(|standing| Some((standing.word(word)?, report_model::engine_of(standing, chosen))));
     let of_the_day = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == word));
     let said = match of_the_day {
         Some(focus) => Some(report_model::word_page(focus, transcript, app_name, crate::app::clock)),
@@ -1383,84 +1396,168 @@ fn page_of_word(state: &State, word: &str) -> Page {
 /// Fills the page on the right from the state.
 fn show_page(mtm: MainThreadMarker) {
     let Some((views, controller)) = views() else { return };
-    let shown = with_state(|state| {
-        let scorer = state.settings.scorer;
-        let row = state.rows.get(state.selected).copied();
-        settle_speech(state);
-        let word = row
-            .and_then(|row| report_model::row_word(state.report.as_ref(), &state.lists, row))
-            .or_else(|| state.opened.clone().filter(|_| row == Some(Row::Bookmarks)));
-        state.page = match (&state.report, row, word) {
-            (_, Some(Row::Summary), _) => match &state.standing {
-                Some(standing) => {
-                    let kept = engine_of(standing, scorer);
-                    let mut page = report_model::progress_page(standing, kept, scorer, state.settings.keep_history);
-                    page.speech = speech_of(state, standing);
-                    page
-                }
-                None => Page::default(),
-            },
-            (_, Some(_), Some(word)) => page_of_word(state, &word),
-            (_, Some(Row::Bookmarks), None) => {
-                let order = state.settings.bookmarks_order;
-                let marked = state.standing.as_ref().map(|standing| history::marked(standing, order)).unwrap_or_default();
-                let kept = state.standing.as_ref().map_or(scorer, |standing| engine_of(standing, scorer));
-                report_model::bookmarks_page(&marked, order, kept)
-            }
-            (_, Some(Row::FoundSentence(index)), _) => {
-                let found = state.lists.found.as_ref().and_then(|found| found.sentences.get(index));
-                let transcript = found.and_then(|found| state.db.as_ref()?.transcript(found.clip_id).ok().flatten());
-                found.map(|found| report_model::found_sentence_page(found, transcript.as_ref(), app_name, day_clock)).unwrap_or_default()
-            }
-            (Some(report), Some(Row::Sound(index)), _) => {
-                report.sounds.get(index).map(report_model::sound_page).unwrap_or_default()
-            }
-            (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
-            (Some(report), _, _) => report_model::overview(report, &local_date(now_ms()), scorer),
-            (None, _, _) => report_model::empty_page(),
-        };
-        state.best = state.page.practice.as_deref().and_then(|word| {
-            tries::best(state.db.as_ref()?, &state.paths, word, scorer.id()).ok().flatten()
-        });
-        // A try belongs to the page of its word: on another page it is over, and unheard.
-        state.practice.keep_to(state.page.practice.as_deref());
-        let attempt = state.practice.last().cloned();
-        let (recording, awaited) = (state.practice.is_recording(), state.practice.is_awaited());
-        let marked = state.page.practice.as_ref().map(|word| state.marked.contains(word));
-        let best = state.best.as_ref().map(|best| (best.rating, best.made_at));
-        let scale = report_model::text_scale(state.settings.text_size);
-        (state.page.clone(), recording, awaited, attempt, marked, best, scale, scorer)
-    });
-    let Some((page, recording, awaited, attempt, marked, best, scale, scorer)) = shown else { return };
-    SCALE.set(scale);
+    let Some(shown) = with_state(page_shown) else { return };
+    lay_out(mtm, &views.page, &controller, &shown);
+}
 
-    let old = views.page.arrangedSubviews().to_vec();
+/// The page of the place chosen, read from what is kept.
+fn page_now(state: &State) -> Page {
+    let scorer = state.settings.scorer;
+    let row = state.rows.get(state.selected).copied();
+    let word = row
+        .and_then(|row| report_model::row_word(state.report.as_ref(), &state.lists, row))
+        .or_else(|| state.opened.clone().filter(|_| row == Some(Row::Bookmarks)));
+    match (&state.report, row, word) {
+        (_, Some(Row::Summary), _) => match &state.standing {
+            Some(standing) => {
+                let kept = report_model::engine_of(standing, scorer);
+                let mut page = report_model::summary_page(standing, kept, scorer, state.settings.keep_history);
+                page.speech = speech_of(state, standing);
+                page
+            }
+            None => Page::default(),
+        },
+        (_, Some(_), Some(word)) => page_of_word(state, &word),
+        (_, Some(Row::Bookmarks), None) => {
+            let order = state.settings.bookmarks_order;
+            let marked = state.standing.as_ref().map(|standing| history::marked(standing, order)).unwrap_or_default();
+            let kept = state.standing.as_ref().map_or(scorer, |standing| report_model::engine_of(standing, scorer));
+            report_model::bookmarks_page(&marked, order, kept)
+        }
+        (_, Some(Row::FoundSentence(index)), _) => {
+            let found = state.lists.found.as_ref().and_then(|found| found.sentences.get(index));
+            let transcript = found.and_then(|found| state.db.as_ref()?.transcript(found.clip_id).ok().flatten());
+            found.map(|found| report_model::found_sentence_page(found, transcript.as_ref(), app_name, day_clock)).unwrap_or_default()
+        }
+        (Some(report), Some(Row::Sound(index)), _) => report.sounds.get(index).map(report_model::sound_page).unwrap_or_default(),
+        (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
+        (Some(report), _, _) => report_model::overview(report, &local_date(now_ms()), scorer),
+        (None, _, _) => report_model::empty_page(),
+    }
+}
+
+/// What a page is laid out from: what it says, and what the window knows beside that.
+struct Shown {
+    page: Page,
+    /// Whether the page's word is bookmarked; `None` on a page that is no word's.
+    marked: Option<bool>,
+    /// Whether the microphone is open for a try, and whether a try's result is on its way.
+    recording: bool,
+    awaited: bool,
+    /// The last try of the page's word that has its result.
+    attempt: Option<Outcome>,
+    /// The best try kept of the page's word: its rating, and when it was made.
+    best: Option<(f64, UnixMillis)>,
+    /// How much larger than it comes the page's text is set.
+    scale: f64,
+    /// The engine chosen: the one a try is scored by.
+    scorer: ScorerKind,
+}
+
+/// Makes the place chosen the page shown, and gives what it is laid out from.
+fn page_shown(state: &mut State) -> Shown {
+    settle_speech(state);
+    state.page = page_now(state);
+    let scorer = state.settings.scorer;
+    state.best = state.page.practice.as_deref().and_then(|word| tries::best(state.db.as_ref()?, &state.paths, word, scorer.id()).ok().flatten());
+    // A try belongs to the page of its word: on another page it is over, and unheard.
+    state.practice.keep_to(state.page.practice.as_deref());
+    Shown {
+        page: state.page.clone(),
+        marked: state.page.practice.as_ref().map(|word| state.marked.contains(word)),
+        recording: state.practice.is_recording(),
+        awaited: state.practice.is_awaited(),
+        attempt: state.practice.last().cloned(),
+        best: state.best.as_ref().map(|best| (best.rating, best.made_at)),
+        scale: report_model::text_scale(state.settings.text_size),
+        scorer,
+    }
+}
+
+/// The page's column while it is filled, from the top down.
+struct Column<'a> {
+    mtm: MainThreadMarker,
+    stack: &'a NSStackView,
+    controller: &'a Controller,
+}
+
+impl Column<'_> {
+    /// Puts `view` under what is there, with `space_after` it.
+    fn add(&self, view: &NSView, space_after: f64) {
+        self.stack.addArrangedSubview(view);
+        self.stack.setCustomSpacing_afterView(space_after, view);
+        // No wider than the page, so that text wraps instead of running off its edge, and
+        // no wider than a column that reads well.
+        activate(&[
+            view.widthAnchor().constraintLessThanOrEqualToAnchor_constant(&self.stack.widthAnchor(), -2.0 * MARGIN),
+            view.widthAnchor().constraintLessThanOrEqualToConstant(COLUMN),
+        ]);
+    }
+
+    /// The same, as wide as the column: for a line under a heading.
+    fn add_wide(&self, view: &NSView, space_after: f64) {
+        self.add(view, space_after);
+        let wide = view.widthAnchor().constraintEqualToConstant(COLUMN);
+        wide.setPriority(700.0);
+        activate(&[wide]);
+    }
+
+    /// Sets what was added last `space` from what comes next.
+    fn space(&self, space: f64) {
+        if let Some(above) = self.stack.arrangedSubviews().lastObject() {
+            self.stack.setCustomSpacing_afterView(space, &above);
+        }
+    }
+
+    /// A part of the page: its label, a line under it, then what it holds.
+    fn part(&self, title: &str) {
+        self.space(26.0);
+        self.add(&heading(self.mtm, title), 5.0);
+        self.add_wide(&rule(self.mtm), 12.0);
+    }
+}
+
+/// Lays `shown` out in the page's column, in place of what was there.
+fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &Controller, shown: &Shown) {
+    let old = stack.arrangedSubviews().to_vec();
     for view in &old {
-        views.page.removeArrangedSubview(view);
+        stack.removeArrangedSubview(view);
         view.removeFromSuperview();
     }
     // The button that asked for this page is among them, and is still sending its action.
     crate::form::release_later(old);
-    let add = |view: &NSView, space_after: f64| {
-        views.page.addArrangedSubview(view);
-        views.page.setCustomSpacing_afterView(space_after, view);
-        // No wider than the page, so that text wraps instead of running off its edge, and
-        // no wider than a column that reads well.
-        activate(&[
-            view.widthAnchor().constraintLessThanOrEqualToAnchor_constant(&views.page.widthAnchor(), -2.0 * MARGIN),
-            view.widthAnchor().constraintLessThanOrEqualToConstant(COLUMN),
-        ]);
-    };
-    // As wide as the column: for a line under a heading.
-    let add_wide = |view: &NSView, space_after: f64| {
-        add(view, space_after);
-        let wide = view.widthAnchor().constraintEqualToConstant(COLUMN);
-        wide.setPriority(700.0);
-        activate(&[wide]);
-    };
 
-    // The headword with its sounds beside it, on one line of writing, and the bookmark
-    // after them.
+    SCALE.set(shown.scale);
+    let column = Column { mtm, stack, controller };
+    let page = &shown.page;
+    title_line(&column, page, shown.marked);
+    column.add(&text(mtm, &page.summary, 13.0, true), 18.0);
+    if let Some(speech) = &page.speech {
+        speech_part(&column, speech);
+    }
+    if let Some(glossary) = &page.glossary {
+        glossary_part(&column, glossary);
+    }
+    if !page.tiles.is_empty() {
+        column.add_wide(&tiles(mtm, &page.tiles), 4.0);
+    }
+    buttons(&column, shown);
+    if page.practice.is_some() {
+        column.add_wide(&try_room(mtm, shown), 12.0);
+    }
+    for section in &page.sections {
+        section_part(&column, section);
+    }
+    if !page.sentences.is_empty() {
+        sentences_part(&column, &page.sentences);
+    }
+    SCALE.set(1.0);
+}
+
+/// The headword with its sounds beside it, on one line of writing, and the bookmark after
+/// them.
+fn title_line(column: &Column, page: &Page, marked: Option<bool>) {
+    let mtm = column.mtm;
     let title = headword(mtm, &page.title);
     let mut line: Vec<Retained<NSView>> = vec![Retained::into_super(Retained::into_super(title.clone()))];
     if let Some((sounds, marks)) = &page.sounds {
@@ -1472,75 +1569,70 @@ fn show_page(mtm: MainThreadMarker) {
     }
     if let Some(marked) = marked {
         let (symbol, spoken) = if marked { ("bookmark.fill", "Remove the bookmark") } else { ("bookmark", "Bookmark this word") };
-        let mark = button(mtm, &controller, "", Some(symbol), sel!(toggleBookmark:), spoken);
+        let mark = button(mtm, column.controller, "", Some(symbol), sel!(toggleBookmark:), spoken);
         mark.setBordered(false);
         // SAFETY: a constant of AppKit.
         mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(17.0, unsafe { NSFontWeightRegular })));
         let tint = if marked { NSColor::controlAccentColor() } else { NSColor::secondaryLabelColor() };
         mark.setContentTintColor(Some(&tint));
-        mark.setToolTip(Some(&ns(spoken)));
         line.push(Retained::into_super(Retained::into_super(mark)));
     }
     if line.len() == 1 {
-        add(&title, 6.0);
+        column.add(&title, 6.0);
     } else {
         let parts: Vec<&NSView> = line.iter().map(|view| &**view).collect();
-        add(&row_of(mtm, &parts, 14.0, NSLayoutAttribute::FirstBaseline), 6.0);
+        column.add(&row_of(mtm, &parts, 14.0, NSLayoutAttribute::FirstBaseline), 6.0);
     }
-    add(&text(mtm, &page.summary, 13.0, true), 18.0);
-    // A part of the page: its label, a line under it, then what it holds.
-    let part = |title: &str| {
-        if let Some(above) = views.page.arrangedSubviews().lastObject() {
-            views.page.setCustomSpacing_afterView(26.0, &above);
-        }
-        add(&heading(mtm, title), 5.0);
-        add_wide(&rule(mtm), 12.0);
-    };
-    if let Some(speech) = &page.speech {
-        part("Your speech");
-        add_wide(&speech_controls(mtm, &controller, speech), 10.0);
-        add(&speech_value(mtm, speech), 4.0);
-        let chart = ChartView::new(mtm, speech.chart.clone());
-        chart.setTranslatesAutoresizingMaskIntoConstraints(false);
-        activate(&[chart.heightAnchor().constraintEqualToConstant(speech.chart.height())]);
-        add_wide(&chart, 8.0);
-        add(&text(mtm, &speech.note, 11.0, true), 22.0);
-    }
-    if let Some(glossary) = &page.glossary {
-        add(&order_control(mtm, &controller, glossary), 6.0);
-        let mut at = 0;
-        for group in &glossary.groups {
-            if let Some(letter) = &group.letter {
-                if let Some(above) = views.page.arrangedSubviews().lastObject() {
-                    views.page.setCustomSpacing_afterView(22.0, &above);
-                }
-                let letter = prose(mtm, letter, 22.0, false);
-                // SAFETY: a constant of AppKit.
-                letter.setFont(Some(&serif(22.0 * SCALE.get(), unsafe { NSFontWeightBold }, false)));
-                add(&letter, 3.0);
-                add_wide(&rule(mtm), 8.0);
-            } else if let Some(above) = views.page.arrangedSubviews().lastObject() {
-                views.page.setCustomSpacing_afterView(16.0, &above);
-            }
-            for line in group.words.chunks(glossary_columns()) {
-                add_wide(&glossary_line(mtm, &controller, line, at), 6.0);
-                at += line.len();
-            }
-        }
-    }
-    if !page.tiles.is_empty() {
-        add_wide(&tiles(mtm, &page.tiles), 4.0);
-    }
+}
 
-    // Two rows of buttons. To listen: the Mac's voice and the person's own, out of what
-    // they really said. To practise: a try, that try again, and the best try kept.
+/// The chart of speech: what it holds and of when, its rating set large, the chart, and
+/// what the number is.
+fn speech_part(column: &Column, speech: &Speech) {
+    let mtm = column.mtm;
+    column.part("Your speech");
+    column.add_wide(&speech_controls(mtm, column.controller, speech), 10.0);
+    column.add(&speech_value(mtm, speech), 4.0);
+    let chart = ChartView::new(mtm, speech.chart.clone());
+    chart.setTranslatesAutoresizingMaskIntoConstraints(false);
+    activate(&[chart.heightAnchor().constraintEqualToConstant(speech.chart.height())]);
+    column.add_wide(&chart, 8.0);
+    column.add(&text(mtm, &speech.note, 11.0, true), 22.0);
+}
+
+/// The bookmarked words: their order, then the words under their letters, or in one run.
+fn glossary_part(column: &Column, glossary: &Glossary) {
+    let mtm = column.mtm;
+    column.add(&order_control(mtm, column.controller, glossary), 6.0);
+    let mut at = 0;
+    for group in &glossary.groups {
+        if let Some(letter) = &group.letter {
+            column.space(22.0);
+            let letter = prose(mtm, letter, 22.0, false);
+            // SAFETY: a constant of AppKit.
+            letter.setFont(Some(&serif(22.0 * SCALE.get(), unsafe { NSFontWeightBold }, false)));
+            column.add(&letter, 3.0);
+            column.add_wide(&rule(mtm), 8.0);
+        } else {
+            column.space(16.0);
+        }
+        for line in group.words.chunks(glossary_columns()) {
+            column.add_wide(&glossary_line(mtm, column.controller, line, at), 6.0);
+            at += line.len();
+        }
+    }
+}
+
+/// Two rows of buttons. To listen: the Mac's voice and the person's own, out of what they
+/// really said. To practise: a try, that try again, and the best try kept.
+fn buttons(column: &Column, shown: &Shown) {
+    let (mtm, controller, page, recording) = (column.mtm, column.controller, &shown.page, shown.recording);
     let mut listen: Vec<Retained<NSButton>> = Vec::new();
     if let Some(say) = &page.say {
         let spoken = format!("Hear {say} said by the Mac");
-        listen.push(button(mtm, &controller, "Hear It", Some("speaker.wave.2.fill"), sel!(hearIt:), &spoken));
+        listen.push(button(mtm, controller, "Hear It", Some("speaker.wave.2.fill"), sel!(hearIt:), &spoken));
     }
     if page.hear_word && !page.sentences.is_empty() {
-        let mine = button(mtm, &controller, "Hear Yourself", Some("person.wave.2.fill"), sel!(hearMine:), "Hear how you said it");
+        let mine = button(mtm, controller, "Hear Yourself", Some("person.wave.2.fill"), sel!(hearMine:), "Hear how you said it");
         mine.setTag(-1);
         listen.push(mine);
     }
@@ -1551,16 +1643,16 @@ fn show_page(mtm: MainThreadMarker) {
         } else {
             ("Practice", "mic.fill", "Record yourself saying the word")
         };
-        practise.push(button(mtm, &controller, title, Some(symbol), sel!(practice:), spoken));
-        if matches!(attempt, Some(Outcome::Scored(_))) {
-            let again = button(mtm, &controller, "Hear That Try", Some("play.fill"), sel!(hearTry:), "Hear the try you just made");
+        practise.push(button(mtm, controller, title, Some(symbol), sel!(practice:), spoken));
+        if matches!(shown.attempt, Some(Outcome::Scored(_))) {
+            let again = button(mtm, controller, "Hear That Try", Some("play.fill"), sel!(hearTry:), "Hear the try you just made");
             // It keeps its place while the next try is recorded, so the row does not move.
             again.setEnabled(!recording);
             practise.push(again);
         }
-        if let Some((rating, made_at)) = best {
+        if let Some((rating, made_at)) = shown.best {
             let which = format!("{:.0} of 100, on {}", rating * 100.0, local_time(made_at).format("%-d %b"));
-            let button = button(mtm, &controller, "Hear Best Try", Some("star.fill"), sel!(hearBest:), &format!("Hear your best try: {which}"));
+            let button = button(mtm, controller, "Hear Best Try", Some("star.fill"), sel!(hearBest:), &format!("Hear your best try: {which}"));
             button.setToolTip(Some(&ns(&format!("Your best try: {which}"))));
             practise.push(button);
         }
@@ -1574,7 +1666,7 @@ fn show_page(mtm: MainThreadMarker) {
         let mut line: Vec<Retained<NSView>> = row.iter().map(|button| Retained::into_super(Retained::into_super(button.clone()))).collect();
         if recording && row.iter().any(|button| button.action() == Some(sel!(practice:))) {
             // Stop is as wide as Practice was, so the buttons after it stay where they are.
-            let before = button(mtm, &controller, "Practice", Some("mic.fill"), sel!(practice:), "");
+            let before = button(mtm, controller, "Practice", Some("mic.fill"), sel!(practice:), "");
             before.setControlSize(NSControlSize::Large);
             raised(&before, true);
             activate(&[row[0].widthAnchor().constraintEqualToConstant(before.fittingSize().width)]);
@@ -1584,97 +1676,103 @@ fn show_page(mtm: MainThreadMarker) {
             line.push(Retained::into_super(Retained::into_super(listening)));
         }
         let line: Vec<&NSView> = line.iter().map(|view| &**view).collect();
-        add(&row_of(mtm, &line, 10.0, NSLayoutAttribute::CenterY), if index + 1 == rows.len() { 14.0 } else { 8.0 });
+        column.add(&row_of(mtm, &line, 10.0, NSLayoutAttribute::CenterY), if index + 1 == rows.len() { 14.0 } else { 8.0 });
     }
-    // Under the buttons, a practice try's result, in room that is kept for it: as high as
-    // the longest verdict this word can have and its line of sounds, whatever is in it, so
-    // that the page under it stays where it is while tries come and go. Only a try with
-    // advice under it, which a good one has none of, takes more and moves the page down.
-    if page.practice.is_some() {
-        let room = NSView::new(mtm);
-        let fullest = try_views(mtm, &Outcome::Scored(report_model::fullest_try(&page, scorer)), None);
-        // Only its height is wanted: it is not drawn, clicked or read out.
-        fullest.setHidden(true);
-        let shown = match (&attempt, awaited) {
-            (Some(outcome), _) => try_views(mtm, outcome, Some(&page)),
-            (None, true) => column_of(mtm, &[]),
-            (None, false) => {
-                let hint = NSTextField::wrappingLabelWithString(&ns("Press Practice and say the word. Its rating and the sounds to work on appear here."), mtm);
-                hint.setTextColor(Some(&NSColor::secondaryLabelColor()));
-                column_of(mtm, &[(&hint, 0.0)])
-            }
-        };
-        // The last try stands back until the next one, said or being said, has its result.
-        shown.setAlphaValue(if awaited { 0.5 } else { 1.0 });
-        let tight = room.heightAnchor().constraintEqualToConstant(0.0);
-        tight.setPriority(1.0);
-        let mut constraints = vec![tight];
-        for column in [&fullest, &shown] {
-            column.setTranslatesAutoresizingMaskIntoConstraints(false);
-            room.addSubview(column);
-            constraints.extend([
-                column.leadingAnchor().constraintEqualToAnchor(&room.leadingAnchor()),
-                column.trailingAnchor().constraintEqualToAnchor(&room.trailingAnchor()),
-                column.topAnchor().constraintEqualToAnchor(&room.topAnchor()),
-                column.bottomAnchor().constraintLessThanOrEqualToAnchor(&room.bottomAnchor()),
-            ]);
-        }
-        activate(&constraints);
-        add_wide(&room, 12.0);
-    }
+}
 
-    for section in &page.sections {
-        part(&section.heading);
-        if let Some(lead) = &section.lead {
-            let lead = prose(mtm, lead, 17.0, false);
-            // SAFETY: a constant of AppKit.
-            lead.setFont(Some(&serif(17.0 * SCALE.get(), unsafe { NSFontWeightSemibold }, false)));
-            add(&lead, 4.0);
+/// Under the buttons, a practice try's result, in room that is kept for it: as high as the
+/// longest verdict this word can have and its line of sounds, whatever is in it, so that
+/// the page under it stays where it is while tries come and go. Only a try with advice
+/// under it, which a good one has none of, takes more and moves the page down.
+fn try_room(mtm: MainThreadMarker, shown: &Shown) -> Retained<NSView> {
+    let room = NSView::new(mtm);
+    let fullest = try_views(mtm, &Outcome::Scored(report_model::fullest_try(&shown.page, shown.scorer)), None);
+    // Only its height is wanted: it is not drawn, clicked or read out.
+    fullest.setHidden(true);
+    let result = match (&shown.attempt, shown.awaited) {
+        (Some(outcome), _) => try_views(mtm, outcome, Some(&shown.page)),
+        (None, true) => column_of(mtm, &[]),
+        (None, false) => {
+            let hint = NSTextField::wrappingLabelWithString(&ns("Press Practice and say the word. Its rating and the sounds to work on appear here."), mtm);
+            hint.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            column_of(mtm, &[(&hint, 0.0)])
         }
-        if let Some(chart) = &section.chart {
-            let chart = ChartView::new(mtm, chart.clone());
-            chart.setTranslatesAutoresizingMaskIntoConstraints(false);
-            activate(&[chart.heightAnchor().constraintEqualToConstant(section.chart.as_ref().map_or(chart::HEIGHT, crate::chart::Chart::height))]);
-            add_wide(&chart, 8.0);
-        }
-        if !section.text.is_empty() {
-            add(&prose(mtm, &section.text, 16.0, false), 10.0);
-        }
+    };
+    // The last try stands back until the next one, said or being said, has its result.
+    result.setAlphaValue(if shown.awaited { 0.5 } else { 1.0 });
+    let tight = room.heightAnchor().constraintEqualToConstant(0.0);
+    tight.setPriority(1.0);
+    let mut constraints = vec![tight];
+    for column in [&fullest, &result] {
+        column.setTranslatesAutoresizingMaskIntoConstraints(false);
+        room.addSubview(column);
+        constraints.extend([
+            column.leadingAnchor().constraintEqualToAnchor(&room.leadingAnchor()),
+            column.trailingAnchor().constraintEqualToAnchor(&room.trailingAnchor()),
+            column.topAnchor().constraintEqualToAnchor(&room.topAnchor()),
+            column.bottomAnchor().constraintLessThanOrEqualToAnchor(&room.bottomAnchor()),
+        ]);
     }
+    activate(&constraints);
+    room
+}
 
-    if !page.sentences.is_empty() {
-        part("Where you said it");
-        for (index, sentence) in page.sentences.iter().enumerate() {
-            let play = play_button(mtm, &controller, sel!(hearMine:), "Play the sentence as you said it");
-            play.setTag(index as NSInteger);
-            // Among several play buttons, VoiceOver says which sentence each one plays.
-            play.setAccessibilityLabel(Some(&ns(&format!("Play: {}", sentence.text))));
-            let words = NSStackView::new(mtm);
-            words.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-            words.setAlignment(NSLayoutAttribute::Leading);
-            words.setSpacing(3.0);
-            // A person's own sentence, set as a dictionary sets its examples.
-            words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, 16.0));
-            words.addArrangedSubview(&text(mtm, &sentence.source, 11.0, true));
-            add(&row_of(mtm, &[&**play as &NSView, &**words as &NSView], 10.0, NSLayoutAttribute::Top), 14.0);
-        }
+/// A headed part of the page: the name of what it is about, a chart, and its text.
+fn section_part(column: &Column, section: &Section) {
+    let mtm = column.mtm;
+    column.part(&section.heading);
+    if let Some(lead) = &section.lead {
+        let lead = prose(mtm, lead, 17.0, false);
+        // SAFETY: a constant of AppKit.
+        lead.setFont(Some(&serif(17.0 * SCALE.get(), unsafe { NSFontWeightSemibold }, false)));
+        column.add(&lead, 4.0);
     }
-    SCALE.set(1.0);
+    if let Some(chart) = &section.chart {
+        let view = ChartView::new(mtm, chart.clone());
+        view.setTranslatesAutoresizingMaskIntoConstraints(false);
+        activate(&[view.heightAnchor().constraintEqualToConstant(chart.height())]);
+        column.add_wide(&view, 8.0);
+    }
+    if !section.text.is_empty() {
+        column.add(&prose(mtm, &section.text, 16.0, false), 10.0);
+    }
+}
+
+/// Where the word was said: each sentence with the button that plays it.
+fn sentences_part(column: &Column, sentences: &[Sentence]) {
+    let mtm = column.mtm;
+    column.part("Where you said it");
+    for (index, sentence) in sentences.iter().enumerate() {
+        let play = play_button(mtm, column.controller, sel!(hearMine:), "Play the sentence as you said it");
+        play.setTag(index as NSInteger);
+        // Among several play buttons, VoiceOver says which sentence each one plays.
+        play.setAccessibilityLabel(Some(&ns(&format!("Play: {}", sentence.text))));
+        let words = NSStackView::new(mtm);
+        words.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+        words.setAlignment(NSLayoutAttribute::Leading);
+        words.setSpacing(3.0);
+        // A person's own sentence, set as a dictionary sets its examples.
+        words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, 16.0));
+        words.addArrangedSubview(&text(mtm, &sentence.source, 11.0, true));
+        column.add(&row_of(mtm, &[&**play as &NSView, &**words as &NSView], 10.0, NSLayoutAttribute::Top), 14.0);
+    }
+}
+
+/// The line at the foot of the list and its button, from what waits and what goes on.
+fn foot(state: &State) -> (String, Option<(String, FootAction)>) {
+    let waiting = state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings));
+    let today = state.db.as_ref().is_some_and(|db| engines::waiting_is_of(db, &state.settings, &local_date(now_ms())));
+    report_model::footer(&state.work, engines::missing(&state.settings), (waiting, today), state.problem.as_deref())
 }
 
 /// Brings the foot of the list up to date: what is waiting, or going on.
 fn show_foot() {
     let Some((views, _)) = views() else { return };
-    let shown = with_state(|state| {
-        let waiting = state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings));
-        let today = state.db.as_ref().is_some_and(|db| engines::waiting_is_of(db, &state.settings, &local_date(now_ms())));
-        report_model::footer(&state.work, engines::missing(&state.settings), (waiting, today), state.problem.as_deref())
-    });
-    let Some((line, action)) = shown else { return };
+    let Some((line, action)) = with_state(|state| foot(state)) else { return };
     views.foot.setStringValue(&ns(&line));
     views.foot.setHidden(line.is_empty());
     views.action.setHidden(action.is_none());
-    if let Some(title) = action {
+    if let Some((title, _)) = action {
         views.action.setTitle(&ns(&title));
         // Called by the words on it; the line over it, when there is one, is what
         // VoiceOver adds.
@@ -2038,8 +2136,7 @@ fn other_day(mtm: MainThreadMarker, by: isize) {
 /// The longer list of the day's words, or the shorter.
 fn other_length(mtm: MainThreadMarker) {
     with_state(|state| {
-        let (short, long) = report_model::LIST_LENGTHS;
-        let words = if state.settings.report_words as usize > short { short } else { long } as u32;
+        let words = report_model::other_length(state.settings.report_words as usize) as u32;
         state.settings.report_words = words;
         (state.save)(Box::new(move |settings| settings.report_words = words));
     });
@@ -2107,7 +2204,7 @@ fn tried(number: u64, outcome: Outcome) {
 
 /// Has VoiceOver say how the last try came out.
 fn say_try() {
-    let said = with_state(|state| state.practice.last().map(outcome_text)).flatten();
+    let said = with_state(|state| state.practice.last().map(report_model::outcome_text)).flatten();
     if let (Some(said), Some((views, _))) = (said, views()) {
         announce(&views.window, &said);
     }
@@ -2164,7 +2261,8 @@ fn progress(update: impl FnOnce(&mut Work) + Send + 'static) {
     });
 }
 
-fn score_now(_mtm: MainThreadMarker) {
+/// Has the clips that wait transcribed and scored now, as the night would.
+fn score_now() {
     work(
         Work::Scoring(None),
         || {
@@ -2182,7 +2280,8 @@ fn score_now(_mtm: MainThreadMarker) {
     );
 }
 
-fn install(_mtm: MainThreadMarker) {
+/// Installs what the engine chosen still needs.
+fn install() {
     let Some(settings) = with_state(|state| state.settings.clone()) else { return };
     work(
         Work::Installing("Python and the engines".into()),
@@ -2312,40 +2411,13 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
 
     // The list, in the sidebar's own style, as two tables of one list: the anchors, which
     // stay where they are, and under them what the day brought, which scrolls.
-    let list_table = |spoken: &str| -> Retained<NSTableView> {
-        let this = ListTable::alloc(mtm).set_ivars(());
-        // SAFETY: NSTableView's designated initializer, with a frame it resizes itself.
-        let table: Retained<ListTable> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
-        let table = table.into_super();
-        let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), &ns("word"));
-        table.addTableColumn(&column);
-        table.setHeaderView(None);
-        table.setStyle(NSTableViewStyle::SourceList);
-        // The height a sidebar's rows have at the system's medium size, as in Mail and the Finder.
-        table.setRowHeight(28.0);
-        table.setFloatsGroupRows(false);
-        // Each of the two is without a selection while the place chosen is in the other.
-        table.setAllowsEmptySelection(true);
-        table.setAccessibilityLabel(Some(&ns(spoken)));
-        // SAFETY: the controller implements the action and outlives the table.
-        unsafe {
-            table.setTarget(target(&controller));
-            table.setAction(Some(sel!(rowClicked:)));
-        }
-        // SAFETY: the controller outlives the table (both live in OPEN).
-        unsafe {
-            table.setDataSource(Some(ProtocolObject::from_ref(&*controller)));
-            table.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
-        }
-        table
-    };
-    let head = list_table("Summary, the day and bookmarks");
+    let head = list_table(mtm, &controller, "Summary, the day and bookmarks");
     head.setTag(HEAD);
     head.setBackgroundColor(&NSColor::clearColor());
     // A table outside a scroll view draws a ring round itself while it has the keyboard,
     // which the one that scrolls does not: the two are one list.
     head.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
-    let table = list_table("Words and sounds to work on");
+    let table = list_table(mtm, &controller, "Words and sounds to work on");
     // The window opens on a word, with the keyboard where it is.
     window.setInitialFirstResponder(Some(&table));
     let list = NSScrollView::new(mtm);

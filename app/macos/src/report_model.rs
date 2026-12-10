@@ -93,7 +93,12 @@ pub fn level_name(level: u8) -> &'static str {
 }
 
 /// The shorter and the longer list of a day's words.
-pub const LIST_LENGTHS: (usize, usize) = (10, 20);
+const LIST_LENGTHS: (usize, usize) = (10, 20);
+
+/// The other of the two lengths than the one a list of `limit` words has.
+pub fn other_length(limit: usize) -> usize {
+    if limit > LIST_LENGTHS.0 { LIST_LENGTHS.0 } else { LIST_LENGTHS.1 }
+}
 
 /// What the lists of the sidebar hold besides the day's report.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -180,8 +185,7 @@ pub fn first_choice(rows: &[Row]) -> usize {
 
 /// What the button under a day's words says, with `limit` of them listed.
 pub fn more_title(limit: usize) -> String {
-    let other = if limit > LIST_LENGTHS.0 { LIST_LENGTHS.0 } else { LIST_LENGTHS.1 };
-    format!("Show {other} Words")
+    format!("Show {} Words", other_length(limit))
 }
 
 pub fn row_title(report: Option<&Report>, lists: &Lists, today: &str, limit: usize, row: Row) -> String {
@@ -363,7 +367,7 @@ pub struct Page {
     pub speech: Option<Speech>,
     /// The bookmarked words, as a glossary: the Bookmarks page.
     pub glossary: Option<Glossary>,
-    /// Numbers set large in a row under the summary: the progress page's.
+    /// Numbers set large in a row under the summary line: the Summary's.
     pub tiles: Vec<Tile>,
     /// Headed sections of text, in order.
     pub sections: Vec<Section>,
@@ -630,7 +634,7 @@ fn section(heading: &str, text: impl Into<String>) -> Section {
     Section { heading: heading.to_owned(), lead: None, chart: None, text: text.into() }
 }
 
-/// One number of the progress page, with what it counts.
+/// One number of the Summary, with what it counts.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Tile {
     pub value: String,
@@ -654,6 +658,18 @@ pub struct Sentence {
     /// The word in its clip.
     pub word_start_ms: i64,
     pub word_end_ms: i64,
+}
+
+/// The engine whose numbers `standing` is made of.
+pub fn engine_of(standing: &Standing, chosen: ScorerKind) -> ScorerKind {
+    ScorerKind::from_id(&standing.engine).unwrap_or(chosen)
+}
+
+/// The day a chart of a day by the hour opens on: the newest one up to `anchor` that has a
+/// rating. Today's speech is rated tonight, so today would open empty every time.
+pub fn rated_day(standing: &Standing, anchor: NaiveDate) -> Option<NaiveDate> {
+    let anchor = anchor.format("%Y-%m-%d").to_string();
+    standing.days.iter().rev().find(|day| day.score_words > 0 && day.date <= anchor).and_then(|day| parse_day(&day.date))
 }
 
 /// The line under the window's title: how much there is to work on, and whose judgment it is.
@@ -1015,6 +1031,15 @@ pub fn attempt_text(attempt: &Attempt) -> String {
     text
 }
 
+/// How a practice try came out, in a sentence: on the page, and to VoiceOver.
+pub fn outcome_text(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Scored(attempt) => attempt_text(attempt),
+        Outcome::NothingHeard => "Nothing was heard. Try again, a little closer to the microphone.".into(),
+        Outcome::Failed(why) => format!("That try could not be scored: {why}"),
+    }
+}
+
 /// Whether one of `page`'s sections is about the sound of this name.
 fn explains(page: &Page, name: &str) -> bool {
     page.sections.iter().any(|section| section.lead.as_deref() == Some(name))
@@ -1078,7 +1103,7 @@ pub fn attempt_sounds(attempt: &Attempt) -> (String, Vec<(usize, usize)>) {
     sounds_text(&phones, &marked)
 }
 
-/// How many words a list of the progress page names.
+/// How many words a list of the Summary names.
 const LISTED: usize = 12;
 
 fn hundred(rating: f64) -> i64 {
@@ -1167,10 +1192,10 @@ fn word_line(word: &WordStanding) -> String {
     format!("{}: {moved}", word.word)
 }
 
-/// The progress page: where the person stands over the weeks, by `scorer`'s numbers.
+/// The Summary: where the person stands over the weeks, by `scorer`'s numbers.
 /// `chosen` is the engine chosen in Settings: another one's history says whose it is.
 /// `keeping`: whether a history of words is kept.
-pub fn progress_page(standing: &Standing, scorer: ScorerKind, chosen: ScorerKind, keeping: bool) -> Page {
+pub fn summary_page(standing: &Standing, scorer: ScorerKind, chosen: ScorerKind, keeping: bool) -> Page {
     let mut page = Page { title: "Summary".into(), ..Page::default() };
     let Some(first) = standing.days.first() else {
         page.summary = "Nothing is kept yet. Practise a word, or wait for tonight's run: the numbers start with the \
@@ -1502,22 +1527,37 @@ pub enum Work {
     Scoring(Option<Progress>),
 }
 
-/// The line at the foot of the list, and the title of the button under it (if one shows).
-/// Clips that wait are said on the button that scores them, and take no line. `waiting`:
-/// how many, and whether all of them are today's, which is said when it is so; after a
-/// night without a run or a change of engine, older ones wait too.
-pub fn footer(work: &Work, missing: Option<Missing>, waiting: (i64, bool), problem: Option<&str>) -> (String, Option<String>) {
+/// What the button at the foot of the list does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FootAction {
+    /// Installs what the engine chosen still needs.
+    Install,
+    /// Has the clips that wait scored now.
+    Score,
+}
+
+/// The line at the foot of the list, and the button under it when one shows: its title and
+/// what it does. Clips that wait are said on the button that scores them, and take no
+/// line. `waiting`: how many, and whether all of them are today's, which is said when it
+/// is so; after a night without a run or a change of engine, older ones wait too.
+pub fn footer(
+    work: &Work,
+    missing: Option<Missing>,
+    waiting: (i64, bool),
+    problem: Option<&str>,
+) -> (String, Option<(String, FootAction)>) {
     let installed = missing.is_none();
     let (waiting, today) = waiting;
     let score = || {
-        (waiting > 0).then(|| match (waiting, today) {
+        let title = match (waiting, today) {
             (1, true) => "Score Today’s Clip".to_owned(),
             (1, false) => "Score 1 Clip".to_owned(),
             (n, true) => format!("Score Today’s {n} Clips"),
             (n, false) => format!("Score {n} Clips"),
-        })
+        };
+        (waiting > 0).then_some((title, FootAction::Score))
     };
-    let install = || Some("Install".to_owned());
+    let install = || Some(("Install".to_owned(), FootAction::Install));
     match work {
         Work::Installing(step) => (format!("Installing: {step}…"), None),
         Work::Scoring(None) => ("Starting the engines…".into(), None),
@@ -1665,6 +1705,9 @@ mod tests {
             Some("OpenPronounce, chosen in Settings, has no history yet: this is Pronunciada's.")
         );
         assert_eq!(borrowed(Borrowed::Word, second, first).as_deref(), Some("Rated by OpenPronounce: Pronunciada has not rated this word yet."));
+        // A history names its engine; one that names none known is taken for the chosen one's.
+        let named = |engine: &str| history::standing(engine, &[], &[], "2026-12-11", 10, 0.85);
+        assert_eq!((engine_of(&named("openpronounce"), first), engine_of(&named("?"), first)), (second, first));
         // The anchors lead the list, and a search has none.
         assert_eq!(anchors(&[Summary, Day, Bookmarks, Level(1), Word(0)]), 3);
         assert_eq!(anchors(&[Bookmarks, AgainHeading, Again(0)]), 1);
@@ -1683,6 +1726,7 @@ mod tests {
         assert_eq!(short.last(), Some(&More));
         assert_eq!(rows(Some(&long), false, &Lists::default(), 20).len(), 2 + 1 + 12 + 1);
         assert_eq!((more_title(10), more_title(20)), ("Show 20 Words".to_owned(), "Show 10 Words".to_owned()));
+        assert_eq!((other_length(10), other_length(20)), (20, 10), "which is what the button then does");
         // A day with no more words than the short list has nothing to lengthen.
         let day = report(vec![focus("think", 1, th())], vec![]);
         assert!(!rows(Some(&day), false, &Lists::default(), 10).contains(&More));
@@ -1857,8 +1901,8 @@ mod tests {
     }
 
     #[test]
-    fn the_progress_page_counts_today_the_days_in_a_row_and_the_words_by_stage() {
-        let page = progress_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::Pronunciada, true);
+    fn the_summary_counts_today_the_days_in_a_row_and_the_words_by_stage() {
+        let page = summary_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::Pronunciada, true);
         assert_eq!(page.title, "Summary");
         assert_eq!(page.summary, "Scored by Pronunciada. Kept since Tuesday, 8 December.");
         let tiles: Vec<(&str, &str, &str)> =
@@ -1884,14 +1928,14 @@ mod tests {
         assert!(page.sections[2].text.starts_with("never\n\n"), "{}", page.sections[2].text);
 
         let nothing = history::standing("pronunciada", &[], &[], "2026-12-11", 10, 0.85);
-        let page = progress_page(&nothing, ScorerKind::Pronunciada, ScorerKind::Pronunciada, true);
+        let page = summary_page(&nothing, ScorerKind::Pronunciada, ScorerKind::Pronunciada, true);
         assert!(page.summary.starts_with("Nothing is kept yet."), "{}", page.summary);
         assert!(page.tiles.is_empty() && page.sections.is_empty());
 
-        let off = progress_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::Pronunciada, false);
+        let off = summary_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::Pronunciada, false);
         assert!(off.summary.ends_with("turned off in Settings, so no word is followed from here on."), "{}", off.summary);
         // Another engine's history than the chosen one's says whose it is, after all else.
-        let other = progress_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::OpenPronounce, true);
+        let other = summary_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::OpenPronounce, true);
         assert_eq!(
             other.summary,
             "Scored by Pronunciada. Kept since Tuesday, 8 December. OpenPronounce, chosen in Settings, has no history \
@@ -1954,6 +1998,11 @@ mod tests {
         assert!(shown.chart.spoken.ends_with("Lowest 70 (21h), highest 90 (9h)."), "{}", shown.chart.spoken);
         assert!(!shown.note.contains("go with its recordings"));
         assert!(shown.later);
+
+        // A day by the hour opens on the newest day that has a rating: today's comes tonight.
+        assert_eq!(rated_day(&standing, day("2026-12-11")), Some(day("2026-12-10")));
+        assert_eq!(rated_day(&standing, day("2026-12-09")), Some(day("2026-12-08")));
+        assert_eq!(rated_day(&standing, day("2026-12-07")), None, "nothing rated that early: the day asked for");
 
         let gone = sov_core::trend::trend(Span::Day, day("2026-12-08"), day("2026-12-11"), &standing.days, &[], chrono::Weekday::Mon);
         let shown = speech(&gone, scorer, &hour, 7, true);
@@ -2271,6 +2320,11 @@ mod tests {
             "Pronunciada: ✗ 45 of 100. Not yet: a listener would not take it for the word. A fluent voice gets about \
              90. Work on: th as in think, i as in sit."
         );
+
+        // A try with no verdict says why in the verdict's place.
+        assert_eq!(outcome_text(&Outcome::Scored(not_yet.clone())), attempt_text(&not_yet));
+        assert_eq!(outcome_text(&Outcome::NothingHeard), "Nothing was heard. Try again, a little closer to the microphone.");
+        assert_eq!(outcome_text(&Outcome::Failed("no engine".into())), "That try could not be scored: no engine");
     }
 
     #[test]
@@ -2347,25 +2401,38 @@ mod tests {
 
     #[test]
     fn the_foot_of_the_list_says_what_is_needed_or_going_on() {
+        use FootAction::{Install, Score};
         let idle = Work::Idle;
+        let button = |title: &str, does: FootAction| Some((title.to_owned(), does));
+        // Clips that wait are said on the button that scores them, and take no line.
         assert_eq!(footer(&idle, None, (0, false), None), (String::new(), None));
-        assert_eq!(footer(&idle, None, (1, false), None), (String::new(), Some("Score 1 Clip".into())));
-        assert_eq!(footer(&idle, None, (12, false), None), (String::new(), Some("Score 12 Clips".into())));
-        assert_eq!(footer(&idle, Some(Missing::Engines), (12, false), None).1.as_deref(), Some("Install"));
+        assert_eq!(footer(&idle, None, (1, false), None), (String::new(), button("Score 1 Clip", Score)));
+        assert_eq!(footer(&idle, None, (12, false), None), (String::new(), button("Score 12 Clips", Score)));
+        // Said to be today's only when every one of them is.
+        assert_eq!(footer(&idle, None, (33, true), None).1, button("Score Today’s 33 Clips", Score));
+        assert_eq!(footer(&idle, None, (1, true), None).1, button("Score Today’s Clip", Score));
+
+        // Nothing can be scored before what is missing is installed.
+        let nothing = footer(&idle, Some(Missing::Engines), (12, false), None);
+        assert!(nothing.0.starts_with("The transcriber and the scoring engine are not installed."), "{}", nothing.0);
+        assert_eq!(nothing.1, button("Install", Install));
         let second = footer(&idle, Some(Missing::Scorer(ScorerKind::OpenPronounce)), (12, false), None);
         assert!(second.0.starts_with("OpenPronounce is chosen in Settings and is not installed."), "{}", second.0);
-        assert_eq!(second.1.as_deref(), Some("Install"));
-        assert_eq!(footer(&idle, None, (3, false), Some("It stopped.")), ("It stopped.".into(), Some("Score 3 Clips".into())));
+        assert_eq!(second.1, button("Install", Install));
+
+        // What went wrong is said over the button that tries again.
+        assert_eq!(footer(&idle, None, (3, false), Some("It stopped.")), ("It stopped.".into(), button("Score 3 Clips", Score)));
         assert_eq!(footer(&idle, None, (0, false), Some("It stopped.")), ("It stopped.".into(), None));
-        // Said to be today's only when every one of them is.
-        assert_eq!(footer(&idle, None, (33, true), None).1.as_deref(), Some("Score Today’s 33 Clips"));
-        assert_eq!(footer(&idle, None, (1, true), None).1.as_deref(), Some("Score Today’s Clip"));
+        assert_eq!(footer(&idle, Some(Missing::Engines), (3, false), Some("No uv.")), ("No uv.".into(), button("Install", Install)));
+
+        // While something goes on the line says what, and there is nothing to press.
         assert_eq!(
             footer(&Work::Installing("the models".into()), Some(Missing::Engines), (0, false), None),
             ("Installing: the models…".into(), None)
         );
-        let progress = Progress { stage: Stage::Scoring, done: 2, of: 12 };
-        assert_eq!(footer(&Work::Scoring(Some(progress)), None, (12, false), None).0, "Scoring clip 3 of 12…");
-        assert_eq!(footer(&Work::Scoring(None), None, (12, false), None).0, "Starting the engines…");
+        let progress = |stage| Progress { stage, done: 2, of: 12 };
+        assert_eq!(footer(&Work::Scoring(Some(progress(Stage::Scoring))), None, (12, false), None), ("Scoring clip 3 of 12…".into(), None));
+        assert_eq!(footer(&Work::Scoring(Some(progress(Stage::Transcribing))), None, (12, false), None).0, "Transcribing clip 3 of 12…");
+        assert_eq!(footer(&Work::Scoring(None), None, (12, false), None), ("Starting the engines…".into(), None));
     }
 }
