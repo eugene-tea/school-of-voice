@@ -68,6 +68,8 @@ pub enum Event {
     Status { status: Status },
     ClipSaved { clip: Clip },
     ClipDiscarded { reason: Discard, recorded_ms: i64 },
+    /// A purge ran, whatever it found. An app purges what it keeps beside the data (its
+    /// log) on this word, and that must not wait for a day on which a clip goes.
     Purged { report: PurgeReport },
     /// The sound goes somewhere else now, or nowhere.
     Output { output: Option<SoundOutput> },
@@ -363,11 +365,7 @@ impl Engine {
     fn purge(&mut self, now: UnixMillis) {
         self.next_purge = now + PURGE_EVERY_MS;
         match retention::purge(&self.db, &self.paths, now, self.settings.retention_days) {
-            Ok(report) => {
-                if report != PurgeReport::default() {
-                    (self.events)(Event::Purged { report });
-                }
-            }
+            Ok(report) => (self.events)(Event::Purged { report }),
             Err(err) => self.problem(format!("Old clips could not be removed: {err}")),
         }
     }
@@ -1009,11 +1007,17 @@ mod tests {
         };
         plant(&old, 8, T0);
 
+        let purges = |rig: &Rig| -> Vec<u64> {
+            let events = rig.events.lock().unwrap();
+            events.iter().filter_map(|e| if let Event::Purged { report } = e { Some(report.files) } else { None }).collect()
+        };
+
         rig.engine.tick(T0 + PURGE_EVERY_MS - 1);
         assert!(old.exists(), "not due yet");
+        assert_eq!(purges(&rig), [0], "the one at the start found nothing, and said so: the app's log goes on that word");
         rig.engine.tick(T0 + PURGE_EVERY_MS);
         assert!(!old.exists());
-        assert!(rig.events.lock().unwrap().iter().any(|e| matches!(e, Event::Purged { .. })));
+        assert_eq!(purges(&rig), [0, 1]);
     }
 
     #[test]
@@ -1041,12 +1045,16 @@ mod tests {
         })
         .unwrap();
 
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Status { status: Status::Idle });
+        let status = || loop {
+            match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+                Event::Status { status } => break status,
+                Event::Purged { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(status(), Status::Idle);
         handle.pause(Pause::Indefinite);
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
-            Event::Status { status: Status::Paused { until: None } }
-        );
+        assert_eq!(status(), Status::Paused { until: None });
         handle.shutdown();
         assert!(dir.path().join("data/coach.db").exists());
     }
