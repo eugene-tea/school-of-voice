@@ -203,12 +203,21 @@ fn first_row(table: &NSTableView) -> NSInteger {
     if table.tag() == HEAD { 0 } else { with_state(|state| report_model::anchors(&state.rows) as NSInteger).unwrap_or(0) }
 }
 
+/// The table that shows `row` of the list, and where in it. `None` for a row the list
+/// does not have.
+fn shown_in(views: &Views, row: usize) -> Option<(&NSTableView, NSInteger)> {
+    let anchors = with_state(|state| report_model::anchors(&state.rows)).unwrap_or(0);
+    let (table, at) = if row < anchors { (&views.head, row) } else { (&views.table, row - anchors) };
+    let at = NSInteger::try_from(at).ok()?;
+    (at < table.numberOfRows()).then_some((&**table, at))
+}
+
 /// Puts the selection on `row` of the list, in the table that has it; the other has none.
 /// As if the person had chosen it: the tables tell of it.
 fn choose(views: &Views, row: usize) {
-    let anchors = with_state(|state| report_model::anchors(&state.rows)).unwrap_or(0);
-    let (table, at) = if row < anchors { (&views.head, row) } else { (&views.table, row - anchors) };
-    table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(at), false);
+    if let Some((table, at)) = shown_in(views, row) {
+        table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(at as usize), false);
+    }
 }
 
 define_class!(
@@ -241,9 +250,9 @@ define_class!(
             });
             match crossing {
                 Some((views, to, anchors)) => {
-                    let other = if to < anchors { &views.head } else { &views.table };
-                    views.window.makeFirstResponder(Some(other));
+                    // The keyboard goes with the selection (`select`).
                     choose(&views, to);
+                    let other = if to < anchors { &views.head } else { &views.table };
                     other.scrollRowToVisible(other.selectedRow());
                 }
                 // SAFETY: the superclass's own method, with the event it was sent.
@@ -410,15 +419,17 @@ define_class!(
             let Ok(index) = usize::try_from(popup.indexOfSelectedItem() - 1) else { return };
             let date = with_state(|state| state.dates.get(index).cloned()).flatten();
             if date.is_some() {
-                load(self.mtm(), date);
-                visit();
+                after_the_click(move |mtm| {
+                    load(mtm, date);
+                    visit();
+                });
             }
         }
 
         /// The button under the day's words: the longer list, or the shorter.
         #[unsafe(method(limitChanged:))]
         fn limit_changed(&self, _sender: Option<&AnyObject>) {
-            other_length(self.mtm());
+            after_the_click(other_length);
         }
 
         /// Back (the first segment) and forward.
@@ -592,6 +603,17 @@ struct Shown {
     marked: bool,
     /// For the day's row: the days to choose from as they are named, and the one shown.
     days: Option<(Vec<String>, usize)>,
+}
+
+/// Does `then` once the click in hand is done with. For a control in a row of the list
+/// whose action builds the list again: the row's views, the control among them, go with the
+/// old list, and the control is still sending its action.
+fn after_the_click(then: impl FnOnce(MainThreadMarker) + Send + 'static) {
+    DispatchQueue::main().exec_async(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            then(mtm);
+        }
+    });
 }
 
 fn row_shown(row: NSInteger) -> Option<Shown> {
@@ -1412,10 +1434,13 @@ fn show_page(mtm: MainThreadMarker) {
     let Some((page, recording, awaited, attempt, marked, best, scale, scorer)) = shown else { return };
     SCALE.set(scale);
 
-    for old in views.page.arrangedSubviews().iter() {
-        views.page.removeArrangedSubview(&old);
-        old.removeFromSuperview();
+    let old = views.page.arrangedSubviews().to_vec();
+    for view in &old {
+        views.page.removeArrangedSubview(view);
+        view.removeFromSuperview();
     }
+    // The button that asked for this page is among them, and is still sending its action.
+    crate::form::release_later(old);
     let add = |view: &NSView, space_after: f64| {
         views.page.addArrangedSubview(view);
         views.page.setCustomSpacing_afterView(space_after, view);
@@ -1689,35 +1714,46 @@ fn visit() {
     }
 }
 
-/// Has the table read its rows again and puts the selection where the state has it. A
-/// table that may not be without a selection chooses its first row on a reload, and tells
-/// of that and of the selection put back; neither is a place the person went to.
+/// Has the two tables read their rows again and puts the selection where the state has
+/// it. A table whose rows changed under its selection tells of that, and of the selection
+/// put back; neither is a place the person went to.
 fn reload_list(views: &Views, selected: Option<usize>) {
     RELOADING.set(true);
     views.head.reloadData();
     views.table.reloadData();
     RELOADING.set(false);
-    // The anchors stand as tall as their rows: no room is kept for them in a search, which
-    // has none.
+    // The anchors stand as tall as their rows. A search has none: then their table keeps
+    // no room, and is out of the way of the keyboard and of VoiceOver.
     let anchors = views.head.numberOfRows();
     let height = if anchors > 0 { views.head.rectOfRow(anchors - 1).max().y } else { 0.0 };
     views.head_height.setConstant(height);
+    views.head.setHidden(anchors == 0);
     select(views, selected);
 }
 
 /// Shows the selection on `row` of the list, in the table that has it, and on none in the
 /// other. Not a place the person went to: the tables' telling of it is not heard.
 fn select(views: &Views, row: Option<usize>) {
-    let anchors = with_state(|state| report_model::anchors(&state.rows)).unwrap_or(0);
+    let chosen = row.and_then(|row| shown_in(views, row));
     let was = RELOADING.replace(true);
-    for (table, first, count) in [(&views.head, 0, anchors), (&views.table, anchors, usize::MAX - anchors)] {
-        match row.filter(|row| (first..first.saturating_add(count)).contains(row)) {
-            Some(row) => table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(row - first), false),
+    for table in [&views.head, &views.table] {
+        match chosen.filter(|(holder, _)| std::ptr::eq(*holder, &**table)) {
+            Some((_, at)) => table.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(at as usize), false),
             // SAFETY: an action of the table's own, which takes any sender or none.
             None => unsafe { table.deselectAll(None) },
         }
     }
     RELOADING.set(was);
+    // The keyboard goes with the selection: left in the table that has just lost it, the
+    // arrow keys would start from nowhere.
+    let Some((holder, _)) = chosen else { return };
+    let other = if std::ptr::eq(holder, &*views.head) { &views.table } else { &views.head };
+    let has_keyboard = views.window.firstResponder().is_some_and(|responder| {
+        std::ptr::eq(Retained::as_ptr(&responder).cast::<AnyObject>(), Retained::as_ptr(other).cast::<AnyObject>())
+    });
+    if has_keyboard {
+        views.window.makeFirstResponder(Some(holder));
+    }
 }
 
 /// Shows the list and the page as the state has them.
@@ -2001,15 +2037,13 @@ fn other_day(mtm: MainThreadMarker, by: isize) {
 
 /// The longer list of the day's words, or the shorter.
 fn other_length(mtm: MainThreadMarker) {
-    let date = with_state(|state| {
+    with_state(|state| {
         let (short, long) = report_model::LIST_LENGTHS;
         let words = if state.settings.report_words as usize > short { short } else { long } as u32;
         state.settings.report_words = words;
         (state.save)(Box::new(move |settings| settings.report_words = words));
-        state.report.as_ref().map(|report| report.date.clone())
-    })
-    .flatten();
-    load(mtm, date);
+    });
+    reload(mtm);
 }
 
 /// Starts or stops a practice try of the page's word.
@@ -2142,12 +2176,8 @@ fn score_now(_mtm: MainThreadMarker) {
             if let Err(why) = &result {
                 tracing::warn!("scoring from the report window: {why}");
             }
-            let date = with_state(|state| {
-                state.problem = result.err();
-                state.report.as_ref().map(|report| report.date.clone())
-            })
-            .flatten();
-            load(mtm, date);
+            with_state(|state| state.problem = result.err());
+            reload(mtm);
         },
     );
 }
@@ -2171,8 +2201,9 @@ fn install(_mtm: MainThreadMarker) {
     );
 }
 
-/// Another scoring engine was chosen in Settings: the open window shows that engine's days
-/// and words, and its practice goes to that engine.
+/// Another scoring engine was chosen in Settings: the open window shows what that engine
+/// has scored (and the other's numbers, under its name, where it has none yet), and its
+/// practice goes to that engine.
 pub fn set_scorer(mtm: MainThreadMarker, scorer: ScorerKind) {
     let changed = with_state(|state| {
         if state.settings.scorer == scorer {
@@ -2189,22 +2220,32 @@ pub fn set_scorer(mtm: MainThreadMarker, scorer: ScorerKind) {
         true
     });
     if changed == Some(true) {
-        load(mtm, None);
+        reload(mtm);
     }
 }
 
 /// A setting the report shows by was changed elsewhere (the goal, whether a history is
 /// kept), or the history itself was (it was cleared): an open report is read again.
 pub fn settings_changed(mtm: MainThreadMarker, settings: &Settings) {
-    let date = with_state(|state| {
+    with_state(|state| {
         state.settings.daily_goal = settings.daily_goal;
         state.settings.keep_history = settings.keep_history;
         state.settings.history_copy = settings.history_copy;
         state.settings.retention_days = settings.retention_days;
-        state.report.as_ref().map(|report| report.date.clone())
     });
+    reload(mtm);
+}
+
+/// Another microphone was chosen in Settings: the next practice try is recorded from it.
+pub fn set_microphone(device: Option<String>) {
+    with_state(|state| state.settings.input_device = device);
+}
+
+/// Reads an open report again, on the day it shows and the place it is on: what it is
+/// made of changed behind it (a run scored the clips that waited, a setting it shows by).
+pub fn reload(mtm: MainThreadMarker) {
     // `None`: no report window is open.
-    if let Some(date) = date {
+    if let Some(date) = with_state(|state| state.report.as_ref().map(|report| report.date.clone())) {
         load(mtm, date);
     }
 }
@@ -2218,10 +2259,7 @@ pub fn engines_changed() {
 /// Opens the window, or brings it forward.
 pub fn show(mtm: MainThreadMarker, save: SaveSettings) {
     match views() {
-        Some(_) => {
-            let date = with_state(|state| state.report.as_ref().map(|report| report.date.clone())).flatten();
-            load(mtm, date);
-        }
+        Some(_) => reload(mtm),
         None => open(mtm, save),
     }
     visit();

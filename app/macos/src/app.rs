@@ -318,11 +318,13 @@ impl App {
             tracing::info!(what = change.kind(), "a setting was changed");
             change.apply_to(&mut self.settings, self.sound.as_ref());
             self.settings = self.settings.clone().sanitized();
-            match change {
-                Change::NightlyAt(hour, minute) => schedule_nightly((hour, minute)),
-                // An open report is of the engine that was chosen before.
-                Change::Scorer(scorer) => crate::report_window::set_scorer(self.mtm, scorer),
-                Change::Dock(on) => show_in_dock(self.mtm, on),
+            match &change {
+                Change::NightlyAt(hour, minute) => schedule_nightly((*hour, *minute)),
+                // An open report is of the engine that was chosen before, and its practice
+                // records from the microphone that was.
+                Change::Scorer(scorer) => crate::report_window::set_scorer(self.mtm, *scorer),
+                Change::Microphone(device) => crate::report_window::set_microphone(device.clone()),
+                Change::Dock(on) => show_in_dock(self.mtm, *on),
                 Change::Goal(_) | Change::History(_) | Change::RetentionDays(_) => {
                     crate::report_window::settings_changed(self.mtm, &self.settings);
                 }
@@ -600,8 +602,12 @@ fn run_nightly() {
                     failed = summary.failed,
                     "nightly run"
                 );
-                // The night's words are in the history now: the copy follows.
-                on_main(|app| app.copy_history());
+                // The night's words are in the history now: the copy follows, and a report
+                // left open shows them.
+                on_main(|app| {
+                    app.copy_history();
+                    crate::report_window::reload(app.mtm);
+                });
             }
             Err(why) => tracing::info!("nightly run not done: {why}"),
         }
