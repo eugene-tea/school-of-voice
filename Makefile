@@ -50,13 +50,11 @@ install: sign
 test-capture: build
 	scripts/test-capture.sh
 
-## icon: draw the app icon (app/macos/src/icon.rs) and make packaging/AppIcon.icns of it;
-##       run after the drawing changed, and commit the file
+## icon: make the app icon of its drawing (app/macos/src/icon.rs): the layered one the
+##       newest macOS draws and the bitmaps older ones read. Needs Xcode 26 or later; run
+##       after the drawing changed, and commit what it writes
 icon:
-	rm -rf target/AppIcon.iconset
-	$(CARGO) run -q -p school-of-voice -- icon target/AppIcon.iconset
-	iconutil -c icns target/AppIcon.iconset -o packaging/AppIcon.icns
-	@echo "Wrote packaging/AppIcon.icns"
+	CARGO="$(CARGO)" scripts/icon.sh
 
 ## dmg: the installer DMG of the locally signed app -> target/release/School-of-Voice.dmg (not for publishing)
 dmg: sign

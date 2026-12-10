@@ -182,10 +182,10 @@ the first four real clips. None of it has been heard by a person yet.
       `engines/openpronounce` for the second one alone).
 - [ ] The install's progress in bytes, and a way to stop it. Today the Settings window and
       the report window name its steps.
-- [ ] **The app icon in the system's new format.** The icon is an `.icns` drawn by the
-      app's own code. Not checked: how the Dock and the Finder of the newest macOS show an
-      icon of that kind beside the system's layered ones, and whether an `.icon` made in
-      Icon Composer is wanted.
+- [ ] **The app icon's other appearances.** The icon is a layered Icon Composer document
+      as well as an `.icns`. Looked at: the default and the dark icon, as Icon Composer's
+      tool and the system draw them. Not checked: the clear and the tinted icons, the icon
+      at the Dock's and the Finder's small sizes, and the `.icns` on a macOS before 26.
 
 ## 5. The report and practice
 

@@ -61,6 +61,7 @@ Looking closer:
   school-of-voice paths              where the data and the logs are
   school-of-voice glyph DIR          draw the menu bar glyph's three forms into DIR, large
   school-of-voice icon DIR           draw the app icon into DIR, in the sizes of an icon set
+  school-of-voice icon-document DIR  write the app icon into DIR as an Icon Composer document
   school-of-voice window FILE [ROW [QUERY]] [--dark|--light]
                                      draw the report window into FILE (PNG), on ROW of its list,
                                      with QUERY searched for
@@ -100,6 +101,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "devices" => devices(),
         "glyph" => glyph(args),
         "icon" => icon(args),
+        "icon-document" => icon_document(args),
         "window" => window(args),
         "settings" => settings_window(args),
         "about" => about(args),
@@ -491,6 +493,18 @@ fn icon(args: &[String]) -> Outcome {
         let file = std::path::Path::new(dir).join(name);
         let png = crate::icon::png(mtm, pixels).ok_or("the icon could not be drawn")?;
         std::fs::write(&file, png).map_err(text)?;
+        println!("{}", file.display());
+    }
+    Ok(())
+}
+
+/// Writes the app icon as an Icon Composer document (`make icon` compiles it).
+fn icon_document(args: &[String]) -> Outcome {
+    let [dir] = args else { return Err("usage: school-of-voice icon-document DIR".into()) };
+    for (name, contents) in crate::icon::document() {
+        let file = std::path::Path::new(dir).join(name);
+        std::fs::create_dir_all(file.parent().ok_or("no folder")?).map_err(text)?;
+        std::fs::write(&file, contents).map_err(text)?;
         println!("{}", file.display());
     }
     Ok(())

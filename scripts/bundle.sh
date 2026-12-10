@@ -28,8 +28,9 @@ esac
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/school-of-voice"
-# The icon is drawn by the app's own code and kept as a file (make icon).
-cp packaging/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# The icon (make icon): Assets.car holds the layered one macOS 26 and later draw
+# (CFBundleIconName), AppIcon.icns the bitmaps older systems read (CFBundleIconFile).
+cp packaging/Assets.car packaging/AppIcon.icns "$APP/Contents/Resources/"
 
 # LSUIElement: a menu bar item, no Dock icon, until the app puts itself in the Dock because
 # its Settings say so. LSMinimumSystemVersion 14.2: the first macOS that says which process
@@ -50,6 +51,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>CFBundleExecutable</key>
 	<string>school-of-voice</string>
 	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>

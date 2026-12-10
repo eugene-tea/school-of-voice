@@ -6,9 +6,12 @@
 //! level bars: the mouth has a voice in it. A yellow ribbon lies over the cover's top
 //! corner: the bookmark a person puts on a word.
 //!
-//! Original artwork drawn in code, like the glyph: no font, no Apple image. `icon DIR`
-//! writes the sizes an icon set needs, and `make icon` turns them into
-//! `packaging/AppIcon.icns`, which the bundle carries.
+//! Original artwork drawn in code, like the glyph: no font, no Apple image. It is made
+//! twice from the same measures. `icon-document DIR` writes it as an Icon Composer
+//! document, flat layers that the newest macOS lights as pieces of glass, each with its
+//! edge and its shadow, and makes its dark and tinted icons of. `icon DIR` draws it as the
+//! bitmaps of an icon set, which is what older systems are given. `make icon` turns the
+//! two into `packaging/Assets.car` and `packaging/AppIcon.icns`, which the bundle carries.
 
 use objc2::AnyThread;
 use objc2::rc::Retained;
@@ -41,9 +44,18 @@ pub const BAR_HEIGHTS: [f64; 5] = [50.0, 108.0, 140.0, 81.0, 45.0];
 /// The ribbon, from the cover's top edge: its left edge, its width, where its two tips end
 /// and where the notch between them is. Broad and short, as a ribbon on a book's cover
 /// reads at the size of a Dock icon: over a quarter of the cover wide, a fifth of it long.
-/// It stands where the cover's top edge is straight, as the Dictionary's does: further out
-/// the round corner cuts its own and it looks bent.
-pub const RIBBON: (f64, f64, f64, f64) = (553.0, 214.0, 256.0, 206.0);
+/// It stands where the cover's top edge is straight: the shape the system cuts an icon to
+/// leaves the straight sooner than a round corner does (by 0.76 of the way across it has
+/// dropped half a hundredth of the side), and a ribbon further out looks bent.
+pub const RIBBON: (f64, f64, f64, f64) = (512.0, 214.0, 256.0, 206.0);
+
+/// The cover's colours from its top to its bottom, in the light and the dark appearance,
+/// and the ribbon's.
+const COVER_COLOURS: [(u8, u8, u8); 2] = [(0xB5, 0x36, 0x4A), (0x6E, 0x12, 0x26)];
+const COVER_DARK: [(u8, u8, u8); 2] = [(0x5A, 0x1C, 0x29), (0x24, 0x0A, 0x10)];
+const RIBBON_COLOURS: [(u8, u8, u8); 2] = [(0xFF, 0xD7, 0x72), (0xE0, 0xA5, 0x26)];
+/// How much of the slashes shows: they stand back behind the sound between them.
+const SLASH_ALPHA: f64 = 0.5;
 
 /// The names and pixel sizes of an icon set's files.
 pub const SET: [(&str, usize); 10] = [
@@ -59,8 +71,109 @@ pub const SET: [(&str, usize); 10] = [
     ("icon_512x512@2x.png", 1024),
 ];
 
-fn rgb(red: u8, green: u8, blue: u8, alpha: f64) -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(f64::from(red) / 255.0, f64::from(green) / 255.0, f64::from(blue) / 255.0, alpha)
+fn colour((red, green, blue): (u8, u8, u8)) -> Retained<NSColor> {
+    NSColor::colorWithSRGBRed_green_blue_alpha(f64::from(red) / 255.0, f64::from(green) / 255.0, f64::from(blue) / 255.0, 1.0)
+}
+
+/// What is drawn next, until the graphics state is restored, lies a little over the cover:
+/// a soft shadow under it, `drop` below.
+fn lifted(drop: f64, alpha: f64) {
+    let shadow = NSShadow::new();
+    shadow.setShadowOffset(NSSize::new(0.0, -drop));
+    shadow.setShadowBlurRadius(drop * 1.6);
+    shadow.setShadowColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(0.0, 0.0, 0.0, alpha)));
+    shadow.set();
+}
+
+/// The icon as an Icon Composer document: `icon.json` and the layers it names, front to
+/// back. Each layer is a flat shape on the system's canvas, which is the cover alone (the
+/// system cuts its round corners and adds its shadow), so the measures above are stretched
+/// from the cover to the whole canvas.
+pub fn document() -> Vec<(&'static str, String)> {
+    let (cover_x, cover_y, cover_w, cover_h) = COVER;
+    let x = |at: f64| (at - cover_x) * CANVAS / cover_w;
+    let y = |at: f64| (at - cover_y) * CANVAS / cover_h;
+    let wide = |length: f64| length * CANVAS / cover_w;
+    let tall = |length: f64| length * CANVAS / cover_h;
+    let hex = |(red, green, blue): (u8, u8, u8)| format!("#{red:02x}{green:02x}{blue:02x}");
+    let svg = |body: String| {
+        format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{CANVAS}\" height=\"{CANVAS}\" viewBox=\"0 0 {CANVAS} {CANVAS}\">\n{body}</svg>\n")
+    };
+
+    let (left, width, tips, notch) = RIBBON;
+    let ribbon = format!(
+        "<defs><linearGradient id=\"down\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"{}\"/>\
+         <stop offset=\"1\" stop-color=\"{}\"/></linearGradient></defs>\n\
+         <path d=\"M{:.2} 0 L{:.2} 0 L{:.2} {:.2} L{:.2} {:.2} L{:.2} {:.2} Z\" fill=\"url(#down)\"/>\n",
+        hex(RIBBON_COLOURS[0]),
+        hex(RIBBON_COLOURS[1]),
+        x(left),
+        x(left + width),
+        x(left + width),
+        y(tips),
+        x(left + width / 2.0),
+        y(notch),
+        x(left),
+        y(tips),
+    );
+
+    let (cx, cy) = MARK;
+    let oval = |(half_w, half_h): (f64, f64)| {
+        let (rx, ry) = (wide(half_w), tall(half_h));
+        format!("M{:.2} {:.2} a{rx:.2} {ry:.2} 0 1 0 {:.2} 0 a{rx:.2} {ry:.2} 0 1 0 {:.2} 0 Z", x(cx) - rx, y(cy), 2.0 * rx, -2.0 * rx)
+    };
+    let mut mark = format!("<path fill-rule=\"evenodd\" fill=\"#ffffff\" d=\"{} {}\"/>\n", oval(OUTER), oval(INNER));
+    for (index, height) in BAR_HEIGHTS.iter().enumerate() {
+        let bar_x = cx + (index as f64 - 2.0) * BAR_PITCH - BAR_WIDTH / 2.0;
+        mark.push_str(&format!(
+            "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" rx=\"{:.2}\" fill=\"#ffffff\"/>\n",
+            x(bar_x),
+            y(cy - height / 2.0),
+            wide(BAR_WIDTH),
+            tall(*height),
+            wide(BAR_WIDTH) / 2.0,
+        ));
+    }
+
+    let mut slashes = String::new();
+    for top in [cx - SLASH.0 + SLASH.1, cx + SLASH.0] {
+        slashes.push_str(&format!(
+            "<line x1=\"{:.2}\" y1=\"{:.2}\" x2=\"{:.2}\" y2=\"{:.2}\" stroke=\"#ffffff\" stroke-width=\"{:.2}\" stroke-linecap=\"round\"/>\n",
+            x(top),
+            y(SLASH_SPAN.0),
+            x(top - SLASH.1),
+            y(SLASH_SPAN.1),
+            wide(SLASH_WIDTH),
+        ));
+    }
+
+    let srgb = |(red, green, blue): (u8, u8, u8)| {
+        format!("extended-srgb:{:.5},{:.5},{:.5},1.00000", f64::from(red) / 255.0, f64::from(green) / 255.0, f64::from(blue) / 255.0)
+    };
+    let down = |[top, bottom]: [(u8, u8, u8); 2]| format!("{{ \"linear-gradient\": [\"{}\", \"{}\"] }}", srgb(top), srgb(bottom));
+    // A group is one piece of glass: its layers are lit together and throw one shadow.
+    let group = |name: &str, opacity: f64, shadow: f64| {
+        format!(
+            "    {{\n      \"layers\": [{{ \"glass\": true, \"image-name\": \"{name}.svg\", \"name\": \"{name}\", \"opacity\": {opacity} }}],\n      \
+             \"shadow\": {{ \"kind\": \"neutral\", \"opacity\": {shadow} }},\n      \
+             \"translucency\": {{ \"enabled\": false, \"value\": 0.5 }}\n    }}"
+        )
+    };
+    let json = format!(
+        "{{\n  \"fill-specializations\": [\n    {{ \"value\": {} }},\n    {{ \"appearance\": \"dark\", \"value\": {} }}\n  ],\n  \
+         \"groups\": [\n{},\n{},\n{}\n  ],\n  \"supported-platforms\": {{ \"squares\": [\"macOS\"] }}\n}}\n",
+        down(COVER_COLOURS),
+        down(COVER_DARK),
+        group("ribbon", 1.0, 0.5),
+        group("mark", 1.0, 0.5),
+        group("slashes", SLASH_ALPHA, 0.0),
+    );
+    vec![
+        ("icon.json", json),
+        ("Assets/ribbon.svg", svg(ribbon)),
+        ("Assets/mark.svg", svg(mark)),
+        ("Assets/slashes.svg", svg(slashes)),
+    ]
 }
 
 /// From top to bottom of `path`.
@@ -94,10 +207,10 @@ fn draw(side: f64) {
     shadow.setShadowBlurRadius(18.0 * scale);
     shadow.setShadowColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(0.0, 0.0, 0.0, 0.28)));
     shadow.set();
-    rgb(0x6E, 0x12, 0x26, 1.0).set();
+    colour(COVER_COLOURS[1]).set();
     cover().fill();
     NSGraphicsContext::restoreGraphicsState_class();
-    fill_down(&cover(), &rgb(0xB5, 0x36, 0x4A, 1.0), &rgb(0x6E, 0x12, 0x26, 1.0));
+    fill_down(&cover(), &colour(COVER_COLOURS[0]), &colour(COVER_COLOURS[1]));
 
     // The light on the cover's edge.
     let rim = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
@@ -121,7 +234,11 @@ fn draw(side: f64) {
     // Inside the cover: its round corner cuts the ribbon's own.
     NSGraphicsContext::saveGraphicsState_class();
     cover().addClip();
-    fill_down(&ribbon, &rgb(0xFF, 0xD7, 0x72, 1.0), &rgb(0xE0, 0xA5, 0x26, 1.0));
+    lifted(12.0 * scale, 0.35);
+    // The shadow needs a fill of one colour under the one that runs down.
+    colour(RIBBON_COLOURS[1]).set();
+    ribbon.fill();
+    fill_down(&ribbon, &colour(RIBBON_COLOURS[0]), &colour(RIBBON_COLOURS[1]));
     NSGraphicsContext::restoreGraphicsState_class();
 
     // The θ: one oval cut out of another.
@@ -130,6 +247,8 @@ fn draw(side: f64) {
     theta.appendBezierPathWithOvalInRect(rect(cx - OUTER.0, cy - OUTER.1, 2.0 * OUTER.0, 2.0 * OUTER.1));
     theta.appendBezierPathWithOvalInRect(rect(cx - INNER.0, cy - INNER.1, 2.0 * INNER.0, 2.0 * INNER.1));
     theta.setWindingRule(NSWindingRule::EvenOdd);
+    NSGraphicsContext::saveGraphicsState_class();
+    lifted(10.0 * scale, 0.3);
     white(1.0).set();
     theta.fill();
 
@@ -139,9 +258,10 @@ fn draw(side: f64) {
         let radius = BAR_WIDTH / 2.0 * scale;
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect(x, cy - height / 2.0, BAR_WIDTH, *height), radius, radius).fill();
     }
+    NSGraphicsContext::restoreGraphicsState_class();
 
     // The slashes a dictionary puts around a sound.
-    white(0.5).set();
+    white(SLASH_ALPHA).set();
     for x in [cx - SLASH.0 + SLASH.1, cx + SLASH.0] {
         let slash = NSBezierPath::bezierPath();
         slash.moveToPoint(point(x, SLASH_SPAN.0));
@@ -211,12 +331,30 @@ mod tests {
         let (left, ribbon_width, tips, notch) = RIBBON;
         assert!(tips < SLASH_SPAN.0 - SLASH_WIDTH / 2.0 - 12.0, "room between the ribbon and the slash");
         assert!(notch > y && notch < tips);
-        // What the round corner takes off the ribbon's own, at its outer edge.
-        let into = (left + ribbon_width - (x + width - COVER_RADIUS)).max(0.0);
-        let cut = COVER_RADIUS - (COVER_RADIUS.powi(2) - into.powi(2)).sqrt();
-        assert!(cut < 3.0, "the corner cuts {cut} off the ribbon");
+        assert!(left + ribbon_width <= x + width - COVER_RADIUS, "the round corner does not cut it");
+        assert!((left + ribbon_width - x) / width <= 0.765, "nor does the system's shape, which curves sooner");
         assert!(tips < MARK.1 - OUTER.1 - 40.0, "above the θ, not over it");
         assert!((0.25..0.31).contains(&(ribbon_width / width)) && ((tips - y) / height - 0.2).abs() < 0.02);
+    }
+
+    #[test]
+    fn the_document_names_its_layers_and_is_the_one_that_is_kept() {
+        let document = document();
+        let json = &document[0].1;
+        for (name, contents) in &document[1..] {
+            let layer = name.strip_prefix("Assets/").expect("a layer is among the assets");
+            assert!(json.contains(&format!("\"image-name\": \"{layer}\"")), "{layer} is named");
+            assert!(contents.starts_with("<svg ") && contents.ends_with("</svg>\n"));
+        }
+        // On the system's canvas the cover is the whole square: the ribbon hangs from its
+        // top edge and the mark is in its middle.
+        assert!(document[1].1.contains(" 0 L") && document[2].1.contains(&format!(" {:.2} a", CANVAS / 2.0)));
+
+        // What `make icon` compiled is this drawing, not an older one.
+        let kept = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/AppIcon.icon");
+        for (name, contents) in &document {
+            assert_eq!(std::fs::read_to_string(kept.join(name)).ok().as_ref(), Some(contents), "{name}: run make icon");
+        }
     }
 
     #[test]

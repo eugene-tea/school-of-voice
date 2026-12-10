@@ -98,7 +98,10 @@ The tag, the release and `master` are public: each one only on the maintainer's 
 
 ## Art
 
-- `make icon` draws the app icon (`app/macos/src/icon.rs`) and makes
-  `packaging/AppIcon.icns` of it. The file is committed, so a release needs no drawing step.
+- `make icon` makes the app icon of its drawing (`app/macos/src/icon.rs`), twice:
+  `packaging/AppIcon.icon`, an Icon Composer document that `actool` compiles into
+  `packaging/Assets.car`, the layered icon macOS 26 and later light as glass; and
+  `packaging/AppIcon.icns`, the bitmaps older systems read. It needs Xcode 26 or later.
+  All three are committed, so a build and a release need neither Xcode nor a drawing step.
 - `make dmg` builds a DMG of the locally signed app for checking the window; it is not for
   publishing.
