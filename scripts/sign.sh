@@ -6,9 +6,13 @@ cd "$(dirname "$0")/.."
 
 BUNDLE="${1:?usage: $0 <bundle>}"
 NAME="${CERT_NAME:-School of Voice Local Signing}"
+[ -d "$BUNDLE" ] || { echo "error: $BUNDLE missing; run make bundle" >&2; exit 1; }
 
-# Not -v: the self-signed identity is listed as CSSMERR_TP_NOT_TRUSTED, which is fine.
-SHA="$(security find-identity -p codesigning | awk -v n="\"$NAME\"" 'index($0, n) { print $2; exit }')"
+# Not -v: the self-signed identity is listed as CSSMERR_TP_NOT_TRUSTED, which is fine. The
+# list is read whole before it is searched: a search that ends at its first match would end
+# `security` early, which pipefail reports as a failure.
+IDENTITIES="$(security find-identity -p codesigning)"
+SHA="$(awk -v n="\"$NAME\"" 'index($0, n) && !found { print $2; found = 1 }' <<<"$IDENTITIES")"
 if [ -z "$SHA" ]; then
   echo "error: code-signing identity \"$NAME\" not found in the keychain." >&2
   echo "       Create it once with scripts/make-cert.sh (make cert), then run make again." >&2

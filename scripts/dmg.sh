@@ -30,7 +30,8 @@ if [ ! -x "$VENV/bin/dmgbuild" ] || [ "$(cat "$STAMP" 2>/dev/null)" != "$WANT" ]
 fi
 
 mkdir -p "$OUT_DIR"
-rm -f "$DMG"
+# Neither name is left with an earlier build in it, were this one to stop.
+rm -f "$DMG" "$OUT_DIR/School-of-Voice-$VERSION.dmg"
 "$VENV/bin/dmgbuild" -s packaging/dmg_settings.py -D app="$APP" -D root="$PWD" "School of Voice" "$DMG"
 cp "$DMG" "$OUT_DIR/School-of-Voice-$VERSION.dmg"
 echo "Built $DMG (School of Voice $VERSION; copy: $OUT_DIR/School-of-Voice-$VERSION.dmg)"

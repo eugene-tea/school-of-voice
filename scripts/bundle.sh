@@ -5,7 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | sed -n 1p)"
+[ -n "$VERSION" ] || { echo "error: Cargo.toml has no version" >&2; exit 1; }
 # The build number (CFBundleVersion): the commit count, which only grows; the version itself
 # (CFBundleShortVersionString) comes from Cargo.toml.
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
@@ -25,6 +26,9 @@ case "$APP" in
 esac
 [ -x "$BIN" ] || { echo "error: $BIN missing; run make build" >&2; exit 1; }
 
+# A bundle that is not whole is not left to be signed or launched.
+DONE=0
+trap '[ "$DONE" = 1 ] || rm -rf "$APP"' EXIT
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/school-of-voice"
@@ -83,4 +87,5 @@ $( [ -n "$COMMIT" ] && printf '\t<key>SchoolOfVoiceCommit</key>\n\t<string>%s</s
 </plist>
 PLIST
 plutil -lint -s "$APP/Contents/Info.plist"
+DONE=1
 echo "Bundled $APP ($VERSION, build $BUILD${COMMIT:+, $COMMIT})"

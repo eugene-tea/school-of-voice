@@ -30,7 +30,11 @@ CNF
 
 # LibreSSL (/usr/bin/openssl) writes PKCS#12 with ciphers that `security import` reads.
 /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-  -keyout "$WORK/key.pem" -out "$WORK/cert.pem" -config "$WORK/cert.cnf" 2>/dev/null
+  -keyout "$WORK/key.pem" -out "$WORK/cert.pem" -config "$WORK/cert.cnf" 2>"$WORK/openssl.log" || {
+  cat "$WORK/openssl.log" >&2
+  echo "error: openssl could not make the certificate for '$NAME'" >&2
+  exit 1
+}
 /usr/bin/openssl pkcs12 -export -inkey "$WORK/key.pem" -in "$WORK/cert.pem" \
   -name "$NAME" -passout pass:schoolofvoice -out "$WORK/id.p12"
 
