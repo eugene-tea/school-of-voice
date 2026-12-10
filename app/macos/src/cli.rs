@@ -697,7 +697,7 @@ fn report_window(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWi
 
 /// The Settings window built but not shown, on the pane the arguments name.
 fn settings_pane(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWindow>, String> {
-    use crate::settings_window::{Microphone, Pane, SettingsValues, prepared};
+    use crate::settings_window::{Microphone, Outside, Pane, SettingsValues, prepared};
     let pane = match args {
         [] => Pane::default(),
         [pane] => Pane::from_id(pane).ok_or("the panes are general, audio and progress")?,
@@ -710,7 +710,8 @@ fn settings_pane(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWi
         .collect();
     let settings = settings();
     let missing = crate::engines::missing(&settings);
-    let values = SettingsValues::new(&settings, true, microphones, sound_output().as_ref(), missing, Default::default(), crate::history_copy::drive());
+    let outside = Outside { missing, drive: crate::history_copy::drive(), ..Outside::default() };
+    let values = SettingsValues::new(&settings, true, microphones, sound_output().as_ref(), outside);
     Ok(prepared(mtm, values, pane))
 }
 

@@ -28,6 +28,8 @@ objc2-core-foundation = "0.3"
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
 # Playing a clip back, and the Mac's voice as the model to compare it with.
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioPlayer", "AVSpeechSynthesis"] }
+# Opening at login: asking macOS for it, and reading whether it is on.
+objc2-service-management = { version = "0.3", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 block2 = "0.6"
 dispatch2 = "0.3"
 libc = "0.2"

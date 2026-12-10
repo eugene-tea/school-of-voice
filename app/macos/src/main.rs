@@ -16,6 +16,7 @@ mod glyph;
 mod history_copy;
 mod icon;
 mod log;
+mod login_item;
 mod look;
 mod mic_access;
 mod names;

@@ -3,8 +3,8 @@
 //! (`form.rs`).
 //!
 //! - **General:** how long recordings are kept and the folder they are in, when the day's
-//!   speech is scored and by which engine, and whether the app is in the Dock and its menu
-//!   offers to pause.
+//!   speech is scored and by which engine, and whether the app opens at login, is in the
+//!   Dock, and offers to pause in its menu.
 //! - **Audio:** the microphone, whether a person's own side of meetings is recorded, and
 //!   whether where the sound goes now counts as headphones.
 //! - **Progress:** the day's goal, whether a history of words is kept, whether a copy of it
@@ -42,6 +42,7 @@ use sov_platform::SoundOutput;
 
 use crate::engines::{Missing, install_note};
 use crate::form::{self, ActionTarget, Form, Row};
+use crate::login_item::Login;
 
 /// The window's width (every pane's).
 const WIDTH: f64 = 560.0;
@@ -134,6 +135,8 @@ pub struct SettingsValues {
     pub install: Install,
     pub meetings: bool,
     pub output: Option<Output>,
+    /// Whether macOS starts the app at login, as macOS says it.
+    pub login: Login,
     /// Whether the app is in the Dock too.
     pub dock: bool,
     /// Whether the menu bar item's menu offers to pause.
@@ -157,6 +160,7 @@ struct Shape<'a> {
     drive: &'a Drive,
     copy: bool,
     goals: Vec<String>,
+    login: (&'static str, bool),
 }
 
 /// What stands between the history and its copy in iCloud Drive.
@@ -171,6 +175,16 @@ pub enum Drive {
     Problem(String),
 }
 
+/// What the window shows that the settings do not hold: how things stand around them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Outside {
+    /// What has to be installed before anything is scored, and how its install is going.
+    pub missing: Option<Missing>,
+    pub install: Install,
+    pub drive: Drive,
+    pub login: Login,
+}
+
 /// The goals the pop-up offers, in words a day.
 pub const GOALS: [u32; 4] = [5, 10, 15, 20];
 
@@ -180,10 +194,9 @@ impl SettingsValues {
         running: bool,
         microphones: Vec<Microphone>,
         output: Option<&SoundOutput>,
-        missing: Option<Missing>,
-        install: Install,
-        drive: Drive,
+        outside: Outside,
     ) -> Self {
+        let Outside { missing, install, drive, login } = outside;
         Self {
             running,
             microphones,
@@ -196,6 +209,7 @@ impl SettingsValues {
             meetings: settings.record_meetings,
             output: output
                 .map(|output| Output { name: output.name.clone(), headphones: settings.is_headphones(output) }),
+            login,
             dock: settings.show_in_dock,
             pauses: settings.pause_in_menu,
             goal: settings.daily_goal,
@@ -217,6 +231,11 @@ impl SettingsValues {
             drive: &self.drive,
             copy: self.copy,
             goals: goal_items(self.goal).0,
+            login: match &self.login {
+                Login::Off | Login::On => ("", false),
+                Login::Waiting => ("waiting", true),
+                Login::Problem(_) => ("problem", true),
+            },
         }
     }
 }
@@ -291,6 +310,8 @@ pub enum Change {
     Meetings(bool),
     /// Where the sound goes now is headphones, or is not.
     Headphones(bool),
+    /// Have macOS start the app at login, or no longer. Changes no setting: macOS keeps it.
+    Login(bool),
     Dock(bool),
     /// The menu offers to pause, or does not.
     Pauses(bool),
@@ -316,6 +337,7 @@ impl Change {
             Change::Install => "install",
             Change::Meetings(_) => "meetings",
             Change::Headphones(_) => "headphones",
+            Change::Login(_) => "open at login",
             Change::Dock(_) => "dock",
             Change::Pauses(_) => "pauses in the menu",
             Change::ShowRecordings => "show recordings",
@@ -330,7 +352,7 @@ impl Change {
     /// what "headphones" was said of.
     pub fn apply_to(&self, settings: &mut Settings, output: Option<&SoundOutput>) {
         match self {
-            Change::Looked | Change::Install | Change::ClearHistory | Change::ShowRecordings => {}
+            Change::Looked | Change::Install | Change::ClearHistory | Change::ShowRecordings | Change::Login(_) => {}
             Change::Dock(on) => settings.show_in_dock = *on,
             Change::Pauses(on) => settings.pause_in_menu = *on,
             Change::Goal(words) => settings.daily_goal = *words,
@@ -369,6 +391,7 @@ mod tag {
     pub const CLEAR: isize = 12;
     pub const PAUSES: isize = 13;
     pub const RECORDINGS: isize = 14;
+    pub const LOGIN: isize = 15;
     /// The toolbar items: `PANE + n` for the nth pane.
     pub const PANE: isize = 100;
 }
@@ -445,6 +468,23 @@ pub fn copy_detail(drive: &Drive) -> (String, bool) {
         ),
         Drive::Off => ("iCloud Drive is not turned on on this Mac.".into(), false),
         Drive::Problem(why) => (why.clone(), true),
+    }
+}
+
+/// The line under the login switch, and whether it says that something is in the way.
+pub fn login_detail(login: &Login) -> (String, bool) {
+    match login {
+        Login::Off | Login::On => (
+            "macOS starts School of Voice when you log in, with no window, so that dictation is recorded \
+             without opening it first. It is listed in System Settings under Login Items."
+                .into(),
+            false,
+        ),
+        Login::Waiting => (
+            "macOS is waiting for you to allow it: System Settings, General, Login Items & Extensions.".into(),
+            true,
+        ),
+        Login::Problem(why) => (why.clone(), true),
     }
 }
 
@@ -533,6 +573,7 @@ struct Controls {
     /// Absent while the Mac has no sound output.
     headphones: Option<Retained<NSSwitch>>,
     now: Retained<NSTextField>,
+    login: Retained<NSSwitch>,
     dock: Retained<NSSwitch>,
     pauses: Retained<NSSwitch>,
     goal: Retained<NSPopUpButton>,
@@ -673,6 +714,7 @@ fn change_for(open: &Open, tag: isize) -> Option<Change> {
         tag::INSTALL => Change::Install,
         tag::MEETINGS => Change::Meetings(form::is_on(&controls.meetings)),
         tag::HEADPHONES => Change::Headphones(form::is_on(controls.headphones.as_ref()?)),
+        tag::LOGIN => Change::Login(form::is_on(&controls.login)),
         tag::DOCK => Change::Dock(form::is_on(&controls.dock)),
         tag::PAUSES => Change::Pauses(form::is_on(&controls.pauses)),
         tag::RECORDINGS => Change::ShowRecordings,
@@ -744,14 +786,13 @@ fn time_field(mtm: MainThreadMarker, at: (u32, u32), target: &ActionTarget) -> R
 }
 
 /// The General pane and its controls: the retention, the time, the engine, and the switches
-/// of the Dock and of the menu's pauses.
+/// of opening at login, of the Dock and of the menu's pauses.
 type General = (
     Form,
     Retained<NSPopUpButton>,
     Retained<NSDatePicker>,
     Retained<NSPopUpButton>,
-    Retained<NSSwitch>,
-    Retained<NSSwitch>,
+    [Retained<NSSwitch>; 3],
 );
 
 fn scorer_index(scorer: ScorerKind) -> usize {
@@ -805,7 +846,15 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     dock.setEnabled(values.running);
     let pauses = form::switch(mtm, values.pauses, target, tag::PAUSES);
     pauses.setEnabled(values.running);
+    // macOS keeps this one, so it needs nothing of the capture service.
+    let login = form::switch(mtm, values.login.is_on(), target, tag::LOGIN);
+    let (detail, wrong) = login_detail(&values.login);
+    let mut login_row = Row::new("Open at login", Some(view(&login))).detail(detail);
+    if wrong {
+        login_row.detail_color = Some(NSColor::systemRedColor());
+    }
     form.group(vec![
+        login_row,
         Row::new("Show in the Dock", Some(view(&dock)))
             .detail("A click on the Dock icon opens the window. The menu bar item stays either way."),
         Row::new("Show Pause in the menu", Some(view(&pauses))).detail(
@@ -814,7 +863,7 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
         ),
     ]);
     form.footnote("Recordings stay on this Mac.", None);
-    (form, retention, nightly, scorer, dock, pauses)
+    (form, retention, nightly, scorer, [login, dock, pauses])
 }
 
 /// The Progress pane and its controls: the goal, the history and its copy.
@@ -913,13 +962,13 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
         let (view, height) = form.finish();
         PaneView { pane, view: view.into_super(), height }
     };
-    let (general_form, retention, nightly, scorer, dock, pauses) = general(mtm, values, target);
+    let (general_form, retention, nightly, scorer, [login, dock, pauses]) = general(mtm, values, target);
     let (audio_form, microphone, meetings, headphones, now) = audio(mtm, values, target);
     let (progress_form, goal, history, copy) = progress(mtm, values, target);
     let panes =
         vec![pane(Pane::General, general_form), pane(Pane::Audio, audio_form), pane(Pane::Progress, progress_form)];
     let controls =
-        Controls { microphone, retention, nightly, scorer, meetings, headphones, now, dock, pauses, goal, history, copy };
+        Controls { microphone, retention, nightly, scorer, meetings, headphones, now, login, dock, pauses, goal, history, copy };
     (panes, controls)
 }
 
@@ -1059,6 +1108,7 @@ pub fn apply(values: SettingsValues) {
             headphones.setEnabled(values.running && values.meetings);
         }
         controls.now.setStringValue(&NSString::from_str(now_line(values.meetings, values.output.as_ref())));
+        form::set_switch(&controls.login, values.login.is_on());
         form::set_switch(&controls.dock, values.dock);
         form::set_switch(&controls.pauses, values.pauses);
         controls.goal.selectItemAtIndex(goal_items(values.goal).1 as isize);
@@ -1114,9 +1164,7 @@ mod tests {
             true,
             vec![microphone("a", "Desk", true), microphone("b", "Built-in", false)],
             Some(&SoundOutput { id: "out".into(), name: "Display".into(), headphones: false }),
-            None,
-            Install::Idle,
-            Drive::Ready,
+            Outside::default(),
         )
     }
 
@@ -1143,6 +1191,7 @@ mod tests {
             tag::CLEAR,
             tag::PAUSES,
             tag::RECORDINGS,
+            tag::LOGIN,
         ];
         for (index, control) in controls.iter().enumerate() {
             assert_eq!(Pane::of_item_tag(*control), None);
@@ -1221,7 +1270,8 @@ mod tests {
         let before = settings.clone();
 
         // What asks for something to be done changes no setting.
-        for change in [Change::Looked, Change::Install, Change::ClearHistory, Change::ShowRecordings] {
+        // Opening at login is kept by macOS, not here.
+        for change in [Change::Looked, Change::Install, Change::ClearHistory, Change::ShowRecordings, Change::Login(true)] {
             change.apply_to(&mut settings, Some(&display));
             assert_eq!(settings, before, "{change:?}");
         }
@@ -1262,11 +1312,13 @@ mod tests {
         let display = SoundOutput { id: "display".into(), name: "Display".into(), headphones: false };
         let mut settings = Settings { nightly_at: "03:30".into(), retention_days: 5, ..Settings::default() };
         settings.say_headphones(&display, true);
-        let values = SettingsValues::new(&settings, true, Vec::new(), Some(&display), None, Install::Idle, Drive::Ready);
+        let outside = Outside { login: Login::On, ..Outside::default() };
+        let values = SettingsValues::new(&settings, true, Vec::new(), Some(&display), outside);
+        assert!(values.login.is_on());
         assert_eq!((values.nightly_at, values.retention_days, values.meetings), ((3, 30), 5, false));
         assert_eq!((values.scorer, values.missing), (ScorerKind::Pronunciada, None));
         assert_eq!(values.output, Some(Output { name: "Display".into(), headphones: true }));
-        assert_eq!(SettingsValues::new(&settings, true, Vec::new(), None, None, Install::Idle, Drive::Ready).output, None);
+        assert_eq!(SettingsValues::new(&settings, true, Vec::new(), None, Outside::default()).output, None);
         assert_eq!((values.dock, values.pauses, values.goal, values.history, values.copy), (false, true, 10, true, false));
     }
 
@@ -1277,6 +1329,17 @@ mod tests {
         assert_eq!((titles.len(), titles[chosen].as_str()), (5, "12 words a day"), "set by hand, and still shown");
         assert_eq!(goal_items(1).0[0], "1 word a day");
         assert_eq!((goal_at(10, 3), goal_at(12, 2), goal_at(10, 9)), (20, 12, 10));
+    }
+
+    #[test]
+    fn the_login_switch_is_on_while_macos_waits_and_its_line_says_what_is_in_the_way() {
+        assert!(Login::On.is_on() && Login::Waiting.is_on());
+        assert!(!Login::Off.is_on() && !Login::Problem("No.".into()).is_on());
+        assert_eq!(login_detail(&Login::Off), login_detail(&Login::On), "the row does not move when the switch does");
+        assert!(!login_detail(&Login::On).1);
+        let (waiting, wrong) = login_detail(&Login::Waiting);
+        assert!(waiting.contains("Login Items") && wrong, "{waiting}");
+        assert_eq!(login_detail(&Login::Problem("No.".into())), ("No.".into(), true));
     }
 
     #[test]
@@ -1324,6 +1387,10 @@ mod tests {
         assert_eq!(shown.shape(), flipped.shape(), "a switch, a pop-up and the time change in place");
         let flipped = SettingsValues { dock: true, pauses: false, history: false, goal: 20, ..shown.clone() };
         assert_eq!(shown.shape(), flipped.shape(), "switches and a goal of the list change in place");
+        let opened = SettingsValues { login: Login::On, ..shown.clone() };
+        assert_eq!(shown.shape(), opened.shape(), "opening at login is a switch too");
+        let waiting = SettingsValues { login: Login::Waiting, ..shown.clone() };
+        assert_ne!(shown.shape(), waiting.shape(), "the row says what macOS is waiting for");
         let off = SettingsValues { drive: Drive::Off, ..shown.clone() };
         assert_ne!(shown.shape(), off.shape(), "the copy's row says that iCloud Drive is off");
         let copied = SettingsValues { copy: true, ..shown.clone() };

@@ -225,6 +225,10 @@ What this taught on 12-07, on the first four real clips:
       Settings window is still in front. After a quit and a launch the Dock is as it was set.
       In the Dock, About is in the app's menu and not in the menu bar item's; out of it,
       it is in the item's menu.
+- [ ] **Open at login** turned on: School of Voice is listed in System Settings, General,
+      Login Items & Extensions, and after logging out and in the menu bar item is there
+      with no window. Turned off there, the switch is off the next time Settings comes to
+      the front.
 - [ ] **Show Pause in the menu** turned off: the three pauses are gone from the menu the
       next time it opens. Turned off during a pause, the menu still has **Resume**.
 - [ ] **Show in Finder** on General opens the folder of the clips.

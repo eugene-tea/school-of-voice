@@ -69,6 +69,7 @@ app/macos            the macOS app: AppKit through objc2, and the subcommands
   engines.rs           where the engines are on this Mac, and starting the nightly run
   history_copy.rs      the history's copy in iCloud Drive
   mic_access.rs        asking for microphone access, and reading whether it was given
+  login_item.rs        opening at login: asking macOS for it, and reading whether it is on
   cli.rs               the subcommands
 crates/core          the same on every OS
   capture.rs           the capture service: when to record, and recordings into clips
@@ -504,8 +505,8 @@ titled after it and as tall as it. A pane is a column of rows: a title, a grey l
 says what the setting does, and a standard control at the trailing edge.
 
 - **General:** the days recordings are kept, a button that shows their folder in the
-  Finder, the time of the nightly run, the scoring engine, whether the app is in the Dock,
-  and whether the menu offers to pause. While what the engine chosen needs is not
+  Finder, the time of the nightly run, the scoring engine, whether the app opens at login,
+  whether it is in the Dock, and whether the menu offers to pause. While what the engine chosen needs is not
   installed, a row under it says so and has an Install button; during the install the row
   names each step beside a spinner, and a failure is shown there with its reason. The app
   runs the install (`engines::install_missing`, one at a time whoever asks) and the window
@@ -524,6 +525,11 @@ is recorded from there, or no longer), and hands the window fresh values. A swit
 pop-up is brought up to date in place; the rows are built again only when their words
 change (the sound goes to another output, a microphone is plugged in).
 
+- **Opening at login** is macOS's to keep (`login_item.rs`: the app as a login item of
+  `SMAppService`), and a person can turn it off in System Settings too. So it is no
+  setting: the switch shows what macOS says when the window comes to the front, a click
+  asks macOS, and the row says in red when macOS waits for approval or refuses. Started at
+  login the app shows what any launch shows: the menu bar item, and no window.
 - **Where the sound goes** reaches the window while it is open: the capture service says so
   when it changes (`Event::Output`), on the same notice from Core Audio that it acts on
   itself. Which microphones there are is read when the window comes to the front.

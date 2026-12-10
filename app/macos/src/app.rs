@@ -32,9 +32,10 @@ use sov_platform::SoundOutput;
 use sov_platform::cpal_capture::{CpalCapture, input_devices};
 use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, exclude_from_backup, log_dir, sound_output};
 
+use crate::login_item::{self, Login};
 use crate::mic_access::{self, MicAccess};
 use crate::names::app_name;
-use crate::settings_window::{self, Change, Drive, Install, Microphone, SettingsValues};
+use crate::settings_window::{self, Change, Drive, Install, Microphone, Outside, SettingsValues};
 use crate::status_item::{self, MenuAction, MenuState, StatusItem};
 
 /// Set (to anything) to keep a launch from asking for microphone access: test runs.
@@ -58,6 +59,8 @@ struct App {
     install: Install,
     /// What stands between the history and its copy in iCloud Drive.
     drive: Drive,
+    /// Whether macOS starts the app at login, as it said when last asked.
+    login: Login,
     /// Held for as long as the app runs: one copy at a time per data folder.
     _lock: File,
 }
@@ -218,11 +221,13 @@ impl App {
         }
     }
 
-    /// Reads what the Settings window shows of the Mac: which microphones it has, and
-    /// where its sound goes (which the capture service also says, while it runs).
+    /// Reads what the Settings window shows of the Mac: which microphones it has, where
+    /// its sound goes (which the capture service also says, while it runs), and whether it
+    /// starts the app at login (which System Settings can change too).
     fn look(&mut self) {
         self.microphones = microphones();
         self.sound = sound_output();
+        self.login = login_item::status();
     }
 
     fn settings_values(&self) -> SettingsValues {
@@ -231,9 +236,12 @@ impl App {
             self.capture.is_some(),
             self.microphones.clone(),
             self.sound.as_ref(),
-            crate::engines::missing(&self.settings),
-            self.install.clone(),
-            self.drive.clone(),
+            Outside {
+                missing: crate::engines::missing(&self.settings),
+                install: self.install.clone(),
+                drive: self.drive.clone(),
+                login: self.login.clone(),
+            },
         )
     }
 
@@ -311,6 +319,9 @@ impl App {
             self.clear_history();
         } else if change == Change::ShowRecordings {
             self.show_recordings();
+        } else if let Change::Login(on) = change {
+            self.login = login_item::set(on);
+            tracing::info!(on, now = ?self.login, "opening at login was changed in Settings");
         } else if self.capture.is_some() {
             // The log says that it was changed, not to which device.
             tracing::info!(what = change.kind(), "a setting was changed");
@@ -744,6 +755,7 @@ pub fn run() -> ExitCode {
         microphones: Vec::new(),
         install: Install::Idle,
         drive: crate::history_copy::drive(),
+        login: Login::default(),
         paths,
         _lock: lock,
     };

@@ -236,7 +236,8 @@ three panes.
 - **General:** how long recordings are kept (a day to a week, or two or three weeks), when
   the day's speech is scored, and by which engine. When the engine chosen is not on the
   Mac, a row under it says so and has **Install**. **Show in Finder** opens the folder of
-  the recordings. **Show in the Dock** and **Show Pause in the menu** are here too.
+  the recordings. **Open at login**, **Show in the Dock** and **Show Pause in the menu**
+  are here too.
 - **Audio:** the microphone (the system's default unless you choose one), **Record my side
   of meetings**, and whether where the sound goes now counts as headphones. A line under
   them says what would happen to a meeting held now.

@@ -58,8 +58,8 @@ work.
   of Voice**, **Settings…** and **About School of Voice**. **Show in the Dock** adds a Dock
   icon and the app's menus.
 - **Settings**, a window of three panes: how long recordings are kept, when the day's
-  speech is scored and by which engine; the microphone and meetings; the daily goal and
-  the history.
+  speech is scored and by which engine, and whether the app opens at login; the
+  microphone and meetings; the daily goal and the history.
 - **A week, three at most.** Clips, transcripts, scores and the recordings of best tries
   are deleted after 7 days; Settings can shorten that, or lengthen it to two or three
   weeks. The data folder is kept out of backups.
