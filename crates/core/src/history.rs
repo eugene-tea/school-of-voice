@@ -1092,10 +1092,6 @@ mod tests {
         sync(&mut other, folder.path(), 32).unwrap();
         assert_eq!(sync(&mut db, folder.path(), 33).unwrap(), 2);
         assert_eq!(bookmarks(&db).unwrap(), ["morning", "thorough"]);
-
-        // A copy written before there were bookmarks still reads.
-        let old: Copy = serde_json::from_str(r#"{"format":1,"written_at":1,"word_days":[],"day_totals":[],"sounds":[]}"#).unwrap();
-        assert!(old.bookmarks.is_empty());
     }
 
     #[test]
@@ -1196,9 +1192,9 @@ mod tests {
         assert_eq!(merge(&mut other, &copy).unwrap(), 1);
         assert_eq!(day_totals(&other, Some(ENGINE)).unwrap()[0].rated, 400);
         assert_eq!(merge(&mut db, &export(&other, 2).unwrap()).unwrap(), 0);
-        // A copy written before ratings were kept has none, and reads.
-        let old: Copy = serde_json::from_str(r#"{"format":1,"written_at":1,"word_days":[],"day_totals":[],"sounds":[]}"#).unwrap();
-        assert!(old.day_ratings.is_empty());
+        // A copy with no ratings and no bookmarks in it reads as one that has none.
+        let bare: Copy = serde_json::from_str(r#"{"format":1,"written_at":1,"word_days":[],"day_totals":[],"sounds":[]}"#).unwrap();
+        assert!(bare.day_ratings.is_empty() && bare.bookmarks.is_empty());
 
         // Clearing the history takes it.
         clear(&mut db).unwrap();

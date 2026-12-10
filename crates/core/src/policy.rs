@@ -327,21 +327,6 @@ mod tests {
     }
 
     #[test]
-    fn a_meeting_in_a_browser_tab_is_blocked_by_default() {
-        let holders = [helper(40, "com.google.Chrome", "com.google.Chrome.helper")];
-        assert_eq!(
-            AppRules::default().evaluate(&holders, Some(VSCODE), Meetings::Off),
-            Verdict::Blocked { by: "com.google.Chrome".into() }
-        );
-        // Safari's audio runs in a WebKit process that belongs to Safari.
-        let holders = [helper(41, "com.apple.Safari", "com.apple.WebKit.GPU")];
-        assert_eq!(
-            AppRules::default().evaluate(&holders, Some("com.apple.Safari"), Meetings::Off),
-            Verdict::Blocked { by: "com.apple.Safari".into() }
-        );
-    }
-
-    #[test]
     fn system_dictation_is_recorded_for_the_app_in_front() {
         let holders = [daemon(50, "com.apple.SpeechRecognitionCore.speechrecognitiond")];
         assert_eq!(
@@ -404,6 +389,7 @@ mod tests {
     const SAFARI: &str = "com.apple.Safari";
     const FACETIME: &str = "com.apple.FaceTime";
 
+    /// A meeting in a tab of Safari, whose audio runs in a WebKit process that belongs to it.
     fn tab() -> MicHolder {
         helper(41, SAFARI, "com.apple.WebKit.GPU")
     }
@@ -411,13 +397,13 @@ mod tests {
     #[test]
     fn a_meeting_is_recorded_only_when_asked_for_and_only_on_headphones() {
         let rules = AppRules::default();
-        for (holder, place) in [(tab(), SAFARI), (app(20, ZOOM), ZOOM)] {
+        let chrome = helper(40, "com.google.Chrome", "com.google.Chrome.helper");
+        for (holder, place) in [(tab(), SAFARI), (chrome, "com.google.Chrome"), (app(20, ZOOM), ZOOM)] {
             let holders = [holder];
-            assert_eq!(
-                rules.evaluate(&holders, Some(place), Meetings::Off),
-                Verdict::Blocked { by: place.into() },
-                "not asked for"
-            );
+            // Not asked for: a call like any other, in front or behind an editor.
+            for front in [place, VSCODE] {
+                assert_eq!(rules.evaluate(&holders, Some(front), Meetings::Off), Verdict::Blocked { by: place.into() });
+            }
             assert_eq!(
                 rules.evaluate(&holders, Some(place), Meetings::Speakers),
                 Verdict::Speakers { by: place.into() },

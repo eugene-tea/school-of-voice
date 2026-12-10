@@ -711,27 +711,28 @@ mod tests {
     #[test]
     fn a_long_dictation_is_scored_a_stretch_at_a_time() {
         let mut home = home();
-        clip(&home, NOON, 40.0);
+        // No longer than two stretches take: writing the clip is most of the test's time.
+        clip(&home, NOON, 18.0);
         let heard = vec![english(vec![
             segment(0.5, "one two three"),
             segment(9.0, "four five six"),
-            segment(18.0, "seven eight nine"),
-            segment(34.0, "ten eleven twelve"),
+            segment(16.5, "seven eight nine"),
         ])];
         let mut judge = Judge::default();
         let summary = night(&mut home, heard, &mut judge).unwrap();
-        assert_eq!(summary.words, 12);
+        assert_eq!(summary.words, 9);
 
         let asked = judge.asked.borrow();
         let texts: Vec<&str> = asked.iter().map(|(text, _)| text.as_str()).collect();
-        assert_eq!(texts, ["one two three four five six", "seven eight nine", "ten eleven twelve"]);
-        assert!(asked.iter().all(|(_, seconds)| *seconds <= 15.6), "{asked:?}");
+        assert_eq!(texts, ["one two three four five six", "seven eight nine"]);
+        // Each with a quarter second around it, and no more.
+        assert!((asked[0].1 - 9.9).abs() < 0.05 && (asked[1].1 - 1.4).abs() < 0.05, "{asked:?}");
 
         let date = crate::paths::local_date(NOON);
         let words = home.db.scored_words(FIRST, &date, &date).unwrap();
-        assert_eq!(words.iter().map(|w| w.position).collect::<Vec<_>>(), (0..12).collect::<Vec<_>>());
+        assert_eq!(words.iter().map(|w| w.position).collect::<Vec<_>>(), (0..9).collect::<Vec<_>>());
         // "seven" is the first word of the second stretch, which was cut 250 ms before its segment.
-        assert_eq!((words[6].word.as_str(), words[6].segment, words[6].start_ms), ("seven", 2, 18_000));
+        assert_eq!((words[6].word.as_str(), words[6].segment, words[6].start_ms), ("seven", 2, 16_500));
         assert_eq!((words[3].word.as_str(), words[3].segment), ("four", 1));
     }
 
@@ -809,12 +810,27 @@ mod tests {
     #[test]
     fn a_stretch_the_engine_refuses_does_not_lose_the_rest_and_a_refused_clip_is_dropped() {
         let mut home = home();
-        let id = clip(&home, NOON, 2.0);
-        let mut judge =
-            Judge { fails: Some(|_| Some(Error::Engine("ValueError: no scorable sounds".into()))), ..Judge::default() };
-        let summary = night(&mut home, vec![english(vec![segment(0.2, "hmm")])], &mut judge).unwrap();
-        assert_eq!(summary.dropped, 1);
-        assert_eq!(status(&home, id), ("dropped".into(), Some("ValueError: no scorable sounds".into())));
+        let partly = clip(&home, NOON, 17.5);
+        let wholly = clip(&home, NOON + 60_000, 2.0);
+        let heard = vec![
+            english(vec![segment(0.5, "hmm"), segment(16.0, "I think so")]),
+            english(vec![segment(0.2, "hmm")]),
+        ];
+        // Refused: the first stretch of the first clip, and the second clip's only one.
+        let mut judge = Judge {
+            fails: Some(|call| (call != 1).then(|| Error::Engine("ValueError: no scorable sounds".into()))),
+            ..Judge::default()
+        };
+
+        let summary = night(&mut home, heard, &mut judge).unwrap();
+
+        assert_eq!((summary.scored, summary.words, summary.dropped, summary.failed), (1, 3, 1, 0));
+        assert_eq!(status(&home, partly).0, "scored");
+        let date = crate::paths::local_date(NOON);
+        let words = home.db.scored_words(FIRST, &date, &date).unwrap();
+        assert_eq!(words.iter().map(|w| (w.word.as_str(), w.segment)).collect::<Vec<_>>(), [("i", 1), ("think", 1), ("so", 1)]);
+        assert_eq!(crate::history::day_totals(&home.db, Some(FIRST)).unwrap()[0].rated, 3, "rated by the words it judged");
+        assert_eq!(status(&home, wholly), ("dropped".into(), Some("ValueError: no scorable sounds".into())));
     }
 
     #[test]

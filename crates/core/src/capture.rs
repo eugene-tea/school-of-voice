@@ -948,19 +948,21 @@ mod tests {
     #[test]
     fn a_long_recording_is_cut_into_clips() {
         let mut rig = rig();
+        // The shortest length a clip can be cut at.
         rig.engine.command(Command::UpdateSettings(Box::new(|s| s.max_clip_secs = 10)), T0);
         rig.engine.set_holders(holder(VSCODE), T0);
         // In the service's own steps: a clip runs over by one step at most.
-        for step in 1..=250 {
+        for step in 1..=125 {
             rig.hear(&[(true, 100)], T0 + step * 100);
         }
-        rig.engine.set_holders(nobody(), T0 + 25_000);
+        assert!(rig.engine.is_recording(), "the tool is still listening, and the next clip has begun");
+        rig.engine.set_holders(nobody(), T0 + 12_500);
 
         let saved = rig.saved();
-        assert_eq!(saved.len(), 3, "10 s, 10 s and the rest");
+        assert_eq!(saved.len(), 2, "10 s and the rest");
         assert!(saved.iter().all(|clip| clip.duration_ms <= 10_200), "{saved:?}");
         assert!(saved[1].started_at > saved[0].started_at + 9_900, "{saved:?}");
-        assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 3);
+        assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 2);
     }
 
     #[test]

@@ -976,21 +976,16 @@ mod tests {
     }
 
     #[test]
-    fn settings_round_trip_and_default_when_absent() {
+    fn settings_round_trip_default_when_absent_and_are_read_within_their_ranges() {
         let db = Db::open_in_memory().unwrap();
         assert_eq!(db.load_settings().unwrap(), Settings::default());
         let mut settings = Settings { retention_days: 3, ..Settings::default() };
         settings.rules.allow.push("com.example.Editor".into());
         db.save_settings(&settings).unwrap();
         assert_eq!(db.load_settings().unwrap(), settings);
-    }
 
-    #[test]
-    fn settings_from_a_build_with_fewer_fields_still_load() {
-        let db = Db::open_in_memory().unwrap();
-        db.conn()
-            .execute("INSERT INTO settings (key, value) VALUES ('settings', '{\"retention_days\": 99}')", [])
-            .unwrap();
+        // Written by hand, or by a build with fewer fields.
+        db.conn().execute("UPDATE settings SET value = '{\"retention_days\": 99}' WHERE key = 'settings'", []).unwrap();
         let settings = db.load_settings().unwrap();
         assert_eq!(settings.retention_days, crate::MAX_RETENTION_DAYS, "no longer than the longest");
         assert_eq!(settings.rules, Settings::default().rules);
