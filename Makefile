@@ -14,7 +14,7 @@ export CERT_NAME
 CARGO := nice -n 18 cargo
 APP   := target/School of Voice.app
 
-.PHONY: build bundle cert sign run install check test-capture
+.PHONY: build bundle cert sign run install check test-capture icon
 
 ## build: cargo build --release
 build:
@@ -49,6 +49,14 @@ install: sign
 ##               no room (scripts/test-capture.sh; needs BlackHole and sox, and the app not running)
 test-capture: build
 	scripts/test-capture.sh
+
+## icon: draw the app icon (app/macos/src/icon.rs) and make packaging/AppIcon.icns of it;
+##       run after the drawing changed, and commit the file
+icon:
+	rm -rf target/AppIcon.iconset
+	$(CARGO) run -q -p school-of-voice -- icon target/AppIcon.iconset
+	iconutil -c icns target/AppIcon.iconset -o packaging/AppIcon.icns
+	@echo "Wrote packaging/AppIcon.icns"
 
 ## check: cargo test + clippy -D warnings
 check:

@@ -13,6 +13,7 @@ mod engines;
 mod form;
 mod glyph;
 mod history_copy;
+mod icon;
 mod log;
 mod mic_access;
 mod names;

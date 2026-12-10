@@ -55,6 +55,7 @@ Looking closer:
   school-of-voice devices            the input devices, and where the sound goes
   school-of-voice paths              where the data and the logs are
   school-of-voice glyph DIR          draw the menu bar glyph's three forms into DIR, large
+  school-of-voice icon DIR           draw the app icon into DIR, in the sizes of an icon set
   school-of-voice window FILE [ROW]  draw the report window into FILE (PNG), on ROW of its list
   school-of-voice settings FILE [PANE]
                                      draw the Settings window into FILE (PNG), on PANE
@@ -85,6 +86,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "score" => score(args),
         "devices" => devices(),
         "glyph" => glyph(args),
+        "icon" => icon(args),
         "window" => window(args),
         "settings" => settings_window(args),
         "paths" => {
@@ -465,6 +467,20 @@ fn glyph(args: &[String]) -> Outcome {
     Ok(())
 }
 
+/// Writes the app icon as the files of an icon set (`make icon` makes the `.icns` of them).
+fn icon(args: &[String]) -> Outcome {
+    let [dir] = args else { return Err("usage: school-of-voice icon DIR".into()) };
+    let mtm = objc2_foundation::MainThreadMarker::new().ok_or("not on the main thread")?;
+    std::fs::create_dir_all(dir).map_err(text)?;
+    for (name, pixels) in crate::icon::SET {
+        let file = std::path::Path::new(dir).join(name);
+        let png = crate::icon::png(mtm, pixels).ok_or("the icon could not be drawn")?;
+        std::fs::write(&file, png).map_err(text)?;
+        println!("{}", file.display());
+    }
+    Ok(())
+}
+
 /// Lets the main thread's run loop turn until `done`, for sound that plays on its own.
 fn wait_until(done: impl Fn() -> bool) {
     while !done() {
@@ -472,7 +488,6 @@ fn wait_until(done: impl Fn() -> bool) {
     }
 }
 
-/// The settings with the scoring engine named on the command line, if one was.
 /// Where the person stands over the weeks, by the engine chosen or named: the history as
 /// the report window's Progress page reads it.
 fn progress(args: &[String]) -> Outcome {
@@ -526,6 +541,7 @@ fn progress(args: &[String]) -> Outcome {
     Ok(())
 }
 
+/// The settings with the scoring engine named on the command line, if one was.
 fn settings_with(engine: Option<&String>) -> Result<Settings, String> {
     let mut settings = settings();
     if let Some(id) = engine {
