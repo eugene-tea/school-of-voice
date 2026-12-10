@@ -144,14 +144,13 @@ run spctl -a -t exec -vv "$APP"
 if [ "$DRY_RUN" = 1 ]; then
   # Under a name of its own: the names of a release are for what was signed and notarized.
   mv "$DMG" "$OUT/School-of-Voice-DRY-RUN.dmg"
-  rm -f "$OUT/School-of-Voice-$VERSION.dmg"
   DONE=1
   echo
   echo "DRY RUN: $OUT/School-of-Voice-DRY-RUN.dmg holds an unsigned app and is not notarized; do not publish it."
   exit 0
 fi
 
-# dmg.sh made this copy of the DMG before it was signed and stapled.
+# The copy for the archive: the same file under a name that says its version.
 cp "$DMG" "$OUT/School-of-Voice-$VERSION.dmg"
 SHA="$(shasum -a 256 "$DMG" | cut -d' ' -f1)"
 DONE=1

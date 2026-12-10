@@ -56,9 +56,10 @@ test-capture: build
 icon:
 	CARGO="$(CARGO)" scripts/icon.sh
 
-## dmg: the installer DMG of the locally signed app -> target/release/School-of-Voice.dmg (not for publishing)
+## dmg: the installer DMG of the locally signed app, for looking at its window: not for
+##      publishing, and so not under a release's name -> target/release/School-of-Voice-local.dmg
 dmg: sign
-	scripts/dmg.sh "$(APP)"
+	scripts/dmg.sh "$(APP)" School-of-Voice-local.dmg
 
 ## release: Developer ID signed, notarized, stapled DMG (docs/RELEASING.md)
 ##          make release DEVELOPER_ID="Developer ID Application: …" NOTARY_PROFILE=…   (DRY_RUN=1 to check the flow)
