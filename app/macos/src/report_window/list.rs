@@ -77,23 +77,22 @@ define_class!(
         fn key_down(&self, event: &objc2_app_kit::NSEvent) {
             const DOWN: u16 = 125;
             const UP: u16 = 126;
-            let key = event.keyCode();
-            let crossing = views().and_then(|(views, _)| {
-                let (anchors, rows) = with_state(|state| (report_model::anchors(&state.rows), state.rows.clone()))?;
-                let chosen = usize::try_from(self.selectedRow()).ok()?;
-                let below = (anchors..rows.len()).find(|row| rows[*row].is_place())?;
-                let to = match (self.tag() == HEAD, key) {
-                    (true, DOWN) if chosen + 1 == anchors => below,
-                    (false, UP) if anchors > 0 && chosen + anchors == below => anchors - 1,
-                    _ => return None,
-                };
-                Some((views, to, anchors))
+            let down = match event.keyCode() {
+                DOWN => Some(true),
+                UP => Some(false),
+                _ => None,
+            };
+            let crossing = down.and_then(|down| {
+                let (views, _) = views()?;
+                let chosen = usize::try_from(self.selectedRow()).ok()? + usize::try_from(first_row(self)).ok()?;
+                let to = with_state(|state| report_model::crossing(&state.rows, chosen, down)).flatten()?;
+                Some((views, to))
             });
             match crossing {
-                Some((views, to, anchors)) => {
+                Some((views, to)) => {
                     // The keyboard goes with the selection (`select`).
                     choose(&views, to);
-                    let other = if to < anchors { &views.head } else { &views.table };
+                    let other = if self.tag() == HEAD { &views.table } else { &views.head };
                     other.scrollRowToVisible(other.selectedRow());
                 }
                 // SAFETY: the superclass's own method, with the event it was sent.

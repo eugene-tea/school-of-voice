@@ -172,6 +172,20 @@ pub fn anchors(rows: &[Row]) -> usize {
     rows.iter().take_while(|row| row.is_anchor()).count()
 }
 
+/// Where an arrow key takes the selection out of one of the list's two tables into the
+/// other, from row `chosen` of the list: down from the last anchor to the first place
+/// under the anchors, and up from that place to the last anchor. `None`: the key stays in
+/// its table.
+pub fn crossing(rows: &[Row], chosen: usize, down: bool) -> Option<usize> {
+    let anchors = anchors(rows);
+    let below = (anchors..rows.len()).find(|row| rows[*row].is_place())?;
+    match down {
+        true if chosen + 1 == anchors => Some(below),
+        false if anchors > 0 && chosen == below => Some(anchors - 1),
+        _ => None,
+    }
+}
+
 /// The row to open on: the day's first word, else a word to practise again, else the day,
 /// else whatever is first that is a place.
 pub fn first_choice(rows: &[Row]) -> usize {
@@ -1713,6 +1727,23 @@ mod tests {
         assert_eq!(anchors(&[Bookmarks, AgainHeading, Again(0)]), 1);
         assert_eq!(anchors(&[FoundWordsHeading, FoundWord(0)]), 0);
         assert!(!More.is_place() && !More.is_heading() && !FoundWordsHeading.is_place() && Summary.is_place());
+    }
+
+    #[test]
+    fn the_arrow_keys_cross_between_the_anchors_and_the_first_place_under_them() {
+        use Row::*;
+        let list = [Summary, Day, Bookmarks, Level(1), Word(0), Word(1)];
+        assert_eq!(crossing(&list, 2, true), Some(4), "down from the last anchor, past the heading");
+        assert_eq!(crossing(&list, 4, false), Some(2), "and up again");
+        // Every other key stays in the table it was pressed in.
+        for (chosen, down) in [(0, true), (1, true), (1, false), (2, false), (4, true), (5, false), (5, true)] {
+            assert_eq!(crossing(&list, chosen, down), None, "{chosen} {down}");
+        }
+        // Nothing under the anchors, or no anchors over what a search found: nowhere to cross to.
+        assert_eq!(crossing(&[Summary, Bookmarks], 1, true), None);
+        assert_eq!(crossing(&[Bookmarks, AgainHeading], 0, true), None);
+        assert_eq!(crossing(&[FoundWordsHeading, FoundWord(0)], 1, false), None);
+        assert_eq!(crossing(&[], 0, true), None);
     }
 
     #[test]
