@@ -26,7 +26,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{AnyThread, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton,
+    NSAccessibility, NSApplication, NSBackingStoreType, NSBezelStyle, NSBox, NSBoxType, NSButton,
     NSCellImagePosition, NSColor, NSControl, NSControlSize, NSControlTextEditingDelegate, NSFont, NSFontAttributeName,
     NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
     NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSKernAttributeName,
@@ -34,7 +34,7 @@ use objc2_app_kit::{
     NSProgressIndicatorStyle, NSScrollView, NSSearchField, NSSearchToolbarItem, NSSegmentSwitchTracking,
     NSSegmentedControl, NSSplitViewController,
     NSSplitViewItem, NSStackView, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
-    NSTableViewDelegate, NSTableViewStyle, NSTextField, NSToolbar, NSToolbarDelegate,
+    NSTableViewDelegate, NSTableViewStyle, NSTextField, NSTintProminence, NSToolbar, NSToolbarDelegate,
     NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSToolbarSidebarTrackingSeparatorItemIdentifier,
     NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSViewController, NSWindow,
     NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
@@ -677,6 +677,22 @@ fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &Shown) -> Re
     }
     activate(&constraints);
     Retained::into_super(cell)
+}
+
+/// Gives one of a page's buttons an edge and a shadow, and the page's main one the accent
+/// colour: among lines of text a plain button's flat grey capsule reads, from a little
+/// away, as one more label.
+fn raised(button: &NSButton, main: bool) {
+    // Glass and a tint's prominence came with macOS 26. Before it a push button has an edge
+    // of its own, and the main one takes the accent as its bezel's colour.
+    if button.respondsToSelector(sel!(setTintProminence:)) {
+        button.setBezelStyle(NSBezelStyle::Glass);
+        if main {
+            button.setTintProminence(NSTintProminence::Primary);
+        }
+    } else if main {
+        button.setBezelColor(Some(&NSColor::controlAccentColor()));
+    }
 }
 
 fn target(controller: &Controller) -> Option<&AnyObject> {
@@ -1347,6 +1363,7 @@ fn show_page(mtm: MainThreadMarker) {
     for (index, row) in rows.iter().enumerate() {
         for button in row.iter() {
             button.setControlSize(NSControlSize::Large);
+            raised(button, button.action() == Some(sel!(practice:)));
         }
         let buttons: Vec<&NSView> = row.iter().map(|button| &***button as &NSView).collect();
         add(&row_of(mtm, &buttons, 10.0, NSLayoutAttribute::CenterY), if index + 1 == rows.len() { 14.0 } else { 8.0 });
