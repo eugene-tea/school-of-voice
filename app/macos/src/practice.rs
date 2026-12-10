@@ -4,7 +4,7 @@
 //! choice and the one time the scoring engine runs during the day. The recording is scored
 //! and then kept only in memory, to be heard back, until the next try or the window closes.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -173,7 +173,10 @@ fn record(device: Option<&str>, stop: &AtomicBool) -> Result<Option<Vec<f32>>, S
 /// next one against; a recording scored from a terminal is not a try of the person's.
 pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &SharedEngine, note: bool) -> Outcome {
     let text = |err: sov_core::Error| Outcome::Failed(err.to_string());
-    let dir = paths.work_dir().join(format!("practice-{}", std::process::id()));
+    // A folder of this try's own: a try that was stopped is still being scored while the
+    // next one is recorded, and neither may read or remove the other's recording.
+    static TRIES: AtomicU64 = AtomicU64::new(0);
+    let dir = paths.work_dir().join(work_folder(std::process::id(), TRIES.fetch_add(1, Ordering::Relaxed)));
     if let Err(err) = std::fs::create_dir_all(&dir) {
         return Outcome::Failed(format!("{}: {err}", dir.display()));
     }
@@ -208,6 +211,12 @@ pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &
         .map(|check| if check.issues.is_empty() { "a poor recording".into() } else { check.issues.join(", ").replace('_', " ") });
     let (previous, best_before) = if note { remember(word, score, &pcm, by, paths) } else { (None, None) };
     Outcome::Scored(Attempt { scorer: by.scorer, score, grade, doubt, sounds, previous, best_before, pcm })
+}
+
+/// The folder, under the work folder, that holds the recording of this process's `nth` try
+/// while the engine reads it.
+fn work_folder(process: u32, nth: u64) -> String {
+    format!("practice-{process}-{nth}")
 }
 
 /// The rating, the grade and the sounds of a try. `None`: the engine did not find the word
@@ -428,6 +437,12 @@ mod tests {
         assert_eq!(grade(&missing, Pronunciada), None);
         let empty = Scored { engine: "test".into(), rating: None, words: vec![], warnings: vec![], audio: None };
         assert_eq!(grade(&empty, Pronunciada), None);
+    }
+
+    #[test]
+    fn two_tries_of_one_process_never_share_a_recording() {
+        assert_ne!(work_folder(7, 0), work_folder(7, 1));
+        assert_ne!(work_folder(7, 1), work_folder(71, 0), "nor do two processes");
     }
 
     fn tone(ms: u32, level: f32) -> Vec<f32> {
