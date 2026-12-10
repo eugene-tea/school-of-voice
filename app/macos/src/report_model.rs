@@ -515,7 +515,8 @@ pub fn speech(trend: &Trend, scorer: ScorerKind, hour_name: &dyn Fn(u32) -> Stri
     }
     if !rated_ever {
         note.push_str(
-            " Nothing is rated yet: the recordings still kept are rated at tonight's run, or at once with Score Now.",
+            " Nothing is rated yet: the recordings still kept are rated at tonight's run, or at once with the Score \
+             button under the list.",
         );
     }
     Speech {
@@ -972,10 +973,8 @@ pub fn empty_page() -> Page {
     }
 }
 
-/// What a practice try came to, in words. `weak`: the sounds that did not pass, as the
-/// engine names them.
-/// The verdict on a practice try: the score out of 100, the grade, the sounds to work on,
-/// and the try before it to measure against.
+/// The verdict on a practice try, in words: the engine, the score out of 100, the grade,
+/// the sounds to work on, and the try before it and the best one to measure against.
 pub fn attempt_text(attempt: &Attempt) -> String {
     let score = |rating: f64| (rating * 100.0).round() as i64;
     let mut text = format!("{}: ", attempt.scorer.name());
@@ -1964,7 +1963,7 @@ mod tests {
         let empty = sov_core::trend::trend(Span::Week, day("2026-11-02"), day("2026-12-11"), &standing.days, &[], chrono::Weekday::Mon);
         let shown = speech(&empty, scorer, &hour, 7, false);
         assert_eq!((shown.value.as_str(), shown.detail.as_str(), shown.grade), ("–", "Nothing rated in this week", None));
-        assert!(shown.note.contains("Nothing is rated yet"));
+        assert!(shown.note.ends_with("Nothing is rated yet: the recordings still kept are rated at tonight's run, or at once with the Score button under the list."), "{}", shown.note);
     }
 
     #[test]

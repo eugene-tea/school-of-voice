@@ -1291,7 +1291,6 @@ fn hide_from_voiceover(view: &NSView) {
     }
 }
 
-/// How a practice try came out, in a sentence.
 /// Views one under another from their leading edge, each with the space after it.
 fn column_of(mtm: MainThreadMarker, views: &[(&NSView, f64)]) -> Retained<NSStackView> {
     let column = NSStackView::new(mtm);
@@ -1327,6 +1326,7 @@ fn try_views(mtm: MainThreadMarker, outcome: &Outcome, page: Option<&Page>) -> R
     column_of(mtm, &views)
 }
 
+/// How a practice try came out, in a sentence.
 fn outcome_text(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Scored(attempt) => report_model::attempt_text(attempt),

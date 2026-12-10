@@ -1,5 +1,5 @@
-//! The log: one file a day in `~/Library/Logs/School of Voice`, removed with everything
-//! else once older than the retention.
+//! The log: one file a day in `~/Library/Logs/School of Voice`, removed once it is a week
+//! old, whatever is chosen for the recordings.
 //!
 //! It says what the app did (a clip of so many seconds was kept for such an app), never what
 //! was said: nothing here ever sees a transcript.

@@ -247,7 +247,10 @@ pub fn install_row(values: &SettingsValues) -> Option<InstallRow> {
         Missing::Engines => "the engines".to_owned(),
         Missing::Scorer(kind) => kind.name().to_owned(),
     };
-    let capital = |text: &str| text[..1].to_uppercase() + &text[1..];
+    let capital = |text: &str| {
+        let mut letters = text.chars();
+        letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+    };
     Some(match &values.install {
         Install::Idle => InstallRow {
             title: format!("{} {} not installed", capital(&what), if missing == Missing::Engines { "are" } else { "is" }),
@@ -392,7 +395,6 @@ fn microphone_missing(values: &SettingsValues) -> bool {
     values.microphone.as_deref().is_some_and(|id| values.microphones.iter().all(|microphone| microphone.id != id))
 }
 
-/// What the row of the scoring engine says under its title.
 /// The goal pop-up's entries and which is chosen: the goals offered, and the one set when
 /// it is none of them.
 pub fn goal_items(goal: u32) -> (Vec<String>, usize) {
@@ -433,6 +435,7 @@ pub fn copy_detail(drive: &Drive) -> (String, bool) {
     }
 }
 
+/// What the row of the scoring engine says under its title.
 pub fn scorer_detail(scorer: ScorerKind) -> &'static str {
     match scorer {
         ScorerKind::OpenPronounce => {
@@ -507,7 +510,7 @@ pub fn headphones_title(name: &str) -> String {
     format!("Treat “{name}” as headphones")
 }
 
-/// The controls whose state is read and brought up to date, on both panes.
+/// The controls whose state is read and brought up to date, on every pane.
 struct Controls {
     microphone: Retained<NSPopUpButton>,
     retention: Retained<NSPopUpButton>,
@@ -815,7 +818,7 @@ fn progress(
     }
     rows.push(Row::new("Daily goal", Some(view(&goal))).detail(
         "A day counts towards the days in a row once this many words were practised. Nothing reminds you: the \
-         count is in the report, under Progress.",
+         count is in the report, under Summary.",
     ));
     form.group(rows);
 
@@ -1085,7 +1088,7 @@ mod tests {
             assert_eq!(Pane::of_item_tag(pane.item_tag()), Some(pane));
         }
         assert_eq!(Pane::from_id("nowhere"), None);
-        // No control's tag is taken for a pane.
+        // No control's tag is taken for a pane, and no two controls have one tag.
         let controls = [
             tag::MICROPHONE,
             tag::RETENTION,
@@ -1094,9 +1097,15 @@ mod tests {
             tag::HEADPHONES,
             tag::SCORER,
             tag::INSTALL,
+            tag::DOCK,
+            tag::GOAL,
+            tag::HISTORY,
+            tag::COPY,
+            tag::CLEAR,
         ];
-        for control in controls {
-            assert_eq!(Pane::of_item_tag(control), None);
+        for (index, control) in controls.iter().enumerate() {
+            assert_eq!(Pane::of_item_tag(*control), None);
+            assert!(!controls[index + 1..].contains(control), "tag {control} twice");
         }
     }
 
@@ -1264,6 +1273,11 @@ mod tests {
         let running = install_row(&SettingsValues { install: Install::Running("the model".into()), ..chosen.clone() }).unwrap();
         assert_eq!((running.title.as_str(), running.button), ("Installing OpenPronounce", None), "a spinner, no second start");
         assert!(running.detail.starts_with("The model… "), "{}", running.detail);
+        // A step with no name, or one that begins with a letter of more than one byte, is still a row.
+        for step in ["", "élan"] {
+            let odd = install_row(&SettingsValues { install: Install::Running(step.into()), ..chosen.clone() }).unwrap();
+            assert!(odd.detail.contains("… This takes a few minutes."), "{}", odd.detail);
+        }
 
         let failed = install_row(&SettingsValues { install: Install::Failed("uv was not found.".into()), ..chosen }).unwrap();
         assert_eq!((failed.title.as_str(), failed.detail.as_str()), ("OpenPronounce could not be installed", "uv was not found."));

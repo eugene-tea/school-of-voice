@@ -292,9 +292,11 @@ fn purge() -> Outcome {
     let days = db.load_settings().map_err(text)?.retention_days;
     let now = now_ms();
     let report = retention::purge(&db, &paths, now, days).map_err(text)?;
-    let logs = retention::purge_files_older_than(&log_dir(), retention::cutoff(now, days));
+    // As the app purges them: the log says nothing of what was said, and is kept a week
+    // whatever is chosen for the recordings.
+    let logs = retention::purge_files_older_than(&log_dir(), retention::cutoff(now, sov_core::DEFAULT_RETENTION_DAYS));
     println!(
-        "older than {days} days: {} clips, {} files ({} bytes), {} reports, {} practice attempts, {logs} logs",
+        "older than {days} days: {} clips, {} files ({} bytes), {} reports, {} practice attempts; {logs} logs older than a week",
         report.clips, report.files, report.bytes, report.daily_reports, report.practice_attempts
     );
     for problem in &report.problems {
@@ -512,12 +514,13 @@ fn icon_document(args: &[String]) -> Outcome {
 /// Lets the main thread's run loop turn until `done`, for sound that plays on its own.
 fn wait_until(done: impl Fn() -> bool) {
     while !done() {
+        // SAFETY: a constant of Core Foundation.
         CFRunLoop::run_in_mode(unsafe { objc2_core_foundation::kCFRunLoopDefaultMode }, 0.1, false);
     }
 }
 
 /// Where the person stands over the weeks, by the engine chosen or named: the history as
-/// the report window's Progress page reads it.
+/// the report window's Summary reads it.
 fn progress(args: &[String]) -> Outcome {
     use sov_core::history;
     use sov_core::paths::local_date;
