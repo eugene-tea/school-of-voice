@@ -346,23 +346,9 @@ fn streak(days: &[DayPoint]) -> Streak {
     Streak { days: alive, longest, today }
 }
 
-/// Where a person stands, from the rows of one engine. `clean` is that engine's rating of
-/// a word said well.
-pub fn standing(engine: &str, rows: &[WordDay], totals: &[DayTotal], today: &str, goal: u32, clean: f64) -> Standing {
-    let mut by_word: BTreeMap<&str, Vec<WordDay>> = BTreeMap::new();
-    for row in rows {
-        by_word.entry(row.word.as_str()).or_default().push(row.clone());
-    }
-    let words: Vec<WordStanding> = by_word
-        .into_values()
-        .map(|mut days| {
-            days.sort_by(|a, b| a.date.cmp(&b.date));
-            stand(days, clean)
-        })
-        .collect();
-
-    // The days, from the first one kept to today with none left out: a day with nothing in
-    // it ends a run and is a gap in a chart.
+/// The days, from the first one kept to `today` with none left out: a day with nothing in
+/// it ends a run and is a gap in a chart.
+fn day_points(rows: &[WordDay], totals: &[DayTotal], today: &str, goal: u32) -> Vec<DayPoint> {
     #[derive(Default)]
     struct Practice {
         tries: u32,
@@ -378,26 +364,30 @@ pub fn standing(engine: &str, rows: &[WordDay], totals: &[DayTotal], today: &str
     }
     let spoken: BTreeMap<&str, &DayTotal> = totals.iter().map(|total| (total.date.as_str(), total)).collect();
     let first = practice.keys().chain(spoken.keys()).min().and_then(|date| day(date));
-    let mut days = Vec::new();
-    if let (Some(first), Some(last)) = (first, day(today)) {
-        let mut at = first;
-        while at <= last {
+    let (Some(first), Some(last)) = (first, day(today)) else { return Vec::new() };
+    first
+        .iter_days()
+        .take_while(|at| *at <= last)
+        .map(|at| {
             let date = at.format("%Y-%m-%d").to_string();
             let tried = practice.get(date.as_str());
-            days.push(DayPoint {
+            let said = spoken.get(date.as_str());
+            DayPoint {
                 tries: tried.map_or(0, |day| day.tries),
                 words_tried: tried.map_or(0, |day| day.words),
                 rating: tried.map(|day| day.sum / f64::from(day.tries)),
-                spoken: spoken.get(date.as_str()).filter(|total| total.words > 0).map(|total| (total.words, total.accepted)),
-                score_sum: spoken.get(date.as_str()).map_or(0.0, |total| total.rating_sum),
-                score_words: spoken.get(date.as_str()).map_or(0, |total| total.rated),
+                spoken: said.filter(|total| total.words > 0).map(|total| (total.words, total.accepted)),
+                score_sum: said.map_or(0.0, |total| total.rating_sum),
+                score_words: said.map_or(0, |total| total.rated),
                 goal_met: tried.is_some_and(|day| day.words >= goal.max(1)),
                 date,
-            });
-            at += chrono::Duration::days(1);
-        }
-    }
+            }
+        })
+        .collect()
+}
 
+/// The words to practise next ([`Standing::next`]).
+fn next_words(words: &[WordStanding], today: &str) -> Vec<String> {
     let waiting = |word: &&WordStanding| word.last_practised.as_deref() != Some(today);
     let mut slipping: Vec<&WordStanding> = words.iter().filter(|word| word.stage == Stage::Slipping).filter(waiting).collect();
     slipping.sort_by(|a, b| b.last_practised.cmp(&a.last_practised).then(a.word.cmp(&b.word)));
@@ -408,9 +398,34 @@ pub fn standing(engine: &str, rows: &[WordDay], totals: &[DayTotal], today: &str
     let mut to_start: Vec<&WordStanding> =
         words.iter().filter(|word| word.stage == Stage::ToStart && word.weak >= TO_START_WEAK).collect();
     to_start.sort_by(|a, b| b.weak.cmp(&a.weak).then(a.word.cmp(&b.word)));
-    let next = slipping.into_iter().chain(in_the_works).chain(to_start).take(NEXT).map(|word| word.word.clone()).collect();
+    slipping.into_iter().chain(in_the_works).chain(to_start).take(NEXT).map(|word| word.word.clone()).collect()
+}
 
-    Standing { engine: engine.to_owned(), today: today.to_owned(), goal, streak: streak(&days), days, words, next, bookmarks: Vec::new() }
+/// Where a person stands, from the rows of one engine. `clean` is that engine's rating of
+/// a word said well.
+pub fn standing(engine: &str, rows: &[WordDay], totals: &[DayTotal], today: &str, goal: u32, clean: f64) -> Standing {
+    let mut by_word: BTreeMap<&str, Vec<WordDay>> = BTreeMap::new();
+    for row in rows {
+        by_word.entry(row.word.as_str()).or_default().push(row.clone());
+    }
+    let words: Vec<WordStanding> = by_word
+        .into_values()
+        .map(|mut days| {
+            days.sort_by(|a, b| a.date.cmp(&b.date));
+            stand(days, clean)
+        })
+        .collect();
+    let days = day_points(rows, totals, today, goal);
+    Standing {
+        engine: engine.to_owned(),
+        today: today.to_owned(),
+        goal,
+        streak: streak(&days),
+        days,
+        next: next_words(&words, today),
+        words,
+        bookmarks: Vec::new(),
+    }
 }
 
 /// Where a person stands, from what is kept: with the engine chosen when it has a history,
