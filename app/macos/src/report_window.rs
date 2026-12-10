@@ -724,7 +724,15 @@ fn serif(size: f64, weight: NSFontWeight, italic: bool) -> Retained<NSFont> {
     // SAFETY: a constant of AppKit.
     let mut descriptor = plain.fontDescriptor().fontDescriptorWithDesign(unsafe { NSFontDescriptorSystemDesignSerif });
     if italic {
-        descriptor = descriptor.map(|upright| upright.fontDescriptorWithSymbolicTraits(NSFontDescriptorSymbolicTraits::TraitItalic));
+        // The traits asked for replace the ones it has, its weight among them.
+        // SAFETY: a constant of AppKit.
+        let heavy = weight >= unsafe { NSFontWeightSemibold };
+        let traits = if heavy {
+            NSFontDescriptorSymbolicTraits::TraitItalic | NSFontDescriptorSymbolicTraits::TraitBold
+        } else {
+            NSFontDescriptorSymbolicTraits::TraitItalic
+        };
+        descriptor = descriptor.map(|upright| upright.fontDescriptorWithSymbolicTraits(traits));
     }
     descriptor.and_then(|descriptor| NSFont::fontWithDescriptor_size(&descriptor, size)).unwrap_or(plain)
 }
@@ -768,6 +776,28 @@ fn prose(mtm: MainThreadMarker, text: &str, size: f64, italic: bool) -> Retained
     // SAFETY: a constant of AppKit.
     label.setFont(Some(&serif(size * SCALE.get(), unsafe { NSFontWeightRegular }, italic)));
     label.setSelectable(true);
+    label
+}
+
+/// A person's own sentence, set as a dictionary sets its examples, with the page's word
+/// heavier where it was said, as a dictionary sets the headword in an example: marked by
+/// its weight, not by colour. The underline is kept for the sound that came out weak.
+fn sentence_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>, size: f64) -> Retained<NSTextField> {
+    let label = prose(mtm, text, size, true);
+    let Some((start, length)) = mark else { return label };
+    let size = size * SCALE.get();
+    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
+    let whole = NSRange::new(0, string.length());
+    if start + length > whole.length {
+        return label;
+    }
+    // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
+    // and the ranges are inside the string.
+    unsafe {
+        string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, true), whole);
+        string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightBold, true), NSRange::new(start, length));
+    }
+    label.setAttributedStringValue(&string);
     label
 }
 
@@ -1367,7 +1397,7 @@ fn show_page(mtm: MainThreadMarker) {
             words.setAlignment(NSLayoutAttribute::Leading);
             words.setSpacing(3.0);
             // A person's own sentence, set as a dictionary sets its examples.
-            words.addArrangedSubview(&prose(mtm, &sentence.text, 16.0, true));
+            words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, 16.0));
             words.addArrangedSubview(&text(mtm, &sentence.source, 11.0, true));
             add(&row_of(mtm, &[&**play as &NSView, &**words as &NSView], 10.0, NSLayoutAttribute::Top), 14.0);
         }

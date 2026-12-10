@@ -23,26 +23,27 @@ pub const CANVAS: f64 = 1024.0;
 /// The cover: the square macOS gives an icon's body, with its margin for the shadow.
 pub const COVER: (f64, f64, f64, f64) = (100.0, 100.0, 824.0, 824.0);
 const COVER_RADIUS: f64 = 186.0;
-/// The middle of the mark: the cover's from side to side, and a little under its middle,
-/// which leaves the top to the ribbon.
-pub const MARK: (f64, f64) = (512.0, 548.0);
+/// The middle of the mark: the cover's own. Under it the mark reads as having slipped.
+pub const MARK: (f64, f64) = (512.0, 512.0);
 /// How far the slashes stand from the mark's middle at their tops (the right one) and their
 /// feet (the left one), and how far each leans. Their tops and feet are at these heights.
-pub const SLASH: (f64, f64) = (330.0, 100.0);
-pub const SLASH_SPAN: (f64, f64) = (340.0, 756.0);
-const SLASH_WIDTH: f64 = 30.0;
+pub const SLASH: (f64, f64) = (297.0, 90.0);
+pub const SLASH_SPAN: (f64, f64) = (325.0, 699.0);
+const SLASH_WIDTH: f64 = 27.0;
 /// The θ: its outer oval and the oval cut out of it (half widths and half heights). Thick
 /// at the sides and thin at top and bottom, as a serif face draws it.
-pub const OUTER: (f64, f64) = (172.0, 224.0);
-pub const INNER: (f64, f64) = (106.0, 194.0);
+pub const OUTER: (f64, f64) = (155.0, 202.0);
+pub const INNER: (f64, f64) = (95.0, 175.0);
 /// The five bars in the θ: their width, the distance from one to the next, their heights.
-pub const BAR_WIDTH: f64 = 23.0;
-pub const BAR_PITCH: f64 = 38.0;
-pub const BAR_HEIGHTS: [f64; 5] = [56.0, 120.0, 156.0, 90.0, 50.0];
+pub const BAR_WIDTH: f64 = 21.0;
+pub const BAR_PITCH: f64 = 34.0;
+pub const BAR_HEIGHTS: [f64; 5] = [50.0, 108.0, 140.0, 81.0, 45.0];
 /// The ribbon, from the cover's top edge: its left edge, its width, where its two tips end
 /// and where the notch between them is. Broad and short, as a ribbon on a book's cover
 /// reads at the size of a Dock icon: over a quarter of the cover wide, a fifth of it long.
-pub const RIBBON: (f64, f64, f64, f64) = (600.0, 220.0, 256.0, 206.0);
+/// It stands where the cover's top edge is straight, as the Dictionary's does: further out
+/// the round corner cuts its own and it looks bent.
+pub const RIBBON: (f64, f64, f64, f64) = (553.0, 214.0, 256.0, 206.0);
 
 /// The names and pixel sizes of an icon set's files.
 pub const SET: [(&str, usize); 10] = [
@@ -201,7 +202,8 @@ mod tests {
     fn the_mark_is_in_the_middle_of_the_cover_and_the_ribbon_is_clear_of_it() {
         let (x, y, width, height) = COVER;
         assert_eq!(MARK.0, x + width / 2.0);
-        assert!(MARK.1 > y + height / 2.0 && MARK.1 < y + height / 2.0 + 60.0, "a little under the middle");
+        assert_eq!(MARK.1, y + height / 2.0);
+        assert_eq!(MARK.1 - SLASH_SPAN.0, SLASH_SPAN.1 - MARK.1, "the slashes are as far over the middle as under it");
         let reach = SLASH.0 + SLASH_WIDTH / 2.0;
         assert!(MARK.0 - reach > x && MARK.0 + reach < x + width);
 
@@ -209,7 +211,10 @@ mod tests {
         let (left, ribbon_width, tips, notch) = RIBBON;
         assert!(tips < SLASH_SPAN.0 - SLASH_WIDTH / 2.0 - 12.0, "room between the ribbon and the slash");
         assert!(notch > y && notch < tips);
-        assert!(left + ribbon_width < x + width - COVER_RADIUS / 2.0, "the corner does not cut it");
+        // What the round corner takes off the ribbon's own, at its outer edge.
+        let into = (left + ribbon_width - (x + width - COVER_RADIUS)).max(0.0);
+        let cut = COVER_RADIUS - (COVER_RADIUS.powi(2) - into.powi(2)).sqrt();
+        assert!(cut < 3.0, "the corner cuts {cut} off the ribbon");
         assert!(tips < MARK.1 - OUTER.1 - 40.0, "above the θ, not over it");
         assert!((0.25..0.31).contains(&(ribbon_width / width)) && ((tips - y) / height - 0.2).abs() < 0.02);
     }

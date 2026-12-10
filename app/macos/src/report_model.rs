@@ -3,10 +3,10 @@
 
 use chrono::NaiveDate;
 use sov_core::UnixMillis;
-use sov_core::db::StoredTranscript;
+use sov_core::db::{StoredSegment, StoredTranscript};
 use sov_core::engine::ScorerKind;
 use sov_core::history::{self, Marked, Standing, WordOrder, WordStanding};
-use sov_core::nightly::{Progress, Stage};
+use sov_core::nightly::{Progress, Stage, word_key};
 use sov_core::report::{FocusWord, Occurrence, Report, STRESS, SoundHabit, Trouble};
 use sov_core::search::{Found, FoundSentence};
 use sov_core::sounds;
@@ -632,6 +632,8 @@ pub struct Tile {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sentence {
     pub text: String,
+    /// Where the page's word is in `text`, in UTF-16 units: a place and a length.
+    pub mark: Option<(usize, usize)>,
     /// "Claude · 20:48".
     pub source: String,
     pub clip_id: i64,
@@ -766,7 +768,7 @@ pub fn word_page(
         .iter()
         .filter(|occurrence| occurrence.weak)
         .take(5)
-        .filter_map(|occurrence| sentence(occurrence, &transcript, &name_of, &clock))
+        .filter_map(|occurrence| sentence(&word.word, occurrence, &transcript, &name_of, &clock))
         .collect();
     Page {
         title: word.word.clone(),
@@ -783,7 +785,42 @@ pub fn word_page(
     }
 }
 
+/// Where `word` is in a sentence, in UTF-16 units: a place and a length. A sentence that
+/// has it more than once has it marked where it was said at `at_ms`.
+fn place_of(word: &str, segment: &StoredSegment, at_ms: i64) -> Option<(usize, usize)> {
+    let key = word_key(word);
+    let text = segment.text.as_str();
+    let inside = |c: char| c.is_alphanumeric() || c == '\'' || c == '\u{2019}';
+    let mut written: Vec<(usize, usize)> = Vec::new();
+    let mut start = None;
+    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        match (start, inside(c)) {
+            (None, true) => start = Some(at),
+            (Some(from), false) => {
+                if word_key(&text[from..at]) == key {
+                    written.push((from, at));
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    let said: Vec<i64> = segment.words.iter().filter(|heard| word_key(&heard.word) == key).map(|heard| heard.start_ms).collect();
+    let nearest = if said.len() == written.len() {
+        (0..said.len()).min_by_key(|&index| (said[index] - at_ms).abs())
+    } else {
+        // The transcriber cut its words otherwise than they are written: the one as far
+        // into the text as the word was into the time.
+        let along = (at_ms - segment.start_ms) as f64 / (segment.end_ms - segment.start_ms).max(1) as f64;
+        let off = |index: usize| (written[index].0 as f64 / text.len().max(1) as f64 - along).abs();
+        (0..written.len()).min_by(|&a, &b| off(a).total_cmp(&off(b)))
+    };
+    let (from, to) = written[nearest?];
+    Some((text[..from].encode_utf16().count(), text[from..to].encode_utf16().count()))
+}
+
 fn sentence(
+    word: &str,
     occurrence: &Occurrence,
     transcript: &impl Fn(i64) -> Option<StoredTranscript>,
     name_of: &impl Fn(&str) -> String,
@@ -798,6 +835,7 @@ fn sentence(
     };
     Some(Sentence {
         text: segment.text.clone(),
+        mark: place_of(word, segment, occurrence.start_ms),
         source,
         clip_id: occurrence.clip_id,
         start_ms: segment.start_ms,
@@ -1187,7 +1225,7 @@ pub fn found_word_page(
         Trouble::Sound { index, .. } if word.weak > 0 => vec![*index],
         _ => Vec::new(),
     };
-    let sentences = word.occurrences.iter().take(8).filter_map(|occurrence| sentence(occurrence, &transcript, &name_of, &clock)).collect();
+    let sentences = word.occurrences.iter().take(8).filter_map(|occurrence| sentence(&word.word, occurrence, &transcript, &name_of, &clock)).collect();
     Page {
         title: word.word.clone(),
         sounds: Some(sounds_text(&word.phones, &marked)),
@@ -1228,6 +1266,7 @@ pub fn found_sentence_page(
                 .take(found.segment - first + 2)
                 .map(|(index, segment)| Sentence {
                     text: segment.text.trim().to_owned(),
+                    mark: None,
                     source: if index == found.segment { source.clone() } else { clock(found.clip_started_at + segment.start_ms) },
                     clip_id: found.clip_id,
                     start_ms: segment.start_ms,
@@ -1800,6 +1839,35 @@ mod tests {
     }
 
     #[test]
+    fn a_word_is_marked_where_it_was_said_in_its_sentence() {
+        let heard = |word: &str, start_ms: i64| StoredWord { word: word.into(), start_ms, end_ms: start_ms + 300, confidence: 0.9 };
+        let mut segment = StoredSegment {
+            start_ms: 10_000,
+            end_ms: 14_000,
+            text: " Desktop they do switch, but in the same desktop they don\u{2019}t".into(),
+            confidence: 0.9,
+            words: vec![heard(" Desktop", 10_000), heard(" they", 10_600), heard(" desktop", 12_800), heard(" don\u{2019}t", 13_700)],
+        };
+        // Written twice: the one that was said then, whatever its capital.
+        assert_eq!(place_of("desktop", &segment, 10_050), Some((1, 7)));
+        assert_eq!(place_of("desktop", &segment, 12_700), Some((41, 7)));
+        // An apostrophe is part of a word, and a comma is not.
+        assert_eq!(place_of("don't", &segment, 13_700), Some((54, 5)));
+        assert_eq!(place_of("switch", &segment, 11_500), Some((17, 6)));
+        // No part of a longer word, and nothing where the word is not written.
+        assert_eq!(place_of("desk", &segment, 10_000), None);
+
+        // Without the transcriber's words: the one as far into the text as into the time.
+        segment.words.clear();
+        assert_eq!(place_of("desktop", &segment, 10_100), Some((1, 7)));
+        assert_eq!(place_of("desktop", &segment, 12_900), Some((41, 7)));
+
+        // Counted as the window counts: in UTF-16 units.
+        segment.text = "\u{1F600} na\u{EF}ve desktop".into();
+        assert_eq!(place_of("desktop", &segment, 10_000), Some((9, 7)));
+    }
+
+    #[test]
     fn a_words_page_says_what_to_work_on_and_where_it_was_said() {
         let transcript = |clip_id: i64| {
             let segment = |start_ms: i64, text: &str| StoredSegment {
@@ -1833,6 +1901,7 @@ mod tests {
         assert_eq!((sentence.text.as_str(), sentence.source.as_str()), ("I think so.", "Claude · @1002400"));
         assert_eq!((sentence.start_ms, sentence.end_ms), (2_000, 3_500));
         assert_eq!((sentence.word_start_ms, sentence.word_end_ms), (2_400, 2_900));
+        assert_eq!(sentence.mark, Some((2, 5)), "the word is marked in its sentence");
 
         // The second engine's hearing of the sound to work on is part of the summary.
         let heard = FocusWord { heard: Some("s".into()), ..focus("think", 1, th()) };

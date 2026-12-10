@@ -22,9 +22,10 @@ notarized.
   step needs uv on the Mac.
 - **The report**, a window in the manner of the Dictionary app: the day's weak words in
   four levels by how much evidence there is, and the sounds that are habits. A word's page
-  marks the sound to work on and says how it is made. **Hear It** is the Mac's voice,
-  **Hear Yourself** the word out of your own clip, **Practice** a try that is rated out of
-  100 on the spot, and **Hear Best Try** the best try still kept.
+  marks the sound to work on, says how it is made, and lists the sentences you said the
+  word in, each to play, with the word set heavier. **Hear It** is the Mac's voice, **Hear
+  Yourself** the word out of your own clip, **Practice** a try that is rated out of 100 on
+  the spot, and **Hear Best Try** the best try still kept.
 - **Search**, back and forward, and smaller and larger text.
 - **Bookmarks**, a page of the words to keep an eye on: a glossary under their first
   letters, each word with the average rating of its practice, or one list by that rating,
