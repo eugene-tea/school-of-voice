@@ -84,16 +84,16 @@ pub fn period(span: Span, anchor: NaiveDate, week_start: Weekday) -> (NaiveDate,
 /// A day in the stretch `by` stretches after the one `anchor` is in (before it when
 /// negative), never later than `today`.
 pub fn step(span: Span, anchor: NaiveDate, by: i32, today: NaiveDate) -> NaiveDate {
-    let size = u64::from(by.unsigned_abs());
+    let size = by.unsigned_abs();
     let moved = match (span, by >= 0) {
-        (Span::Day, true) => anchor.checked_add_days(Days::new(size)),
-        (Span::Day, false) => anchor.checked_sub_days(Days::new(size)),
-        (Span::Week, true) => anchor.checked_add_days(Days::new(7 * size)),
-        (Span::Week, false) => anchor.checked_sub_days(Days::new(7 * size)),
-        (Span::Month, true) => anchor.checked_add_months(Months::new(size as u32)),
-        (Span::Month, false) => anchor.checked_sub_months(Months::new(size as u32)),
-        (Span::Year, true) => anchor.checked_add_months(Months::new(12 * size as u32)),
-        (Span::Year, false) => anchor.checked_sub_months(Months::new(12 * size as u32)),
+        (Span::Day, true) => anchor.checked_add_days(Days::new(u64::from(size))),
+        (Span::Day, false) => anchor.checked_sub_days(Days::new(u64::from(size))),
+        (Span::Week, true) => anchor.checked_add_days(Days::new(7 * u64::from(size))),
+        (Span::Week, false) => anchor.checked_sub_days(Days::new(7 * u64::from(size))),
+        (Span::Month, true) => anchor.checked_add_months(Months::new(size)),
+        (Span::Month, false) => anchor.checked_sub_months(Months::new(size)),
+        (Span::Year, true) => anchor.checked_add_months(Months::new(size.saturating_mul(12))),
+        (Span::Year, false) => anchor.checked_sub_months(Months::new(size.saturating_mul(12))),
     };
     moved.unwrap_or(anchor).min(today)
 }
@@ -250,6 +250,8 @@ mod tests {
         assert_eq!(step(Span::Year, date("2026-12-09"), -1, today), date("2025-12-09"));
         assert_eq!(step(Span::Day, date("2026-12-09"), 1, today), today);
         assert_eq!(step(Span::Week, date("2026-12-09"), 1, today), today, "not into a week that has not begun");
+        // Further than the calendar goes: the day stays where it is.
+        assert_eq!(step(Span::Year, date("2026-12-09"), i32::MIN, today), date("2026-12-09"));
     }
 
     #[test]

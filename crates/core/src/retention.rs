@@ -65,7 +65,7 @@ pub fn purge(db: &Db, paths: &DataPaths, now: UnixMillis, retention_days: u32) -
         stmt.query_map([], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<_>>()?
     };
-    sweep_clips(paths, &known, now, cutoff, &mut report);
+    sweep_folders(paths, &paths.clips_dir(), &known, now, cutoff, &mut report);
     let best: HashSet<String> = {
         let mut stmt = conn.prepare("SELECT path FROM best_tries")?;
         stmt.query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?
@@ -91,14 +91,9 @@ pub fn purge(db: &Db, paths: &DataPaths, now: UnixMillis, retention_days: u32) -
     Ok(report)
 }
 
-/// Deletes clip files older than `cutoff`, files no row points to, and day folders left
-/// empty.
-fn sweep_clips(paths: &DataPaths, known: &HashSet<String>, now: UnixMillis, cutoff: UnixMillis, report: &mut PurgeReport) {
-    sweep_folders(paths, &paths.clips_dir(), known, now, cutoff, report);
-}
-
-/// The same for any folder of folders of recordings: `known` are the files rows point to,
-/// relative to the data folder.
+/// Deletes, from a folder of folders of recordings (the clips by day, the best tries by
+/// engine), the files older than `cutoff`, the files no row points to, and the folders left
+/// empty. `known` are the files rows point to, relative to the data folder.
 fn sweep_folders(paths: &DataPaths, dir: &Path, known: &HashSet<String>, now: UnixMillis, cutoff: UnixMillis, report: &mut PurgeReport) {
     let Ok(days) = std::fs::read_dir(dir) else { return };
     for day in days.flatten() {
@@ -239,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn clips_older_than_seven_days_go_with_their_files_and_the_rest_stay() {
+    fn clips_older_than_the_retention_go_with_their_files_and_the_rest_stay() {
         let fx = fixture();
         let (old_id, old_file) = fx.clip(7.01);
         let (new_id, new_file) = fx.clip(6.99);

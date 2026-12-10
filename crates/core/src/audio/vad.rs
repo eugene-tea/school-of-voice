@@ -1,7 +1,7 @@
 //! Where the speech is in a recording, and the recording with its silence cut.
 //!
-//! [`SpeechDetector`] is the seam: [`EnergyVad`] is the detector of the first build, a
-//! level threshold set from the recording itself. It is enough to cut the silence around
+//! [`SpeechDetector`] is the seam: [`EnergyVad`], the one detector there is, is a level
+//! threshold set from the recording itself. It is enough to cut the silence around
 //! push-to-talk dictation. A model-based detector (Silero) can take its place without the
 //! capture service noticing.
 

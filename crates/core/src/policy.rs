@@ -487,7 +487,8 @@ mod tests {
             rules.evaluate(&holders, Some(VSCODE), Meetings::Speakers),
             Verdict::Speakers { by: SAFARI.into() }
         );
-        // Dictation into a page: a browser in front no longer hides it.
+        // Dictation into a page: a browser in front does not hide it while a meeting may be
+        // recorded.
         let dictation = [daemon(50, "com.apple.SpeechRecognitionCore.speechrecognitiond")];
         assert_eq!(
             rules.evaluate(&dictation, Some(SAFARI), Meetings::Headphones),

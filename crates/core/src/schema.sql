@@ -2,8 +2,9 @@
 --
 -- Every instant is milliseconds since 1970 (UTC); every `date` is a local calendar day,
 -- YYYY-MM-DD. The retention purge (src/retention.rs) removes rows once they are older than
--- the retention (7 days at most), from every table but settings and the history: here
--- progress_stats, and word_days and day_totals of schema 4.
+-- the retention (a week unless a person chose otherwise, three at most), from every table
+-- but settings, the bookmarks of schema 5 and the history: here progress_stats, and
+-- word_days and day_totals of schema 4.
 -- `engine` is in the keys of everything scored, so two scoring engines can score the same
 -- day side by side.
 

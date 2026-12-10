@@ -49,7 +49,7 @@ pub fn log_dir() -> PathBuf {
 }
 
 /// Marks a file or folder as not to be backed up (Time Machine, and iCloud where it
-/// applies). A clip deleted after seven days must not live on in a backup.
+/// applies). A clip deleted when its retention is over must not live on in a backup.
 pub fn exclude_from_backup(path: &Path) -> Result<()> {
     let text = path
         .to_str()
