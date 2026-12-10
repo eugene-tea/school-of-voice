@@ -57,7 +57,9 @@ app/macos            the macOS app: AppKit through objc2, and the subcommands
   about.rs             the About panel: AppKit's own, with the version and the build
   look.rs              a window as a picture, light or dark, and what it hands to VoiceOver
   app.rs               NSApplication, the capture service's handle, the nightly timer
-  report_window.rs     the report window: the list, a word's page, the buttons
+  report_window.rs     the report window: its state, what it is told to do, practice
+  report_window/       list.rs (the sidebar's two tables), page.rs (the page laid out),
+                       parts.rs (the pieces both are built of)
   report_model.rs      what the window says, as plain data and plain words
   chart.rs             a chart: a line or bars, drawn from plain data
   settings_window.rs   the Settings window: a toolbar of panes
@@ -153,7 +155,9 @@ recording of its own kind (the menu calls it a meeting, the clip carries the pla
 bundle ID). **Speakers:** asked for, and the sound is on speakers or nowhere known; a
 meeting place stops everything, and the verdict says that this is why, so the menu can. An
 app for private calls is on no meetings list: it stops everything in all three states, a
-meeting beside it included.
+meeting beside it included. Dictation that ends while a meeting goes on ends its clip
+there, and the meeting is recorded as a clip of its own; dictation that begins in a meeting
+joins the recording there is.
 
 ### From a recording to a clip (`capture.rs`, `audio/`)
 
@@ -327,7 +331,7 @@ day's clips, kept in `day_totals` (`history::record_rating`) and never replaced 
 made of fewer words: a day's clips go a few at a time once they are a week old, and what is
 left of the day must not become the day. A clip's rating says when someone spoke, so it
 goes with its clip; the hours of a day (`history::hours`) exist only while its clips do. A
-clip scored before ratings were kept is scored once more at the next run, for its rating.
+clip that has scores and no rating is scored once more at the next run, for its rating.
 
 `trend.rs` lays the days out as a UI shows them: a day by its hours, a week or a month by
 its days, a year by its months, each with the rating of the whole stretch, and whether
@@ -593,7 +597,11 @@ over a wallpaper that makes the other items white (seen 12-08).
   `nightly.lock` so that two runs never overlap.
 - **install**: an install asked for in the Settings window (one asked for in the report
   window runs on **report-work**). One at a time, whoever asks.
-- **practice**: one per try. Opens the microphone, records a word, has it scored.
+- **practice**: one per try. Opens the microphone, records a word, has it scored. The
+  window takes a result only from the try its page waits for; one left behind is still
+  scored and counted.
+- **engine-exit**: lets go of a scoring engine's process (at a change of engine, when the
+  window closes), which can take seconds the main thread is not to wait.
 - **history**, **history copy**, **clear history**: short-lived, each with a connection of
   its own: taking scored days into the history at the start, bringing the copy up to date,
   clearing.

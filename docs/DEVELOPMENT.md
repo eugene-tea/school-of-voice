@@ -180,8 +180,9 @@ What this taught on 12-07, on the first four real clips:
 - [ ] A word's page: the sound to work on is heavier and underlined; Hear It says the word;
       Hear Yourself plays the word from the clip; a sentence's button plays the sentence.
       Practice is the one button in the accent colour.
-- [ ] Practice: the button turns to Stop, ends by itself after the word, and the verdict
-      appears under the buttons: the engine's name, a rating, a grade, what a fluent voice
+- [ ] Practice: the button turns to Stop, ends by itself after the word (pressed, Stop
+      turns back to Practice at once and the result follows), and the verdict appears under
+      the buttons: the engine's name, a rating, a grade, what a fluent voice
       gets, the sounds to work on, and the word's sounds with those marked. Under a try
       that came out weak in a sound the page does not explain: how that sound is made, for
       two sounds at most. Hear That Try plays it back. The page under the buttons stays
