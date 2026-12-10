@@ -18,10 +18,12 @@
   with the button that scores the clips that wait.
 - **Delayed review.** All analysis runs at night; practice is optional.
 - **Fully local.** Audio, transcripts and sentences never leave the Mac. The network is for
-  downloading engines and models, on request, and for nothing else: the engine process is
-  started with the network forbidden for every run but the install. The one thing that can
-  leave is the history's copy, a file of words and numbers that the app writes into the
-  person's iCloud Drive once they turn that on; the app makes no connection for it.
+  downloading engines and models, on request, and for nothing else: for every run but the
+  install the engine process is told to stay offline, and refuses a model that is not on
+  the disk. (That is the engines' own offline switch, not a block by the system.) The one
+  thing that can leave is the history's copy, a file of words and numbers that the app
+  writes into the person's iCloud Drive once they turn that on; the app makes no
+  connection for it.
 - **Short retention.** Clips, transcripts, word scores, daily reports, practice attempts
   and the recordings of best tries are deleted after a week (`DEFAULT_RETENTION_DAYS`).
   A person can shorten that, or lengthen it to two or three weeks and no further
@@ -184,12 +186,12 @@ all of it.
 
 The app talks to `scoring/sidecar.py` over its standard input and output, a line of JSON
 each way. The script calls the two packages and hands back what they return: it judges
-nothing. It is started without the network unless the install is running, so a missing
-model is an error and never a download, and it keeps the models in the app's folder
-whatever the environment it was started in names. What a library prints goes to standard
-error, never into an answer. An answer says whether a failure is this request's (a
-recording that cannot be read; the run goes on) or the setup's (a model or a package that
-is missing; the run ends, and the clips wait).
+nothing. It is started offline unless the install is running, so a missing model is an
+error and never a download, and it keeps the models in the app's folder whatever the
+environment it was started in names. What a library prints goes to standard error, never
+into an answer. An answer says whether a failure is this request's (a recording that
+cannot be read; the run goes on) or the setup's (a model or a package that is missing; the
+run ends, and the clips wait).
 
 The core sees two traits, `Transcriber` and `Scorer`. Another engine, or one that runs in
 the app's own process, is a new implementation of a trait.

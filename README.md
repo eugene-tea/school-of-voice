@@ -197,10 +197,11 @@ verdict and shows in the rating.
   words that gave trouble, that you practised or that you bookmarked are in it. No audio,
   no sentence, no app, no time of day. You can turn it off and clear it.
 - **No recording leaves the Mac.** The app itself goes online for one thing: downloading
-  the engines and their models, once each, when you ask. The nightly run and practice are
-  started with the network forbidden. The data folder is kept out of Time Machine and other
-  backups. The one thing that can leave is the history of words, as a file in your own
-  iCloud Drive, and only after you turn that on.
+  the engines and their models, once each, when you ask. The nightly run and practice start
+  the engines told to stay offline: a model that is not on the Mac is an error, never a
+  download. The data folder is kept out of Time Machine and other backups. The one thing
+  that can leave is the history of words, as a file in your own iCloud Drive, and only
+  after you turn that on.
 
 Clips are in `~/Library/Application Support/School of Voice`, as Opus files, one folder a day.
 
