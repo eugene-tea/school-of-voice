@@ -26,6 +26,7 @@ use super::parts::{
     row_of, rule, sentence_line, serif, sounds_line, text,
 };
 
+/// The room kept between the page's column and the edges of the page.
 pub(super) const MARGIN: f64 = 30.0;
 
 /// The page's text is no wider than this: a longer line is hard to read back from. The
