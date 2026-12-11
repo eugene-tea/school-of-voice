@@ -29,8 +29,8 @@ work.
   own.
 - **The report**, a window in the manner of the Dictionary app. Its sidebar has three rows
   that stay in sight (**Summary**, the day and **Bookmarks**) over a list that scrolls: the
-  day's weak words in four levels by how much evidence there is, the sounds that are
-  habits, and the words to practise again. A button at its foot scores the clips that
+  day's weak words, the ones weak most often first, each with how often it came out right
+  that week and a dot if you practised it, then the sounds that are habits. A button at its foot scores the clips that
   wait, without waiting for the night. A word's page marks the sound to work on, says how
   it is made, and lists the sentences you said the word in, each to play, with the word set
   heavier. **Hear It** is the Mac's voice, **Hear Yourself** the word out of your own clip.
@@ -40,8 +40,8 @@ work.
 - **Search** among the words scored and in what was written down of your speech, **back
   and forward** along the pages visited, and **smaller and larger text**.
 - **Bookmarks**, a page of the words to keep an eye on: a glossary under their first
-  letters, each word with the average rating of its practice, or one list by that rating,
-  lowest or highest first.
+  letters, each word with how often it came out right in your speech, or one list by that
+  number, lowest or highest first.
 - **The day's score.** Everything dictated on a day is rated as one number out of 100, on
   the scale of a practice try. **Summary** opens with it as a chart by the week, the month
   or the year, its bars coloured from red to green, and by the hours of one day. The
@@ -51,9 +51,10 @@ work.
   bookmarked: numbers only, no recording and no sentence. Under its chart, **Summary** lists the
   words you said in the same stretch, the ones weak most often first: each with an arrow
   from how often it came out right in the stretch before to how often in this one, and a
-  dot if you practised it. A word's page has a chart of the last 30 days, with a bar for how often the
-  word came out right in each day's speech and a line through each day's best practice
-  try. The history can be
+  dot if you practised it. A word's page opens with a chart of the last 30 days: a bar for
+  how often the word came out right in each day's speech, and a dot under the days you
+  practised it. Speech is the measure throughout; practice is rated where you make a try
+  and is not counted, as a goal or otherwise. The history can be
   turned off and cleared, and a copy can be kept in your own iCloud Drive if you turn that
   on.
 - **The menu bar item** is the ring of the app icon's θ, and shows by what is inside it
@@ -63,7 +64,7 @@ work.
   icon and the app's menus.
 - **Settings**, a window of three panes: how long recordings are kept, when the day's
   speech is scored and by which engine, and whether the app opens at login; the
-  microphone and meetings; the daily goal and the history.
+  microphone and meetings; the history and its copy.
 - **A week, three at most.** Clips, transcripts, scores and the recordings of best tries
   are deleted after 7 days; Settings can shorten that, or lengthen it to two or three
   weeks. The data folder is kept out of backups.

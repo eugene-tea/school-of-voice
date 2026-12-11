@@ -45,7 +45,7 @@ cargo run -p school-of-voice -- mic
 | `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. |
 | `nightly` | Transcribes and scores the clips that are waiting, now. `nightly --again` forgets every transcript and score first and does all the clips again: for after the model or an engine changed. |
 | `report [DATE]` | What to work on, for the newest day with scores or `DATE`. |
-| `progress [ENGINE] [--json]` | Where the person stands over the weeks, from the history: today's words against the goal, the days in a row, the words to practise next, and each word's stage and numbers. `--json` prints the whole model (`history::Standing`), the same data the Summary page is laid out from. |
+| `progress [ENGINE] [--json]` | Where the person stands over the weeks, from the history: how the speech of the week, the month and the year was said, and each word by its speech (the ones weak most often first) with the days it was practised on. `--json` prints the whole model (`history::Standing`), the same data the Summary page is laid out from. |
 | `practice WORD [ENGINE]` | Says `WORD`, records you saying it, prints the verdict and plays the try back. `ENGINE` (`pronunciada`, `openpronounce`) names an engine other than the one chosen in Settings, for this try. |
 | `score FILE WORD [ENGINE]` | Scores a recording (a 16 kHz mono WAV, the kind `export` writes) as a try of `WORD` and prints the verdict. Nothing is kept. Run once for each engine, it puts the same recording before both. |
 | `glyph DIR` | Draws the menu bar glyph's four forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
@@ -152,8 +152,9 @@ What this taught on 12-07, on the first four real clips:
 ## Checking the report by hand
 
 - [ ] **Open School of Voice** in the menu shows the newest day; the sidebar is Summary, the day and Bookmarks
-      (each with a symbol), then the words under their levels, the sounds and Practise
-      again, and can be dragged wider; under the title are the count of words and the
+      (each with a symbol), then the day's words, the ones weak most often first, each with
+      its number and a dot if it was practised that week, and the sounds, and can be
+      dragged wider; under the title are the count of words and the
       engine. Opening the app again from the Finder shows the same window, on the same row.
 - [ ] With a list longer than the window, Summary, the day and Bookmarks stay in sight
       while the rest scrolls, and the arrow keys go from one part into the other.
@@ -203,12 +204,10 @@ What this taught on 12-07, on the first four real clips:
       **Show 20 More** lengthens the list, a click on a word opens its page with Summary
       still chosen in the sidebar, and Back returns to the list. In dark mode nothing is
       drawn in black on dark.
-- [ ] A word that was said or practised in the last 30 days has **Your history** at the
-      foot of its page, with a chart: a bar for each day it was said and a dot for each day
-      it was practised, today's dot appearing with the first try; a try that beats the
-      word's best says so.
-- [ ] A word under **Practise again** opens a page with Hear It and Practice, and stays in
-      the list after it is practised.
+- [ ] A word that was said or practised in the last 30 days opens with **In your speech**
+      over its buttons: a bar for each day it was said and a dot under each day it was
+      practised, today's dot appearing with the first try; a try that beats the word's
+      best says so.
 - [ ] Hear Yourself and Hear That Try are as loud as Hear It.
 - [ ] ⌘W closes the window, ⌘Q quits, text on the page can be selected and copied.
 - [ ] With VoiceOver every button says what it does.

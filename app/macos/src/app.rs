@@ -342,7 +342,7 @@ impl App {
                     self.state.pauses = *on;
                     self.refresh();
                 }
-                Change::Goal(_) | Change::History(_) | Change::RetentionDays(_) => {
+                Change::History(_) | Change::RetentionDays(_) => {
                     crate::report_window::settings_changed(self.mtm, &self.settings);
                 }
                 Change::Copy(true) => {

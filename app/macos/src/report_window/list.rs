@@ -197,6 +197,8 @@ pub(super) struct Line {
     marked: bool,
     /// For the day's row: the days to choose from as they are named, and the one shown.
     days: Option<(Vec<String>, usize)>,
+    /// For a word of the day: how it came out in speech, and whether it was practised.
+    speech: Option<report_model::WordSpeech>,
 }
 
 pub(super) fn line(row: NSInteger) -> Option<Line> {
@@ -206,7 +208,18 @@ pub(super) fn line(row: NSInteger) -> Option<Line> {
         let title = report_model::row_title(report, &state.lists, &local_date(now_ms()), state.settings.report_words as usize, kind);
         let marked = report_model::row_word(report, &state.lists, kind).is_some_and(|word| state.marked.contains(&word));
         let days = (kind == Row::Day && state.day_titles.len() > 1).then(|| (state.day_titles.clone(), state.day_chosen));
-        Some(Line { kind, title, marked, days })
+        let speech = match kind {
+            Row::Word(index) => report.and_then(|report| {
+                let focus = report.focus.get(index)?;
+                let since = sov_core::report::window_start(&report.date);
+                let practised = state.standing.as_ref().and_then(|standing| standing.word(&focus.word)).is_some_and(|word| {
+                    word.days.iter().any(|day| day.tries > 0 && day.date >= since && day.date <= report.date)
+                });
+                Some(report_model::word_speech(focus, practised))
+            }),
+            _ => None,
+        };
+        Some(Line { kind, title, marked, days, speech })
     })?
 }
 
@@ -224,9 +237,11 @@ pub(super) fn is_place(row: NSInteger) -> bool {
 
 /// A line of the list, as a sidebar of the Mac's own apps sets one (Mail, the Finder): a
 /// small grey heading over each group; an anchor with its symbol before it; and the words,
-/// which are the person's own and set in the page's serif face. A bookmarked word has the
-/// bookmark at its trailing edge. The day's row has the chooser of the day there, and the
-/// row under a day's words is the button that lengthens the list.
+/// which are the person's own and set in the page's serif face. A word of the day has how
+/// often it came out right at its trailing edge, small, and a dot after it if it was
+/// practised; a bookmarked word has the bookmark before that number. The day's row has
+/// the chooser of the day there, and the row under a day's words is the button that
+/// lengthens the list.
 pub(super) fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &Line) -> Retained<NSView> {
     let cell = NSTableCellView::new(mtm);
     let symbol = |name: &str, spoken: Option<&str>| {
@@ -333,14 +348,46 @@ pub(super) fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &L
         None
     };
     let mut constraints = vec![leading, label.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor())];
-    match &trailing {
-        Some(view) => constraints.extend([
-            label.trailingAnchor().constraintLessThanOrEqualToAnchor_constant(&view.leadingAnchor(), -4.0),
-            view.trailingAnchor().constraintEqualToAnchor_constant(&cell.trailingAnchor(), -2.0),
-            view.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
-        ]),
-        None => constraints.push(label.trailingAnchor().constraintLessThanOrEqualToAnchor_constant(&cell.trailingAnchor(), -2.0)),
+    // A word's number, at the very edge: the Summary's, for the week up to the day. The
+    // row's words say it to VoiceOver.
+    let small = |text: &str, size: f64| {
+        let small = NSTextField::labelWithString(&ns(text), mtm);
+        small.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(size, 0.0)));
+        small.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        small.setTranslatesAutoresizingMaskIntoConstraints(false);
+        hide_from_voiceover(&small);
+        cell.addSubview(&small);
+        small
+    };
+    let mut edge = cell.trailingAnchor();
+    let mut gap = -2.0;
+    if let Some(speech) = &shown.speech {
+        label.setAccessibilityLabel(Some(&ns(&speech.spoken)));
+        let number = small(&speech.value, 11.0);
+        constraints.extend([
+            number.trailingAnchor().constraintEqualToAnchor_constant(&edge, gap),
+            number.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
+        ]);
+        (edge, gap) = (number.leadingAnchor(), -6.0);
     }
+    if let Some(view) = &trailing {
+        constraints.extend([
+            view.trailingAnchor().constraintEqualToAnchor_constant(&edge, gap),
+            view.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
+        ]);
+        (edge, gap) = (view.leadingAnchor(), -4.0);
+    }
+    // The dot of a word that was practised, right after the word.
+    let mut end = label.trailingAnchor();
+    if shown.speech.as_ref().is_some_and(|speech| speech.practised) {
+        let dot = small("●", 6.0);
+        constraints.extend([
+            dot.leadingAnchor().constraintEqualToAnchor_constant(&label.trailingAnchor(), 5.0),
+            dot.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
+        ]);
+        end = dot.trailingAnchor();
+    }
+    constraints.push(end.constraintLessThanOrEqualToAnchor_constant(&edge, gap.min(-4.0)));
     activate(&constraints);
     Retained::into_super(cell)
 }

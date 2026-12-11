@@ -16,26 +16,14 @@
 //! A person can also **bookmark** a word. A bookmarked word is theirs to list and to take
 //! off the list, and is followed from then on whether or not it gives trouble.
 //!
-//! Two measures run side by side and are never mixed. **Speech** is what the nightly run
-//! found: weak 2 of 5 times. **Practice** is the engine's rating of a try, on its raters'
-//! scale. A day's practice of a word is the average of that day's tries, so one lucky try
-//! does not make a day.
+//! Two measures are kept and never mixed. **Speech** is what the nightly run found: weak 2
+//! of 5 times. **Practice** is the engine's rating of a try, on its raters' scale.
 //!
-//! From those rows comes where a person stands ([`Standing`]): each word's stage, the days
-//! as points for a chart, the run of days on which the goal was met, and the words to
-//! practise next (the slipping, then those in the works that were left alone longest, then
-//! those never started that came out weak more than once). The stages, in plain rules:
-//!
-//! - **to start**: weak in speech, never practised;
-//! - **learning**: practised, and none of the below;
-//! - **improving**: the last day's practice is better than the days before it (the average
-//!   of up to [`BEFORE`] of them, so that one odd day is not a turn) by more than the
-//!   engine's own wobble ([`MARGIN`]), or the word came out right in speech after practice
-//!   where it was weak before;
-//! - **slipping**: the last day's practice is worse than the days before it by more than
-//!   the wobble, or the word was clean in practice and came out weak in speech afterwards;
-//! - **mastered**: clean in practice on the last two days it was practised, and not weak in
-//!   speech since.
+//! Speech is the measure of a word. From the rows comes where a person stands
+//! ([`Standing`]): each word with its days and how often it came out right, and the days
+//! as points for a chart. Practice stays beside it as the days a word was practised on,
+//! where the person put their attention, and is never turned into a judgement of the
+//! word: a word said well for the microphone is not yet a word said well.
 //!
 //! Each engine has its own history: their ratings are on different scales. [`load`] shows
 //! the chosen engine's, or while it has none another's, under that engine's name.
@@ -55,15 +43,6 @@ use crate::db::WordRow;
 use crate::engine::ScorerKind;
 use crate::{Db, IoContext, Result, Settings, UnixMillis, report};
 
-/// A difference between two days' practice smaller than this says nothing: an engine rates
-/// the same recording of a word a little differently in another sentence of silence.
-pub const MARGIN: f64 = 0.03;
-/// The last day of practice is measured against this many practised days before it.
-pub const BEFORE: usize = 5;
-/// A word never practised is put forward once it came out weak this often.
-pub const TO_START_WEAK: u32 = 2;
-/// How many words are put forward to practise next.
-pub const NEXT: usize = 10;
 /// The file a copy of the history is kept in.
 pub const COPY_FILE: &str = "history.json";
 const COPY_FORMAT: u32 = 1;
@@ -93,7 +72,7 @@ impl WordDay {
     /// The day's speech of the word: the share of the times it was said that it came out
     /// right. A verdict counted, where the practice's is a rating.
     pub fn right(&self) -> Option<f64> {
-        (self.said > 0).then(|| f64::from(self.said - self.weak.min(self.said)) / f64::from(self.said))
+        right(self.said, self.weak)
     }
 
     /// How much there is behind the row: what decides between two copies of one day.
@@ -122,62 +101,43 @@ impl DayTotal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-pub enum Stage {
-    ToStart,
-    Learning,
-    Improving,
-    Slipping,
-    Mastered,
-}
-
-/// Where a person stands with one word.
+/// What the history has of one word.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WordStanding {
     pub word: String,
-    pub stage: Stage,
     /// Every day kept of the word, the oldest first.
     pub days: Vec<WordDay>,
-    /// Practice: the first day's rating, the last day's, the average of the days before
-    /// the last (up to [`BEFORE`] of them), and the best single try ever.
-    pub first: Option<f64>,
-    pub latest: Option<f64>,
-    pub before: Option<f64>,
-    pub best: Option<f64>,
-    /// Practice: the average rating of every try kept.
-    pub average: Option<f64>,
-    pub tries: u32,
-    pub practised_days: u32,
-    pub last_practised: Option<String>,
-    /// Speech, over every day kept.
+    /// Speech, over every day kept: the times said and counted, and the times weak.
     pub said: u32,
     pub weak: u32,
-    /// The newest day it was said after the last day it was practised: the date, times
-    /// said, times weak. What practice did to speech.
-    pub since: Option<(String, u32, u32)>,
+    /// Practice: on how many days, and the last of them. Where the person put their
+    /// attention; it says nothing of how the word is said.
+    pub practised_days: u32,
+    pub last_practised: Option<String>,
 }
 
 impl WordStanding {
-    /// The last day's practice against the days before it.
-    pub fn change(&self) -> Option<f64> {
-        Some(self.latest? - self.before?)
+    /// Speech on the days from `since` on: the times said and the times weak.
+    pub fn spoken_since(&self, since: &str) -> (u32, u32) {
+        self.days.iter().filter(|day| day.date.as_str() >= since).fold((0, 0), |(said, weak), day| (said + day.said, weak + day.weak))
     }
+}
+
+/// The share of `said` times that were not among the `weak`: how often a word came out
+/// right. `None` for a word not said.
+pub fn right(said: u32, weak: u32) -> Option<f64> {
+    (said > 0).then(|| f64::from(said - weak.min(said)) / f64::from(said))
 }
 
 /// One calendar day.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DayPoint {
     pub date: String,
-    /// Practice: the tries, the words tried, and the average rating of the tries.
-    pub tries: u32,
-    pub words_tried: u32,
-    pub rating: Option<f64>,
     /// Speech: the words that counted and how many were accepted, when the day was scored.
     pub spoken: Option<(u32, u32)>,
     /// Speech: the day's rating, as the sum of rating times words and those words.
     pub score_sum: f64,
     pub score_words: u32,
-    pub goal_met: bool,
 }
 
 impl DayPoint {
@@ -187,31 +147,14 @@ impl DayPoint {
     }
 }
 
-/// The run of days on which the goal was met.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct Streak {
-    /// The run that is alive: up to today when today's goal is met, else up to yesterday.
-    pub days: u32,
-    pub longest: u32,
-    /// Whether today is part of it already.
-    pub today: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Standing {
     pub engine: String,
     pub today: String,
-    /// Words to practise in a day.
-    pub goal: u32,
     /// Every day from the first one kept to today, the oldest first. Empty with no history.
     pub days: Vec<DayPoint>,
-    pub streak: Streak,
     /// By word.
     pub words: Vec<WordStanding>,
-    /// The words to practise next: the slipping ones, then those in the works that were
-    /// not practised today (the longest left alone first), then those never started that
-    /// came out weak more than once.
-    pub next: Vec<String>,
     /// The words the person bookmarked, by word.
     pub bookmarks: Vec<String>,
 }
@@ -224,14 +167,6 @@ impl Standing {
     pub fn word(&self, word: &str) -> Option<&WordStanding> {
         self.words.binary_search_by(|standing| standing.word.as_str().cmp(word)).ok().map(|index| &self.words[index])
     }
-
-    pub fn count(&self, stage: Stage) -> usize {
-        self.words.iter().filter(|word| word.stage == stage).count()
-    }
-
-    pub fn in_stage(&self, stage: Stage) -> impl Iterator<Item = &WordStanding> {
-        self.words.iter().filter(move |word| word.stage == stage)
-    }
 }
 
 /// The order a list of words is put in.
@@ -241,9 +176,9 @@ pub enum WordOrder {
     /// By the word, as a dictionary has them.
     #[default]
     Alphabet,
-    /// By the average rating of the word's practice, the lowest first.
+    /// By how often the word came out right in speech, the least often first.
     Lowest,
-    /// The same, the highest first.
+    /// The same, the most often first.
     Highest,
 }
 
@@ -251,36 +186,37 @@ impl WordOrder {
     pub const ALL: [WordOrder; 3] = [WordOrder::Alphabet, WordOrder::Lowest, WordOrder::Highest];
 }
 
-/// A bookmarked word and where the person stands with it.
+/// A bookmarked word and how it comes out in speech.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Marked {
     pub word: String,
-    /// The average rating of every practice try kept; `None` for a word never practised.
-    pub average: Option<f64>,
-    pub tries: u32,
-    pub stage: Option<Stage>,
+    /// Over every day kept: the times said and counted, and the times weak. Both 0 for a
+    /// word the history has nothing of.
+    pub said: u32,
+    pub weak: u32,
 }
 
-/// The bookmarked words in `order`. A word never practised has no rating to be placed by:
-/// it comes after the rated ones, by the word.
+impl Marked {
+    pub fn right(&self) -> Option<f64> {
+        right(self.said, self.weak)
+    }
+}
+
+/// The bookmarked words in `order`. A word not said in what is kept has nothing to be
+/// placed by: it comes after the others, by the word.
 pub fn marked(standing: &Standing, order: WordOrder) -> Vec<Marked> {
     let mut words: Vec<Marked> = standing
         .bookmarks
         .iter()
         .map(|word| {
             let known = standing.word(word);
-            Marked {
-                word: word.clone(),
-                average: known.and_then(|known| known.average),
-                tries: known.map_or(0, |known| known.tries),
-                stage: known.map(|known| known.stage),
-            }
+            Marked { word: word.clone(), said: known.map_or(0, |known| known.said), weak: known.map_or(0, |known| known.weak) }
         })
         .collect();
     let by_word = |a: &Marked, b: &Marked| a.word.to_lowercase().cmp(&b.word.to_lowercase());
     match order {
         WordOrder::Alphabet => words.sort_by(by_word),
-        WordOrder::Lowest | WordOrder::Highest => words.sort_by(|a, b| match (a.average, b.average) {
+        WordOrder::Lowest | WordOrder::Highest => words.sort_by(|a, b| match (a.right(), b.right()) {
             (Some(x), Some(y)) if order == WordOrder::Lowest => x.total_cmp(&y).then_with(|| by_word(a, b)),
             (Some(x), Some(y)) => y.total_cmp(&x).then_with(|| by_word(a, b)),
             (Some(_), None) => std::cmp::Ordering::Less,
@@ -295,121 +231,42 @@ fn day(date: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()
 }
 
-fn stand(days: Vec<WordDay>, clean: f64) -> WordStanding {
+fn stand(days: Vec<WordDay>) -> WordStanding {
     let practised: Vec<&WordDay> = days.iter().filter(|day| day.tries > 0).collect();
-    let latest = practised.last().copied();
-    let previous = practised.len().checked_sub(2).map(|index| practised[index]);
-    let earlier = &practised[practised.len().saturating_sub(BEFORE + 1)..practised.len().saturating_sub(1)];
-    let before = (!earlier.is_empty())
-        .then(|| earlier.iter().filter_map(|day| day.rating()).sum::<f64>() / earlier.len() as f64);
-    let is_clean = |day: &WordDay| day.best.is_some_and(|best| best >= clean);
-    let since = latest.and_then(|latest| days.iter().rev().find(|day| day.said > 0 && day.date > latest.date));
-    let weak_since = latest.is_some_and(|latest| days.iter().any(|day| day.weak > 0 && day.date > latest.date));
-    let weak_earlier = latest.is_some_and(|latest| days.iter().any(|day| day.weak > 0 && day.date <= latest.date));
-    let change = latest.and_then(WordDay::rating).zip(before).map(|(latest, before)| latest - before);
-
-    let stage = match latest {
-        None => Stage::ToStart,
-        Some(latest) if is_clean(latest) && weak_since => Stage::Slipping,
-        Some(latest) if is_clean(latest) && previous.is_some_and(is_clean) => Stage::Mastered,
-        // A hair of give: three points kept as a float are a little under three.
-        Some(_) if change.is_some_and(|change| change <= -MARGIN + 1e-9) => Stage::Slipping,
-        Some(_) if change.is_some_and(|change| change >= MARGIN - 1e-9) => Stage::Improving,
-        Some(_) if weak_earlier && since.is_some_and(|day| day.weak == 0) => Stage::Improving,
-        Some(_) => Stage::Learning,
-    };
     WordStanding {
         word: days.first().map(|day| day.word.clone()).unwrap_or_default(),
-        stage,
-        first: practised.first().and_then(|day| day.rating()),
-        latest: latest.and_then(WordDay::rating),
-        before,
-        best: practised.iter().filter_map(|day| day.best).reduce(f64::max),
-        average: (!practised.is_empty()).then(|| {
-            practised.iter().map(|day| day.rating_sum).sum::<f64>() / f64::from(practised.iter().map(|day| day.tries).sum::<u32>())
-        }),
-        tries: practised.iter().map(|day| day.tries).sum(),
-        practised_days: practised.len() as u32,
-        last_practised: latest.map(|day| day.date.clone()),
         said: days.iter().map(|day| day.said).sum(),
         weak: days.iter().map(|day| day.weak).sum(),
-        since: since.map(|day| (day.date.clone(), day.said, day.weak)),
+        practised_days: practised.len() as u32,
+        last_practised: practised.last().map(|day| day.date.clone()),
         days,
     }
 }
 
-fn streak(days: &[DayPoint]) -> Streak {
-    let mut longest = 0;
-    let mut run = 0;
-    for day in days {
-        run = if day.goal_met { run + 1 } else { 0 };
-        longest = longest.max(run);
-    }
-    let today = days.last().is_some_and(|day| day.goal_met);
-    // A day not yet over does not end a run: it counts from yesterday back until its goal is met.
-    let closed = if today { days } else { &days[..days.len().saturating_sub(1)] };
-    let alive = closed.iter().rev().take_while(|day| day.goal_met).count() as u32;
-    Streak { days: alive, longest, today }
-}
-
 /// The days, from the first one kept to `today` with none left out: a day with nothing in
-/// it ends a run and is a gap in a chart.
-fn day_points(rows: &[WordDay], totals: &[DayTotal], today: &str, goal: u32) -> Vec<DayPoint> {
-    #[derive(Default)]
-    struct Practice {
-        tries: u32,
-        words: u32,
-        sum: f64,
-    }
-    let mut practice: BTreeMap<&str, Practice> = BTreeMap::new();
-    for row in rows.iter().filter(|row| row.tries > 0) {
-        let day = practice.entry(row.date.as_str()).or_default();
-        day.tries += row.tries;
-        day.words += 1;
-        day.sum += row.rating_sum;
-    }
+/// it is a gap in a chart.
+fn day_points(rows: &[WordDay], totals: &[DayTotal], today: &str) -> Vec<DayPoint> {
     let spoken: BTreeMap<&str, &DayTotal> = totals.iter().map(|total| (total.date.as_str(), total)).collect();
-    let first = practice.keys().chain(spoken.keys()).min().and_then(|date| day(date));
+    let first = rows.iter().map(|row| row.date.as_str()).chain(spoken.keys().copied()).min().and_then(day);
     let (Some(first), Some(last)) = (first, day(today)) else { return Vec::new() };
     first
         .iter_days()
         .take_while(|at| *at <= last)
         .map(|at| {
             let date = at.format("%Y-%m-%d").to_string();
-            let tried = practice.get(date.as_str());
             let said = spoken.get(date.as_str());
             DayPoint {
-                tries: tried.map_or(0, |day| day.tries),
-                words_tried: tried.map_or(0, |day| day.words),
-                rating: tried.map(|day| day.sum / f64::from(day.tries)),
                 spoken: said.filter(|total| total.words > 0).map(|total| (total.words, total.accepted)),
                 score_sum: said.map_or(0.0, |total| total.rating_sum),
                 score_words: said.map_or(0, |total| total.rated),
-                goal_met: tried.is_some_and(|day| day.words >= goal.max(1)),
                 date,
             }
         })
         .collect()
 }
 
-/// The words to practise next ([`Standing::next`]).
-fn next_words(words: &[WordStanding], today: &str) -> Vec<String> {
-    let waiting = |word: &&WordStanding| word.last_practised.as_deref() != Some(today);
-    let mut slipping: Vec<&WordStanding> = words.iter().filter(|word| word.stage == Stage::Slipping).filter(waiting).collect();
-    slipping.sort_by(|a, b| b.last_practised.cmp(&a.last_practised).then(a.word.cmp(&b.word)));
-    let mut in_the_works: Vec<&WordStanding> =
-        words.iter().filter(|word| matches!(word.stage, Stage::Learning | Stage::Improving)).filter(waiting).collect();
-    in_the_works.sort_by(|a, b| a.last_practised.cmp(&b.last_practised).then(a.word.cmp(&b.word)));
-    // Weak once is as likely the engine's doubt as the speaker's: not a word to send anyone to.
-    let mut to_start: Vec<&WordStanding> =
-        words.iter().filter(|word| word.stage == Stage::ToStart && word.weak >= TO_START_WEAK).collect();
-    to_start.sort_by(|a, b| b.weak.cmp(&a.weak).then(a.word.cmp(&b.word)));
-    slipping.into_iter().chain(in_the_works).chain(to_start).take(NEXT).map(|word| word.word.clone()).collect()
-}
-
-/// Where a person stands, from the rows of one engine. `clean` is that engine's rating of
-/// a word said well.
-pub fn standing(engine: &str, rows: &[WordDay], totals: &[DayTotal], today: &str, goal: u32, clean: f64) -> Standing {
+/// Where a person stands, from the rows of one engine.
+pub fn standing(engine: &str, rows: &[WordDay], totals: &[DayTotal], today: &str) -> Standing {
     let mut by_word: BTreeMap<&str, Vec<WordDay>> = BTreeMap::new();
     for row in rows {
         by_word.entry(row.word.as_str()).or_default().push(row.clone());
@@ -418,17 +275,13 @@ pub fn standing(engine: &str, rows: &[WordDay], totals: &[DayTotal], today: &str
         .into_values()
         .map(|mut days| {
             days.sort_by(|a, b| a.date.cmp(&b.date));
-            stand(days, clean)
+            stand(days)
         })
         .collect();
-    let days = day_points(rows, totals, today, goal);
     Standing {
         engine: engine.to_owned(),
         today: today.to_owned(),
-        goal,
-        streak: streak(&days),
-        days,
-        next: next_words(&words, today),
+        days: day_points(rows, totals, today),
         words,
         bookmarks: Vec::new(),
     }
@@ -459,7 +312,7 @@ pub fn load_by(db: &Db, settings: &Settings, today: &str, kind: ScorerKind) -> R
     let mut rows = word_days(db, Some(engine))?;
     rows.retain(|row| !settings.ignore_words.iter().any(|ignored| ignored.eq_ignore_ascii_case(&row.word)));
     let totals = day_totals(db, Some(engine))?;
-    let mut standing = standing(engine, &rows, &totals, today, settings.daily_goal, kind.clean_rating());
+    let mut standing = standing(engine, &rows, &totals, today);
     standing.bookmarks = bookmarks(db)?;
     Ok(standing)
 }
@@ -859,7 +712,6 @@ mod tests {
     use super::*;
 
     const ENGINE: &str = "pronunciada";
-    const CLEAN: f64 = 0.85;
 
     fn spoken(date: &str, word: &str, said: u32, weak: u32) -> WordDay {
         WordDay {
@@ -886,10 +738,6 @@ mod tests {
         }
     }
 
-    fn stage_of(rows: &[WordDay]) -> Stage {
-        standing(ENGINE, rows, &[], "2026-12-20", 10, CLEAN).words[0].stage
-    }
-
     #[test]
     fn a_days_speech_of_a_word_is_the_share_that_came_out_right() {
         assert_eq!(spoken("2026-12-09", "never", 4, 1).right(), Some(0.75));
@@ -898,129 +746,31 @@ mod tests {
     }
 
     #[test]
-    fn a_word_goes_through_its_stages_by_what_practice_and_speech_say() {
-        assert_eq!(stage_of(&[spoken("2026-12-09", "never", 3, 2)]), Stage::ToStart, "weak, never practised");
-        assert_eq!(stage_of(&[tried("2026-12-09", "never", &[0.74, 0.78])]), Stage::Learning, "one day says nothing yet");
-
-        let better = [tried("2026-12-09", "never", &[0.74, 0.78]), tried("2026-12-10", "never", &[0.80, 0.82])];
-        assert_eq!(stage_of(&better), Stage::Improving, "0.76 to 0.81 by the day");
-        let same = [tried("2026-12-09", "never", &[0.76]), tried("2026-12-10", "never", &[0.78])];
-        assert_eq!(stage_of(&same), Stage::Learning, "two points is the engine's wobble");
-        let worse = [tried("2026-12-09", "never", &[0.80]), tried("2026-12-10", "never", &[0.74])];
-        assert_eq!(stage_of(&worse), Stage::Slipping);
-
-        let clean = [tried("2026-12-09", "never", &[0.80, 0.87]), tried("2026-12-10", "never", &[0.86, 0.90])];
-        assert_eq!(stage_of(&clean), Stage::Mastered, "clean on the last two days it was practised");
-        let once = [tried("2026-12-09", "never", &[0.70]), tried("2026-12-10", "never", &[0.90])];
-        assert_eq!(stage_of(&once), Stage::Improving, "one clean day is not mastery");
-    }
-
-    #[test]
-    fn a_slow_climb_shows_against_the_days_before_and_one_odd_day_is_not_a_turn() {
-        // A point a day: no day is much better than the one before it, and the word is improving.
-        let climb: Vec<WordDay> =
-            (0..7).map(|day| tried(&format!("2026-12-{:02}", 9 + day), "never", &[0.70 + 0.01 * f64::from(day)])).collect();
-        let word = &standing(ENGINE, &climb, &[], "2026-12-20", 10, CLEAN).words[0];
-        assert!((word.before.unwrap() - 0.73).abs() < 1e-9, "the average of the five days before the last");
-        assert_eq!(word.stage, Stage::Improving);
-
-        // A good day after a bad one, back where the word was all week.
-        let mut dip: Vec<WordDay> = (0..4).map(|day| tried(&format!("2026-12-{:02}", 9 + day), "never", &[0.78])).collect();
-        dip.push(tried("2026-12-13", "never", &[0.70]));
-        dip.push(tried("2026-12-14", "never", &[0.78]));
-        assert_eq!(stage_of(&dip), Stage::Learning);
-    }
-
-    #[test]
-    fn speech_after_practice_has_the_last_word() {
-        let clean = [tried("2026-12-09", "never", &[0.87]), tried("2026-12-10", "never", &[0.90])];
-        let mut weak_again = clean.to_vec();
-        weak_again.push(spoken("2026-12-11", "never", 4, 1));
-        let word = &standing(ENGINE, &weak_again, &[], "2026-12-20", 10, CLEAN).words[0];
-        assert_eq!(word.stage, Stage::Slipping, "clean in practice, weak in a meeting the day after");
-        assert_eq!(word.since, Some(("2026-12-11".into(), 4, 1)));
-
-        // The same day as the practice says nothing: which came first is not kept.
-        let mut same_day = clean.to_vec();
-        same_day[1].said = 4;
-        same_day[1].weak = 1;
-        assert_eq!(stage_of(&same_day), Stage::Mastered);
-
-        let carried = [spoken("2026-12-08", "report", 3, 2), tried("2026-12-09", "report", &[0.78]), spoken("2026-12-10", "report", 5, 0)];
-        assert_eq!(stage_of(&carried), Stage::Improving, "weak before the practice, right in speech after it");
-        let still = [spoken("2026-12-08", "report", 3, 2), tried("2026-12-09", "report", &[0.78]), spoken("2026-12-10", "report", 5, 2)];
-        assert_eq!(stage_of(&still), Stage::Learning);
-    }
-
-    #[test]
-    fn a_words_numbers_are_the_days_averages_and_its_best_try() {
+    fn a_word_stands_by_its_speech_and_practice_is_only_the_days_it_was_practised_on() {
         let rows = [
+            spoken("2026-12-08", "never", 3, 2),
             tried("2026-12-09", "never", &[0.70, 0.80]),
             tried("2026-12-11", "never", &[0.80, 0.84, 0.91]),
             spoken("2026-12-12", "never", 2, 0),
         ];
-        let word = &standing(ENGINE, &rows, &[], "2026-12-12", 10, CLEAN).words[0];
-        assert_eq!((word.tries, word.practised_days, word.said, word.weak), (5, 2, 2, 0));
-        assert!((word.first.unwrap() - 0.75).abs() < 1e-9 && (word.latest.unwrap() - 0.85).abs() < 1e-9);
-        assert!((word.change().unwrap() - 0.10).abs() < 1e-9);
-        assert_eq!((word.best, word.last_practised.as_deref()), (Some(0.91), Some("2026-12-11")));
+        let word = &standing(ENGINE, &rows, &[], "2026-12-12").words[0];
+        assert_eq!((word.said, word.weak, word.practised_days, word.last_practised.as_deref()), (5, 2, 2, Some("2026-12-11")));
+        assert_eq!(word.spoken_since("2026-12-09"), (2, 0), "what it did after the practice began");
+        assert_eq!((right(5, 2), right(0, 0), right(2, 3)), (Some(0.6), None, Some(0.0)));
     }
 
     #[test]
-    fn the_days_run_from_the_first_kept_to_today_and_a_run_needs_the_goal_each_day() {
-        // A goal of two words a day: met on the 9th and the 10th, missed on the 11th, met on the 12th.
-        let mut rows = Vec::new();
-        for date in ["2026-12-09", "2026-12-10", "2026-12-12"] {
-            rows.push(tried(date, "never", &[0.8]));
-            rows.push(tried(date, "report", &[0.7, 0.9]));
-        }
-        rows.push(tried("2026-12-11", "never", &[0.8]));
+    fn the_days_run_from_the_first_kept_to_today_with_none_left_out() {
+        let rows = [tried("2026-12-09", "never", &[0.8]), tried("2026-12-12", "never", &[0.8])];
         let totals = [DayTotal { date: "2026-12-08".into(), engine: ENGINE.into(), words: 200, accepted: 150, rating_sum: 164.0, rated: 200 }];
-
-        let at = |today: &str| standing(ENGINE, &rows, &totals, today, 2, CLEAN);
-        let standing = at("2026-12-12");
+        let standing = standing(ENGINE, &rows, &totals, "2026-12-12");
         let dates: Vec<&str> = standing.days.iter().map(|day| day.date.as_str()).collect();
         assert_eq!(dates, ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"]);
         assert_eq!(standing.days[0].spoken, Some((200, 150)));
-        assert_eq!((standing.days[1].tries, standing.days[1].words_tried), (3, 2));
-        assert!((standing.days[1].rating.unwrap() - 0.8).abs() < 1e-9, "the average of the day's tries");
-        assert_eq!(standing.streak, Streak { days: 1, longest: 2, today: true });
-
-        // The morning after: the run of yesterday is alive until today ends.
-        assert_eq!(at("2026-12-13").streak, Streak { days: 1, longest: 2, today: false });
-        // A day missed: it is over.
-        assert_eq!(at("2026-12-14").streak, Streak { days: 0, longest: 2, today: false });
-        assert!(standing_of_nothing().days.is_empty());
-    }
-
-    fn standing_of_nothing() -> Standing {
-        standing(ENGINE, &[], &[], "2026-12-12", 10, CLEAN)
-    }
-
-    #[test]
-    fn what_to_practise_next_is_the_slipping_then_the_longest_left_alone_then_the_new() {
-        let rows = [
-            // Slipping.
-            tried("2026-12-09", "version", &[0.86]),
-            tried("2026-12-10", "version", &[0.80]),
-            // In the works, left alone since the 8th and since the 10th.
-            tried("2026-12-08", "comments", &[0.75]),
-            tried("2026-12-10", "right", &[0.76]),
-            // Practised today already.
-            tried("2026-12-12", "never", &[0.70]),
-            // Mastered.
-            tried("2026-12-09", "report", &[0.90]),
-            tried("2026-12-10", "report", &[0.92]),
-            // Never started: the one more often weak first, and not the one weak a single time.
-            spoken("2026-12-11", "directory", 3, 2),
-            spoken("2026-12-11", "thorough", 4, 3),
-            spoken("2026-12-11", "morning", 6, 1),
-        ];
-        let standing = standing(ENGINE, &rows, &[], "2026-12-12", 10, CLEAN);
-        assert_eq!(standing.next, ["version", "comments", "right", "thorough", "directory"]);
-        assert_eq!((standing.count(Stage::Mastered), standing.count(Stage::Slipping)), (1, 1));
-        assert_eq!(standing.word("report").map(|word| word.stage), Some(Stage::Mastered));
+        assert!((standing.days[0].score().unwrap() - 0.82).abs() < 1e-9);
+        assert_eq!((standing.days[1].spoken, standing.days[1].score()), (None, None), "practised, and nothing scored");
         assert_eq!(standing.word("nothing"), None);
+        assert!(self::standing(ENGINE, &[], &[], "2026-12-12").days.is_empty());
     }
 
     #[test]
@@ -1189,7 +939,7 @@ mod tests {
         let read: Vec<(u32, u32)> = by_hour.iter().map(|hour| (hour.hour, hour.score_words)).collect();
         assert_eq!(read, [(9, 200), (21, 200)], "two clips of one hour are one hour");
         assert!((by_hour[0].score_sum / 200.0 - 0.85).abs() < 1e-9);
-        let standing = standing(ENGINE, &[], &[day], "2026-12-09", 10, CLEAN);
+        let standing = standing(ENGINE, &[], &[day], "2026-12-09");
         assert!((standing.days[0].score().unwrap() - 0.725).abs() < 1e-9);
         assert_eq!(standing.days[0].spoken, None, "a rating alone is no count of words accepted");
 
@@ -1220,23 +970,24 @@ mod tests {
     }
 
     #[test]
-    fn bookmarked_words_are_listed_by_the_word_or_by_how_their_practice_went() {
+    fn bookmarked_words_are_listed_by_the_word_or_by_how_they_come_out_in_speech() {
         let rows = [
-            tried("2026-12-08", "thorough", &[0.70, 0.80]),
-            tried("2026-12-09", "thorough", &[0.90]),
-            tried("2026-12-09", "Author", &[0.60]),
-            spoken("2026-12-09", "width", 3, 2),
+            spoken("2026-12-08", "thorough", 4, 1),
+            spoken("2026-12-09", "thorough", 4, 1),
+            spoken("2026-12-09", "Author", 5, 4),
+            // Practised and never said: nothing to place it by.
+            tried("2026-12-09", "width", &[0.95]),
         ];
-        let mut standing = standing(ENGINE, &rows, &[], "2026-12-09", 10, CLEAN);
+        let mut standing = standing(ENGINE, &rows, &[], "2026-12-09");
         standing.bookmarks = vec!["width".into(), "thorough".into(), "morning".into(), "Author".into()];
         let words = |order| marked(&standing, order).into_iter().map(|word| word.word).collect::<Vec<_>>();
 
         assert_eq!(words(WordOrder::Alphabet), ["Author", "morning", "thorough", "width"], "whatever the case");
-        assert_eq!(words(WordOrder::Lowest), ["Author", "thorough", "morning", "width"], "the unrated last, by the word");
+        assert_eq!(words(WordOrder::Lowest), ["Author", "thorough", "morning", "width"], "the unsaid last, by the word");
         assert_eq!(words(WordOrder::Highest), ["thorough", "Author", "morning", "width"]);
         let thorough = &marked(&standing, WordOrder::Highest)[0];
-        assert!((thorough.average.unwrap() - 0.8).abs() < 1e-9, "every try alike, not every day");
-        assert_eq!((thorough.tries, marked(&standing, WordOrder::Alphabet)[1].average), (3, None));
+        assert_eq!((thorough.said, thorough.weak, thorough.right()), (8, 2, Some(0.75)), "every time alike, not every day");
+        assert_eq!(marked(&standing, WordOrder::Alphabet)[3].right(), None);
     }
 
     #[test]

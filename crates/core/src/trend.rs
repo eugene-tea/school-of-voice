@@ -107,7 +107,8 @@ pub fn step(span: Span, anchor: NaiveDate, by: i32, today: NaiveDate) -> NaiveDa
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WordRank {
-    /// The words that came out weak most often first: what costs a person most.
+    /// The words that came out weak most often first: what costs a person most. Of two as
+    /// often weak, the one said less, which came out weak more of the time.
     #[default]
     Weakest,
     /// The words whose share that came out right moved most since the stretch before,
@@ -211,7 +212,7 @@ pub fn words(
         })
         .collect();
     match rank {
-        WordRank::Weakest => listed.sort_by(|a, b| b.weak.cmp(&a.weak).then(b.said.cmp(&a.said)).then(a.word.cmp(&b.word))),
+        WordRank::Weakest => listed.sort_by(|a, b| b.weak.cmp(&a.weak).then(a.said.cmp(&b.said)).then(a.word.cmp(&b.word))),
         WordRank::Changed => listed.sort_by(|a, b| {
             let moved = |word: &WordTrend| word.change().map(f64::abs);
             // A word with nothing to compare comes after every word that has.
@@ -307,13 +308,9 @@ mod tests {
     fn day(text: &str, score: f64, words: u32) -> DayPoint {
         DayPoint {
             date: text.into(),
-            tries: 0,
-            words_tried: 0,
-            rating: None,
             spoken: None,
             score_sum: score * f64::from(words),
             score_words: words,
-            goal_met: false,
         }
     }
 
@@ -408,7 +405,7 @@ mod tests {
                 last: (tries > 0).then_some(0.9),
             })
             .collect();
-        crate::history::standing("pronunciada", &days, &[], "2026-12-10", 10, 0.85).words.remove(0)
+        crate::history::standing("pronunciada", &days, &[], "2026-12-10").words.remove(0)
     }
 
     #[test]
@@ -430,12 +427,12 @@ mod tests {
 
         let weakest = week(WordRank::Weakest);
         let names = |listed: &Words| listed.words.iter().map(|word| word.word.clone()).collect::<Vec<_>>();
-        assert_eq!(names(&weakest), ["kind", "settings", "like"], "by the times weak, then by the times said");
-        let kind = &weakest.words[0];
+        assert_eq!(names(&weakest), ["settings", "kind", "like"], "by the times weak; of two as often weak, the one said less");
+        let kind = &weakest.words[1];
         assert_eq!((kind.said, kind.weak, kind.before_said, kind.before_weak, kind.practised), (9, 3, 10, 6, true));
         assert!((kind.right() - 6.0 / 9.0).abs() < 1e-9 && (kind.before().unwrap() - 0.4).abs() < 1e-9);
         assert!(kind.change().unwrap() > 0.26);
-        let settings = &weakest.words[1];
+        let settings = &weakest.words[0];
         assert_eq!((settings.right(), settings.before(), settings.practised), (0.25, None, false), "said once before: nothing to compare");
         assert_eq!((weakest.counted, weakest.accepted, weakest.before_counted, weakest.before_accepted), (300, 270, 200, 170));
 

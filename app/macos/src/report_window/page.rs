@@ -119,6 +119,11 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
     if let Some(words) = &page.words {
         words_part(&column, words);
     }
+    // A word's speech over the weeks comes before the tools to practise it with.
+    if let Some(history) = &page.history {
+        section_part(&column, history);
+        column.space(10.0);
+    }
     buttons(&column, shown);
     if page.practice.is_some() {
         column.add_wide(&try_room(mtm, shown), 12.0);

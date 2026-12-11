@@ -314,7 +314,9 @@ down by chance. The report's work is to keep the list short and in the right ord
   sound that troubles it: "think" said badly once belongs to the th habit, not to chance.
 - **The window.** The evidence is the week up to the day, however much longer a person keeps
   things: the levels are counts over a week. The list is of one day: the words that came
-  out weak on it.
+  out weak on it, the ones weak most often in that week first, and of two as often weak
+  the one said less. The level is kept with each word and each sound and orders the
+  sounds; the window's list of words shows the count and not the level.
 
 The report is worked out from the stored words each time it is shown, so a word added to
 the leave-out list is gone from it at once.
@@ -357,32 +359,18 @@ is made (`history::record_try`). The days scored before there was a history join
 app's start (`history::catch_up`).
 
 Two measures are kept apart: **speech** (weak 2 of 5, by the engine's verdict) and
-**practice** (the engine's rating of a try). A day's practice of a word is the average of
-that day's tries, so one lucky try does not make a day. Each engine has a history of its
-own: their ratings are on different scales.
+**practice** (the engine's rating of a try). Each engine has a history of its own: their
+numbers are on different scales.
 
-From the rows comes a `Standing`, which is plain data and can be written as JSON
-(`school-of-voice progress --json`): every day from the first kept to today as a point
-(tries, words tried, average rating, the day's two counts), the run of days on which the
-goal was met, each word with its days and its stage, and the words to practise next.
-
-| Stage | Rule |
-|---|---|
-| to start | weak in speech, never practised |
-| in the works | practised, and none of the below |
-| getting better | the last day's practice is better than the average of up to five practised days before it by 3 points or more; or the word came out right in speech after practice where it was weak before |
-| slipping | worse by 3 points or more; or clean in practice and weak in speech on a later day |
-| mastered | clean in practice on the last two days it was practised, and not weak in speech since |
-
-Speech after practice has the last word: a word that is clean in the report window and weak
-in a meeting the next day is slipping, whatever its ratings. Speech on the same day as the
-practice decides nothing, because which came first is not kept. The 3 points are a guess at
-how much an engine's rating of the same word wobbles between tries, and are to be measured.
-
-A day counts towards the run of days when the goal's number of words were practised on it
-(a setting, 10). Today does not break a run until it is over. Nothing in the app reminds
-anyone of a goal or a run: the rule that nothing shows during the day holds, and the count
-is on a page a person opens.
+Speech is the measure of a word, and the only one the pages chart or rank. From the rows
+comes a `Standing`, which is plain data and can be written as JSON (`school-of-voice
+progress --json`): every day from the first kept to today as a point (the day's two counts
+and its rating), and each word with its days, how often it was said and came out weak, and
+the days it was practised on. `trend::words` makes of it the words of a stretch against the
+stretch before. Practice is kept as what was done (a word's row of a day has the tries and
+their ratings) and shown as that: a dot on the day. Nothing is worked out from it, no stage
+of a word, no goal of a day and no run of days: a word said well for the microphone is not
+yet a word said well, and a count of tries rewards trying.
 
 **The copy.** `history::sync` reads `history.json` from a folder, takes in the rows the
 database does not have, and writes the file again, whole or not at all. Where both have the
@@ -409,11 +397,13 @@ and forward before the title and, at the trailing edge, the size of the text and
   scroll view is, inside a view the layout holds in place: a table held to a height by a
   constraint takes its own height back at every step of a resize, and its rows jump. The
   day's row carries the chooser of the day (a pull-down whose
-  face is two chevrons), next to the words it chooses among. Under them: the day's words
-  by level, a button that lengthens the list to 20 or shortens it to 10 when there are
-  more than 10, the sounds that are habits, and the words of the history to practise
-  again. Words, sounds and sentences are the person's own speech and are set in the
-  page's serif face; a bookmarked word has the bookmark at its trailing edge. Rows are 28
+  face is two chevrons), next to the words it chooses among. Under them: the day's words,
+  the ones weak most often first (`report::build` orders them as `trend::words` orders
+  the Summary's), a button that lengthens the list to 20 or shortens it to 10 when there
+  are more than 10, and the sounds that are habits. Words, sounds and sentences are the
+  person's own speech and are set in the page's serif face. A word of the day has, small
+  at its trailing edge, how often it came out right in the week up to the day, a dot
+  after it if it was practised in that week, and its bookmark before the number. Rows are 28
   points high with small grey headings, as in Mail and the Finder at the system's medium
   sidebar size.
 - **The sidebar's foot** (`report_model::footer`) stays under the list. It is empty when
@@ -436,8 +426,8 @@ and forward before the title and, at the trailing edge, the size of the text and
 - **A bookmark** (`history::set_bookmark`) is put on from a word's page.
 - **The bookmarks** are a page of their own (`history::marked`,
   `report_model::bookmarks_page`): a glossary under first letters, three words to a line,
-  each a button that opens the word's page, with the average rating of its practice and a
-  dot of that rating's colour after it; or one run by rating, lowest or highest first. The
+  each a button that opens the word's page, with how often it came out right in speech and
+  a dot of that share's colour after it; or one run by that share, lowest or highest first. The
   order is a setting. A word opened from the page is shown with the list still on
   Bookmarks (`Target::Marked`), so that back, or a click on Bookmarks, returns to the words.
 - **The best try** of a word (`tries.rs`) is kept as an Opus file under `tries/`, one for
@@ -501,24 +491,20 @@ the one to work on marked, how that sound is made, and the sentences it was said
   side is a ring and no arrow (`trend::ENOUGH`). Speech is the only measure on the page:
   practice is a mark of where the person put their attention, and counts for nothing. A
   word opened from the list stays under Summary in the sidebar, as one opened from the
-  bookmarks stays under Bookmarks. A word's page ends
-  with its history: its stage, a chart of its last 30 days, and what speech said after
-  the last practice. The chart has a slot for every day up to today: a bar where the word
-  was said, as high as the share of the times it came out right (`WordDay::right`), and
-  over the bars a line through each day's best practice try. Speech is a count of verdicts
-  and practice a rating, so they are two kinds of mark and a line under the chart says
-  which is which; both come from the history, and nothing more is kept for it. A word of the history that is not in the day's list has a page
-  of its own, with Hear It and Practice.
-- **The words to practise again** are fixed when a day is opened: a word practised a
-  moment ago would otherwise leave the list under the person who is on its page.
+  bookmarks stays under Bookmarks.
+- **A word's page** opens with its history (`Page::history`, over the buttons): a chart of
+  its last 30 days with a slot for every day up to today, a bar where the word was said,
+  as high as the share of the times it came out right (`WordDay::right`), and a dot under
+  each day it was practised on. Then the buttons and the room for a try, what to work on,
+  and the sentences. A word of the history with nothing kept of its speech has its name,
+  the buttons and the chart.
 - **A chart** (`chart.rs`) is a view that draws plain data: a bar for each day that has a
-  value and, where there is a second measure of the same days, a line over the bars with
-  a dot at each day that has one. It reads without colour: the scale's two ends, the level
-  to reach (dashed) and the line's newest value are written as numbers, and VoiceOver gets
-  the chart in a sentence for each measure. It is drawn in system colours, the line in the
-  colour of text, so light and dark are AppKit's. A chart names some of its slots (the
-  days of a week) and may colour each bar by its value; a chart of up to twelve bars has
-  each value written over its bar, so the colour only repeats a number.
+  value, and a dot under each day that is marked. It reads without colour: the scale's two
+  ends and the level to reach (dashed) are written as numbers, and VoiceOver gets the
+  chart as a sentence. It is drawn in system colours, so light and dark are AppKit's. A
+  chart names some of its slots (the days of a week) and may colour each bar by its
+  value; a chart of up to twelve bars has each value written over its bar, so the colour
+  only repeats a number.
 
 What the window says is decided in `report_model.rs`, as plain data, and tested there; the
 window lays it out. `school-of-voice window` draws it into a PNG without showing it.
@@ -539,7 +525,7 @@ says what the setting does, and a standard control at the trailing edge.
 - **Audio:** everything about sound in one place. The microphone, whether a person's own
   side of meetings is recorded, whether where the sound goes now counts as headphones, and
   a line that says what would happen to a meeting held now.
-- **Progress:** the daily goal, whether a history of words is kept, whether a copy of it
+- **Progress:** whether a history of words is kept, whether a copy of it
   goes to iCloud Drive (the row says where the file is, or that iCloud Drive is off, or in
   red why the last copy failed), and a button that clears the history after asking.
 

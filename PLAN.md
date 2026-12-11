@@ -167,7 +167,7 @@ the first four real clips. None of it has been heard by a person yet.
 
 - [ ] **More in the Settings window.** It has the microphone, retention, the time of the
       nightly run, the scoring engine, the Dock, meetings, whether the output in use is
-      headphones, the daily goal and the history. Still to come: the four lists of apps,
+      headphones, and the history. Still to come: the four lists of apps,
       every output a person has said something about (today only the one in use, while it
       is in use), the transcriber's model, the words to leave out.
 - [ ] A shorter retention takes effect at the next purge, up to six hours later. Should it
@@ -191,18 +191,6 @@ the first four real clips. None of it has been heard by a person yet.
 ## 5. The report and practice
 
 - [ ] Leave a word out from its page ("not a mistake", "never show this word").
-- [ ] **How much a rating wobbles.** A word is getting better or slipping from 3 points
-      between a day and the days before it. That number is a guess: score the same
-      recordings many times, and the same word said the same way, and set it from that.
-- [ ] A sound's history on its page, as a word has one: the averages by sound are kept and
-      not yet shown. They hold an average and a count; the share of times weak would say
-      more.
-- [ ] A word's chart shows only its practice, and only once it was practised on two days.
-      How the word came out in speech by the day (said and weak are kept) is told in a
-      sentence and not drawn.
-- [ ] Words to practise again are chosen by rule (slipping, then longest left alone). A
-      schedule that spaces a word out as it gets better (a day, three, a week) would ask
-      for less and keep more.
 - [ ] A word typed into the search field that was never said has no page. It could have
       one (Hear It, Practice, a bookmark), which would make any word practisable.
 - [ ] Search looks in the words of one engine and in the transcripts. It does not search
@@ -251,8 +239,9 @@ the first four real clips. None of it has been heard by a person yet.
 - **A week by default, three at most.** The retention was seven days and no more. A person
   who wants to look further back can choose two or three weeks; the report's evidence stays
   the week up to the day, so the levels mean what they meant.
-- **Nothing reminds.** A goal and a run of days are counted and shown on a page a person
-  opens. No notification, no badge, no menu bar change: the day is not interrupted.
+- **Nothing reminds, and nothing counts practice.** There is no goal of words to practise
+  and no run of days: speech is the measure, and practice is marked where it was done. No
+  notification, no badge, no menu bar change: the day is not interrupted.
 - **The copy is a file in the person's own iCloud Drive, off by default.** It is the one
   thing that leaves the Mac, it is words and numbers, and the app makes no connection for
   it.

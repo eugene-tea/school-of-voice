@@ -453,7 +453,7 @@ fn report(args: &[String]) -> Outcome {
     match report.level {
         None => println!("\nNothing came out weak."),
         Some(level) => {
-            println!("\nTo work on, level {level} first ({} words came out weak):", report.focus.len());
+            println!("\nTo work on, the ones weak most often first ({} words came out weak; the lowest level is {level}):", report.focus.len());
             for word in report.top(settings.report_words as usize) {
                 let trouble = match &word.trouble {
                     Trouble::Sound { ipa, .. } => name(ipa),
@@ -550,18 +550,7 @@ fn progress(args: &[String]) -> Outcome {
         println!("{}: nothing is kept yet", engine.name());
         return Ok(());
     };
-    let hundred = |rating: Option<f64>| rating.map_or_else(|| "-".to_owned(), |rating| format!("{:.0}", rating * 100.0));
     println!("{}, kept since {}", engine.name(), first.date);
-    if let Some(today) = standing.today() {
-        println!(
-            "today: {} of {} words, {} tries, {} on average",
-            today.words_tried,
-            standing.goal,
-            today.tries,
-            hundred(today.rating)
-        );
-    }
-    println!("days in a row: {} (longest {})", standing.streak.days, standing.streak.longest);
     // How the speech itself was said: the week, the month and the year today is in.
     if let Ok(today) = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d") {
         use sov_core::trend::{Span, trend};
@@ -572,23 +561,19 @@ fn progress(args: &[String]) -> Outcome {
             }
         }
     }
-    if !standing.next.is_empty() {
-        println!("practise next: {}", standing.next.join(", "));
-    }
-    println!("\n{:<18} {:<15} {:>4} {:>5} {:>6} {:>5} {:>5}  speech", "word", "stage", "days", "tries", "before", "last", "best");
-    for word in &standing.words {
-        println!(
-            "{:<18} {:<15} {:>4} {:>5} {:>6} {:>5} {:>5}  weak {} of {}",
-            word.word,
-            crate::report_model::stage_name(word.stage),
-            word.practised_days,
-            word.tries,
-            hundred(word.before),
-            hundred(word.latest),
-            hundred(word.best),
-            word.weak,
-            word.said
-        );
+    // The words by their speech, the ones weak most often first; practice is the days a
+    // word was practised on, and counts for nothing.
+    let mut words: Vec<&history::WordStanding> = standing.words.iter().collect();
+    words.sort_by(|a, b| b.weak.cmp(&a.weak).then(a.said.cmp(&b.said)).then(a.word.cmp(&b.word)));
+    println!("\n{:<18} {:>5}  {:<16} practised", "word", "right", "in speech");
+    for word in words {
+        let right = history::right(word.said, word.weak).map_or_else(|| "-".to_owned(), |right| format!("{:.0}%", right * 100.0));
+        let practised = match (word.practised_days, &word.last_practised) {
+            (0, _) | (_, None) => String::new(),
+            (1, Some(date)) => format!("on {date}"),
+            (days, Some(date)) => format!("on {days} days, last {date}"),
+        };
+        println!("{:<18} {:>5}  {:<16} {practised}", word.word, right, format!("weak {} of {}", word.weak, word.said));
     }
     Ok(())
 }

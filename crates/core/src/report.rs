@@ -80,7 +80,7 @@ pub struct Report {
     pub accepted: usize,
     /// The level to work on now: the lowest that has a word in it.
     pub level: Option<u8>,
-    /// The day's weak words, the most worth working on first.
+    /// The day's weak words, the ones weak most often in the days of evidence first.
     pub focus: Vec<FocusWord>,
     /// The sounds that are habits, the strongest habit first.
     pub sounds: Vec<SoundHabit>,
@@ -92,7 +92,7 @@ impl Report {
         (self.words > 0).then(|| self.accepted as f64 / self.words as f64)
     }
 
-    /// The first `limit` words of the level to work on, then of the next.
+    /// The first `limit` of the day's weak words.
     pub fn top(&self, limit: usize) -> &[FocusWord] {
         &self.focus[..self.focus.len().min(limit)]
     }
@@ -419,11 +419,13 @@ pub fn build(rows: &[WordRow], date: &str, engine: ScorerKind, ignore: &[String]
             said.iter().any(|row| on(row) && is_weak(row)).then(|| focus_word(word, &said, on, &sound_level)).flatten()
         })
         .collect();
+    // The words that came out weak most often first: what costs a person most. Of two as
+    // often weak, the one said less came out weak more of the time. The Summary ranks a
+    // stretch's words the same way (`trend::words`).
     focus.sort_by(|a, b| {
-        a.level
-            .cmp(&b.level)
-            .then(b.weak.cmp(&a.weak))
-            .then(b.said.cmp(&a.said))
+        b.weak
+            .cmp(&a.weak)
+            .then(a.said.cmp(&b.said))
             .then(a.occurrences[0].score.total_cmp(&b.occurrences[0].score))
             .then(a.word.cmp(&b.word))
     });
@@ -437,7 +439,7 @@ pub fn build(rows: &[WordRow], date: &str, engine: ScorerKind, ignore: &[String]
         clips: clips.len(),
         words: today.len(),
         accepted: today.iter().filter(|row| !is_weak(row)).count(),
-        level: focus.first().map(|word| word.level),
+        level: focus.iter().map(|word| word.level).min(),
         focus,
         sounds: habits,
     }
@@ -585,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn words_are_sorted_into_levels_by_how_often_they_came_out_weak() {
+    fn words_are_listed_by_how_often_they_came_out_weak_and_each_has_its_level() {
         let mut rows = Vec::new();
         // Weak every one of four times: a habit of the word's own.
         rows.extend((0..4).map(|_| said(TODAY, "weather", &[("w", 0.9), ("ɛ", 0.2), ("ð", 0.9), ("ɜ˞", 0.9)])));
@@ -602,7 +604,7 @@ mod tests {
         let report = build(&rows, TODAY, &[]);
 
         let levels: Vec<(&str, u8)> = report.focus.iter().map(|w| (w.word.as_str(), w.level)).collect();
-        assert_eq!(levels, [("weather", 1), ("little", 2), ("really", 3), ("figure", 4)]);
+        assert_eq!(levels, [("weather", 1), ("little", 2), ("really", 3), ("figure", 4)], "twice of two before twice of six");
         assert_eq!(report.level, Some(1));
         assert_eq!(report.top(2).len(), 2);
         assert_eq!((report.words, report.accepted), (18, 9));

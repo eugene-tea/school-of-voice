@@ -8,9 +8,9 @@ School of Voice is a menu bar app for people who talk to their Mac: dictation in
 editor, in a terminal, to Claude. During the day it keeps a recording of what you dictate
 and, if you ask for it, of your own side of meetings. At night it scores how the words were
 pronounced. In the morning there is a short report: the words worth practising and the
-sounds that keep coming back. Practice is optional, and when you do practise, the app keeps
-count: each word's ratings by the day, whether it is getting better or slipping, and whether
-it then comes out right in your real speech.
+sounds that keep coming back. Practice is optional, and it is not what is counted: the
+measure is your real speech. For each word the app keeps, day by day, how often it came out
+right, and marks the days you practised it, so you can see whether the practice shows.
 
 It never interrupts. Nothing is shown, played or asked while you work.
 
@@ -21,7 +21,7 @@ practice.
 
 - **Works now:** the menu bar item, recording alongside dictation, the nightly run, the
   report window with playback and practice, two scoring engines to choose between, a
-  history of each word with charts and a daily goal, bookmarks, search, the Settings
+  history of each word with charts, bookmarks, search, the Settings
   window, a Dock icon if you want one, and the purge after a week.
 - **Not yet:** launch at login, a first-launch setup, and choosing in Settings which apps
   are recorded. [PLAN.md](PLAN.md) has the order, and what has not been checked by a person
@@ -47,8 +47,9 @@ of the Dictionary app: a sidebar of words, and a word's page beside it set like 
 The sidebar starts with three rows that stay in sight while the list under them scrolls:
 **Summary** (where you stand over the weeks), the day (Today, Yesterday, or its date) and
 **Bookmarks**. The chevrons on the day's row choose another day. Under them are the day's
-words by level, **Show 20 Words** when there are more than ten, the sounds that are habits,
-and the words to **practise again**. While clips wait to be scored, a button at the foot of
+words, the ones weak most often first, **Show 20 Words** when there are more than ten, and
+the sounds that are habits. Beside each word is how often it came out right in the week up
+to that day, and a dot after it if you practised it in that week. While clips wait to be scored, a button at the foot of
 the sidebar scores them now (**Score Today's 12 Clips**), without waiting for the night.
 
 The toolbar has **back and forward** along the pages you visited, **smaller and larger
@@ -58,16 +59,13 @@ found has a page like any other, with every time you said it; a sentence that is
 be played, with the ones around it.
 
 A day of dictation is thousands of words, and any scoring engine marks some of a fluent
-speaker's words down by chance. So the list is short and sorted by evidence, in four levels:
+speaker's words down by chance. So the list is short and sorted by evidence: the words that
+came out weak most often in the last seven days come first, and a word weak a single time
+is as likely the engine's doubt as yours.
 
-| | |
-|---|---|
-| Level 1, every time | A sound or a word that comes out weak most of the times you say it. One habit fixed here is heard all day. |
-| Level 2, often | The same, on less evidence. |
-| Level 3, sometimes | Weak at least twice. |
-| Level 4, once | A single low score: as likely the engine's doubt as yours. |
-
-You start at the lowest level that has anything in it; the rest waits. A word's page marks
+A word's page opens with **In your speech**: a chart of the last 30 days, a bar for how
+often the word came out right in each day's speech, and a dot under the days you practised
+it. Under it the page marks
 the sound to work on, says how that sound is made, and lists the sentences you said the word
 in, each to play. Its buttons are in two rows. To listen: **Hear It** (the Mac's voice) and
 **Hear Yourself** (the word cut out of your own clip). To practise: **Practice**, the one
@@ -81,16 +79,16 @@ each of them is made. They need not be the sound your speech went wrong in.
 
 The bookmark beside a word's name puts the word on the **Bookmarks** page: a glossary of
 the words you are keeping an eye on, under their first letters as a dictionary has them,
-each with the average rating of its practice. The same words can be listed by that rating,
-lowest or highest first. A click on a word opens its page. A bookmarked word is followed in
+each with how often it came out right in your speech. The same words can be listed by that
+number, lowest or highest first. A click on a word opens its page. A bookmarked word is followed in
 your history from then on, whether or not it gives trouble.
 
 ## Progress
 
 Getting a word right takes weeks, and a recording is deleted after one. So the app keeps
 numbers: for each word that gave trouble or that you practised, the day, how often you said
-it and how often it came out weak, and how its practice went (the tries, their average, the
-best). No recording and no sentence is part of it.
+it and how often it came out weak, and whether you practised it that day (the tries and
+their ratings). No recording and no sentence is part of it.
 
 **Summary**, at the top of the report's sidebar, shows where you stand:
 
@@ -112,12 +110,10 @@ best). No recording and no sentence is part of it.
   moved. Practice has no number here: a word said well for the microphone is not yet a
   word said well. A click on a word opens its page.
 
-Two measures run side by side. Practice is the rating of a try. Speech is what the nightly
-run found the next day: the same words, looked for again in what you really said. A word's
-page shows both under **Your history**, in one chart of the last 30 days: a bar for how
-often the word came out right in each day's speech, and a line through each day's best
-practice try. The sidebar lists words to **practise again**:
-the slipping ones first, then the ones left alone longest.
+Two things are kept and never mixed. Speech is what the nightly run found: the same words,
+looked for again in what you really said. Practice is a try you made on purpose, rated on
+the spot. Only speech is charted and ranked; of practice the pages show the days you did
+it, since a word said well for the microphone is not yet a word said well.
 
 Nothing reminds you of any of it. The count is there when you open the report.
 
@@ -246,7 +242,7 @@ three panes.
 - **Audio:** the microphone (the system's default unless you choose one), **Record my side
   of meetings**, and whether where the sound goes now counts as headphones. A line under
   them says what would happen to a meeting held now.
-- **Progress:** the daily goal, **Keep a history of words**, **Keep a copy in iCloud
+- **Progress:** **Keep a history of words**, **Keep a copy in iCloud
   Drive**, and **Clear…**.
 
 ## Keyboard and accessibility

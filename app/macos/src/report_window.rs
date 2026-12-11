@@ -710,8 +710,7 @@ fn page_now(state: &State) -> Page {
         (_, Some(Row::Bookmarks), None) => {
             let order = state.settings.bookmarks_order;
             let marked = state.standing.as_ref().map(|standing| history::marked(standing, order)).unwrap_or_default();
-            let kept = state.standing.as_ref().map_or(scorer, |standing| report_model::engine_of(standing, scorer));
-            report_model::bookmarks_page(&marked, order, kept)
+            report_model::bookmarks_page(&marked, order)
         }
         (_, Some(Row::FoundSentence(index)), _) => {
             let found = state.lists.found.as_ref().and_then(|found| found.sentences.get(index));
@@ -831,11 +830,9 @@ fn load(mtm: MainThreadMarker, date: Option<String>) {
         };
         let today = local_date(now_ms());
         read_standing(state);
-        let limit = state.settings.report_words as usize;
         let standing = state.standing.as_ref();
         state.marked = standing.map(|standing| standing.bookmarks.iter().cloned().collect()).unwrap_or_default();
         state.lists.bookmarks = standing.map(|standing| standing.bookmarks.clone()).unwrap_or_default();
-        state.lists.again = standing.map(|standing| report_model::again(state.report.as_ref(), standing, limit)).unwrap_or_default();
         find(state);
         rebuild_rows(state);
         state.selected = was
@@ -1262,11 +1259,10 @@ pub fn set_scorer(mtm: MainThreadMarker, scorer: ScorerKind) {
     }
 }
 
-/// A setting the report shows by was changed elsewhere (the goal, whether a history is
-/// kept), or the history itself was (it was cleared): an open report is read again.
+/// A setting the report shows by was changed elsewhere (whether a history is kept), or the
+/// history itself was (it was cleared): an open report is read again.
 pub fn settings_changed(mtm: MainThreadMarker, settings: &Settings) {
     with_state(|state| {
-        state.settings.daily_goal = settings.daily_goal;
         state.settings.keep_history = settings.keep_history;
         state.settings.history_copy = settings.history_copy;
         state.settings.retention_days = settings.retention_days;

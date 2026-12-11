@@ -1,12 +1,11 @@
-//! A chart of days: a row of bars, and over them, where there is a second measure of the
-//! same days, a line through its points.
+//! A chart of days: a row of bars, with a dot under each day that is marked. And a row of
+//! a list of words: where a word stands on a line and where it came from.
 //!
-//! What it shows is plain data ([`Chart`]), decided in `report_model.rs`; where each mark
-//! goes is plain math ([`plot`]); the view only draws. It reads without colour: the two
-//! measures are two kinds of mark, a bar and a line with a dot at every day that has a
-//! value; the newest value is written at the line's end and, on a chart of few bars, each
-//! bar's over it; the scale's two ends and the level to reach are written beside them, and
-//! the whole chart is said in words to VoiceOver. Bars may be coloured by their value, from
+//! What they show is plain data ([`Chart`], [`Move`]), decided in `report_model.rs`; where
+//! each mark goes is plain math ([`plot`], [`move_x`]); the views only draw. A chart reads
+//! without colour: on a chart of few bars each bar's value is written over it; the scale's
+//! two ends and the level to reach are written beside them, and the whole chart is said in
+//! words to VoiceOver. Bars may be coloured by their value, from
 //! red to green: the colour repeats what the bar's height and the number over it say.
 //! System colours only, so light and dark come from AppKit. Nothing moves.
 
@@ -17,7 +16,7 @@ use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityImageRole, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSFont,
-    NSFontAttributeName, NSForegroundColorAttributeName, NSLineCapStyle, NSLineJoinStyle, NSView,
+    NSFontAttributeName, NSForegroundColorAttributeName, NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSAttributedString, NSDictionary, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
@@ -36,6 +35,8 @@ const TOP: f64 = 10.0;
 const OVER: f64 = 12.0;
 /// Room for the days' names under the plot.
 const BOTTOM: f64 = 20.0;
+/// Room for the row of dots under the plot, where a chart has marked days.
+const MARKS: f64 = 9.0;
 const DOT: f64 = 3.0;
 const BAR: f64 = 14.0;
 
@@ -49,9 +50,9 @@ pub struct Chart {
     /// A value for each day, the oldest first, drawn as a bar; `None` for a day with nothing
     /// to show.
     pub values: Vec<Option<f64>>,
-    /// Over bars, a second value for each day, drawn as a line with a dot at every day that
-    /// has one: another measure of the same days. Empty without one.
-    pub line: Vec<Option<f64>>,
+    /// For each day, whether it has a dot under it: a day something was done on, whatever
+    /// its bar says. Empty for a chart without such days.
+    pub marks: Vec<bool>,
     /// The scale's two ends.
     pub low: f64,
     pub high: f64,
@@ -88,8 +89,6 @@ pub struct Plot {
     pub area: (f64, f64, f64, f64),
     /// The middle of each day's slot, and the height of its value where it has one.
     pub points: Vec<(f64, Option<f64>)>,
-    /// The height of each day's second value, where it has one.
-    pub line: Vec<Option<f64>>,
     pub mark_y: Option<f64>,
     /// A bar's width.
     pub bar: f64,
@@ -97,7 +96,9 @@ pub struct Plot {
 
 pub fn plot(chart: &Chart, width: f64, height: f64) -> Plot {
     let top = TOP + OVER;
-    let area = (LEFT, top, (width - LEFT - RIGHT).max(1.0), (height - top - BOTTOM).max(1.0));
+    // The dots of marked days have a row of their own between the plot and the days' names.
+    let bottom = if chart.marks.is_empty() { BOTTOM } else { BOTTOM + MARKS };
+    let area = (LEFT, top, (width - LEFT - RIGHT).max(1.0), (height - top - bottom).max(1.0));
     let span = (chart.high - chart.low).max(f64::EPSILON);
     let y_of = |value: f64| area.1 + area.3 * (1.0 - ((value - chart.low) / span).clamp(0.0, 1.0));
     let slot = area.2 / chart.values.len().max(1) as f64;
@@ -109,8 +110,7 @@ pub fn plot(chart: &Chart, width: f64, height: f64) -> Plot {
         .collect();
     // The page's main chart has room for broader bars.
     let widest = if chart.tall { 2.0 * BAR } else { BAR };
-    let line = chart.line.iter().map(|value| value.map(y_of)).collect();
-    Plot { area, points, line, mark_y: chart.mark.map(y_of), bar: (slot * 0.6).clamp(2.0, widest) }
+    Plot { area, points, mark_y: chart.mark.map(y_of), bar: (slot * 0.6).clamp(2.0, widest) }
 }
 
 define_class!(
@@ -365,12 +365,22 @@ fn draw(chart: &Chart, width: f64, height: f64) {
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
     }
 
+    // The marked days: a dot under each, in the colour of the days' names.
+    let names_at = if chart.marks.is_empty() { y + h + 5.0 } else { y + h + 5.0 + MARKS };
+    grey.set();
+    for ((middle, _), marked) in plot.points.iter().zip(&chart.marks) {
+        if *marked {
+            let dot = NSRect::new(NSPoint::new(middle - 2.5, y + h + 4.0), NSSize::new(5.0, 5.0));
+            NSBezierPath::bezierPathWithOvalInRect(dot).fill();
+        }
+    }
+
     // The names of the slots, each under the middle of its slot, and with few bars each
     // bar's value over it.
     for (slot, name) in &chart.ticks {
         let Some((middle, _)) = plot.points.get(*slot) else { continue };
         let name = label(name, &grey);
-        name.drawAtPoint(NSPoint::new(middle - name.size().width / 2.0, y + h + 5.0));
+        name.drawAtPoint(NSPoint::new(middle - name.size().width / 2.0, names_at));
     }
     if chart.values.len() <= WRITTEN {
         for ((middle, top), value) in plot.points.iter().zip(&chart.values) {
@@ -379,37 +389,6 @@ fn draw(chart: &Chart, width: f64, height: f64) {
             let size = text.size();
             text.drawAtPoint(NSPoint::new(middle - size.width / 2.0, (top - size.height - 2.0).max(0.0)));
         }
-    }
-
-    // The second measure, over the bars and the numbers on them: a dot at each day that
-    // has a value, and a line from each to the next. In the colour of text, which stands
-    // out on a bar of any colour. The days between two dots were not measured and have no
-    // dot; the line only says which way it went.
-    if chart.line.is_empty() {
-        return;
-    }
-    NSColor::labelColor().set();
-    let line = NSBezierPath::bezierPath();
-    line.setLineWidth(1.5);
-    line.setLineJoinStyle(NSLineJoinStyle::Round);
-    line.setLineCapStyle(NSLineCapStyle::Round);
-    let dots: Vec<NSPoint> =
-        plot.points.iter().zip(&plot.line).filter_map(|((middle, _), top)| Some(NSPoint::new(*middle, (*top)?))).collect();
-    for (index, dot) in dots.iter().enumerate() {
-        if index == 0 { line.moveToPoint(*dot) } else { line.lineToPoint(*dot) }
-    }
-    line.stroke();
-    for dot in &dots {
-        let dot = NSRect::new(NSPoint::new(dot.x - DOT, dot.y - DOT), NSSize::new(2.0 * DOT, 2.0 * DOT));
-        NSBezierPath::bezierPathWithOvalInRect(dot).fill();
-    }
-    // Its newest value, written where the eye ends.
-    let newest = chart.line.iter().zip(&plot.line).rev().find_map(|(value, top)| Some(((*value)?, (*top)?)));
-    if let Some((value, top)) = newest {
-        let text = label(&written(value), &NSColor::labelColor());
-        let size = text.size();
-        let at = (top - size.height / 2.0).clamp(y - size.height / 2.0, y + h - size.height / 2.0);
-        text.drawAtPoint(NSPoint::new(x + w + 6.0, at));
     }
 }
 
@@ -439,12 +418,10 @@ mod tests {
     }
 
     #[test]
-    fn a_second_measure_has_its_own_heights_over_the_same_days() {
-        let chart = Chart { line: vec![None, Some(0.9), None, Some(0.5)], ..ratings() };
-        let plot = plot(&chart, 364.0, HEIGHT + OVER);
-        let tops: Vec<Option<f64>> = plot.line.iter().map(|top| top.map(f64::round)).collect();
-        assert_eq!(tops, [None, Some(52.0), None, Some(TOP + OVER + 120.0)], "on the bars' scale, and held in the plot");
-        assert!(super::plot(&ratings(), 364.0, HEIGHT).line.is_empty());
+    fn marked_days_have_a_row_of_their_own_under_the_plot() {
+        let chart = Chart { marks: vec![false, true, false, true], ..ratings() };
+        let marked = plot(&chart, 364.0, HEIGHT + OVER + MARKS);
+        assert_eq!(marked.area, plot(&ratings(), 364.0, HEIGHT + OVER).area, "the bars keep their room");
     }
 
     #[test]

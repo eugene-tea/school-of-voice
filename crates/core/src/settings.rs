@@ -57,8 +57,6 @@ pub struct Settings {
     /// Whether a copy of the history is kept in a folder that something else keeps safe
     /// (iCloud Drive on a Mac). Off until asked for: it is the one thing that leaves the Mac.
     pub history_copy: bool,
-    /// How many words to practise in a day: what a day needs to count in a run of days.
-    pub daily_goal: u32,
     /// How large a page's text is set: steps from the size it comes in, smaller below 0.
     pub text_size: i32,
     /// How much time the chart of speech holds when it is opened.
@@ -93,7 +91,6 @@ impl Default for Settings {
             pause_in_menu: true,
             keep_history: true,
             history_copy: false,
-            daily_goal: 10,
             text_size: 0,
             speech_span: crate::trend::Span::default(),
             bookmarks_order: crate::history::WordOrder::default(),
@@ -124,7 +121,6 @@ impl Settings {
         self.min_speech_ms = self.min_speech_ms.clamp(100, 5_000);
         self.max_clip_secs = self.max_clip_secs.clamp(10, 900);
         self.report_words = self.report_words.clamp(5, 50);
-        self.daily_goal = self.daily_goal.clamp(1, 50);
         self.text_size = self.text_size.clamp(TEXT_SIZES.0, TEXT_SIZES.1);
         // A copy of a history that is not kept would be a copy of nothing.
         self.history_copy &= self.keep_history;
@@ -293,11 +289,12 @@ mod tests {
         let settings = Settings::default();
         assert!(settings.keep_history && !settings.history_copy && !settings.show_in_dock);
         assert!(settings.pause_in_menu, "the pauses are a click away until a person says they are in the way");
-        assert_eq!(settings.daily_goal, 10);
 
-        let odd = Settings { keep_history: false, history_copy: true, daily_goal: 0, ..Settings::default() }.sanitized();
+        let odd = Settings { keep_history: false, history_copy: true, ..Settings::default() }.sanitized();
         assert!(!odd.history_copy, "no copy of a history that is not kept");
-        assert_eq!(odd.daily_goal, 1);
+        // A goal of words to practise in a day was a setting once: what is stored of it is passed over.
+        let old: Settings = serde_json::from_str(r#"{"daily_goal":10,"retention_days":3}"#).unwrap();
+        assert_eq!(old.retention_days, 3);
     }
 
     #[test]
