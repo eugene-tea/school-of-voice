@@ -31,7 +31,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
+    NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
     NSControlTextEditingDelegate, NSLayoutAttribute, NSLayoutConstraint, NSPopUpButton, NSScrollView, NSSearchField,
     NSSearchToolbarItem, NSSegmentedControl, NSSplitViewController, NSSplitViewItem, NSStackView, NSTableColumn,
     NSTableRowView, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextField, NSToolbar, NSToolbarDelegate,
@@ -1363,19 +1363,32 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     below.addArrangedSubview(&foot);
     below.addArrangedSubview(&action);
 
+    // A table gives itself the height of its rows and of the room it keeps round them,
+    // whenever it lays them out. Held to a height by a constraint it takes its own back at
+    // every step of a resize, and its rows jump. So the anchors' table is left to itself,
+    // as a table in a scroll view is, in a view that is held in place for it (`reload_list`
+    // says how tall).
+    let anchors: Retained<TopDown> = {
+        let this = TopDown::alloc(mtm).set_ivars(());
+        // SAFETY: NSView's init on a freshly allocated instance.
+        unsafe { msg_send![super(this), init] }
+    };
+    head.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+    anchors.addSubview(&head);
+
     let sidebar = NSView::new(mtm);
-    for view in [&**head as &NSView, &**list as &NSView, &**below as &NSView] {
+    for view in [&**anchors as &NSView, &**list as &NSView, &**below as &NSView] {
         view.setTranslatesAutoresizingMaskIntoConstraints(false);
         sidebar.addSubview(view);
     }
     let under_bar = sidebar.safeAreaLayoutGuide();
-    let head_height = head.heightAnchor().constraintEqualToConstant(0.0);
+    let head_height = anchors.heightAnchor().constraintEqualToConstant(0.0);
     activate(&[
-        head.topAnchor().constraintEqualToAnchor(&under_bar.topAnchor()),
-        head.leadingAnchor().constraintEqualToAnchor(&sidebar.leadingAnchor()),
-        head.trailingAnchor().constraintEqualToAnchor(&sidebar.trailingAnchor()),
+        anchors.topAnchor().constraintEqualToAnchor(&under_bar.topAnchor()),
+        anchors.leadingAnchor().constraintEqualToAnchor(&sidebar.leadingAnchor()),
+        anchors.trailingAnchor().constraintEqualToAnchor(&sidebar.trailingAnchor()),
         head_height.clone(),
-        list.topAnchor().constraintEqualToAnchor_constant(&head.bottomAnchor(), 8.0),
+        list.topAnchor().constraintEqualToAnchor_constant(&anchors.bottomAnchor(), 8.0),
         list.leadingAnchor().constraintEqualToAnchor(&sidebar.leadingAnchor()),
         list.trailingAnchor().constraintEqualToAnchor(&sidebar.trailingAnchor()),
         list.bottomAnchor().constraintEqualToAnchor_constant(&below.topAnchor(), -8.0),

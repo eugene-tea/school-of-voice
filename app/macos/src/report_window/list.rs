@@ -13,7 +13,7 @@ use objc2_app_kit::{
     NSImageSymbolConfiguration, NSImageView, NSLineBreakMode, NSPopUpButton, NSTableCellView, NSTableColumn, NSTableRowView,
     NSTableView, NSTableViewStyle, NSTextField, NSView,
 };
-use objc2_foundation::{MainThreadMarker, NSIndexSet, NSInteger, NSRect};
+use objc2_foundation::{MainThreadMarker, NSIndexSet, NSInteger, NSPoint, NSRect};
 use sov_core::now_ms;
 use sov_core::paths::local_date;
 
@@ -176,10 +176,14 @@ pub(super) fn reload_list(views: &Views, selected: Option<usize>) {
     views.head.reloadData();
     views.table.reloadData();
     RELOADING.set(false);
-    // The anchors stand as tall as their rows. A search has none: then their table keeps
-    // no room, and is out of the way of the keyboard and of VoiceOver.
+    // The anchors' table is as tall as it makes itself; the view that holds it is given
+    // the height of its rows and of the room the table keeps under them. The room it keeps
+    // over them goes above that view, under the toolbar, so that the first row starts where
+    // the toolbar ends. A search has no anchors: then the table keeps no room, and is out of
+    // the way of the keyboard and of VoiceOver.
     let anchors = views.head.numberOfRows();
-    let height = if anchors > 0 { views.head.rectOfRow(anchors - 1).max().y } else { 0.0 };
+    let (over, height) = if anchors > 0 { (views.head.rectOfRow(0).min().y, views.head.rectOfRow(anchors - 1).max().y) } else { (0.0, 0.0) };
+    views.head.setFrameOrigin(NSPoint::new(0.0, -over));
     views.head_height.setConstant(height);
     views.head.setHidden(anchors == 0);
     select(views, selected);

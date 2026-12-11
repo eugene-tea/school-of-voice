@@ -394,7 +394,10 @@ and forward before the title and, at the trailing edge, the size of the text and
   the summary, the day, named by its date, and the bookmarks. They stay in sight while
   the rest scrolls: the list is one (`rows`), shown in two tables, the anchors' and the
   one in the scroll view, with one selection between them and the arrow keys crossing
-  from one to the other. The day's row carries the chooser of the day (a pull-down whose
+  from one to the other. The anchors' table is left to size itself, as the one in the
+  scroll view is, inside a view the layout holds in place: a table held to a height by a
+  constraint takes its own height back at every step of a resize, and its rows jump. The
+  day's row carries the chooser of the day (a pull-down whose
   face is two chevrons), next to the words it chooses among. Under them: the day's words
   by level, a button that lengthens the list to 20 or shortens it to 10 when there are
   more than 10, the sounds that are habits, and the words of the history to practise
