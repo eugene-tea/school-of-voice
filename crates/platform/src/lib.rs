@@ -125,9 +125,15 @@ pub struct AppInfo {
     pub name: Option<String>,
 }
 
+pub type FrontSink = Box<dyn Fn() + Send + Sync + 'static>;
+
 /// The app whose window has the keyboard.
 pub trait FrontmostApp: Send + Sync {
     fn frontmost(&self) -> Option<AppInfo>;
+
+    /// Calls `sink` whenever another app comes to the front. Costs nothing while none does.
+    /// Dropping the [`Subscription`] ends it.
+    fn subscribe(&self, sink: FrontSink) -> Result<Subscription>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

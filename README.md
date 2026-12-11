@@ -179,8 +179,10 @@ verdict and shows in the rating.
 - **Only for apps on its list:** code editors, terminals, Claude, and dictation that types
   into any app (the system's, and tools like it).
 - **Never the other side of a call.** While FaceTime, Zoom, Teams, Slack, Discord or
-  another call app has the microphone, or is in front, nothing is recorded. Browsers count
-  as call apps, since a meeting in a browser looks like any other tab.
+  another call app has the microphone, nothing is recorded. Nor is dictation typed into
+  one of them, or anything while one is in front and the microphone is held by a process
+  the app cannot name. Browsers count as call apps, since a meeting in a browser looks
+  like any other tab.
 - **Your own side of meetings, if you ask for it.** **Record my side of meetings** in
   Settings is off until you turn it on. With it on, a meeting in a browser, Zoom, Teams,
   Webex or Slack is recorded from your microphone, and only while the sound is on

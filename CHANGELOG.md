@@ -15,7 +15,8 @@ work.
   Silence is cut, a recording with no speech in it is not kept, and a clip stays on the Mac
   as an Opus file. The app never opens the microphone by itself, except for a practice try.
 - **Never the other side of a call.** Nothing is recorded while a call app or a browser has
-  the microphone or is in front. **Record my side of meetings** (off until turned on)
+  the microphone, and dictation typed into one is not kept. Looking at a chat during a
+  meeting does not end the meeting's recording. **Record my side of meetings** (off until turned on)
   records your own microphone in a meeting in a browser, Zoom, Teams, Webex or Slack, and
   only while the sound is on headphones. Private calls (FaceTime, WhatsApp, Signal and the
   like) are never recorded.

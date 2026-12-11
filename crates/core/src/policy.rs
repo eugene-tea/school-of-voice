@@ -21,8 +21,9 @@ pub struct AppRules {
     /// Dictation that types into whatever app is in front: the system's, and tools that do
     /// the same. Speech for these is kept too, and belongs to the app in front.
     pub dictation: Vec<String>,
-    /// While one of these has the microphone, or is in front while anyone has it, nothing is
-    /// recorded. Wins over the other two.
+    /// While one of these has the microphone, nothing is recorded; nor while one is in front
+    /// and the microphone is held by a dictation tool, which would write into it, or by a
+    /// process no list names, which may be its call. Wins over the other two.
     pub block: Vec<String>,
     /// Of the blocked apps, the places where meetings are held. There the block gives way
     /// to a person's own side of a meeting, when [`Meetings`] says so. An app for private
@@ -176,10 +177,15 @@ impl AppRules {
     /// The verdict on one moment: `holders` have the microphone open, `frontmost` is the app
     /// in front, `meetings` says whether a meeting may be recorded now.
     ///
-    /// 1. A blocked holder, or a blocked app in front, stops everything. The second half
-    ///    covers calls whose audio runs in a system daemon the list does not name. A meeting
-    ///    place stops nothing while a meeting may be recorded; with the sound on speakers it
-    ///    stops everything like any call, and the verdict says that this is why.
+    /// 1. A blocked holder stops everything. So does a blocked app in front, unless every
+    ///    holder is an app of the allowlist or of the blocklist: the app in front has a say
+    ///    where the words would be written into it (a dictation tool) and where it may be
+    ///    the one on a call (a call whose audio runs in a system daemon no list names). An
+    ///    editor's own dictation is the editor's, and a meeting is its place's, wherever
+    ///    the person looks meanwhile: a chat opened beside a meeting does not end the
+    ///    meeting's recording. A meeting place stops nothing while a meeting may be
+    ///    recorded; with the sound on speakers it stops everything like any call, and the
+    ///    verdict says that this is why.
     /// 2. Otherwise an allowed holder starts a recording, and the words are for its app.
     /// 3. So does a dictation holder, and the words are for the app in front.
     /// 4. So does a meeting place, while a meeting may be recorded.
@@ -190,8 +196,12 @@ impl AppRules {
         if holders.is_empty() {
             return Verdict::Idle;
         }
+        // A holder that is recorded, or refused, as itself: nothing about it hangs on the
+        // app in front. A call app among them is refused as a holder below.
+        let its_own = |holder: &MicHolder| holder.ids().any(|id| self.allows(id) || self.blocks(id));
+        let front = frontmost.filter(|_| !holders.iter().all(its_own));
         let blocked: Vec<&str> =
-            holders.iter().flat_map(MicHolder::ids).chain(frontmost).filter(|id| self.blocks(id)).collect();
+            holders.iter().flat_map(MicHolder::ids).chain(front).filter(|id| self.blocks(id)).collect();
         let own_side = |id: &str| meetings != Meetings::Off && self.is_meeting_place(id);
         // A call anywhere comes first: a meeting beside it is not recorded either.
         if let Some(by) = blocked.iter().find(|id| !own_side(id)) {
@@ -392,6 +402,47 @@ mod tests {
     /// A meeting in a tab of Safari, whose audio runs in a WebKit process that belongs to it.
     fn tab() -> MicHolder {
         helper(41, SAFARI, "com.apple.WebKit.GPU")
+    }
+
+    const TELEGRAM: &str = "ru.keepcoder.Telegram";
+
+    #[test]
+    fn a_chat_in_front_does_not_end_a_meeting_and_a_call_in_it_does() {
+        let rules = AppRules::default();
+        // Reading a chat beside a meeting: the meeting is still the browser's.
+        assert_eq!(
+            rules.evaluate(&[tab()], Some(TELEGRAM), Meetings::Headphones),
+            Verdict::Meeting { app: SAFARI.into(), trigger: SAFARI.into() }
+        );
+        // And an editor's own dictation is the editor's.
+        let editor = helper(10, VSCODE, "com.microsoft.VSCode.helper");
+        assert_eq!(
+            rules.evaluate(std::slice::from_ref(&editor), Some(TELEGRAM), Meetings::Off),
+            Verdict::Record { app: Some(VSCODE.into()), trigger: VSCODE.into() }
+        );
+        let dictation = daemon(50, "com.apple.SpeechRecognitionCore.speechrecognitiond");
+        let call_daemon = daemon(30, "com.example.some-call-daemon");
+        for meetings in [Meetings::Off, Meetings::Speakers, Meetings::Headphones] {
+            let stopped = |holders: &[MicHolder], front: &str| matches!(rules.evaluate(holders, Some(front), meetings), Verdict::Blocked { .. });
+            // A call in the chat app: it has the microphone itself, and nothing is recorded,
+            // the meeting beside it neither.
+            assert!(stopped(&[tab(), app(22, TELEGRAM)], SAFARI));
+            // A call whose audio runs in a daemon no list names, the chat app in front: the
+            // same, beside a meeting or an editor.
+            assert!(stopped(&[tab(), call_daemon.clone()], TELEGRAM));
+            assert!(stopped(&[editor.clone(), call_daemon.clone()], TELEGRAM));
+            // Dictation that would be typed into the chat is not kept, and while it lasts
+            // the meeting beside it is not either.
+            assert!(stopped(std::slice::from_ref(&dictation), TELEGRAM));
+            assert!(stopped(&[tab(), dictation.clone()], TELEGRAM));
+        }
+        // On headphones, where the meeting alone would be recorded, it is the chat app that stops it.
+        for beside in [app(22, TELEGRAM), call_daemon, dictation] {
+            assert_eq!(
+                rules.evaluate(&[tab(), beside], Some(TELEGRAM), Meetings::Headphones),
+                Verdict::Blocked { by: TELEGRAM.into() }
+            );
+        }
     }
 
     #[test]

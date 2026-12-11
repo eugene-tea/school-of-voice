@@ -12,7 +12,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use serde::Serialize;
-use sov_platform::{AudioCapture, FrontmostApp, MicActivity, MicSnapshot, SoundOutput};
+use sov_platform::{AudioCapture, FrontmostApp, MicActivity, MicSnapshot, SoundOutput, Subscription};
 
 use crate::audio::resample::Resampler;
 use crate::audio::vad::{EnergyVad, SpeechDetector, trim};
@@ -144,6 +144,14 @@ impl Engine {
 
     pub fn is_recording(&self) -> bool {
         self.recording.is_some()
+    }
+
+    /// Whether the verdict may change when another app comes to the front with nothing else
+    /// changing: someone has the microphone and nothing is recorded (a call app in front,
+    /// dictation into an app it is not kept for). A recording asks for the app in front at
+    /// every step, and with nobody on the microphone nobody is asked at all.
+    pub fn waits_on_front(&self) -> bool {
+        self.recording.is_none() && !self.holders.holders.is_empty()
     }
 
     /// The microphone's holders changed, or where the sound goes.
@@ -389,6 +397,8 @@ impl Recording {
 
 enum Input {
     Holders(MicSnapshot),
+    /// Another app came to the front.
+    Front,
     Command(Command),
 }
 
@@ -449,6 +459,7 @@ pub fn spawn(deps: Deps) -> Result<CaptureHandle> {
 
     let (tx, rx) = mpsc::channel();
     let sink = tx.clone();
+    let front_tx = tx.clone();
     let subscription = mic.subscribe(Box::new(move |holders| {
         let _ = sink.send(Input::Holders(holders));
     }))?;
@@ -458,7 +469,7 @@ pub fn spawn(deps: Deps) -> Result<CaptureHandle> {
         .spawn(move || {
             // Ends the subscription when the thread does.
             let _subscription = subscription;
-            let mut engine = match Engine::new(paths, db, frontmost, audio(), events) {
+            let mut engine = match Engine::new(paths, db, frontmost.clone(), audio(), events) {
                 Ok(engine) => engine,
                 Err(err) => {
                     tracing::error!("the capture service could not start: {err}");
@@ -470,11 +481,17 @@ pub fn spawn(deps: Deps) -> Result<CaptureHandle> {
                 Ok(holders) => engine.set_holders(holders, polled),
                 Err(err) => engine.problem(format!("The microphone cannot be watched: {err}")),
             }
+            // Asked to tell of another app coming to the front only while that can change
+            // the verdict: through the day, with nobody on the microphone, a person goes
+            // from app to app unwatched.
+            let mut front_watch: Option<Subscription> = None;
             loop {
                 let input = rx.recv_timeout(engine.sleep(now_ms()));
                 let now = now_ms();
                 match input {
                     Ok(Input::Holders(holders)) => engine.set_holders(holders, now),
+                    // The step below takes the verdict again.
+                    Ok(Input::Front) => {}
                     Ok(Input::Command(Command::Shutdown)) | Err(RecvTimeoutError::Disconnected) => {
                         engine.command(Command::Shutdown, now);
                         break;
@@ -487,6 +504,18 @@ pub fn spawn(deps: Deps) -> Result<CaptureHandle> {
                     polled = now;
                     if let Ok(holders) = mic.snapshot() {
                         engine.set_holders(holders, now);
+                    }
+                }
+                if !engine.waits_on_front() {
+                    front_watch = None;
+                } else if front_watch.is_none() {
+                    let sink = front_tx.clone();
+                    let watch = frontmost.subscribe(Box::new(move || {
+                        let _ = sink.send(Input::Front);
+                    }));
+                    match watch {
+                        Ok(watch) => front_watch = Some(watch),
+                        Err(err) => tracing::warn!("the app in front cannot be watched: {err}"),
                     }
                 }
             }
@@ -548,6 +577,10 @@ mod tests {
     impl FrontmostApp for Front {
         fn frontmost(&self) -> Option<AppInfo> {
             Some(AppInfo { pid: 1, bundle_id: self.0.lock().unwrap().clone(), name: None })
+        }
+
+        fn subscribe(&self, _sink: sov_platform::FrontSink) -> sov_platform::Result<Subscription> {
+            Ok(Subscription::noop())
         }
     }
 
@@ -741,6 +774,51 @@ mod tests {
         let saved = rig.saved();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].bundle_id.as_deref(), Some(SAFARI));
+    }
+
+    const TELEGRAM: &str = "ru.keepcoder.Telegram";
+
+    #[test]
+    fn a_chat_opened_beside_a_meeting_does_not_end_its_recording() {
+        let mut rig = asked_for_meetings();
+
+        rig.engine.set_holders(on(holder(SAFARI), true), T0);
+        rig.hear(&[(false, 400), (true, 1_500)], T0 + 1_900);
+        // The person reads a chat; the meeting goes on in the browser.
+        *rig.front.0.lock().unwrap() = Some(TELEGRAM.into());
+        rig.hear(&[(true, 1_500), (false, 400)], T0 + 3_800);
+        assert_eq!(rig.statuses(), [Status::Idle, Status::Meeting { app: SAFARI.into() }]);
+
+        // A call in the chat app is another matter: it has the microphone itself.
+        let mut both = on(holder(SAFARI), true);
+        both.holders.extend(holder(TELEGRAM).holders);
+        rig.engine.set_holders(both, T0 + 3_800);
+        assert_eq!(rig.statuses().last(), Some(&Status::Blocked { by: TELEGRAM.into() }));
+        assert_eq!(rig.saved().len(), 1, "what was said before the call is kept, and nothing of the call");
+        assert!(!rig.engine.is_recording());
+    }
+
+    #[test]
+    fn the_verdict_is_taken_again_when_another_app_comes_to_the_front() {
+        const DICTATION: &str = "com.superduper.superwhisper";
+        let mut rig = rig();
+        assert!(!rig.engine.waits_on_front(), "nobody on the microphone: no app is watched");
+
+        // Dictation with a chat in front is not kept.
+        *rig.front.0.lock().unwrap() = Some(TELEGRAM.into());
+        rig.engine.set_holders(holder(DICTATION), T0);
+        assert_eq!(rig.statuses().last(), Some(&Status::Blocked { by: TELEGRAM.into() }));
+        assert!(rig.engine.waits_on_front());
+
+        // The person goes to their notes with the tool still listening: the service is told
+        // of it, takes a step, and the dictation is recorded from there.
+        *rig.front.0.lock().unwrap() = Some("com.apple.Notes".into());
+        rig.engine.tick(T0 + 500);
+        assert_eq!(rig.statuses().last(), Some(&Status::Recording { app: Some("com.apple.Notes".into()) }));
+        assert!(!rig.engine.waits_on_front(), "a recording asks at every step");
+
+        rig.engine.set_holders(nobody(), T0 + 600);
+        assert!(!rig.engine.waits_on_front());
     }
 
     #[test]

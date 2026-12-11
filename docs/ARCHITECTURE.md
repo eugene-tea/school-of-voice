@@ -122,6 +122,13 @@ starts or changes; the listener wakes a thread that reads the new state. While a
 is running the holders are also asked for outright twice a second, in case a notice was
 lost: recording past the end of dictation is the one thing that must not happen.
 
+The app in front is asked for when the verdict is taken, and a recording takes it at
+every step. While someone has the microphone and nothing is recorded (a call app in
+front, dictation into an app it is not kept for), the verdict can change with nothing
+but the app in front: for that stretch only, the service has NSWorkspace tell it when
+another app comes forward, and takes the verdict again. With nobody on the microphone
+nothing is watched, and a person goes from app to app unseen.
+
 The same watch says where the sound goes: the default output device, and whether it is
 worn on the ears. The system knows that of two kinds only: its own jack with headphones in
 it (the output's source is `hdpn`) and sound over Bluetooth, which is taken for a headset.
@@ -136,8 +143,12 @@ case, and needs a permission the app does not ask for.
 
 Four lists of bundle IDs (a pattern ending in `*` matches by prefix):
 
-1. **block** (calls, browsers): a blocked holder, or a blocked app in front while anyone
-   holds the microphone, stops everything. Wins over the next two.
+1. **block** (calls, browsers): a blocked holder stops everything. So does a blocked app
+   in front, unless every holder is an app of the allowlist or of the blocklist: the app
+   in front has a say where the words would be typed into it (a dictation tool) and where
+   it may be the one on a call (audio in a daemon no list names). A chat opened beside a
+   meeting does not end the meeting's recording; a call in that chat does, since the chat
+   app then has the microphone itself. Wins over the next two.
 2. **allow** (editors, terminals, Claude): an allowed holder starts a recording, and the
    words are for its app.
 3. **dictation** (the system's dictation, and tools that type into any app): a dictation

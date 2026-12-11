@@ -256,6 +256,10 @@ What the tests cannot cover is the real microphone and real dictation. With a si
 - [ ] Headphones in the Mac's own jack are known by themselves: **Treat “…” as
       headphones** is on without anyone turning it on.
 - [ ] A FaceTime call is not recorded with meetings on and the headset on.
+- [ ] In a meeting that is being recorded, bringing Telegram (or another call app) to the
+      front does not end the recording. Dictating into Telegram is not recorded ("Not
+      recording while Telegram is in use"), and going to Notes with the dictation tool
+      still listening starts a recording there without the tool being started again.
 - [ ] Each clip row has its file, start, length and bundle ID.
 - [ ] `purge` deletes a clip file dated more than the retention back (`touch -t`).
 - [ ] CPU time does not grow while the microphone is unused (`ps -o time -p <pid>`).
