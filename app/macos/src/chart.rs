@@ -156,6 +156,127 @@ impl ChartView {
     }
 }
 
+/// A word's place on a line from 0 to 1, and where it came from: one row of a list of words.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Move {
+    pub now: f64,
+    /// Where it stood before, when that is known.
+    pub before: Option<f64>,
+    /// In place of a word: the line's numbers, to head a list with.
+    pub scale: bool,
+}
+
+/// A row's height in points.
+pub const MOVE_HEIGHT: f64 = 22.0;
+/// Room at the line's two ends: half of what "100" takes, written under its end.
+const MOVE_PAD: f64 = 12.0;
+
+/// Where `value` is along a row `width` points wide.
+pub fn move_x(value: f64, width: f64) -> f64 {
+    MOVE_PAD + (width - 2.0 * MOVE_PAD).max(1.0) * value.clamp(0.0, 1.0)
+}
+
+define_class!(
+    // SAFETY: NSView has no subclassing requirements; the ivar is plain Rust data.
+    #[unsafe(super = NSView)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SOVMoveView"]
+    #[ivars = Move]
+    pub struct MoveView;
+
+    // SAFETY: NSObjectProtocol has no safety requirements.
+    unsafe impl NSObjectProtocol for MoveView {}
+
+    impl MoveView {
+        // SAFETY: signature matches NSView's `isFlipped`.
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+
+        // SAFETY: signature matches NSView's `drawRect:`.
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: NSRect) {
+            let size = self.bounds().size;
+            draw_move(self.ivars(), size.width, size.height);
+        }
+    }
+);
+
+impl MoveView {
+    /// The row is told to VoiceOver by the word beside it: this is its picture.
+    pub fn new(mtm: MainThreadMarker, of: Move) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(of);
+        // SAFETY: NSView's designated initializer on a freshly allocated instance.
+        let this: Retained<Self> =
+            unsafe { msg_send![super(this), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(200.0, MOVE_HEIGHT))] };
+        this.setAccessibilityElement(false);
+        this
+    }
+}
+
+/// Draws a row: the line with its ends and its middle marked, and on it the word. Where
+/// it came from is a dot, where it is an arrowhead, so that the way it went reads without
+/// colour; green and red repeat it. A word with nothing before it is a ring where it is.
+fn draw_move(of: &Move, width: f64, height: f64) {
+    let middle = (height / 2.0).round() + 0.5;
+    let grey = NSColor::secondaryLabelColor();
+    if of.scale {
+        for (value, text) in [(0.0, "0"), (0.5, "50"), (1.0, "100")] {
+            let text = label(text, &grey);
+            let size = text.size();
+            text.drawAtPoint(NSPoint::new(move_x(value, width) - size.width / 2.0, height - size.height));
+        }
+        return;
+    }
+    NSColor::separatorColor().set();
+    let line = NSBezierPath::bezierPath();
+    line.moveToPoint(NSPoint::new(move_x(0.0, width), middle));
+    line.lineToPoint(NSPoint::new(move_x(1.0, width), middle));
+    for value in [0.0, 0.5, 1.0] {
+        let at = move_x(value, width).round() + 0.5;
+        line.moveToPoint(NSPoint::new(at, middle - 4.0));
+        line.lineToPoint(NSPoint::new(at, middle + 4.0));
+    }
+    line.setLineWidth(1.0);
+    line.stroke();
+
+    let now = move_x(of.now, width);
+    let Some(before) = of.before.map(|before| move_x(before, width)) else {
+        grey.set();
+        let ring = NSBezierPath::bezierPathWithOvalInRect(NSRect::new(NSPoint::new(now - 3.5, middle - 3.5), NSSize::new(7.0, 7.0)));
+        ring.setLineWidth(1.5);
+        ring.stroke();
+        return;
+    };
+    let far = now - before;
+    if far.abs() < 1.0 {
+        grey.set();
+    } else if far > 0.0 {
+        NSColor::systemGreenColor().set();
+    } else {
+        NSColor::systemRedColor().set();
+    }
+    let dot = NSRect::new(NSPoint::new(before - DOT, middle - DOT), NSSize::new(2.0 * DOT, 2.0 * DOT));
+    NSBezierPath::bezierPathWithOvalInRect(dot).fill();
+    if far.abs() < 1.0 {
+        return;
+    }
+    // The head is as long as the move where the move is shorter than a head.
+    let head = far.abs().min(7.0) * far.signum();
+    let shaft = NSBezierPath::bezierPath();
+    shaft.moveToPoint(NSPoint::new(before, middle));
+    shaft.lineToPoint(NSPoint::new(now - head, middle));
+    shaft.setLineWidth(2.0);
+    shaft.stroke();
+    let tip = NSBezierPath::bezierPath();
+    tip.moveToPoint(NSPoint::new(now, middle));
+    tip.lineToPoint(NSPoint::new(now - head, middle - 4.5));
+    tip.lineToPoint(NSPoint::new(now - head, middle + 4.5));
+    tip.closePath();
+    tip.fill();
+}
+
 /// The colour of a bar that stands at `grade` between poor (0) and fluent (1): the system's
 /// red, orange, yellow and green, blended between neighbours, as the appearance has them.
 pub fn graded(grade: f64) -> Retained<NSColor> {
@@ -349,6 +470,12 @@ mod tests {
         assert_eq!((grade(0.4), grade(0.6), grade(0.75), grade(0.9), grade(0.97)), (0.0, 0.0, 0.5, 1.0, 1.0));
         assert_eq!(Chart::default().grade(0.8), None, "a plain chart has one colour");
         assert_eq!((Chart::default().height(), Chart { tall: true, ..Chart::default() }.height()), (HEIGHT, TALL));
+    }
+
+    #[test]
+    fn a_word_is_placed_along_its_row_and_never_off_it() {
+        assert_eq!((move_x(0.0, 224.0), move_x(0.5, 224.0), move_x(1.0, 224.0)), (12.0, 112.0, 212.0));
+        assert_eq!((move_x(-0.2, 224.0), move_x(1.4, 224.0)), (12.0, 212.0));
     }
 
     #[test]

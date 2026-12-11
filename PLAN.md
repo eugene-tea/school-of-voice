@@ -20,8 +20,8 @@ the first four real clips. None of it has been heard by a person yet.
       at its narrowest, and with VoiceOver.
 - [ ] **The Summary page, in use.** Built on 12-09 and seen as pictures drawn off screen
       from made-up history, and from a copy of the real one. Not seen by a person: the page
-      in front, in dark mode, at its narrowest (four numbers side by side), with VoiceOver;
-      the numbers after a week of real practice and real nights.
+      in front, in dark mode, at its narrowest (the list of words with its arrows), with
+      VoiceOver; the arrows after two weeks of real nights, when there is a week before.
 - [ ] **Show in the Dock.** macOS reported the app as a Dock app with the setting on at
       launch and as a menu bar app with it off. Not seen: the switch flipped in the
       Settings window (whether the window stays in front and the menus appear at once),

@@ -48,9 +48,10 @@ work.
   number is kept for as long as the history is, so the chart shows whether your speech is
   getting better over months; the hours of a day go with its recordings.
 - **Progress over weeks.** A history of each word that gave trouble, was practised or is
-  bookmarked: numbers only, no recording and no sentence. **Summary** shows today's words
-  against a daily goal, the days in a row and each word's stage from *to start* to
-  *mastered*; a word's page has a chart of the last 30 days, with a bar for how often the
+  bookmarked: numbers only, no recording and no sentence. Under its chart, **Summary** lists the
+  words you said in the same stretch, the ones weak most often first: each with an arrow
+  from how often it came out right in the stretch before to how often in this one, and a
+  dot if you practised it. A word's page has a chart of the last 30 days, with a bar for how often the
   word came out right in each day's speech and a line through each day's best practice
   try. The history can be
   turned off and cleared, and a copy can be kept in your own iCloud Drive if you turn that

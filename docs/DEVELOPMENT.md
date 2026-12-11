@@ -197,8 +197,11 @@ What this taught on 12-07, on the first four real clips:
       foot offers Install or to score the clips that wait, and the next practice try
       carries the other engine's name.
 - [ ] **Summary**, at the top of the sidebar: the chart of speech changes with Day, Week,
-      Month and Year and goes to the stretch before and after; today's count goes up by
-      one with the first try of a new word, and the gauge with it; in dark mode nothing is
+      Month and Year and goes to the stretch before and after, and **Your words** under it
+      follows: the words said in that stretch, each with its arrow or its ring, a dot
+      after the ones practised in it. **Changed Most** puts the furthest moved first,
+      **Show 20 More** lengthens the list, a click on a word opens its page with Summary
+      still chosen in the sidebar, and Back returns to the list. In dark mode nothing is
       drawn in black on dark.
 - [ ] A word that was said or practised in the last 30 days has **Your history** at the
       foot of its page, with a chart: a bar for each day it was said and a dot for each day

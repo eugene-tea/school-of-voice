@@ -10,7 +10,7 @@ use sov_core::nightly::{Progress, Stage, word_key};
 use sov_core::report::{FocusWord, Occurrence, Report, STRESS, SoundHabit, Trouble};
 use sov_core::search::{Found, FoundSentence};
 use sov_core::sounds;
-use sov_core::trend::{Span, Trend};
+use sov_core::trend::{self, Span, Trend, WordRank};
 
 use crate::chart::Chart;
 use crate::engines::Missing;
@@ -246,6 +246,8 @@ pub enum Target {
     Bookmarks,
     /// A word opened from that page: the list stays on the bookmarks.
     Marked(String),
+    /// A word opened from the Summary's list of words: the list stays on the Summary.
+    Listed(String),
     Again(String),
     FoundWord(String),
     /// A sentence, by its clip and its place in it.
@@ -274,8 +276,10 @@ pub fn target_of(report: Option<&Report>, lists: &Lists, row: Row) -> Option<Tar
 /// The row of `target` among `rows`. A word that left the list it was in is found in
 /// another list that has it; a word opened from the bookmarks is under the bookmarks.
 pub fn row_of(report: Option<&Report>, lists: &Lists, rows: &[Row], target: &Target) -> Option<usize> {
-    if matches!(target, Target::Marked(_)) {
-        return rows.iter().position(|row| *row == Row::Bookmarks);
+    match target {
+        Target::Marked(_) => return rows.iter().position(|row| *row == Row::Bookmarks),
+        Target::Listed(_) => return rows.iter().position(|row| *row == Row::Summary),
+        _ => {}
     }
     let exact = rows.iter().position(|row| target_of(report, lists, *row).as_ref() == Some(target));
     exact.or_else(|| {
@@ -381,8 +385,8 @@ pub struct Page {
     pub speech: Option<Speech>,
     /// The bookmarked words, as a glossary: the Bookmarks page.
     pub glossary: Option<Glossary>,
-    /// Numbers set large in a row under the summary line: the Summary's.
-    pub tiles: Vec<Tile>,
+    /// The words of the stretch the chart of speech shows: the Summary's second part.
+    pub words: Option<WordsPart>,
     /// Headed sections of text, in order.
     pub sections: Vec<Section>,
     /// Where the word was said on the day, each with a play button.
@@ -649,14 +653,109 @@ fn section(heading: &str, text: impl Into<String>) -> Section {
     Section { heading: heading.to_owned(), lead: None, chart: None, note: None, text: text.into() }
 }
 
-/// One number of the Summary, with what it counts.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Tile {
-    pub value: String,
-    pub label: String,
+/// The words of a stretch of days, by how they came out in speech.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordsPart {
+    pub rank: WordRank,
+    /// The stretch as a whole: "87 of every 100 words came out right in the week, 81 in the
+    /// week before."
     pub detail: String,
-    /// How far along, 0 to 1, where the number is a part of a goal.
-    pub part: Option<f64>,
+    /// The words shown, in the order of `rank`.
+    pub rows: Vec<WordRow>,
+    /// How many more words the stretch has than are shown.
+    pub more: usize,
+    /// Under the list, small: what the marks are.
+    pub note: String,
+}
+
+/// One word of a stretch: where it stands in speech and where it stood before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordRow {
+    pub word: String,
+    /// The share of the times it came out right, and the same in the stretch before when
+    /// there is enough on both sides to compare.
+    pub now: f64,
+    pub before: Option<f64>,
+    /// `now` out of a hundred, as written: "67".
+    pub value: String,
+    /// "weak 3 of 9"
+    pub count: String,
+    /// It was practised in the stretch: where the person put their attention.
+    pub practised: bool,
+    /// The whole row in words, for VoiceOver.
+    pub spoken: String,
+}
+
+/// How many words the Summary lists, and how many more each time more are asked for.
+pub const WORDS_STEP: usize = 20;
+
+pub fn rank_name(rank: WordRank) -> &'static str {
+    match rank {
+        WordRank::Weakest => "Weak Most Often",
+        WordRank::Changed => "Changed Most",
+    }
+}
+
+/// The words of a stretch as the Summary lists them, the first `shown` of them.
+pub fn words_part(words: &trend::Words, span: Span, shown: usize) -> WordsPart {
+    let unit = match span {
+        Span::Day => "day",
+        Span::Week => "week",
+        Span::Month => "month",
+        Span::Year => "year",
+    };
+    let share = |accepted: u32, counted: u32| (f64::from(accepted) * 100.0 / f64::from(counted)).round() as i64;
+    let detail = match (words.counted, words.before_counted) {
+        (0, _) => format!("No speech of this {unit} is scored yet."),
+        (counted, 0) => format!("{} of every 100 words came out right in the {unit}.", share(words.accepted, counted)),
+        (counted, before) => format!(
+            "{} of every 100 words came out right in the {unit}, {} in the {unit} before.",
+            share(words.accepted, counted),
+            share(words.before_accepted, before)
+        ),
+    };
+    let rows = words
+        .words
+        .iter()
+        .take(shown)
+        .map(|word| {
+            let (now, before) = (word.right(), word.before());
+            let moved = match before {
+                Some(before) if hundred(now) > hundred(before) => format!(", up from {} in the {unit} before", hundred(before)),
+                Some(before) if hundred(now) < hundred(before) => format!(", down from {} in the {unit} before", hundred(before)),
+                Some(_) => format!(", as in the {unit} before"),
+                None if word.before_said == 0 => format!(", not said in the {unit} before"),
+                None => ", said too little to compare".to_owned(),
+            };
+            WordRow {
+                word: word.word.clone(),
+                now,
+                before,
+                value: hundred(now).to_string(),
+                count: format!("weak {} of {}", word.weak, word.said),
+                practised: word.practised,
+                spoken: format!(
+                    "{}: right {} of 100 times{moved}; weak {} of {}{}",
+                    word.word,
+                    hundred(now),
+                    word.weak,
+                    count(word.said as usize, "time", "times"),
+                    if word.practised { format!("; practised in the {unit}") } else { String::new() }
+                ),
+            }
+        })
+        .collect();
+    WordsPart {
+        rank: words.rank,
+        detail,
+        rows,
+        more: words.words.len().saturating_sub(shown),
+        note: format!(
+            "An arrow goes from how often a word came out right in the {unit} before to how often in the {unit}, out \
+             of 100. A ring: too little was said, in the {unit} or before it, to compare. A dot after a word: you practised it in the \
+             {unit}."
+        ),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -876,7 +975,7 @@ pub fn word_page(
         hear_word: true,
         speech: None,
         glossary: None,
-        tiles: Vec::new(),
+        words: None,
         sections: vec![advice(word)],
         sentences,
     }
@@ -988,7 +1087,7 @@ pub fn sound_page(habit: &SoundHabit) -> Page {
         hear_word: false,
         speech: None,
         glossary: None,
-        tiles: Vec::new(),
+        words: None,
         sections,
         sentences: Vec::new(),
     }
@@ -1119,9 +1218,6 @@ pub fn attempt_sounds(attempt: &Attempt) -> (String, Vec<(usize, usize)>) {
     sounds_text(&phones, &marked)
 }
 
-/// How many words a list of the Summary names.
-const LISTED: usize = 12;
-
 fn hundred(rating: f64) -> i64 {
     (rating * 100.0).round() as i64
 }
@@ -1170,30 +1266,8 @@ fn spoken(name: &str, dates: &[&str], values: &[Option<f64>]) -> String {
     }
 }
 
-/// What moved a word into its stage, in a line: "report: 71 → 84".
-fn word_line(word: &WordStanding) -> String {
-    let from_speech = |what: &str| match &word.since {
-        Some((date, said, weak)) if *weak > 0 => format!("{what} on {} ({weak} of {said})", short_day(date)),
-        Some((date, _, _)) => format!("{what} on {}", short_day(date)),
-        None => what.to_owned(),
-    };
-    let moved = match (word.stage, word.before, word.latest) {
-        (history::Stage::Slipping, _, _) if word.since.as_ref().is_some_and(|since| since.2 > 0) => {
-            from_speech("weak again in your speech")
-        }
-        (history::Stage::Improving | history::Stage::Slipping, Some(before), Some(latest))
-            if (latest - before).abs() >= history::MARGIN - 1e-9 =>
-        {
-            format!("{} → {}", hundred(before), hundred(latest))
-        }
-        (history::Stage::Improving, _, _) => from_speech("right in your speech"),
-        (_, _, Some(latest)) => format!("{}", hundred(latest)),
-        _ => format!("weak {} of {}", word.weak, word.said),
-    };
-    format!("{}: {moved}", word.word)
-}
-
-/// The Summary: where the person stands over the weeks, by `scorer`'s numbers.
+/// The Summary: how the person's speech goes over the weeks, by `scorer`'s numbers. The
+/// window adds the chart of speech and the words of its stretch (`speech`, `words_part`).
 /// `chosen` is the engine chosen in Settings: another one's history says whose it is.
 /// `keeping`: whether a history of words is kept.
 pub fn summary_page(standing: &Standing, scorer: ScorerKind, chosen: ScorerKind, keeping: bool) -> Page {
@@ -1210,72 +1284,6 @@ pub fn summary_page(standing: &Standing, scorer: ScorerKind, chosen: ScorerKind,
     }
     page.summary = with_whose(&page.summary, borrowed(Borrowed::History, scorer, chosen));
 
-    let goal = standing.goal.max(1);
-    let today = standing.today();
-    let tried = today.map_or(0, |day| day.words_tried);
-    let streak = standing.streak;
-    let in_the_works = standing.count(history::Stage::Learning)
-        + standing.count(history::Stage::Improving)
-        + standing.count(history::Stage::Slipping);
-    page.tiles = vec![
-        Tile {
-            value: format!("{tried} of {goal}"),
-            label: "words today".into(),
-            detail: match today.and_then(|day| Some((day.tries, day.rating?))) {
-                Some((tries, rating)) => format!("{}, {} on average", count(tries as usize, "try", "tries"), hundred(rating)),
-                None => "No practice yet today".into(),
-            },
-            part: Some((f64::from(tried) / f64::from(goal)).min(1.0)),
-        },
-        Tile {
-            value: count(streak.days as usize, "day", "days"),
-            label: "in a row".into(),
-            detail: match streak {
-                history::Streak { days: 1.., today: false, .. } => "Practise today to keep it".into(),
-                history::Streak { days, longest, .. } if longest > days => format!("Longest: {}", count(longest as usize, "day", "days")),
-                history::Streak { days: 1.., .. } => "Your longest yet".into(),
-                _ => format!("A day counts with {}", count(goal as usize, "word", "words")),
-            },
-            part: None,
-        },
-        Tile {
-            value: standing.count(history::Stage::Mastered).to_string(),
-            label: "mastered".into(),
-            detail: format!("{in_the_works} in the works"),
-            part: None,
-        },
-        Tile {
-            value: standing.count(history::Stage::Improving).to_string(),
-            label: "getting better".into(),
-            detail: format!("{} slipping", standing.count(history::Stage::Slipping)),
-            part: None,
-        },
-    ];
-
-    let mut better: Vec<&WordStanding> = standing.in_stage(history::Stage::Improving).collect();
-    better.sort_by(|a, b| b.change().unwrap_or(0.0).total_cmp(&a.change().unwrap_or(0.0)).then(a.word.cmp(&b.word)));
-    let mut slipping: Vec<&WordStanding> = standing.in_stage(history::Stage::Slipping).collect();
-    slipping.sort_by(|a, b| a.change().unwrap_or(0.0).total_cmp(&b.change().unwrap_or(0.0)).then(a.word.cmp(&b.word)));
-    let lines = |words: &[&WordStanding]| {
-        let mut lines: Vec<String> = words.iter().take(LISTED).map(|word| word_line(word)).collect();
-        if words.len() > LISTED {
-            lines.push(format!("and {} more", words.len() - LISTED));
-        }
-        lines.join("\n")
-    };
-    if !better.is_empty() {
-        page.sections.push(section("Getting better", lines(&better)));
-    }
-    if !slipping.is_empty() {
-        page.sections.push(section("Slipping", lines(&slipping)));
-    }
-    let mastered: Vec<&str> = standing.in_stage(history::Stage::Mastered).map(|word| word.word.as_str()).collect();
-    if !mastered.is_empty() {
-        page.sections.push(section(
-            "Mastered",
-            format!("{}\n\nClean in practice on the last two days each was practised, and not weak in your speech since.", mastered.join(", ")),
-        ));
-    }
     page
 }
 
@@ -1972,36 +1980,16 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_counts_today_the_days_in_a_row_and_the_words_by_stage() {
+    fn the_summary_says_whose_numbers_it_shows_and_since_when() {
         let page = summary_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::Pronunciada, true);
         assert_eq!(page.title, "Summary");
         assert_eq!(page.summary, "Scored by Pronunciada. Kept since Tuesday, 8 December.");
-        let tiles: Vec<(&str, &str, &str)> =
-            page.tiles.iter().map(|tile| (tile.value.as_str(), tile.label.as_str(), tile.detail.as_str())).collect();
-        assert_eq!(
-            tiles,
-            [
-                ("1 of 2", "words today", "2 tries, 78 on average"),
-                ("2 days", "in a row", "Practise today to keep it"),
-                ("1", "mastered", "3 in the works"),
-                ("1", "getting better", "1 slipping"),
-            ]
-        );
-        assert_eq!(page.tiles[0].part, Some(0.5));
-
-        let headings: Vec<&str> = page.sections.iter().map(|section| section.heading.as_str()).collect();
-        // No chart of practice: the day's score is the page's chart, and a word's practice
-        // by the day is on the word's page.
-        assert_eq!(headings, ["Getting better", "Slipping", "Mastered"]);
-        assert!(page.sections.iter().all(|section| section.chart.is_none()));
-        assert_eq!(page.sections[0].text, "report: 71 → 84");
-        assert_eq!(page.sections[1].text, "version: 87 → 80");
-        assert!(page.sections[2].text.starts_with("never\n\n"), "{}", page.sections[2].text);
+        assert!(page.sections.is_empty(), "the page is the chart of speech and the words of its stretch");
 
         let nothing = history::standing("pronunciada", &[], &[], "2026-12-11", 10, 0.85);
         let page = summary_page(&nothing, ScorerKind::Pronunciada, ScorerKind::Pronunciada, true);
         assert!(page.summary.starts_with("Nothing is kept yet."), "{}", page.summary);
-        assert!(page.tiles.is_empty() && page.sections.is_empty());
+        assert!(page.words.is_none() && page.sections.is_empty());
 
         let off = summary_page(&standing(&weeks(), 2), ScorerKind::Pronunciada, ScorerKind::Pronunciada, false);
         assert!(off.summary.ends_with("turned off in Settings, so no word is followed from here on."), "{}", off.summary);
@@ -2016,6 +2004,54 @@ mod tests {
             "Scored by Pronunciada. Kept since Tuesday, 8 December. OpenPronounce, chosen in Settings, has no history \
              yet: this is Pronunciada's."
         );
+    }
+
+    #[test]
+    fn the_summarys_words_are_worded_by_speech_with_practice_as_a_mark() {
+        let listed = |word: &str, said, weak, before_said, before_weak, practised| trend::WordTrend {
+            word: word.into(),
+            said,
+            weak,
+            before_said,
+            before_weak,
+            practised,
+        };
+        let words = trend::Words {
+            rank: WordRank::Weakest,
+            words: vec![listed("kind", 9, 3, 105, 48, true), listed("like", 21, 5, 114, 17, false), listed("settings", 4, 3, 0, 0, false)],
+            counted: 890,
+            accepted: 772,
+            before_counted: 4069,
+            before_accepted: 3310,
+        };
+        let part = words_part(&words, Span::Day, 2);
+        assert_eq!(part.detail, "87 of every 100 words came out right in the day, 81 in the day before.");
+        assert_eq!((part.rows.len(), part.more), (2, 1), "as many as asked for, and how many are left");
+        let kind = &part.rows[0];
+        assert_eq!((kind.value.as_str(), kind.count.as_str(), kind.practised), ("67", "weak 3 of 9", true));
+        assert_eq!(kind.before.map(hundred), Some(54));
+        assert_eq!(kind.spoken, "kind: right 67 of 100 times, up from 54 in the day before; weak 3 of 9 times; practised in the day");
+        assert_eq!(part.rows[1].spoken, "like: right 76 of 100 times, down from 85 in the day before; weak 5 of 21 times");
+        assert!(part.note.contains("A dot after a word: you practised it in the day."));
+
+        let all = words_part(&words, Span::Week, 20);
+        assert_eq!((all.rows.len(), all.more), (3, 0));
+        assert_eq!(all.rows[2].before, None);
+        assert_eq!(all.rows[2].spoken, "settings: right 25 of 100 times, not said in the week before; weak 3 of 4 times");
+        assert_eq!((rank_name(WordRank::Weakest), rank_name(WordRank::Changed)), ("Weak Most Often", "Changed Most"));
+
+        let nothing = trend::Words { words: Vec::new(), counted: 0, accepted: 0, before_counted: 0, before_accepted: 0, ..words };
+        let part = words_part(&nothing, Span::Week, 20);
+        assert_eq!((part.detail.as_str(), part.rows.len()), ("No speech of this week is scored yet.", 0));
+    }
+
+    #[test]
+    fn a_word_opened_from_the_summary_is_under_the_summary() {
+        use Row::*;
+        let rows = [Summary, Day, Bookmarks];
+        let lists = Lists::default();
+        assert_eq!(row_of(None, &lists, &rows, &Target::Listed("kind".into())), Some(0));
+        assert_eq!(row_of(None, &lists, &rows, &Target::Marked("kind".into())), Some(2));
     }
 
     fn day(text: &str) -> NaiveDate {

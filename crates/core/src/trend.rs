@@ -5,11 +5,16 @@
 //! part of the history and is never purged. The hours of a day are made of its clips'
 //! ratings and go with the clips; a day older than the retention still has its rating and
 //! no hours. A UI words the bars and draws them; nothing is decided there.
+//!
+//! Under the rating are the words ([`words`]): for the same stretch, each word of the
+//! history that was said in it, how often it came out right, and how often in the stretch
+//! before. Speech is the measure; that a word was practised is noted beside it and counts
+//! for nothing, since a word said well for the microphone is not yet a word said well.
 
 use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
 use serde::{Deserialize, Serialize};
 
-use crate::history::{DayPoint, HourPoint};
+use crate::history::{DayPoint, HourPoint, WordStanding};
 
 /// How much time a chart of speech holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
@@ -96,6 +101,140 @@ pub fn step(span: Span, anchor: NaiveDate, by: i32, today: NaiveDate) -> NaiveDa
         (Span::Year, false) => anchor.checked_sub_months(Months::new(size.saturating_mul(12))),
     };
     moved.unwrap_or(anchor).min(today)
+}
+
+/// The order a stretch's words are listed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WordRank {
+    /// The words that came out weak most often first: what costs a person most.
+    #[default]
+    Weakest,
+    /// The words whose share that came out right moved most since the stretch before,
+    /// either way.
+    Changed,
+}
+
+impl WordRank {
+    pub const ALL: [WordRank; 2] = [WordRank::Weakest, WordRank::Changed];
+}
+
+/// A word is compared with the stretch before only when it was said this often in both:
+/// once right and once weak is not a turn.
+pub const ENOUGH: u32 = 3;
+
+/// A word's speech in a stretch of days, and in the stretch before it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WordTrend {
+    pub word: String,
+    /// In the stretch: times said and counted, and times weak. Said at least once.
+    pub said: u32,
+    pub weak: u32,
+    /// The same in the stretch before.
+    pub before_said: u32,
+    pub before_weak: u32,
+    /// Whether the word was practised on a day of the stretch.
+    pub practised: bool,
+}
+
+impl WordTrend {
+    /// The share of the times it was said in the stretch that it came out right.
+    pub fn right(&self) -> f64 {
+        f64::from(self.said - self.weak.min(self.said)) / f64::from(self.said.max(1))
+    }
+
+    /// The same in the stretch before, when there is [`ENOUGH`] on both sides to compare.
+    pub fn before(&self) -> Option<f64> {
+        (self.said >= ENOUGH && self.before_said >= ENOUGH)
+            .then(|| f64::from(self.before_said - self.before_weak.min(self.before_said)) / f64::from(self.before_said))
+    }
+
+    /// How far the share that came out right moved since the stretch before.
+    pub fn change(&self) -> Option<f64> {
+        Some(self.right() - self.before()?)
+    }
+}
+
+/// The words of a stretch, and the stretch as a whole.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Words {
+    pub rank: WordRank,
+    /// Every word of the history said in the stretch, in the order of `rank`.
+    pub words: Vec<WordTrend>,
+    /// All of the stretch's speech, the words no list has among it: the words that counted
+    /// and how many a listener would accept. The same for the stretch before.
+    pub counted: u32,
+    pub accepted: u32,
+    pub before_counted: u32,
+    pub before_accepted: u32,
+}
+
+/// The words said in the stretch `anchor` is in, against the stretch before it. `words`
+/// and `days` are the history's ([`crate::history::Standing`]).
+pub fn words(
+    span: Span,
+    anchor: NaiveDate,
+    today: NaiveDate,
+    words: &[WordStanding],
+    days: &[DayPoint],
+    week_start: Weekday,
+    rank: WordRank,
+) -> Words {
+    let write = |day: NaiveDate| day.format("%Y-%m-%d").to_string();
+    let (start, end) = period(span, anchor, week_start);
+    let (earlier_start, earlier_end) = period(span, step(span, start, -1, today), week_start);
+    let (first, last) = (write(start), write(end));
+    let (earlier_first, earlier_last) = (write(earlier_start), write(earlier_end));
+
+    let mut listed: Vec<WordTrend> = words
+        .iter()
+        .filter_map(|word| {
+            let mut trend = WordTrend {
+                word: word.word.clone(),
+                said: 0,
+                weak: 0,
+                before_said: 0,
+                before_weak: 0,
+                practised: false,
+            };
+            for day in &word.days {
+                if day.date >= first && day.date <= last {
+                    trend.said += day.said;
+                    trend.weak += day.weak;
+                    trend.practised |= day.tries > 0;
+                } else if day.date >= earlier_first && day.date <= earlier_last {
+                    trend.before_said += day.said;
+                    trend.before_weak += day.weak;
+                }
+            }
+            (trend.said > 0).then_some(trend)
+        })
+        .collect();
+    match rank {
+        WordRank::Weakest => listed.sort_by(|a, b| b.weak.cmp(&a.weak).then(b.said.cmp(&a.said)).then(a.word.cmp(&b.word))),
+        WordRank::Changed => listed.sort_by(|a, b| {
+            let moved = |word: &WordTrend| word.change().map(f64::abs);
+            // A word with nothing to compare comes after every word that has.
+            match (moved(a), moved(b)) {
+                (Some(a), Some(b)) => b.total_cmp(&a),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+            .then(b.weak.cmp(&a.weak))
+            .then(a.word.cmp(&b.word))
+        }),
+    }
+
+    let spoken = |from: &str, to: &str| {
+        days.iter()
+            .filter(|day| day.date.as_str() >= from && day.date.as_str() <= to)
+            .filter_map(|day| day.spoken)
+            .fold((0, 0), |(counted, accepted), (words, right)| (counted + words, accepted + right))
+    };
+    let (counted, accepted) = spoken(&first, &last);
+    let (before_counted, before_accepted) = spoken(&earlier_first, &earlier_last);
+    Words { rank, words: listed, counted, accepted, before_counted, before_accepted }
 }
 
 fn rated(sum: f64, words: u32) -> Option<f64> {
@@ -252,6 +391,62 @@ mod tests {
         assert_eq!(step(Span::Week, date("2026-12-09"), 1, today), today, "not into a week that has not begun");
         // Further than the calendar goes: the day stays where it is.
         assert_eq!(step(Span::Year, date("2026-12-09"), i32::MIN, today), date("2026-12-09"));
+    }
+
+    fn word(name: &str, days: &[(&str, u32, u32, u32)]) -> WordStanding {
+        let days: Vec<crate::history::WordDay> = days
+            .iter()
+            .map(|&(date, said, weak, tries)| crate::history::WordDay {
+                date: date.into(),
+                engine: "pronunciada".into(),
+                word: name.into(),
+                said,
+                weak,
+                tries,
+                rating_sum: 0.9 * f64::from(tries),
+                best: (tries > 0).then_some(0.9),
+                last: (tries > 0).then_some(0.9),
+            })
+            .collect();
+        crate::history::standing("pronunciada", &days, &[], "2026-12-10", 10, 0.85).words.remove(0)
+    }
+
+    #[test]
+    fn a_stretchs_words_are_measured_by_speech_alone_against_the_stretch_before() {
+        let history = [
+            // Weak most often, and better than the week before.
+            word("kind", &[("2026-12-01", 10, 6, 0), ("2026-12-08", 9, 3, 2)]),
+            // Worse, and never practised: it is listed all the same.
+            word("like", &[("2026-12-02", 20, 2, 0), ("2026-12-09", 10, 2, 0)]),
+            // Too little before it to say which way it went.
+            word("settings", &[("2026-12-03", 1, 1, 0), ("2026-12-09", 4, 3, 0)]),
+            // Practised this week and not said: practice alone is not on the list.
+            word("thorough", &[("2026-12-01", 3, 3, 0), ("2026-12-08", 0, 0, 5)]),
+        ];
+        let mut spoken = days();
+        spoken[0].spoken = Some((200, 170));
+        spoken[2].spoken = Some((300, 270));
+        let week = |rank| words(Span::Week, date("2026-12-09"), date("2026-12-10"), &history, &spoken, Weekday::Mon, rank);
+
+        let weakest = week(WordRank::Weakest);
+        let names = |listed: &Words| listed.words.iter().map(|word| word.word.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&weakest), ["kind", "settings", "like"], "by the times weak, then by the times said");
+        let kind = &weakest.words[0];
+        assert_eq!((kind.said, kind.weak, kind.before_said, kind.before_weak, kind.practised), (9, 3, 10, 6, true));
+        assert!((kind.right() - 6.0 / 9.0).abs() < 1e-9 && (kind.before().unwrap() - 0.4).abs() < 1e-9);
+        assert!(kind.change().unwrap() > 0.26);
+        let settings = &weakest.words[1];
+        assert_eq!((settings.right(), settings.before(), settings.practised), (0.25, None, false), "said once before: nothing to compare");
+        assert_eq!((weakest.counted, weakest.accepted, weakest.before_counted, weakest.before_accepted), (300, 270, 200, 170));
+
+        assert_eq!(names(&week(WordRank::Changed)), ["kind", "like", "settings"], "the furthest moved first, either way");
+
+        // A day against the day before, and a stretch nothing was said in.
+        let day = words(Span::Day, date("2026-12-09"), date("2026-12-10"), &history, &spoken, Weekday::Mon, WordRank::Weakest);
+        assert_eq!(names(&day), ["settings", "like"]);
+        assert_eq!(day.words[1].before(), None, "nothing was said the day before");
+        let empty = words(Span::Week, date("2026-11-18"), date("2026-12-10"), &history, &spoken, Weekday::Mon, WordRank::Weakest);
+        assert!(empty.words.is_empty() && empty.counted == 0);
     }
 
     #[test]

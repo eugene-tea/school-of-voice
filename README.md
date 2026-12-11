@@ -102,14 +102,15 @@ best). No recording and no sentence is part of it.
   better than the evening. The day's number is kept until you clear the history, so the
   chart goes back as far as you have used the app; the hours of a day go with its
   recordings.
-- **Today:** how many words you practised, against a daily goal (10 unless you change it).
-- **Days in a row** on which the goal was met, and the longest run so far.
-- **The words by their stage:** how many are mastered and how many getting better, and the
-  words that moved, each with what moved it. *To start*: weak in your speech, never
-  practised. *In the works*. *Getting better*: the last day's practice beats the days
-  before it, or the word came out right in your speech after practice. *Slipping*: the
-  opposite, or clean in practice and weak again in a meeting. *Mastered*: clean on the last
-  two days you practised it, and not weak in your speech since.
+- **Your words**, for the same stretch as the chart: every word of your history that you
+  said in it, the ones that came out weak most often first, 20 at a time. Each has an
+  arrow from how often it came out right in the stretch before (out of 100) to how often
+  in this one, so a word getting better points right and one getting worse points left.
+  A word said fewer than three times on either side has a ring where it stands and no
+  arrow. A small dot after a word says you practised it in the stretch: where you put
+  your attention, next to what it did. The list can also be ordered by how far the words
+  moved. Practice has no number here: a word said well for the microphone is not yet a
+  word said well. A click on a word opens its page.
 
 Two measures run side by side. Practice is the rating of a try. Speech is what the nightly
 run found the next day: the same words, looked for again in what you really said. A word's

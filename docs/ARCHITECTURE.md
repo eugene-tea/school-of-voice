@@ -492,10 +492,16 @@ the one to work on marked, how that sound is made, and the sentences it was said
   whatever the stretch (forty points under a fluent voice to 100), coloured by
   `ScorerKind::grade` from the system's red through orange and yellow to its green, with a
   dashed line at a fluent voice. The span is a setting; a day by the hour opens on the
-  newest day that has a rating, since today's speech is rated tonight. Then four numbers
-  (today's words against the goal with the system's round gauge, the days in a row, the
-  words mastered, the words getting better) and the words that moved, each with what
-  moved it ("report: 71 → 84", "weak again in your speech on 11 Dec"). A word's page ends
+  newest day that has a rating, since today's speech is rated tonight. Then the words of the
+  same stretch (`trend::words`, worded by `report_model::words_part`): every word of the
+  history said in it, by the times it came out weak or by how far it moved, 20 and then
+  20 more. A row is a button with the word, a dot if it was practised in the stretch, an
+  arrow (`chart::MoveView`) from the share that came out right in the stretch before to
+  the share in this one, and the count behind it. Fewer than three times said on either
+  side is a ring and no arrow (`trend::ENOUGH`). Speech is the only measure on the page:
+  practice is a mark of where the person put their attention, and counts for nothing. A
+  word opened from the list stays under Summary in the sidebar, as one opened from the
+  bookmarks stays under Bookmarks. A word's page ends
   with its history: its stage, a chart of its last 30 days, and what speech said after
   the last practice. The chart has a slot for every day up to today: a bar where the word
   was said, as high as the share of the times it came out right (`WordDay::right`), and

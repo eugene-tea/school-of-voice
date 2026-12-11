@@ -67,6 +67,9 @@ pub struct Settings {
     /// The order the bookmarked words are listed in.
     #[serde(deserialize_with = "known")]
     pub bookmarks_order: crate::history::WordOrder,
+    /// The order the Summary lists a stretch's words in.
+    #[serde(deserialize_with = "known")]
+    pub words_rank: crate::trend::WordRank,
 }
 
 impl Default for Settings {
@@ -94,6 +97,7 @@ impl Default for Settings {
             text_size: 0,
             speech_span: crate::trend::Span::default(),
             bookmarks_order: crate::history::WordOrder::default(),
+            words_rank: crate::trend::WordRank::default(),
         }
     }
 }
@@ -271,10 +275,11 @@ mod tests {
 
     #[test]
     fn a_choice_a_newer_build_wrote_reads_as_the_default_and_the_rest_still_loads() {
-        let stored = r#"{"speech_span":"decade","bookmarks_order":"newest","scorer":7,"record_meetings":true}"#;
+        let stored = r#"{"speech_span":"decade","bookmarks_order":"newest","words_rank":"loudest","scorer":7,"record_meetings":true}"#;
         let settings: Settings = serde_json::from_str(stored).unwrap();
         assert_eq!(settings.speech_span, crate::trend::Span::default());
         assert_eq!(settings.bookmarks_order, crate::history::WordOrder::default());
+        assert_eq!(settings.words_rank, crate::trend::WordRank::default());
         assert_eq!(settings.scorer, ScorerKind::default());
         assert!(settings.record_meetings);
 

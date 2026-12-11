@@ -10,7 +10,9 @@ where it stands and how to report a barrier.
   says so, and the day's row has a **Choose the day** menu. On a word's page each button
   is called by the words on it and adds what it does; the play button of a sentence names
   its sentence. A word's chart reads as two sentences, one for speech and one for
-  practice: over how many days, and the first and the last value. Each number of the Summary reads as one line with what it counts.
+  practice: over how many days, and the first and the last value. Each word of the Summary's list is a button that says the whole row: how often the word came out
+  right, whether that is up or down and from what, how often it was weak, and whether it
+  was practised.
   The chart of speech says its stretch, its average and its lowest and highest bar; its
   choice of Day, Week, Month and Year and the choice of order on the Bookmarks page are
   radio groups with names, and each word of that page is a button that says the word and
@@ -46,7 +48,8 @@ where it stands and how to report a barrier.
 - **Without colour.** Nothing is told by colour alone. The four states of the menu bar
   item differ by shape. The sound to work on is heavier and underlined. The levels are
   named. The red-to-green bars of a chart repeat their own height, in a word's chart
-  speech is bars and practice a line with dots, and the
+  speech is bars and practice a line with dots, an arrow of the Summary's words points
+  the way the word went and is green or red besides, and the
   dot beside a bookmarked word repeats the number after it.
 - **Text size.** The report's page has its own smaller and larger text, from 0.8 to 1.6
   times the usual size, and keeps what was chosen.

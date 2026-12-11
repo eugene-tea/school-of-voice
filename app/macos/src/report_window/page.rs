@@ -6,19 +6,19 @@
 use objc2::rc::Retained;
 use objc2::{AnyThread, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSColor, NSControlSize, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightRegular,
-    NSFontWeightSemibold, NSImageSymbolConfiguration, NSLayoutAttribute, NSLineBreakMode, NSProgressIndicator,
-    NSProgressIndicatorStyle, NSSegmentedControl, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
+    NSAccessibility, NSButton, NSColor, NSControlSize, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
+    NSFontWeightRegular, NSFontWeightSemibold, NSImageSymbolConfiguration, NSLayoutAttribute, NSLineBreakMode,
+    NSSegmentedControl, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSInteger, NSMutableAttributedString, NSRange};
 use sov_core::engine::ScorerKind;
 use sov_core::paths::local_time;
-use sov_core::trend::Span;
+use sov_core::trend::{Span, WordRank};
 use sov_core::{UnixMillis, history};
 
 use crate::chart::{self, ChartView};
 use crate::practice::Outcome;
-use crate::report_model::{self, Glossary, Page, Section, Sentence, Speech, Tile};
+use crate::report_model::{self, Glossary, Page, Section, Sentence, Speech, WordRow, WordsPart};
 
 use super::Controller;
 use super::parts::{
@@ -116,8 +116,8 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
     if let Some(glossary) = &page.glossary {
         glossary_part(&column, glossary);
     }
-    if !page.tiles.is_empty() {
-        column.add_wide(&tiles(mtm, &page.tiles), 4.0);
+    if let Some(words) = &page.words {
+        words_part(&column, words);
     }
     buttons(&column, shown);
     if page.practice.is_some() {
@@ -322,56 +322,97 @@ fn glossary_line(mtm: MainThreadMarker, controller: &Controller, words: &[report
     line
 }
 
-/// The numbers of the Summary, side by side: each large, with what it counts under
-/// it. A number that is a part of a goal has the system's round gauge beside it.
-fn tiles(mtm: MainThreadMarker, tiles: &[Tile]) -> Retained<NSStackView> {
-    let row = NSStackView::new(mtm);
-    row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-    row.setAlignment(NSLayoutAttribute::Top);
-    row.setDistribution(objc2_app_kit::NSStackViewDistribution::FillEqually);
-    row.setSpacing(12.0);
-    for tile in tiles {
-        let column = NSStackView::new(mtm);
-        column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-        column.setAlignment(NSLayoutAttribute::Leading);
-        column.setSpacing(2.0);
-        let value = NSTextField::labelWithString(&ns(&tile.value), mtm);
-        // SAFETY: a constant of AppKit.
-        value.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(24.0, unsafe { NSFontWeightSemibold })));
-        value.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        match tile.part {
-            Some(part) => {
-                let gauge = NSProgressIndicator::new(mtm);
-                gauge.setStyle(NSProgressIndicatorStyle::Spinning);
-                gauge.setControlSize(NSControlSize::Small);
-                gauge.setIndeterminate(false);
-                gauge.setMinValue(0.0);
-                gauge.setMaxValue(1.0);
-                gauge.setDoubleValue(part);
-                // The number beside it says the same; twice is once too often for VoiceOver.
-                gauge.setAccessibilityElement(false);
-                column.addArrangedSubview(&row_of(mtm, &[&**value as &NSView, &**gauge as &NSView], 8.0, NSLayoutAttribute::CenterY));
-            }
-            None => column.addArrangedSubview(&value),
-        }
-        let label = heading(mtm, &tile.label);
-        label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        column.addArrangedSubview(&label);
-        let detail = NSTextField::wrappingLabelWithString(&ns(&tile.detail), mtm);
-        detail.setFont(Some(&NSFont::systemFontOfSize(11.0)));
-        detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        column.addArrangedSubview(&detail);
-        // One thing to VoiceOver, read as a line of text: "3 days in a row. Longest: 5 days."
-        for part in column.arrangedSubviews().iter() {
-            hide_from_voiceover(&part);
-        }
-        column.setAccessibilityElement(true);
-        // SAFETY: a constant of AppKit.
-        column.setAccessibilityRole(Some(unsafe { objc2_app_kit::NSAccessibilityStaticTextRole }));
-        column.setAccessibilityLabel(Some(&ns(&format!("{} {}. {}.", tile.value, tile.label, tile.detail))));
-        row.addArrangedSubview(&column);
+/// The words of the stretch the chart shows: the stretch in a line, the order, then a row
+/// for each word, and the way to more of them.
+fn words_part(column: &Column, words: &WordsPart) {
+    let mtm = column.mtm;
+    column.part("Your words");
+    column.add(&text(mtm, &words.detail, 13.0, true), 10.0);
+    if words.rows.is_empty() {
+        return;
     }
-    row
+    let names: Vec<&str> = WordRank::ALL.iter().map(|rank| report_model::rank_name(*rank)).collect();
+    let chosen = WordRank::ALL.iter().position(|rank| *rank == words.rank).unwrap_or(0);
+    column.add(&choice(mtm, column.controller, &names, chosen, sel!(rankChanged:), "The order of the words"), 8.0);
+    column.add_wide(&word_line(mtm, None, &chart::MoveView::new(mtm, chart::Move { scale: true, ..chart::Move::default() }), "", ""), 0.0);
+    for (at, row) in words.rows.iter().enumerate() {
+        column.add_wide(&word_row(mtm, column.controller, row, at), 0.0);
+    }
+    column.space(8.0);
+    if words.more > 0 {
+        let step = words.more.min(report_model::WORDS_STEP);
+        let title = format!("Show {step} More");
+        let more = button(mtm, column.controller, &title, None, sel!(moreWords:), &title);
+        more.setAccessibilityHelp(Some(&ns(&format!("{} more words were said in this stretch", words.more))));
+        column.add(&more, 10.0);
+    }
+    column.add(&text(mtm, &words.note, 11.0, true), 6.0);
+}
+
+/// One word of the list: a button that opens its page, the dot of a word that was
+/// practised, its arrow, how often it came out right and how often it was weak. The
+/// button says all of it to VoiceOver.
+fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: usize) -> Retained<NSStackView> {
+    let open = button(mtm, controller, &row.word, None, sel!(openWord:), &row.word);
+    open.setBordered(false);
+    // In the colour of text: a button without a frame would set its words in grey.
+    let title = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&row.word));
+    let whole = NSRange::new(0, title.length());
+    // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
+    unsafe {
+        title.addAttribute_value_range(NSFontAttributeName, &serif(16.0 * SCALE.get(), NSFontWeightRegular, false), whole);
+        title.addAttribute_value_range(objc2_app_kit::NSForegroundColorAttributeName, &NSColor::labelColor(), whole);
+    }
+    open.setAttributedTitle(&title);
+    open.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    open.setTag(at as NSInteger);
+    open.setAccessibilityLabel(Some(&ns(&row.spoken)));
+    open.setAccessibilityHelp(Some(&ns("Opens the word's page")));
+    let arrow = chart::MoveView::new(mtm, chart::Move { now: row.now, before: row.before, scale: false });
+    let line = word_line(mtm, Some((&open, row.practised)), &arrow, &row.value, &row.count);
+    line.setToolTip(Some(&ns(&row.spoken)));
+    line
+}
+
+/// A line of the list of words, in columns of one width down the list: the word with its
+/// dot after it, the arrow, the number and the count. Without a word it heads the list.
+fn word_line(mtm: MainThreadMarker, word: Option<(&NSButton, bool)>, arrow: &chart::MoveView, value: &str, count: &str) -> Retained<NSStackView> {
+    let scale = SCALE.get();
+    let dot = NSTextField::labelWithString(&ns(if word.is_some_and(|(_, practised)| practised) { "●" } else { "" }), mtm);
+    dot.setFont(Some(&NSFont::systemFontOfSize(6.0)));
+    dot.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    // The word and its dot stay together at the leading edge of their column.
+    let filler = NSView::new(mtm);
+    filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+    let name = match word {
+        Some((open, _)) => {
+            open.setContentCompressionResistancePriority_forOrientation(250.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+            row_of(mtm, &[open, &dot, &filler], 5.0, NSLayoutAttribute::CenterY)
+        }
+        None => row_of(mtm, &[&filler], 0.0, NSLayoutAttribute::CenterY),
+    };
+    let number = NSTextField::labelWithString(&ns(value), mtm);
+    // SAFETY: a constant of AppKit.
+    number.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(13.0 * scale, unsafe { NSFontWeightMedium })));
+    number.setAlignment(objc2_app_kit::NSTextAlignment::Right);
+    let counted = NSTextField::labelWithString(&ns(count), mtm);
+    counted.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(11.0 * scale, 0.0)));
+    counted.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    counted.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    for part in [&**dot as &NSView, &**number as &NSView, &**counted as &NSView] {
+        // The word's button says the row.
+        hide_from_voiceover(part);
+    }
+    let line = row_of(mtm, &[&name, arrow, &number, &counted], 8.0, NSLayoutAttribute::CenterY);
+    arrow.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+    activate(&[
+        name.widthAnchor().constraintEqualToConstant(140.0 * scale),
+        arrow.heightAnchor().constraintEqualToConstant(chart::MOVE_HEIGHT),
+        arrow.widthAnchor().constraintGreaterThanOrEqualToConstant(120.0),
+        number.widthAnchor().constraintEqualToConstant(30.0 * scale),
+        counted.widthAnchor().constraintEqualToConstant(96.0 * scale),
+    ]);
+    line
 }
 
 /// Two rows of buttons. To listen: the Mac's voice and the person's own, out of what they

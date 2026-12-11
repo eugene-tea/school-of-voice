@@ -125,13 +125,15 @@ struct State {
     query: String,
     /// The places visited, for back and forward.
     trail: Trail,
-    /// A word opened from the page of bookmarks: the list stays on Bookmarks while the
-    /// page is the word's.
+    /// A word opened from the page of bookmarks or from the Summary's list of words: the
+    /// sidebar stays on that row while the page is the word's.
     opened: Option<String>,
     /// A day in the stretch the chart of speech shows, and whether the chart has been put
     /// on a day worth opening on since its span was chosen.
     speech_anchor: chrono::NaiveDate,
     speech_settled: bool,
+    /// How many of the Summary's words are shown.
+    words_shown: usize,
     /// The best try kept of the page's word.
     best: Option<BestTry>,
     /// The list, as its two tables show it, and the row of it that is chosen.
@@ -374,8 +376,10 @@ define_class!(
             let Some(table) = sender.and_then(|sender| sender.downcast_ref::<NSTableView>()) else { return };
             let clicked = usize::try_from(table.clickedRow()).ok().map(|row| row + first_row(table) as usize);
             let closed = with_state(|state| {
-                let on_bookmarks = clicked.is_some() && clicked == Some(state.selected) && state.rows.get(state.selected) == Some(&Row::Bookmarks);
-                (on_bookmarks && state.opened.take().is_some()).then(|| state.player.stop())
+                let on_its_page = clicked.is_some()
+                    && clicked == Some(state.selected)
+                    && matches!(state.rows.get(state.selected), Some(Row::Bookmarks | Row::Summary));
+                (on_its_page && state.opened.take().is_some()).then(|| state.player.stop())
             })
             .flatten();
             if closed.is_some() {
@@ -384,12 +388,18 @@ define_class!(
             }
         }
 
-        /// A word of the page of bookmarks: the button's tag is its place among them.
+        /// A word of the page of bookmarks or of the Summary's list: the button's tag is
+        /// its place among them.
         #[unsafe(method(openWord:))]
         fn open_word(&self, sender: Option<&AnyObject>) {
             let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
             let opened = with_state(|state| {
-                let word = state.page.glossary.as_ref()?.words().nth(usize::try_from(tag).ok()?)?.word.clone();
+                let at = usize::try_from(tag).ok()?;
+                let word = match (&state.page.glossary, &state.page.words) {
+                    (Some(glossary), _) => glossary.words().nth(at)?.word.clone(),
+                    (None, Some(words)) => words.rows.get(at)?.word.clone(),
+                    (None, None) => return None,
+                };
                 state.opened = Some(word);
                 state.player.stop();
                 Some(())
@@ -413,6 +423,27 @@ define_class!(
             show_page(self.mtm());
         }
 
+        /// The order of the Summary's words: the segment chosen.
+        #[unsafe(method(rankChanged:))]
+        fn rank_changed(&self, sender: Option<&AnyObject>) {
+            let Some(chosen) = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).map(|control| control.selectedSegment()) else { return };
+            let Some(rank) = usize::try_from(chosen).ok().and_then(|at| trend::WordRank::ALL.get(at).copied()) else { return };
+            with_state(|state| {
+                state.settings.words_rank = rank;
+                state.words_shown = report_model::WORDS_STEP;
+                (state.save)(Box::new(move |settings| settings.words_rank = rank));
+            });
+            show_page(self.mtm());
+        }
+
+        /// More of the Summary's words.
+        #[unsafe(method(moreWords:))]
+        fn more_words(&self, _sender: Option<&AnyObject>) {
+            with_state(|state| state.words_shown += report_model::WORDS_STEP);
+            // The button asked for a page it is not on: it is let go of once its action is over.
+            after_the_click(show_page);
+        }
+
         /// How much time the chart of speech holds: the segment chosen.
         #[unsafe(method(spanChanged:))]
         fn span_changed(&self, sender: Option<&AnyObject>) {
@@ -421,6 +452,7 @@ define_class!(
             with_state(|state| {
                 state.settings.speech_span = span;
                 state.speech_settled = false;
+                state.words_shown = report_model::WORDS_STEP;
                 (state.save)(Box::new(move |settings| settings.speech_span = span));
             });
             show_page(self.mtm());
@@ -433,6 +465,7 @@ define_class!(
             with_state(|state| {
                 let today = local_time(now_ms()).date_naive();
                 state.speech_anchor = trend::step(state.settings.speech_span, state.speech_anchor, if later { 1 } else { -1 }, today);
+                state.words_shown = report_model::WORDS_STEP;
             });
             show_page(self.mtm());
         }
@@ -608,6 +641,19 @@ fn speech_of(state: &State, standing: &Standing) -> Option<Speech> {
     Some(report_model::speech(&trend, report_model::engine_of(standing, state.settings.scorer), &hour_name, state.settings.retention_days, rated_ever))
 }
 
+/// The words of the stretch the chart of speech is on. None while no history of words is
+/// kept: then there is no word to follow.
+fn words_of(state: &State, standing: &Standing) -> Option<report_model::WordsPart> {
+    if standing.words.is_empty() {
+        return None;
+    }
+    let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
+    let span = state.settings.speech_span;
+    let anchor = state.speech_anchor.min(today);
+    let words = trend::words(span, anchor, today, &standing.words, &standing.days, week_start(), state.settings.words_rank);
+    Some(report_model::words_part(&words, span, state.words_shown))
+}
+
 /// A day and a time of day, for a sentence among those of many days.
 fn day_clock(at: UnixMillis) -> String {
     format!("{}, {}", local_time(at).format("%-d %b"), crate::app::clock(at))
@@ -648,13 +694,14 @@ fn page_now(state: &State) -> Page {
     let row = state.rows.get(state.selected).copied();
     let word = row
         .and_then(|row| report_model::row_word(state.report.as_ref(), &state.lists, row))
-        .or_else(|| state.opened.clone().filter(|_| row == Some(Row::Bookmarks)));
+        .or_else(|| state.opened.clone().filter(|_| matches!(row, Some(Row::Bookmarks | Row::Summary))));
     match (&state.report, row, word) {
         (_, Some(Row::Summary), _) => match &state.standing {
             Some(standing) => {
                 let kept = report_model::engine_of(standing, scorer);
                 let mut page = report_model::summary_page(standing, kept, scorer, state.settings.keep_history);
                 page.speech = speech_of(state, standing);
+                page.words = words_of(state, standing);
                 page
             }
             None => Page::default(),
@@ -732,6 +779,7 @@ fn place_now(state: &State) -> Option<Place> {
     let row = *state.rows.get(state.selected)?;
     let target = match (&state.opened, row) {
         (Some(word), Row::Bookmarks) => Target::Marked(word.clone()),
+        (Some(word), Row::Summary) => Target::Listed(word.clone()),
         _ => report_model::target_of(state.report.as_ref(), &state.lists, row)?,
     };
     Some(Place { date: state.report.as_ref().map(|report| report.date.clone()), query: state.query.clone(), target })
@@ -836,7 +884,7 @@ fn go(mtm: MainThreadMarker, place: Place) {
     let found = with_state(|state| {
         let row = report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &place.target)?;
         let opened = match &place.target {
-            Target::Marked(word) => Some(word.clone()),
+            Target::Marked(word) | Target::Listed(word) => Some(word.clone()),
             _ => None,
         };
         if row != state.selected || opened != state.opened {
@@ -1506,6 +1554,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         opened: None,
         speech_anchor: local_time(now_ms()).date_naive(),
         speech_settled: false,
+        words_shown: report_model::WORDS_STEP,
         best: None,
         report: None,
         rows: Vec::new(),
