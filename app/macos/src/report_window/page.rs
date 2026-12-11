@@ -7,8 +7,8 @@ use objc2::rc::Retained;
 use objc2::{AnyThread, sel};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSColor, NSControlSize, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
-    NSFontWeightRegular, NSFontWeightSemibold, NSImageSymbolConfiguration, NSLayoutAttribute, NSLineBreakMode,
-    NSSegmentedControl, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
+    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
+    NSLineBreakMode, NSSegmentedControl, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSInteger, NSMutableAttributedString, NSRange};
 use sov_core::engine::ScorerKind;
@@ -21,6 +21,7 @@ use crate::practice::Outcome;
 use crate::report_model::{self, Glossary, Page, Section, Sentence, Speech, WordRow, WordsPart};
 
 use super::Controller;
+use super::row::OpenRow;
 use super::parts::{
     SCALE, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, play_button, prose, raised,
     row_of, rule, sentence_line, serif, sounds_line, text,
@@ -339,7 +340,7 @@ fn words_part(column: &Column, words: &WordsPart) {
     let names: Vec<&str> = WordRank::ALL.iter().map(|rank| report_model::rank_name(*rank)).collect();
     let chosen = WordRank::ALL.iter().position(|rank| *rank == words.rank).unwrap_or(0);
     column.add(&choice(mtm, column.controller, &names, chosen, sel!(rankChanged:), "The order of the words"), 8.0);
-    column.add_wide(&word_line(mtm, None, &chart::MoveView::new(mtm, chart::Move { scale: true, ..chart::Move::default() }), "", ""), 0.0);
+    column.add_wide(&word_line(mtm, None, &chart::MoveView::new(mtm, chart::Move { scale: true, ..chart::Move::default() }), ""), 0.0);
     for (at, row) in words.rows.iter().enumerate() {
         column.add_wide(&word_row(mtm, column.controller, row, at), 0.0);
     }
@@ -354,10 +355,10 @@ fn words_part(column: &Column, words: &WordsPart) {
     column.add(&text(mtm, &words.note, 11.0, true), 6.0);
 }
 
-/// One word of the list: a button that opens its page, the dot of a word that was
-/// practised, its arrow, how often it came out right and how often it was weak. The
-/// button says all of it to VoiceOver.
-fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: usize) -> Retained<NSStackView> {
+/// One word of the list: its name, the dot of a word that was practised, its arrow and
+/// how often it came out right. The whole row opens the word's page; the name is the
+/// button that does it, and says the row to VoiceOver.
+fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: usize) -> Retained<OpenRow> {
     let open = button(mtm, controller, &row.word, None, sel!(openWord:), &row.word);
     open.setBordered(false);
     // In the colour of text: a button without a frame would set its words in grey.
@@ -374,14 +375,16 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
     open.setAccessibilityLabel(Some(&ns(&row.spoken)));
     open.setAccessibilityHelp(Some(&ns("Opens the word's page")));
     let arrow = chart::MoveView::new(mtm, chart::Move { now: row.now, before: row.before, scale: false });
-    let line = word_line(mtm, Some((&open, row.practised)), &arrow, &row.value, &row.count);
-    line.setToolTip(Some(&ns(&row.spoken)));
-    line
+    let line = word_line(mtm, Some((&open, row.practised)), &arrow, &row.value);
+    let whole = OpenRow::new(mtm, &line, &open);
+    whole.setToolTip(Some(&ns(&row.spoken)));
+    whole
 }
 
 /// A line of the list of words, in columns of one width down the list: the word with its
-/// dot after it, the arrow, the number and the count. Without a word it heads the list.
-fn word_line(mtm: MainThreadMarker, word: Option<(&NSButton, bool)>, arrow: &chart::MoveView, value: &str, count: &str) -> Retained<NSStackView> {
+/// dot after it, the arrow, the number, and the mark of a row that opens. Without a word
+/// it heads the list.
+fn word_line(mtm: MainThreadMarker, word: Option<(&NSButton, bool)>, arrow: &chart::MoveView, value: &str) -> Retained<NSStackView> {
     let scale = SCALE.get();
     let dot = NSTextField::labelWithString(&ns(if word.is_some_and(|(_, practised)| practised) { "●" } else { "" }), mtm);
     dot.setFont(Some(&NSFont::systemFontOfSize(6.0)));
@@ -400,22 +403,30 @@ fn word_line(mtm: MainThreadMarker, word: Option<(&NSButton, bool)>, arrow: &cha
     // SAFETY: a constant of AppKit.
     number.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(13.0 * scale, unsafe { NSFontWeightMedium })));
     number.setAlignment(objc2_app_kit::NSTextAlignment::Right);
-    let counted = NSTextField::labelWithString(&ns(count), mtm);
-    counted.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(11.0 * scale, 0.0)));
-    counted.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    counted.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    for part in [&**dot as &NSView, &**number as &NSView, &**counted as &NSView] {
+    // The mark of a row that leads somewhere, as a row of System Settings has it.
+    let leads: Retained<NSView> = match word.and_then(|_| NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("chevron.right"), None)) {
+        Some(image) => {
+            let mark = NSImageView::imageViewWithImage(&image, mtm);
+            // SAFETY: a constant of AppKit.
+            mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(10.0, unsafe { NSFontWeightSemibold })));
+            mark.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
+            Retained::into_super(Retained::into_super(mark))
+        }
+        None => NSView::new(mtm),
+    };
+    for part in [&**dot as &NSView, &**number as &NSView, &*leads] {
         // The word's button says the row.
         hide_from_voiceover(part);
     }
-    let line = row_of(mtm, &[&name, arrow, &number, &counted], 8.0, NSLayoutAttribute::CenterY);
+    let line = row_of(mtm, &[&name, arrow, &number, &leads], 8.0, NSLayoutAttribute::CenterY);
     arrow.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
     activate(&[
         name.widthAnchor().constraintEqualToConstant(140.0 * scale),
         arrow.heightAnchor().constraintEqualToConstant(chart::MOVE_HEIGHT),
         arrow.widthAnchor().constraintGreaterThanOrEqualToConstant(120.0),
-        number.widthAnchor().constraintEqualToConstant(30.0 * scale),
-        counted.widthAnchor().constraintEqualToConstant(96.0 * scale),
+        // Room for "100%".
+        number.widthAnchor().constraintEqualToConstant(44.0 * scale),
+        leads.widthAnchor().constraintEqualToConstant(10.0),
     ]);
     line
 }

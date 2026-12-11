@@ -485,9 +485,11 @@ the one to work on marked, how that sound is made, and the sentences it was said
   newest day that has a rating, since today's speech is rated tonight. Then the words of the
   same stretch (`trend::words`, worded by `report_model::words_part`): every word of the
   history said in it, by the times it came out weak or by how far it moved, 20 and then
-  20 more. A row is a button with the word, a dot if it was practised in the stretch, an
-  arrow (`chart::MoveView`) from the share that came out right in the stretch before to
-  the share in this one, and the count behind it. Fewer than three times said on either
+  20 more. A row is the word, a dot if it was practised in the stretch, an arrow
+  (`chart::MoveView`) from the share that came out right in the stretch before to the
+  share in this one, and that share as a number. The word is a button, for the keyboard
+  and VoiceOver; the row around it (`report_window/row.rs`) takes a click anywhere and
+  presses it. Fewer than three times said on either
   side is a ring and no arrow (`trend::ENOUGH`). Speech is the only measure on the page:
   practice is a mark of where the person put their attention, and counts for nothing. A
   word opened from the list stays under Summary in the sidebar, as one opened from the

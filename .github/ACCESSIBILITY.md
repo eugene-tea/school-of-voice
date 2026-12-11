@@ -12,8 +12,9 @@ where it stands and how to report a barrier.
   its sentence. A word's chart reads as a sentence: over how many days it was said, the
   first and the last value, and on how many days it was practised. A word in the sidebar
   says how often it came out right and whether it was practised. Each word of the Summary's list is a button that says the whole row: how often the word came out
-  right, whether that is up or down and from what, how often it was weak, and whether it
-  was practised.
+  right and of how many times, whether that is up or down and from what, and whether it
+  was practised. The row around the word opens the same page for a click; the light under
+  the pointer and the mark at the row's end are its picture and are not read.
   The chart of speech says its stretch, its average and its lowest and highest bar; its
   choice of Day, Week, Month and Year and the choice of order on the Bookmarks page are
   radio groups with names, and each word of that page is a button that says the word and

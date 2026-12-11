@@ -223,6 +223,13 @@ pub fn row_word(report: Option<&Report>, lists: &Lists, row: Row) -> Option<Stri
     }
 }
 
+/// The word whose page is shown while `row` is chosen: the row's own when it is a word's,
+/// or the one opened from the list of words that the Summary and the bookmarks each have,
+/// which stays under their row.
+pub fn page_word(report: Option<&Report>, lists: &Lists, row: Row, opened: Option<&str>) -> Option<String> {
+    row_word(report, lists, row).or_else(|| opened.filter(|_| matches!(row, Row::Summary | Row::Bookmarks)).map(str::to_owned))
+}
+
 /// A place the window can show and come back to.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
@@ -668,11 +675,10 @@ pub struct WordRow {
     pub before: Option<f64>,
     /// `now` as written: "67%".
     pub value: String,
-    /// What it is a share of: "6 of 9 right".
-    pub count: String,
     /// It was practised in the stretch: where the person put their attention.
     pub practised: bool,
-    /// The whole row in words, for VoiceOver.
+    /// The whole row in words, with what the share is of: for VoiceOver, and under the
+    /// pointer.
     pub spoken: String,
 }
 
@@ -722,7 +728,6 @@ pub fn words_part(words: &trend::Words, span: Span, shown: usize) -> WordsPart {
                 now,
                 before,
                 value: format!("{}%", hundred(now)),
-                count: format!("{} of {} right", word.said - word.weak.min(word.said), word.said),
                 practised: word.practised,
                 spoken: format!(
                     "{}: right {} of {}, {} of 100{moved}{}",
@@ -1662,6 +1667,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_word_opened_from_the_summary_or_the_bookmarks_has_its_page_under_their_row() {
+        let none = Lists::default();
+        for row in [Row::Summary, Row::Bookmarks] {
+            assert_eq!(page_word(None, &none, row, Some("kind")).as_deref(), Some("kind"), "{row:?}");
+            assert_eq!(page_word(None, &none, row, None), None, "{row:?}: nothing opened, the row's own page");
+        }
+        assert_eq!(page_word(None, &none, Row::Day, Some("kind")), None, "the day's page opens no word");
+    }
+
     fn lists(bookmarks: &[&str]) -> Lists {
         Lists { bookmarks: bookmarks.iter().map(|word| (*word).to_owned()).collect(), found: None }
     }
@@ -1965,7 +1980,7 @@ mod tests {
         assert_eq!(part.detail, "87 of every 100 words came out right in the day, 81 in the day before.");
         assert_eq!((part.rows.len(), part.more), (2, 1), "as many as asked for, and how many are left");
         let kind = &part.rows[0];
-        assert_eq!((kind.value.as_str(), kind.count.as_str(), kind.practised), ("67%", "6 of 9 right", true));
+        assert_eq!((kind.value.as_str(), kind.practised), ("67%", true));
         assert_eq!(kind.before.map(hundred), Some(54));
         assert_eq!(kind.spoken, "kind: right 6 of 9 times, 67 of 100, up from 54 in the day before; practised in the day");
         assert_eq!(part.rows[1].spoken, "like: right 16 of 21 times, 76 of 100, down from 85 in the day before");

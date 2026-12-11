@@ -107,7 +107,7 @@ their ratings). No recording and no sentence is part of it.
   A word said fewer than three times on either side has a ring where it stands and no
   arrow. A small dot after a word says you practised it in the stretch: where you put
   your attention, next to what it did. The list can also be ordered by how far the words
-  moved. Practice has no number here: a word said well for the microphone is not yet a
+  moved. A click on a word's row opens the word's page. Practice has no number here: a word said well for the microphone is not yet a
   word said well. A click on a word opens its page.
 
 Two things are kept and never mixed. Speech is what the nightly run found: the same words,

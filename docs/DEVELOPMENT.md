@@ -201,8 +201,9 @@ What this taught on 12-07, on the first four real clips:
       Month and Year and goes to the stretch before and after, and **Your words** under it
       follows: the words said in that stretch, each with its arrow or its ring, a dot
       after the ones practised in it. **Changed Most** puts the furthest moved first,
-      **Show 20 More** lengthens the list, a click on a word opens its page with Summary
-      still chosen in the sidebar, and Back returns to the list. In dark mode nothing is
+      **Show 20 More** lengthens the list. A row is lit under the pointer; a click
+      anywhere on it opens the word's page from its top, with Summary still chosen in the
+      sidebar, and Back returns to the list where it was left. In dark mode nothing is
       drawn in black on dark.
 - [ ] A word that was said or practised in the last 30 days opens with **In your speech**
       over its buttons: a bar for each day it was said and a dot under each day it was

@@ -22,6 +22,7 @@
 mod list;
 mod page;
 mod parts;
+mod row;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -128,6 +129,9 @@ struct State {
     /// A word opened from the page of bookmarks or from the Summary's list of words: the
     /// sidebar stays on that row while the page is the word's.
     opened: Option<String>,
+    /// How far down that page was when the word was opened from it: coming back from the
+    /// word, the list is where it was left.
+    list_at: Option<f64>,
     /// A day in the stretch the chart of speech shows, and whether the chart has been put
     /// on a day worth opening on since its span was chosen.
     speech_anchor: chrono::NaiveDate,
@@ -266,12 +270,14 @@ define_class!(
                 state.selected = row;
                 if changed {
                     state.opened = None;
+                    state.list_at = None;
                     state.player.stop();
                 }
                 changed
             });
             if changed == Some(true) {
                 show_page(self.mtm());
+                scroll_page(&views, None);
                 visit();
             }
         }
@@ -384,6 +390,7 @@ define_class!(
             .flatten();
             if closed.is_some() {
                 show_page(self.mtm());
+                back_to_the_list();
                 visit();
             }
         }
@@ -406,7 +413,11 @@ define_class!(
             })
             .flatten();
             if opened.is_some() {
+                let Some((views, _)) = views() else { return };
+                let left_at = page_offset(&views);
+                with_state(|state| state.list_at = left_at);
                 show_page(self.mtm());
+                scroll_page(&views, None);
                 visit();
             }
         }
@@ -692,10 +703,11 @@ fn show_page(mtm: MainThreadMarker) {
 fn page_now(state: &State) -> Page {
     let scorer = state.settings.scorer;
     let row = state.rows.get(state.selected).copied();
-    let word = row
-        .and_then(|row| report_model::row_word(state.report.as_ref(), &state.lists, row))
-        .or_else(|| state.opened.clone().filter(|_| matches!(row, Some(Row::Bookmarks | Row::Summary))));
+    let word = row.and_then(|row| report_model::page_word(state.report.as_ref(), &state.lists, row, state.opened.as_deref()));
     match (&state.report, row, word) {
+        // A word's page comes before its row's own: one opened from the Summary's list or
+        // from the bookmarks is shown under their row.
+        (_, Some(_), Some(word)) => page_of_word(state, &word),
         (_, Some(Row::Summary), _) => match &state.standing {
             Some(standing) => {
                 let kept = report_model::engine_of(standing, scorer);
@@ -706,8 +718,7 @@ fn page_now(state: &State) -> Page {
             }
             None => Page::default(),
         },
-        (_, Some(_), Some(word)) => page_of_word(state, &word),
-        (_, Some(Row::Bookmarks), None) => {
+        (_, Some(Row::Bookmarks), _) => {
             let order = state.settings.bookmarks_order;
             let marked = state.standing.as_ref().map(|standing| history::marked(standing, order)).unwrap_or_default();
             report_model::bookmarks_page(&marked, order)
@@ -894,7 +905,35 @@ fn go(mtm: MainThreadMarker, place: Place) {
     .flatten();
     if found.is_some() {
         refill(mtm);
+        match place.target {
+            Target::Summary | Target::Bookmarks => back_to_the_list(),
+            _ => scroll_page(&views, None),
+        }
     }
+}
+
+/// How far down the page is scrolled.
+fn page_offset(views: &Views) -> Option<f64> {
+    Some(views.page.enclosingScrollView()?.contentView().bounds().origin.y)
+}
+
+/// Shows the page from `offset` down, or from its top: a place newly come to is read
+/// from its first line, whatever the page before it was scrolled to.
+fn scroll_page(views: &Views, offset: Option<f64>) {
+    let Some(scroll) = views.page.enclosingScrollView() else { return };
+    // The new page has its height only once it is laid out.
+    views.window.layoutIfNeeded();
+    let clip = scroll.contentView();
+    let mut bounds = clip.bounds();
+    bounds.origin.y = offset.unwrap_or(-scroll.contentInsets().top);
+    clip.scrollToPoint(clip.constrainBoundsRect(bounds).origin);
+    scroll.reflectScrolledClipView(&clip);
+}
+
+/// Shows the Summary's page, or the bookmarks', where it was left for a word's.
+fn back_to_the_list() {
+    let Some((views, _)) = views() else { return };
+    scroll_page(&views, with_state(|state| state.list_at).flatten());
 }
 
 /// Back, or forward, along the places visited.
@@ -1548,6 +1587,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         query: String::new(),
         trail: Trail::default(),
         opened: None,
+        list_at: None,
         speech_anchor: local_time(now_ms()).date_naive(),
         speech_settled: false,
         words_shown: report_model::WORDS_STEP,

@@ -51,7 +51,8 @@ work.
   bookmarked: numbers only, no recording and no sentence. Under its chart, **Summary** lists the
   words you said in the same stretch, the ones weak most often first: each with an arrow
   from how often it came out right in the stretch before to how often in this one, and a
-  dot if you practised it. A word's page opens with a chart of the last 30 days: a bar for
+  dot if you practised it. A click anywhere on a word's row opens its page, and Back
+  returns to the list where you left it. A word's page opens with a chart of the last 30 days: a bar for
   how often the word came out right in each day's speech, and a dot under the days you
   practised it. Speech is the measure throughout; practice is rated where you make a try
   and is not counted, as a goal or otherwise. The history can be
