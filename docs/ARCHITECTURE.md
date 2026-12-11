@@ -61,7 +61,7 @@ app/macos            the macOS app: AppKit through objc2, and the subcommands
   report_window/       list.rs (the sidebar's two tables), page.rs (the page laid out),
                        parts.rs (the pieces both are built of)
   report_model.rs      what the window says, as plain data and plain words
-  chart.rs             a chart: a line or bars, drawn from plain data
+  chart.rs             a chart: bars, and a line over them, drawn from plain data
   settings_window.rs   the Settings window: a toolbar of panes
   form.rs              that window's rows: a title, an explanation, a control
   sound.rs             playing a stretch of a clip; the Mac's voice
@@ -485,17 +485,22 @@ the one to work on marked, how that sound is made, and the sentences it was said
   (today's words against the goal with the system's round gauge, the days in a row, the
   words mastered, the words getting better) and the words that moved, each with what
   moved it ("report: 71 → 84", "weak again in your speech on 11 Dec"). A word's page ends
-  with its history: its stage, its practice by the day as a chart, and what speech said
-  after the last practice. A word of the history that is not in the day's list has a page
+  with its history: its stage, a chart of its last 30 days, and what speech said after
+  the last practice. The chart has a slot for every day up to today: a bar where the word
+  was said, as high as the share of the times it came out right (`WordDay::right`), and
+  over the bars a line through each day's best practice try. Speech is a count of verdicts
+  and practice a rating, so they are two kinds of mark and a line under the chart says
+  which is which; both come from the history, and nothing more is kept for it. A word of the history that is not in the day's list has a page
   of its own, with Hear It and Practice.
 - **The words to practise again** are fixed when a day is opened: a word practised a
   moment ago would otherwise leave the list under the person who is on its page.
-- **A chart** (`chart.rs`) is a view that draws plain data: a line with a dot at each day
-  that has a value, or bars; a day with nothing breaks the line. It reads without colour:
-  the scale's two ends, the level to reach (dashed) and the newest value are written as
-  numbers, and VoiceOver gets the chart as one sentence. It is drawn in the accent colour
-  and the label colours, so light and dark are AppKit's. A chart may name its slots (the
-  days of a week) and colour each bar by its value; then a chart of up to twelve bars has
+- **A chart** (`chart.rs`) is a view that draws plain data: a bar for each day that has a
+  value and, where there is a second measure of the same days, a line over the bars with
+  a dot at each day that has one. It reads without colour: the scale's two ends, the level
+  to reach (dashed) and the line's newest value are written as numbers, and VoiceOver gets
+  the chart in a sentence for each measure. It is drawn in system colours, the line in the
+  colour of text, so light and dark are AppKit's. A chart names some of its slots (the
+  days of a week) and may colour each bar by its value; a chart of up to twelve bars has
   each value written over its bar, so the colour only repeats a number.
 
 What the window says is decided in `report_model.rs`, as plain data, and tested there; the
@@ -563,8 +568,9 @@ window into a PNG without showing it.
   `validateMenuItem:`). The other buttons are standard controls, reached with Full
   Keyboard Access.
 - **Colours** are the system's dynamic ones, resolved when drawn, so light, dark and
-  Increase Contrast need no code; the one exception is a chart, which draws its values in
-  the colour of text under Increase Contrast because an accent colour can be pale. The grey
+  Increase Contrast need no code; the one exception is a chart whose bars are not coloured
+  by their value, which draws them in the colour of text under Increase Contrast because an
+  accent colour can be pale. The grey
   of a sidebar heading is AppKit's own (it colours a group row itself).
 - **Motion.** The one animation is the Settings window's change of height, and it is
   skipped with Reduce Motion.

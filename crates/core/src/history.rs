@@ -90,6 +90,12 @@ impl WordDay {
         (self.tries > 0).then(|| self.rating_sum / f64::from(self.tries))
     }
 
+    /// The day's speech of the word: the share of the times it was said that it came out
+    /// right. A verdict counted, where the practice's is a rating.
+    pub fn right(&self) -> Option<f64> {
+        (self.said > 0).then(|| f64::from(self.said - self.weak.min(self.said)) / f64::from(self.said))
+    }
+
     /// How much there is behind the row: what decides between two copies of one day.
     fn evidence(&self) -> u32 {
         self.said + self.tries
@@ -882,6 +888,13 @@ mod tests {
 
     fn stage_of(rows: &[WordDay]) -> Stage {
         standing(ENGINE, rows, &[], "2026-12-20", 10, CLEAN).words[0].stage
+    }
+
+    #[test]
+    fn a_days_speech_of_a_word_is_the_share_that_came_out_right() {
+        assert_eq!(spoken("2026-12-09", "never", 4, 1).right(), Some(0.75));
+        assert_eq!(spoken("2026-12-09", "never", 2, 2).right(), Some(0.0), "weak every time is a day with a value");
+        assert_eq!(tried("2026-12-09", "never", &[0.9]).right(), None, "not said that day");
     }
 
     #[test]

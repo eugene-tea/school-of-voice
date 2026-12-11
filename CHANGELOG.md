@@ -49,7 +49,9 @@ work.
 - **Progress over weeks.** A history of each word that gave trouble, was practised or is
   bookmarked: numbers only, no recording and no sentence. **Summary** shows today's words
   against a daily goal, the days in a row and each word's stage from *to start* to
-  *mastered*; a word's page has a chart of its practice by the day. The history can be
+  *mastered*; a word's page has a chart of the last 30 days, with a bar for how often the
+  word came out right in each day's speech and a line through each day's best practice
+  try. The history can be
   turned off and cleared, and a copy can be kept in your own iCloud Drive if you turn that
   on.
 - **The menu bar item** is the ring of the app icon's θ, and shows by what is inside it

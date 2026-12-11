@@ -9,8 +9,8 @@ where it stands and how to report a barrier.
   three rows that stay in sight, and the list under them that scrolls. A bookmarked word
   says so, and the day's row has a **Choose the day** menu. On a word's page each button
   is called by the words on it and adds what it does; the play button of a sentence names
-  its sentence. A chart reads as one sentence: what it shows, over how many days, its
-  first and last value. Each number of the Summary reads as one line with what it counts.
+  its sentence. A word's chart reads as two sentences, one for speech and one for
+  practice: over how many days, and the first and the last value. Each number of the Summary reads as one line with what it counts.
   The chart of speech says its stretch, its average and its lowest and highest bar; its
   choice of Day, Week, Month and Year and the choice of order on the Bookmarks page are
   radio groups with names, and each word of that page is a button that says the word and
@@ -39,13 +39,14 @@ where it stands and how to report a barrier.
 - **Voice Control.** A button is called by the words on it ("Click Practice").
 - **Light and dark.** Every colour is one of the system's, so each window follows the
   appearance of the Mac.
-- **Increase Contrast.** The system's greys darken, and the charts are drawn in the colour
-  of text in place of the accent colour.
+- **Increase Contrast.** The system's greys darken. A chart's line and numbers are in the
+  colour of text in any case.
 - **Reduce Motion.** The Settings window takes the height of a pane at once. The app has
   no other animation of its own.
 - **Without colour.** Nothing is told by colour alone. The four states of the menu bar
   item differ by shape. The sound to work on is heavier and underlined. The levels are
-  named. The red-to-green bars of the chart of speech repeat their own height, and the
+  named. The red-to-green bars of a chart repeat their own height, in a word's chart
+  speech is bars and practice a line with dots, and the
   dot beside a bookmarked word repeats the number after it.
 - **Text size.** The report's page has its own smaller and larger text, from 0.8 to 1.6
   times the usual size, and keeps what was chosen.
@@ -61,10 +62,10 @@ where it stands and how to report a barrier.
 - The headings of the sidebar and the grey explanations are the system's greys, as in the
   Finder's sidebar. Without Increase Contrast they are fainter than the 4.5 to 1 that
   WCAG asks of text.
-- With a pale accent colour (yellow) the charts are faint in the light appearance, unless
-  Increase Contrast is on. In the chart of speech the yellow bars of a middling day are
-  faint there too, and in a month or a day by the hour no number is written over a bar:
-  VoiceOver's sentence gives the average, the lowest and the highest, not every bar.
+- In the charts the yellow bars of a middling day are faint in the light appearance, and
+  on a chart of more than twelve bars (a month, a day by the hour, a word's 30 days) no
+  number is written over a bar. VoiceOver's sentences do not give every bar either: the
+  average, the lowest and the highest of speech, the first and the last of a word.
 - Some controls have no menu command and are reached with Full Keyboard Access or
   VoiceOver: Hear Yourself, Hear That Try, Hear Best Try, the play button of a sentence,
   the button at the sidebar's foot that scores the clips that wait, and the choices over

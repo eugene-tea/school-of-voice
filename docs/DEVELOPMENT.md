@@ -200,8 +200,10 @@ What this taught on 12-07, on the first four real clips:
       Month and Year and goes to the stretch before and after; today's count goes up by
       one with the first try of a new word, and the gauge with it; in dark mode nothing is
       drawn in black on dark.
-- [ ] A word practised on two days has **Your history** at the foot of its page, with a
-      chart; a try that beats the word's best says so.
+- [ ] A word that was said or practised in the last 30 days has **Your history** at the
+      foot of its page, with a chart: a bar for each day it was said and a dot for each day
+      it was practised, today's dot appearing with the first try; a try that beats the
+      word's best says so.
 - [ ] A word under **Practise again** opens a page with Hear It and Practice, and stays in
       the list after it is practised.
 - [ ] Hear Yourself and Hear That Try are as loud as Hear It.

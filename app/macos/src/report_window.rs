@@ -620,11 +620,9 @@ fn page_of_word(state: &State, word: &str) -> Page {
     let db = state.db.as_ref();
     let transcript = |clip| db.and_then(|db| db.transcript(clip).ok().flatten());
     // The word's history by the engine shown, else by another that has one of it.
-    let history = state
-        .standing
-        .iter()
-        .chain(&state.elsewhere)
-        .find_map(|standing| Some((standing.word(word)?, report_model::engine_of(standing, chosen))));
+    let standings = || state.standing.iter().chain(&state.elsewhere);
+    let history = standings().find_map(|standing| Some((standing.word(word)?, report_model::engine_of(standing, chosen))));
+    let today = standings().next().map_or_else(|| local_date(now_ms()), |standing| standing.today.clone());
     let of_the_day = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == word));
     let said = match of_the_day {
         Some(focus) => Some(report_model::word_page(focus, transcript, app_name, crate::app::clock)),
@@ -634,7 +632,7 @@ fn page_of_word(state: &State, word: &str) -> Page {
                 .map(|found| report_model::found_word_page(&found, transcript, app_name, day_clock))
         }
     };
-    report_model::word_with_history(word, said, history, Engines { chosen, day: day_engine(state) })
+    report_model::word_with_history(word, said, history, Engines { chosen, day: day_engine(state) }, &today)
 }
 
 /// Fills the page on the right from the state.

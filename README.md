@@ -113,7 +113,9 @@ best). No recording and no sentence is part of it.
 
 Two measures run side by side. Practice is the rating of a try. Speech is what the nightly
 run found the next day: the same words, looked for again in what you really said. A word's
-page shows both under **Your history**, and the sidebar lists words to **practise again**:
+page shows both under **Your history**, in one chart of the last 30 days: a bar for how
+often the word came out right in each day's speech, and a line through each day's best
+practice try. The sidebar lists words to **practise again**:
 the slipping ones first, then the ones left alone longest.
 
 Nothing reminds you of any of it. The count is there when you open the report.

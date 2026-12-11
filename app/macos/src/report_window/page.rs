@@ -507,6 +507,9 @@ fn section_part(column: &Column, section: &Section) {
         activate(&[view.heightAnchor().constraintEqualToConstant(chart.height())]);
         column.add_wide(&view, 8.0);
     }
+    if let Some(note) = &section.note {
+        column.add(&text(mtm, note, 11.0, true), 6.0);
+    }
     if !section.text.is_empty() {
         column.add(&prose(mtm, &section.text, 16.0, false), 10.0);
     }

@@ -12,7 +12,7 @@ use sov_core::search::{Found, FoundSentence};
 use sov_core::sounds;
 use sov_core::trend::{Span, Trend};
 
-use crate::chart::{Chart, Kind};
+use crate::chart::Chart;
 use crate::engines::Missing;
 use crate::practice::{Attempt, Grade, Outcome, TriedSound};
 
@@ -396,6 +396,8 @@ pub struct Section {
     pub lead: Option<String>,
     /// A chart between the heading and the text.
     pub chart: Option<Chart>,
+    /// Under the chart, small: what its marks are.
+    pub note: Option<String>,
     pub text: String,
 }
 
@@ -548,7 +550,6 @@ pub fn speech(trend: &Trend, scorer: ScorerKind, hour_name: &dyn Fn(u32) -> Stri
             (Some(_), _) => format!("average of the {whole} · {} words on {}", thousands(trend.words), count(trend.days as usize, "day", "days")),
         },
         chart: Chart {
-            kind: Kind::Bars,
             // One scale for every stretch, so that a week and a year read alike.
             low: fluent - 0.4,
             high: 1.0,
@@ -645,7 +646,7 @@ pub fn bookmarks_page(marked: &[Marked], order: WordOrder, scorer: ScorerKind) -
 }
 
 fn section(heading: &str, text: impl Into<String>) -> Section {
-    Section { heading: heading.to_owned(), lead: None, chart: None, text: text.into() }
+    Section { heading: heading.to_owned(), lead: None, chart: None, note: None, text: text.into() }
 }
 
 /// One number of the Summary, with what it counts.
@@ -795,6 +796,7 @@ fn advice(word: &FocusWord) -> Section {
             heading: "The sound to work on in your speech".into(),
             lead: Some(sound_name(ipa)),
             chart: None,
+            note: None,
             text: sounds::lookup(ipa).map(|sound| sound.how).unwrap_or("Listen to it, then to yourself.").to_owned(),
         },
         Trouble::Stress => section(
@@ -1168,21 +1170,6 @@ fn spoken(name: &str, dates: &[&str], values: &[Option<f64>]) -> String {
     }
 }
 
-/// A line of ratings by the day.
-fn days_chart(name: &str, dates: &[&str], values: Vec<Option<f64>>, scale: (f64, f64), mark: Option<f64>) -> Chart {
-    Chart {
-        kind: Kind::Line,
-        low: scale.0,
-        high: scale.1,
-        mark,
-        first: dates.first().map(|date| short_day(date)).unwrap_or_default(),
-        last: dates.last().map(|date| short_day(date)).unwrap_or_default(),
-        spoken: spoken(name, dates, &values),
-        values,
-        ..Chart::default()
-    }
-}
-
 /// What moved a word into its stage, in a line: "report: 71 → 84".
 fn word_line(word: &WordStanding) -> String {
     let from_speech = |what: &str| match &word.since {
@@ -1292,9 +1279,9 @@ pub fn summary_page(standing: &Standing, scorer: ScorerKind, chosen: ScorerKind,
     page
 }
 
-/// A word's history, for its page: its stage, its practice by the day as a chart, and what
-/// practice and speech came to in words.
-fn history_section(word: &WordStanding, scorer: ScorerKind) -> Section {
+/// A word's history, for its page: its stage, its speech and its practice by the day as a
+/// chart, and what practice and speech came to in words.
+fn history_section(word: &WordStanding, scorer: ScorerKind, today: &str) -> Section {
     let practised: Vec<&history::WordDay> = word.days.iter().filter(|day| day.tries > 0).collect();
     let tries = count(word.tries as usize, "try", "tries");
     let mut text = match (practised.len(), word.first, word.latest, word.best) {
@@ -1321,14 +1308,61 @@ fn history_section(word: &WordStanding, scorer: ScorerKind) -> Section {
         };
         text.push_str(&format!(" After your last practice, on {}: {how}.", long_day(date)));
     }
-    let chart = (practised.len() > 1).then(|| {
-        let dates: Vec<&str> = practised.iter().map(|day| day.date.as_str()).collect();
-        let ratings: Vec<Option<f64>> = practised.iter().map(|day| day.rating()).collect();
-        let clean = scorer.clean_rating();
-        let scale = Chart::scale(&ratings, &[clean], 0.1);
-        days_chart("Practice by the day", &dates, ratings, scale, Some(clean))
+    let chart = word_chart(word, scorer, today);
+    let note = chart.as_ref().map(|_| {
+        format!(
+            "The bars are how often the word came out right in each day's speech, out of 100. The line is your best \
+             practice try of the day, as {} rated it; the dashed line is a clean try ({}).",
+            scorer.name(),
+            hundred(scorer.clean_rating())
+        )
     });
-    Section { heading: "Your history".into(), lead: Some(stage_name(word.stage).to_owned()), chart, text }
+    Section { heading: "Your history".into(), lead: Some(stage_name(word.stage).to_owned()), chart, note, text }
+}
+
+/// A word's chart goes back this many days: the days it is being worked on.
+const WORD_CHART_DAYS: i64 = 30;
+
+/// A word by the day, in the manner of the Summary's chart of speech: a bar for each day
+/// it was said, as high as the share of the times it came out right, and over the bars a
+/// line through each day's best practice try. Speech is a count of verdicts and practice a
+/// rating: the two are not one measure, and are drawn as two kinds of mark for it. Every
+/// day up to `today` has a slot, so that a day of practice shows where it is in the week.
+/// `None` when the word has nothing in the days shown.
+fn word_chart(word: &WordStanding, scorer: ScorerKind, today: &str) -> Option<Chart> {
+    let today = parse_day(today)?;
+    let first = word.days.iter().filter_map(|day| parse_day(&day.date)).min()?;
+    let from = first.max(today - chrono::Duration::days(WORD_CHART_DAYS - 1));
+    let dates: Vec<String> = from.iter_days().take_while(|day| *day <= today).map(|day| day.format("%Y-%m-%d").to_string()).collect();
+    let on = |date: &str| word.days.iter().find(|day| day.date == date);
+    let right: Vec<Option<f64>> = dates.iter().map(|date| on(date).and_then(history::WordDay::right)).collect();
+    let best: Vec<Option<f64>> = dates.iter().map(|date| on(date).filter(|day| day.tries > 0).and_then(|day| day.best)).collect();
+    if right.iter().chain(&best).all(Option::is_none) {
+        return None;
+    }
+    // A name under every day of a week or less; under a longer stretch, under today and
+    // each day a whole number of weeks before it.
+    let last = dates.len() - 1;
+    let ticks = (0..dates.len())
+        .filter(|slot| dates.len() <= 7 || (last - slot).is_multiple_of(7))
+        .map(|slot| (slot, short_day(&dates[slot])))
+        .collect();
+    let names: Vec<&str> = dates.iter().map(String::as_str).collect();
+    Some(Chart {
+        low: 0.0,
+        high: 1.0,
+        mark: Some(scorer.clean_rating()),
+        ticks,
+        graded: Some((0.0, 1.0)),
+        spoken: format!(
+            "{} {}",
+            spoken("Right in your speech, out of 100", &names, &right),
+            spoken("Best practice try", &names, &best)
+        ),
+        values: right,
+        line: best,
+        ..Chart::default()
+    })
 }
 
 /// The page of a bookmarked word that has no history and is not in the day's list.
@@ -1424,7 +1458,7 @@ pub fn nothing_found_page(query: &str, days: u32) -> Page {
 }
 
 /// The page of a word that is not in the day's list: one from the history, to practise again.
-fn again_page(word: &WordStanding, scorer: ScorerKind) -> Page {
+fn again_page(word: &WordStanding, scorer: ScorerKind, today: &str) -> Page {
     let summary = match (word.stage, &word.last_practised) {
         (history::Stage::ToStart, _) => format!("Weak {} of the {} times it was counted in your speech, and not practised yet.", word.weak, word.said),
         (stage, Some(date)) => format!("{}. Last practised on {}.", stage_name(stage), long_day(date)),
@@ -1435,7 +1469,7 @@ fn again_page(word: &WordStanding, scorer: ScorerKind) -> Page {
         summary,
         say: Some(word.word.clone()),
         practice: Some(word.word.clone()),
-        sections: vec![history_section(word, scorer)],
+        sections: vec![history_section(word, scorer, today)],
         ..Page::default()
     }
 }
@@ -1444,17 +1478,23 @@ fn again_page(word: &WordStanding, scorer: ScorerKind) -> Page {
 /// of its speech (the day's list, or every time it is still kept), when anything is;
 /// `history` is what the history has of it, and whose ratings those are. A word of the
 /// history alone gets the page of a word to practise again, and a word nothing is known of
-/// its name and the buttons.
-pub fn word_with_history(word: &str, said: Option<Page>, history: Option<(&WordStanding, ScorerKind)>, engines: Engines) -> Page {
+/// its name and the buttons. `today` is where the history's chart ends.
+pub fn word_with_history(
+    word: &str,
+    said: Option<Page>,
+    history: Option<(&WordStanding, ScorerKind)>,
+    engines: Engines,
+    today: &str,
+) -> Page {
     let Some((history, rated)) = history else { return said.unwrap_or_else(|| plain_word_page(word)) };
-    let mut section = history_section(history, rated);
+    let mut section = history_section(history, rated, today);
     section.text = with_whose(&section.text, rated_by(rated, engines));
     match said {
         Some(mut page) => {
             page.sections.push(section);
             page
         }
-        None => Page { sections: vec![section], ..again_page(history, rated) },
+        None => Page { sections: vec![section], ..again_page(history, rated, today) },
     }
 }
 
@@ -2002,7 +2042,7 @@ mod tests {
         assert_eq!((shown.chart.low, shown.chart.high, shown.chart.mark), (0.5, 1.0, Some(0.9)));
         let (red, green) = shown.chart.graded.unwrap();
         assert!((red - 0.6).abs() < 1e-9 && (green - 0.9).abs() < 1e-9);
-        assert!(shown.chart.tall && shown.chart.kind == Kind::Bars);
+        assert!(shown.chart.tall && shown.chart.line.is_empty());
         assert_eq!(shown.chart.spoken, "Your speech, 7 – 13 December 2026: 84 on average over 2 days. Lowest 82 (Tuesday), highest 88 (Thursday).");
         assert!((shown.grade.unwrap() - 0.8).abs() < 1e-9);
         assert!(!shown.earlier && !shown.later);
@@ -2086,7 +2126,7 @@ mod tests {
         rows.push(spoken_on("2026-12-11", "report", 2, 0));
         let standing = standing(&rows, 2);
         let report = standing.word("report").unwrap();
-        let section = history_section(report, ScorerKind::Pronunciada);
+        let section = history_section(report, ScorerKind::Pronunciada, "2026-12-11");
         assert_eq!((section.heading.as_str(), section.lead.as_deref()), ("Your history", Some("Getting better")));
         assert_eq!(
             section.text,
@@ -2094,19 +2134,52 @@ mod tests {
              it was weak 2 of the 5 times it was counted. After your last practice, on Friday, 11 December: said 2 \
              times, none of them weak."
         );
+        // Every day from the word's first to today has a slot: a bar where it was said, as
+        // high as the share that came out right, and the best try where it was practised.
         let chart = section.chart.unwrap();
-        assert_eq!((chart.values.len(), chart.first.as_str(), chart.last.as_str()), (2, "9 Dec", "10 Dec"));
+        assert_eq!(chart.values, [Some(1.0 / 3.0), None, None, Some(1.0)]);
+        assert_eq!(chart.line, [None, Some(0.72), Some(0.88), None]);
+        assert_eq!((chart.low, chart.high, chart.mark), (0.0, 1.0, Some(0.85)));
+        let names: Vec<&str> = chart.ticks.iter().map(|(_, name)| name.as_str()).collect();
+        assert_eq!(names, ["8 Dec", "9 Dec", "10 Dec", "11 Dec"]);
+        assert_eq!(
+            chart.spoken,
+            "Right in your speech, out of 100: 2 days with a value, from 33 on 8 Dec to 100 on 11 Dec. Best practice \
+             try: 2 days with a value, from 72 on 9 Dec to 88 on 10 Dec."
+        );
+        let note = section.note.unwrap();
+        assert!(note.contains("as Pronunciada rated it") && note.ends_with("a clean try (85)."), "{note}");
 
-        let once = history_section(standing.word("right").unwrap(), ScorerKind::Pronunciada);
+        let once = history_section(standing.word("right").unwrap(), ScorerKind::Pronunciada, "2026-12-11");
         assert_eq!(once.text, "Practised on one day: 2 tries, 78 on average, the best 80.");
-        assert_eq!((once.lead.as_deref(), once.chart), (Some("In the works"), None), "one day is a point, not a line");
+        let chart = once.chart.unwrap();
+        assert_eq!((once.lead.as_deref(), &chart.values, &chart.line), (Some("In the works"), &vec![None], &vec![Some(0.80)]));
 
-        let page = again_page(standing.word("thorough").unwrap(), ScorerKind::Pronunciada);
+        let page = again_page(standing.word("thorough").unwrap(), ScorerKind::Pronunciada, "2026-12-11");
+        let chart = page.sections[0].chart.as_ref().unwrap();
+        assert_eq!((&chart.values, &chart.line), (&vec![Some(0.25), None], &vec![None, None]), "said and never practised: bars alone");
         assert_eq!(page.summary, "Weak 3 of the 4 times it was counted in your speech, and not practised yet.");
         assert_eq!((page.practice.as_deref(), page.say.as_deref(), page.sounds), (Some("thorough"), Some("thorough"), None));
         assert_eq!(page.sections[0].text, "Not practised yet. In your speech it was weak 3 of the 4 times it was counted.");
-        let slipping = again_page(standing.word("version").unwrap(), ScorerKind::Pronunciada);
+        let slipping = again_page(standing.word("version").unwrap(), ScorerKind::Pronunciada, "2026-12-11");
         assert_eq!(slipping.summary, "Slipping. Last practised on Thursday, 10 December.");
+    }
+
+    #[test]
+    fn a_words_chart_goes_back_thirty_days_and_names_a_day_a_week() {
+        let rows = vec![spoken_on("2026-10-01", "report", 2, 2), spoken_on("2026-11-20", "report", 4, 1), tried("2026-12-11", "report", &[0.9])];
+        let standing = standing(&rows, 2);
+        let chart = word_chart(standing.word("report").unwrap(), ScorerKind::Pronunciada, "2026-12-11").unwrap();
+        assert_eq!(chart.values.len(), 30, "12 November to 11 December");
+        assert_eq!((chart.values[8], chart.line[29]), (Some(0.75), Some(0.9)));
+        assert_eq!(chart.values.iter().flatten().count(), 1, "the day in October is further back than the chart goes");
+        let names: Vec<(usize, &str)> = chart.ticks.iter().map(|(slot, name)| (*slot, name.as_str())).collect();
+        assert_eq!(names, [(1, "13 Nov"), (8, "20 Nov"), (15, "27 Nov"), (22, "4 Dec"), (29, "11 Dec")]);
+
+        // Nothing in the days shown: no chart, and the text says what there is.
+        let old = vec![spoken_on("2026-10-01", "report", 2, 2)];
+        let standing = self::standing(&old, 2);
+        assert_eq!(word_chart(standing.word("report").unwrap(), ScorerKind::Pronunciada, "2026-12-11"), None);
     }
 
     #[test]
@@ -2119,24 +2192,24 @@ mod tests {
         let practised = "Practised on 2 days, 4 tries: 71 on the first day and 84 on the last. Your best try: 88.";
 
         // One engine for everything on the page: the window's title has named it.
-        let plain = word_with_history("report", Some(said()), history, Engines { chosen: first, day: first });
+        let plain = word_with_history("report", Some(said()), history, Engines { chosen: first, day: first }, "2026-12-11");
         assert_eq!((plain.sections.len(), last(&plain).as_str()), (2, practised), "what to work on, then the history");
         // The history of another engine than the one chosen.
-        let borrowed = word_with_history("report", Some(said()), history, Engines { chosen: second, day: first });
+        let borrowed = word_with_history("report", Some(said()), history, Engines { chosen: second, day: first }, "2026-12-11");
         assert_eq!(last(&borrowed), format!("{practised} Rated by Pronunciada: OpenPronounce has not rated this word yet."));
         // The chosen engine's history under a day the other one scored: two scales on one page.
-        let mixed = word_with_history("report", Some(said()), history, Engines { chosen: first, day: second });
+        let mixed = word_with_history("report", Some(said()), history, Engines { chosen: first, day: second }, "2026-12-11");
         assert_eq!(last(&mixed), format!("{practised} Rated by Pronunciada."));
 
         // A word of the history alone is a word to practise again, and says the same.
-        let again = word_with_history("report", None, history, Engines { chosen: second, day: second });
+        let again = word_with_history("report", None, history, Engines { chosen: second, day: second }, "2026-12-11");
         assert_eq!(again.summary, "Getting better. Last practised on Thursday, 10 December.");
         assert_eq!((again.sections.len(), again.sounds.as_ref()), (1, None));
         assert!(last(&again).ends_with("OpenPronounce has not rated this word yet."), "{}", last(&again));
         // Without a history the page is what speech gave, and without that a name and the buttons.
         let engines = Engines { chosen: first, day: first };
-        assert_eq!(word_with_history("report", Some(said()), None, engines), said());
-        assert_eq!(word_with_history("morning", None, None, engines), plain_word_page("morning"));
+        assert_eq!(word_with_history("report", Some(said()), None, engines, "2026-12-11"), said());
+        assert_eq!(word_with_history("morning", None, None, engines, "2026-12-11"), plain_word_page("morning"));
     }
 
     #[test]
