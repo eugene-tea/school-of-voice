@@ -13,7 +13,8 @@ work.
 - **Recording alongside dictation.** While a code editor, a terminal, Claude or a dictation
   tool has the microphone, School of Voice records too, and stops when the tool does.
   Silence is cut, a recording with no speech in it is not kept, and a clip stays on the Mac
-  as an Opus file. The app never opens the microphone by itself, except for a practice try.
+  as an Opus file. A long recording is cut into clips at a pause, not in the middle of a
+  word. The app never opens the microphone by itself, except for a practice try.
 - **Never the other side of a call.** Nothing is recorded while a call app or a browser has
   the microphone, and dictation typed into one is not kept. Looking at a chat during a
   meeting does not end the meeting's recording. **Record my side of meetings** (off until turned on)
@@ -22,7 +23,9 @@ work.
   like) are never recorded.
 - **Scoring at night.** At the hour you set (02:00 at first), or when the Mac next wakes,
   each clip is transcribed on the Mac (Whisper) and each word is scored by one of two
-  engines to choose between, Pronunciada and OpenPronounce. The engines are downloaded when
+  engines to choose between, Pronunciada and OpenPronounce. A run that starts as the Mac
+  wakes waits while you are being recorded, and goes on between your dictations; the two
+  engines' models are never in memory together. The engines are downloaded when
   you press **Install**, about 1.9 GB (OpenPronounce 2.3 GB more), and that step needs uv
   on the Mac. Each number is kept with the engine that gave it: after a change of engine
   the report goes on showing the other one's, under its name, until the new one has its

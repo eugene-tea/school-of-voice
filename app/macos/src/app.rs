@@ -113,6 +113,8 @@ define_class!(
             if let Some(Some(capture)) = with_app(|app| app.capture.take()) {
                 capture.shutdown();
             }
+            // An engine in the middle of a clip is not left to finish it alone.
+            crate::engines::end_runs();
             tracing::info!("quit");
         }
     }
@@ -369,6 +371,10 @@ impl App {
         match event {
             Event::Status { status } => {
                 tracing::info!(?status, "status");
+                // A run that started by itself waits while the person is being recorded.
+                // Not while a blocked app has the microphone: a browser tab can hold it
+                // all day, and the run would never be done.
+                crate::engines::set_speaking(matches!(status, capture::Status::Recording { .. } | capture::Status::Meeting { .. }));
                 self.state.status = Some(status);
             }
             Event::ClipSaved { clip } => {
@@ -603,7 +609,13 @@ fn schedule_nightly(at: (u32, u32)) {
 /// counts and nothing of what was said.
 fn run_nightly() {
     let spawned = std::thread::Builder::new().name("nightly".into()).spawn(|| {
-        match crate::engines::run_nightly(true, false, &|| false, &mut |_| {}) {
+        // Asked before each clip, and before the first: it never stops the run, and holds
+        // it while the person is speaking.
+        let between_clips = || {
+            crate::engines::wait_while_speaking();
+            false
+        };
+        match crate::engines::run_nightly(true, false, &between_clips, &mut |_| {}) {
             Ok(summary) => {
                 tracing::info!(
                     transcribed = summary.transcribed,

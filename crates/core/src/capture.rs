@@ -28,6 +28,37 @@ const PAD_MS: u32 = 200;
 const MAX_GAP_MS: u32 = 700;
 /// How often audio is moved from the device to the recording.
 const TICK: Duration = Duration::from_millis(100);
+
+/// A clip near its longest is cut early at a pause: this long before the end at the most,
+/// and never more than the last quarter of it.
+const EARLY_CUT_SECS: u32 = 15;
+/// A pause to cut at: this long without speech at the end of what is recorded, against
+/// the seconds before it.
+const PAUSE_MS: u32 = 400;
+const BEFORE_A_PAUSE_MS: u32 = 5_000;
+
+/// Whether a recording is to be cut into a clip now: it is as long as a clip may be, or
+/// near that and at a pause. The microphone is opened again for the next clip, and what
+/// is said meanwhile is lost: a cut in the middle of a meeting's sentence costs the word
+/// it falls on, and one at a pause costs nothing.
+fn long_enough(pcm: &[f32], max_clip_secs: u32) -> bool {
+    let longest = max_clip_secs as usize * CLIP_RATE as usize;
+    let early = (max_clip_secs - EARLY_CUT_SECS.min(max_clip_secs / 4)) as usize * CLIP_RATE as usize;
+    pcm.len() >= longest || (pcm.len() >= early && at_a_pause(pcm))
+}
+
+/// Whether what is recorded ends in a pause: its last [`PAUSE_MS`] are far quieter (14 dB)
+/// than the seconds before them. A stretch that is quiet all through is no pause in
+/// anything, and waits for the clip's full length.
+fn at_a_pause(pcm: &[f32]) -> bool {
+    let level = |samples: &[f32]| (samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len().max(1) as f32).sqrt();
+    let (pause, before) = (ms_to_samples(PAUSE_MS), ms_to_samples(BEFORE_A_PAUSE_MS));
+    if pcm.len() < pause + before {
+        return false;
+    }
+    let (earlier, last) = pcm[pcm.len() - pause - before..].split_at(before);
+    level(last) < level(earlier) * 0.2
+}
 /// While recording the holders are also asked for outright this often, in case a change
 /// notice was lost: recording past the end of dictation is the one thing that must not
 /// happen.
@@ -197,7 +228,7 @@ impl Engine {
             if let Some(err) = self.audio.take_error() {
                 self.problem(format!("The microphone stopped: {err}"));
                 self.finish();
-            } else if recording.pcm.len() >= self.settings.max_clip_secs as usize * CLIP_RATE as usize {
+            } else if long_enough(&recording.pcm, self.settings.max_clip_secs) {
                 // Cut here; `reconcile` starts the next clip while the tool is still listening.
                 self.finish();
             }
@@ -1013,6 +1044,31 @@ mod tests {
         rig.engine.tick(T0 + 60_000);
         assert_eq!(rig.statuses().last(), Some(&Status::Idle));
         assert_eq!(Db::open(&rig.paths.db()).unwrap().load_settings().unwrap().pause, Pause::Off);
+    }
+
+    #[test]
+    fn a_clip_near_its_longest_is_cut_at_a_pause_and_not_before() {
+        let mut rig = rig();
+        rig.engine.command(Command::UpdateSettings(Box::new(|s| s.max_clip_secs = 20)), T0);
+        rig.engine.set_holders(holder(VSCODE), T0);
+        // A pause early in the clip cuts nothing: the clip has room for what follows.
+        for step in 1..=80 {
+            rig.hear(&[(step % 40 != 0, 100)], T0 + step * 100);
+        }
+        assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 1, "8 s in, pauses and all");
+        // In its last quarter, speech goes on to 16 s and then stops for half a second.
+        for step in 81..=160 {
+            rig.hear(&[(true, 100)], T0 + step * 100);
+        }
+        assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 1, "no pause yet, and not yet 20 s");
+        for step in 161..=166 {
+            rig.hear(&[(false, 100)], T0 + step * 100);
+        }
+        assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 2, "cut at the pause, 3 s before its longest");
+        assert!(rig.engine.is_recording(), "the tool is still listening, and the next clip has begun");
+        rig.engine.set_holders(nobody(), T0 + 17_000);
+        let first = &rig.saved()[0];
+        assert!((16_000..17_000).contains(&first.duration_ms), "{first:?}");
     }
 
     #[test]

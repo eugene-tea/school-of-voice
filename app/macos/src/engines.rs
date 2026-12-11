@@ -1,11 +1,13 @@
 //! The engines on this Mac: where they are kept, how they are started, and the nightly run
 //! as the app and the subcommands both start it.
 
+use std::cell::RefCell;
 use std::fs::File;
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex};
 
-use sov_core::engine::{self, EnginePaths, Installed, Launch, ScorerKind, Sidecar};
+use sov_core::engine::{self, EnginePaths, Installed, Launch, Scored, Scorer, ScorerKind, Sidecar, Transcriber, Transcript};
 use sov_core::nightly::{self, Night, Progress, Summary};
 use sov_core::{DataPaths, Db, Settings, now_ms};
 use sov_platform_macos::data_dir;
@@ -214,16 +216,21 @@ pub fn run_nightly(
 
     let engines = engine_paths();
     let launch = launch(&settings, background, show_output);
-    // A process for each role: the run holds the two separately, and each loads only the
-    // model of its own role.
-    let mut transcriber = Sidecar::start(&engines, &launch).map_err(text)?;
-    let mut scorer = Sidecar::start(&engines.scorer(settings.scorer), &launch).map_err(text)?;
+    // A process for each role, which loads only the model of its own role, and one of
+    // them at a time.
+    let turns = RefCell::new(Turns::new(|role| {
+        let paths = match role {
+            Role::Transcriber => engines.clone(),
+            Role::Scorer => engines.scorer(settings.scorer),
+        };
+        Sidecar::start(&paths, &launch).map(Running::new)
+    }));
     nightly::run(
         Night {
             db: &mut db,
             paths: &paths,
-            transcriber: &mut transcriber,
-            scorer: &mut scorer,
+            transcriber: &mut Transcribing(&turns),
+            scorer: &mut Scoring(&turns),
             settings: &settings,
             now: now_ms(),
         },
@@ -233,11 +240,245 @@ pub fn run_nightly(
     .map_err(text)
 }
 
+/// Whether the person is being recorded now, and whether a run that waits for them to be
+/// done has been told to go on.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Speaking {
+    now: bool,
+    hurried: bool,
+}
+
+impl Speaking {
+    /// Whether a run that nobody asked for waits before its next clip.
+    fn holds(self) -> bool {
+        self.now && !self.hurried
+    }
+}
+
+static SPEAKING: (Mutex<Speaking>, Condvar) = (Mutex::new(Speaking { now: false, hurried: false }), Condvar::new());
+
+fn speaking(change: impl FnOnce(&mut Speaking)) {
+    let mut speaking = SPEAKING.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    change(&mut speaking);
+    SPEAKING.1.notify_all();
+}
+
+/// The app says whether the person is being recorded: from the capture's status.
+pub fn set_speaking(now: bool) {
+    speaking(|speaking| {
+        speaking.now = now;
+        // Asked once, for the speaking that was going on then.
+        if !now {
+            speaking.hurried = false;
+        }
+    });
+}
+
+/// A person asked for the clips to be scored now: a run that is waiting goes on, for as
+/// long as the speaking that held it lasts.
+pub fn hurry() {
+    speaking(|speaking| speaking.hurried = speaking.now);
+}
+
+/// For the run that starts by itself, between two clips: waits for as long as the person
+/// is being recorded. The run is at the lowest priority and still takes memory
+/// and the efficiency cores; a Mac that slept through the night starts it when it wakes,
+/// which is when its person starts to talk. The clip in hand is finished; the next one,
+/// and an engine process not yet started, wait. Nothing is polled: the status wakes it.
+pub fn wait_while_speaking() {
+    let (lock, woken) = &SPEAKING;
+    let mut speaking = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if speaking.holds() {
+        tracing::info!("the nightly run waits: the microphone is in use");
+        while speaking.holds() {
+            speaking = woken.wait(speaking).unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        tracing::info!("the nightly run goes on");
+    }
+}
+
+/// What an engine process does in a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Transcriber,
+    Scorer,
+}
+
+/// The engine processes of a run, one at a time and each only when it is first asked for
+/// something. A run transcribes every clip that waits before it scores one, so the two
+/// models, more than a gigabyte each, need never be in memory together; and a run with
+/// nothing to transcribe (the clips are waiting for another engine's scores) starts no
+/// transcriber at all.
+struct Turns<P, F> {
+    start: F,
+    running: Option<(Role, P)>,
+}
+
+impl<P, F: FnMut(Role) -> sov_core::Result<P>> Turns<P, F> {
+    fn new(start: F) -> Self {
+        Self { start, running: None }
+    }
+
+    /// The process of `role`, started now if it is not the one running. The other one
+    /// ends first: its model has left memory before this one's is loaded.
+    fn of(&mut self, role: Role) -> sov_core::Result<&mut P> {
+        if self.running.as_ref().is_none_or(|(running, _)| *running != role) {
+            self.running = None;
+            // A process that will not start is an engine that is gone: the run ends, and
+            // the clips are left for the next one.
+            let started = (self.start)(role).map_err(|err| match err {
+                down @ sov_core::Error::EngineDown(_) => down,
+                other => sov_core::Error::EngineDown(other.to_string()),
+            })?;
+            self.running = Some((role, started));
+        }
+        match &mut self.running {
+            Some((_, process)) => Ok(process),
+            None => Err(sov_core::Error::EngineDown("the engine did not start".into())),
+        }
+    }
+}
+
+struct Transcribing<'a, P, F>(&'a RefCell<Turns<P, F>>);
+
+impl<P: Transcriber, F: FnMut(Role) -> sov_core::Result<P>> Transcriber for Transcribing<'_, P, F> {
+    fn transcribe(&mut self, wav: &Path) -> sov_core::Result<Transcript> {
+        self.0.borrow_mut().of(Role::Transcriber)?.transcribe(wav)
+    }
+}
+
+struct Scoring<'a, P, F>(&'a RefCell<Turns<P, F>>);
+
+impl<P: Scorer, F: FnMut(Role) -> sov_core::Result<P>> Scorer for Scoring<'_, P, F> {
+    fn score(&mut self, wav: &Path, text: &str) -> sov_core::Result<Scored> {
+        self.0.borrow_mut().of(Role::Scorer)?.score(wav, text)
+    }
+}
+
+/// The engine processes that runs have going, by their process IDs: what [`end_runs`]
+/// ends.
+static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// An engine process of a run, known to [`end_runs`] for as long as it lives.
+struct Running(Sidecar);
+
+impl Running {
+    fn new(sidecar: Sidecar) -> Self {
+        RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(sidecar.pid());
+        Self(sidecar)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let pid = self.0.pid();
+        RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|running| *running != pid);
+    }
+}
+
+impl Transcriber for Running {
+    fn transcribe(&mut self, wav: &Path) -> sov_core::Result<Transcript> {
+        self.0.transcribe(wav)
+    }
+}
+
+impl Scorer for Running {
+    fn score(&mut self, wav: &Path, text: &str) -> sov_core::Result<Scored> {
+        self.0.score(wav, text)
+    }
+}
+
+/// Ends the engine processes of the runs going on, for an app that is quitting. A process
+/// in the middle of a clip would otherwise work on for minutes with nobody to answer to;
+/// its clip is left as it was, for the next run.
+pub fn end_runs() {
+    for pid in RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).drain(..) {
+        let Ok(pid) = libc::pid_t::try_from(pid) else { continue };
+        // SAFETY: a signal to a process this app started and has not yet waited for.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{Local, TimeZone};
 
     use super::*;
+
+    /// An engine process that notes in a log what it was started as, what it was asked,
+    /// and when it ended.
+    struct Fake<'a>(Role, &'a RefCell<Vec<String>>);
+
+    impl Drop for Fake<'_> {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push(format!("{:?} ends", self.0));
+        }
+    }
+
+    impl Transcriber for Fake<'_> {
+        fn transcribe(&mut self, _wav: &Path) -> sov_core::Result<Transcript> {
+            self.1.borrow_mut().push("transcribes".into());
+            Err(sov_core::Error::Engine("no speech".into()))
+        }
+    }
+
+    impl Scorer for Fake<'_> {
+        fn score(&mut self, _wav: &Path, _text: &str) -> sov_core::Result<Scored> {
+            self.1.borrow_mut().push("scores".into());
+            Err(sov_core::Error::Engine("no speech".into()))
+        }
+    }
+
+    #[test]
+    fn an_engine_process_starts_when_its_stage_does_and_the_two_are_never_up_together() {
+        let log = RefCell::new(Vec::new());
+        let wav = Path::new("speech.wav");
+        {
+            let turns = RefCell::new(Turns::new(|role| {
+                log.borrow_mut().push(format!("{role:?} starts"));
+                Ok(Fake(role, &log))
+            }));
+            assert!(log.borrow().is_empty(), "a run with nothing to do starts nothing");
+            let (mut transcriber, mut scorer) = (Transcribing(&turns), Scoring(&turns));
+            let _ = transcriber.transcribe(wav);
+            let _ = transcriber.transcribe(wav);
+            let _ = scorer.score(wav, "so");
+            let _ = scorer.score(wav, "so");
+        }
+        assert_eq!(
+            log.borrow().as_slice(),
+            ["Transcriber starts", "transcribes", "transcribes", "Transcriber ends", "Scorer starts", "scores", "scores", "Scorer ends"]
+        );
+
+        // Clips that wait for another engine's scores: no transcriber is started at all.
+        log.borrow_mut().clear();
+        {
+            let turns = RefCell::new(Turns::new(|role| {
+                log.borrow_mut().push(format!("{role:?} starts"));
+                Ok(Fake(role, &log))
+            }));
+            let _ = Scoring(&turns).score(wav, "so");
+        }
+        assert_eq!(log.borrow().as_slice(), ["Scorer starts", "scores", "Scorer ends"]);
+    }
+
+    #[test]
+    fn a_process_that_will_not_start_ends_the_run_and_marks_no_clip() {
+        let turns: RefCell<Turns<Fake, _>> = RefCell::new(Turns::new(|_| Err(sov_core::Error::Engine("no interpreter".into()))));
+        let failed = Transcribing(&turns).transcribe(Path::new("speech.wav"));
+        assert!(matches!(failed, Err(sov_core::Error::EngineDown(_))), "{failed:?}");
+    }
+
+    #[test]
+    fn a_run_nobody_asked_for_waits_while_the_person_is_recorded_until_it_is_asked_for() {
+        let mut speaking = Speaking::default();
+        assert!(!speaking.holds());
+        speaking.now = true;
+        assert!(speaking.holds());
+        // Score Today's Clips, pressed in the middle of a meeting: the run goes on.
+        speaking.hurried = true;
+        assert!(!speaking.holds());
+    }
 
     #[test]
     fn an_install_goes_on_to_what_is_still_missing_and_gives_up_on_what_stays_missing() {

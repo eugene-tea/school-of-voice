@@ -1246,6 +1246,9 @@ fn progress(update: impl FnOnce(&mut Work) + Send + 'static) {
 
 /// Has the clips that wait transcribed and scored now, as the night would.
 fn score_now() {
+    // The night's own run, when it is waiting for the person to stop speaking, is the one
+    // that has the clips: asked for now, it goes on.
+    engines::hurry();
     work(
         Work::Scoring(None),
         || {

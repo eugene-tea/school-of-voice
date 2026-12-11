@@ -477,6 +477,12 @@ pub struct Sidecar {
 const CALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 impl Sidecar {
+    /// The engine's process, for whoever has to end it from outside: an app that is
+    /// quitting cannot wait for a clip to be done.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn start(paths: &EnginePaths, launch: &Launch) -> Result<Self> {
         let python = paths
             .interpreter()

@@ -179,7 +179,10 @@ to 16 kHz. When the verdict stops being "record" it closes the device at once (s
 Bluetooth headset goes back to its better sound), finds the speech, cuts the silence around
 and inside it, writes an Opus file and adds a row to `clips`. A recording with no speech, or
 less than the minimum, is dropped. A recording longer than five minutes is cut into clips of
-that length.
+that length at the most. The microphone is opened again for the next clip, and what is
+said meanwhile is lost, so in its last fifteen seconds a clip is cut early at a pause:
+400 ms far quieter than the five seconds before them. Only speech that never pauses that
+long is cut in the middle of a word.
 
 - **Resampling** is a polyphase windowed-sinc filter that stops everything from the new
   Nyquist frequency up by 80 dB, so sibilants above 8 kHz do not fold back into the band the
@@ -293,6 +296,23 @@ the engine's authors measured that guess and found it right half the time.
 The run starts by itself at the hour in the settings (02:00). The timer follows the clock on
 the wall, so a Mac that slept through the hour starts the run when it wakes. Then the engine
 process runs at the priority macOS gives work nobody waits for.
+
+- **One engine process at a time** (`engines::Turns`). The run transcribes every clip that
+  waits before it scores one, so the transcriber's process is started at the first clip
+  to transcribe and ended before the scorer's is started: the two models, more than a
+  gigabyte each, are never in memory together. A run with nothing to transcribe (the
+  clips wait for another engine's scores) starts no transcriber.
+- **The run that starts by itself waits while the person is recorded**
+  (`engines::wait_while_speaking`). A Mac that wakes to the run wakes because its person
+  sat down, and the lowest priority still takes memory and the efficiency cores. Before
+  each clip, and before any engine process is started, the run waits for as long as the
+  capture's status is a recording or a meeting; the clip in hand is finished. It is woken
+  by the status, not by a timer. A blocked app that has the microphone does not hold the
+  run: a browser tab can have it all day. **Score Today's Clips** tells a waiting run to
+  go on.
+- **Quitting ends the engine processes of a run** (`engines::end_runs`): one in the middle
+  of a five-minute clip would otherwise work on for minutes with nobody to answer to. Its
+  clip is left as it was, for the next run.
 
 ## The report (`report.rs`)
 
