@@ -57,7 +57,7 @@ use sov_platform_macos::data_dir;
 use crate::engines;
 use crate::names::app_name;
 use crate::practice::{self, Outcome, Recording, SharedEngine};
-use crate::report_model::{self, Engines, FootAction, Lists, Page, Place, Practice, Row, Speech, Target, Trail, Work};
+use crate::report_model::{self, Engines, FootAction, Lists, Page, Place, Practice, Row, Speech, Spot, Target, Trail, Work};
 use crate::sound::{self, Player};
 
 use list::{HEAD, QuietRow, RELOADING, choose, first_row, is_heading, is_place, line, list_table, reload_list, row_view, select};
@@ -516,16 +516,20 @@ define_class!(
         #[unsafe(method(hearTry:))]
         fn hear_try(&self, _sender: Option<&AnyObject>) {
             with_state(|state| {
-                if let Some(Outcome::Scored(attempt)) = state.practice.last() {
-                    let pcm = attempt.pcm.clone();
-                    state.player.play(&pcm);
-                }
+                let pcm = match state.practice.last() {
+                    Some(Outcome::Scored(attempt)) => attempt.pcm.clone(),
+                    Some(Outcome::Said(said)) => said.pcm.clone(),
+                    _ => return,
+                };
+                state.player.play(&pcm);
             });
         }
 
+        /// The tag is the sentence to say again; -1 is the word alone.
         #[unsafe(method(practice:))]
-        fn practice(&self, _sender: Option<&AnyObject>) {
-            practise(self.mtm());
+        fn practice(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
+            practise(self.mtm(), usize::try_from(tag).map_or(Spot::Word, Spot::Sentence));
         }
 
         #[unsafe(method(footAction:))]
@@ -746,12 +750,15 @@ fn page_shown(state: &mut State) -> Shown {
     Shown {
         page: state.page.clone(),
         marked: state.page.practice.as_ref().map(|word| state.marked.contains(word)),
-        recording: state.practice.is_recording(),
-        awaited: state.practice.is_awaited(),
-        attempt: state.practice.last().cloned(),
+        recording: state.practice.awaited().filter(|_| state.practice.is_recording()).and_then(|asked| report_model::spot_of(&state.page, asked)),
+        awaited: state.practice.awaited().and_then(|asked| report_model::spot_of(&state.page, asked)),
+        attempt: state
+            .practice
+            .last_asked()
+            .and_then(|asked| report_model::spot_of(&state.page, asked))
+            .zip(state.practice.last().cloned()),
         best: state.best.as_ref().map(|best| (best.rating, best.made_at)),
         scale: report_model::text_scale(state.settings.text_size),
-        scorer,
     }
 }
 
@@ -1057,7 +1064,7 @@ pub fn command(mtm: MainThreadMarker, command: Command) {
         Command::LaterDay => other_day(mtm, -1),
         Command::ListLength => other_length(mtm),
         Command::HearIt => hear_it(),
-        Command::Practise => practise(mtm),
+        Command::Practise => practise(mtm, Spot::Word),
         Command::Bookmark => toggle_bookmark(mtm),
     }
 }
@@ -1118,32 +1125,33 @@ fn other_length(mtm: MainThreadMarker) {
     reload(mtm);
 }
 
-/// Starts or stops a practice try of the page's word.
-fn practise(mtm: MainThreadMarker) {
+/// Starts a practice try at `spot` of the page (its word alone, or one of its sentences),
+/// or stops the one going on.
+fn practise(mtm: MainThreadMarker, spot: Spot) {
     // `Some(false)`: the try could not start. `None`: the page is no word's.
     let started = with_state(|state| {
         // Stop: the microphone closes, and what was said is scored.
         if state.practice.stop() {
             return Some(true);
         }
-        let word = state.page.practice.clone()?;
+        let asked = report_model::asked_at(&state.page, spot)?;
         state.player.stop();
         if !engines::scorer_installed(state.settings.scorer, &state.settings) {
             let why = format!("{} is not installed", state.settings.scorer.name());
-            state.practice.refuse(word, Outcome::Failed(why));
+            state.practice.refuse(asked, Outcome::Failed(why));
             return Some(false);
         }
         let number = TRIES.replace(TRIES.get() + 1);
         // The last try stays on the page until this one has its result.
         let recording = practice::start(
-            word.clone(),
+            asked.clone(),
             state.settings.input_device.clone(),
             state.paths.clone(),
             engines::judge(&state.settings),
             state.engine.clone(),
             move |outcome| DispatchQueue::main().exec_async(move || tried(number, outcome)),
         );
-        state.practice.begin(number, word, recording);
+        state.practice.begin(number, asked, recording);
         Some(true)
     })
     .flatten();

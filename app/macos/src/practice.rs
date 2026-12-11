@@ -1,8 +1,11 @@
-//! A practice try: record a word, score it at once.
+//! A practice try: record a word, or a line of the person's own speech with the word in
+//! it, and score it at once.
 //!
 //! The person starts it, so this is the one time the microphone is opened by the app's own
 //! choice and the one time the scoring engine runs during the day. The recording is scored
 //! and then kept only in memory, to be heard back, until the next try or the window closes.
+//! A line is practice as a word alone is: it says how the word came out this once, said on
+//! purpose, and counts for nothing in the speech the nights score.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,14 +17,93 @@ use sov_core::audio::{self, CLIP_RATE, ms_to_samples};
 use sov_core::db::PracticeAttempt;
 use sov_core::engine::{Launch, Scored, Scorer, ScorerKind, Sidecar};
 use sov_core::paths::local_date;
-use sov_core::report::ACCEPT;
+use sov_core::nightly::word_key;
+use sov_core::report::{ACCEPT, is_content};
 use sov_core::{DataPaths, Db, engine, now_ms};
 use sov_platform::AudioCapture;
 use sov_platform::cpal_capture::CpalCapture;
 
-/// A word is over long before this.
-const LONGEST: Duration = Duration::from_secs(6);
 const POLL: Duration = Duration::from_millis(40);
+
+/// How long a try is listened to: at the longest, and how much silence after speech ends it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Pace {
+    longest: Duration,
+    silence_ms: u32,
+}
+
+/// A word is over long before six seconds, and has no pause in it.
+const WORD_PACE: Pace = Pace { longest: Duration::from_secs(6), silence_ms: 800 };
+
+/// A line has pauses in it, between its parts and for breath, and takes as long as it has
+/// words: room for a slow reading of each, and never more than half a minute.
+fn line_pace(text: &str) -> Pace {
+    let words = text.split_whitespace().count() as u64;
+    Pace { longest: Duration::from_secs((6 + words).min(30)), silence_ms: 1_500 }
+}
+
+/// What a try is of: the page's word, alone or in a line of the person's own speech.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asked {
+    pub word: String,
+    /// The line it is said in; `None`: the word alone.
+    pub line: Option<Line>,
+}
+
+/// A line to say again: a sentence the person said, or the part of it around the word.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    pub text: String,
+    /// Where the page's word is in `text`, in UTF-16 units: a place and a length.
+    pub mark: Option<(usize, usize)>,
+    /// The sentence of the page it is of: its clip, and when in the clip the word was said.
+    pub clip_id: i64,
+    pub at_ms: i64,
+    /// Whether the word came out weak there, in speech.
+    pub was_weak: bool,
+}
+
+impl Asked {
+    pub fn word(word: &str) -> Self {
+        Self { word: word.to_owned(), line: None }
+    }
+}
+
+/// A word of a line as it is written: where it is, in UTF-16 units (a place and a
+/// length), and the word in lower case.
+pub type Written = ((usize, usize), String);
+
+/// How the page's word came out in a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// A listener would take it.
+    Right,
+    /// Something to work on, by the bar the nights use.
+    Weak,
+    /// The engine did not find it in what was said.
+    Missed,
+}
+
+/// A line as it came out in a try. The engine rates the line as a whole and gives each
+/// word a verdict: the page's word has its own here, and the other words of content that
+/// came out weak are marked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineTry {
+    pub scorer: ScorerKind,
+    pub word: String,
+    pub text: String,
+    /// Where the page's word is in `text`, in UTF-16 units, and how it came out.
+    pub mark: Option<(usize, usize)>,
+    pub verdict: Verdict,
+    /// Whether the word came out weak in this line in speech: what the try stands against.
+    pub was_weak: bool,
+    /// The other words that came out weak.
+    pub weak: Vec<Written>,
+    /// Why the engine doubts its own answer about this recording, when it does.
+    pub doubt: Option<String>,
+    /// What was said, 16 kHz, silence cut: to hear it back.
+    pub pcm: Vec<f32>,
+}
 
 /// The engine process of the practice, shared with the window so that closing it ends the
 /// process.
@@ -85,6 +167,8 @@ pub struct Attempt {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
     Scored(Attempt),
+    /// A line was said, and this is how the word came out in it.
+    Said(LineTry),
     NothingHeard,
     Failed(String),
 }
@@ -117,9 +201,10 @@ pub struct Judge {
     pub history: bool,
 }
 
-/// Starts recording `word` from `device`. `done` gets the outcome on the recording's thread.
+/// Starts recording what was `asked` from `device`. `done` gets the outcome on the
+/// recording's thread.
 pub fn start(
-    word: String,
+    asked: Asked,
     device: Option<String>,
     paths: DataPaths,
     by: Judge,
@@ -127,12 +212,14 @@ pub fn start(
     done: impl FnOnce(Outcome) + Send + 'static,
 ) -> Recording {
     let stop = Arc::new(AtomicBool::new(false));
-    let asked = stop.clone();
+    let stopped = stop.clone();
     let spawned = std::thread::Builder::new().name("practice".into()).spawn(move || {
-        let outcome = match record(device.as_deref(), &asked) {
-            Ok(Some(pcm)) => judge(&word, pcm, &paths, &by, &shared, true),
-            Ok(None) => Outcome::NothingHeard,
-            Err(why) => Outcome::Failed(why),
+        let pace = asked.line.as_ref().map_or(WORD_PACE, |line| line_pace(&line.text));
+        let outcome = match (record(device.as_deref(), &stopped, pace), &asked.line) {
+            (Ok(Some(pcm)), None) => judge(&asked.word, pcm, &paths, &by, &shared, true),
+            (Ok(Some(pcm)), Some(line)) => judge_line(&asked.word, line, pcm, &paths, &by, &shared, true),
+            (Ok(None), _) => Outcome::NothingHeard,
+            (Err(why), _) => Outcome::Failed(why),
         };
         done(outcome);
     });
@@ -142,15 +229,16 @@ pub fn start(
     Recording { stop }
 }
 
-/// Records until the word is over, the person stops it, or [`LONGEST`]. `None`: no speech.
-fn record(device: Option<&str>, stop: &AtomicBool) -> Result<Option<Vec<f32>>, String> {
+/// Records until what is said is over, the person stops it, or `pace` runs out. `None`: no
+/// speech.
+fn record(device: Option<&str>, stop: &AtomicBool, pace: Pace) -> Result<Option<Vec<f32>>, String> {
     let mut capture = CpalCapture::new();
     let format = capture.start(device).map_err(|err| err.to_string())?;
-    let mut listening = Listening::new(format.sample_rate);
+    let mut listening = Listening::new(format.sample_rate, pace.silence_ms);
     let mut resampler = Resampler::new(format.sample_rate, CLIP_RATE);
     let (mut raw, mut pcm) = (Vec::new(), Vec::new());
     let began = Instant::now();
-    while !stop.load(Ordering::SeqCst) && !listening.finished() && began.elapsed() < LONGEST {
+    while !stop.load(Ordering::SeqCst) && !listening.finished() && began.elapsed() < pace.longest {
         std::thread::sleep(POLL);
         raw.clear();
         capture.drain(&mut raw);
@@ -169,20 +257,20 @@ fn record(device: Option<&str>, stop: &AtomicBool) -> Result<Option<Vec<f32>>, S
     Ok(trim(&pcm, &speech, ms_to_samples(200), ms_to_samples(300)).map(|trimmed| trimmed.pcm))
 }
 
-/// Has `pcm` (16 kHz) scored as a try of `word`. `note`: the try is kept, to measure the
-/// next one against; a recording scored from a terminal is not a try of the person's.
-pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &SharedEngine, note: bool) -> Outcome {
-    let text = |err: sov_core::Error| Outcome::Failed(err.to_string());
+/// Has the engine score `pcm` (16 kHz) as someone saying `text`.
+/// An error says why it could not.
+fn scored(text: &str, pcm: &[f32], paths: &DataPaths, by: &Judge, shared: &SharedEngine) -> Result<Scored, String> {
+    let failed = |err: sov_core::Error| err.to_string();
     // A folder of this try's own: a try that was stopped is still being scored while the
     // next one is recorded, and neither may read or remove the other's recording.
     static TRIES: AtomicU64 = AtomicU64::new(0);
     let dir = paths.work_dir().join(work_folder(std::process::id(), TRIES.fetch_add(1, Ordering::Relaxed)));
     if let Err(err) = std::fs::create_dir_all(&dir) {
-        return Outcome::Failed(format!("{}: {err}", dir.display()));
+        return Err(format!("{}: {err}", dir.display()));
     }
     let wav = dir.join("speech.wav");
-    if let Err(err) = audio::wav::write_private(&wav, &pcm) {
-        return text(err);
+    if let Err(err) = audio::wav::write_private(&wav, pcm) {
+        return Err(failed(err));
     }
     let scored = {
         let mut engine = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -190,7 +278,7 @@ pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &
             Some(sidecar) => Ok(sidecar),
             None => Sidecar::start(&by.engines, &by.launch).map(|sidecar| engine.insert(sidecar)),
         };
-        let scored = started.and_then(|sidecar| sidecar.score(&wav, word));
+        let scored = started.and_then(|sidecar| sidecar.score(&wav, text));
         if matches!(scored, Err(sov_core::Error::EngineDown(_))) {
             *engine = None;
         }
@@ -198,19 +286,126 @@ pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &
     };
     let _ = std::fs::remove_file(&wav);
     let _ = std::fs::remove_dir(&dir);
-    let scored = match scored {
+    scored.map_err(failed)
+}
+
+/// Why the engine doubts its own answer about a recording, when it does.
+fn doubt_of(scored: &Scored) -> Option<String> {
+    scored
+        .audio
+        .as_ref()
+        .filter(|check| check.retry_recommended)
+        .map(|check| if check.issues.is_empty() { "a poor recording".into() } else { check.issues.join(", ").replace('_', " ") })
+}
+
+/// Has `pcm` (16 kHz) scored as a try of `word`. `note`: the try is kept, to measure the
+/// next one against; a recording scored from a terminal is not a try of the person's.
+pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &SharedEngine, note: bool) -> Outcome {
+    let scored = match scored(word, &pcm, paths, by, shared) {
         Ok(scored) => scored,
-        Err(err) => return text(err),
+        Err(why) => return Outcome::Failed(why),
     };
     let Some((score, grade, sounds)) = grade(&scored, by.scorer) else {
         return Outcome::NothingHeard;
     };
-    let doubt = scored
-        .audio
-        .filter(|check| check.retry_recommended)
-        .map(|check| if check.issues.is_empty() { "a poor recording".into() } else { check.issues.join(", ").replace('_', " ") });
+    let doubt = doubt_of(&scored);
     let (previous, best_before) = if note { remember(word, score, &pcm, by, paths) } else { (None, None) };
     Outcome::Scored(Attempt { scorer: by.scorer, score, grade, doubt, sounds, previous, best_before, pcm })
+}
+
+/// Has `pcm` (16 kHz) scored as `line` said again, for how `word` came out in it. The day
+/// counts as one the word was practised on when a history is kept; nothing of the line is
+/// kept, and no rating of the word: the engine rates the line, not the word. `note`: as
+/// for [`judge`].
+pub fn judge_line(word: &str, line: &Line, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &SharedEngine, note: bool) -> Outcome {
+    let scored = match scored(&line.text, &pcm, paths, by, shared) {
+        Ok(scored) => scored,
+        Err(why) => return Outcome::Failed(why),
+    };
+    let Some((verdict, weak)) = line_verdicts(&scored, line) else {
+        return Outcome::NothingHeard;
+    };
+    if note && by.history && verdict != Verdict::Missed {
+        let noted = Db::open(&paths.db()).and_then(|db| sov_core::history::note_practice(&db, &local_date(now_ms()), by.scorer.id(), word));
+        if let Err(err) = noted {
+            tracing::warn!("a practice try could not be noted: {err}");
+        }
+    }
+    Outcome::Said(LineTry {
+        scorer: by.scorer,
+        word: word.to_owned(),
+        text: line.text.clone(),
+        mark: line.mark,
+        verdict,
+        was_weak: line.was_weak,
+        weak,
+        doubt: doubt_of(&scored),
+        pcm,
+    })
+}
+
+/// The words of `text` as they are written.
+fn written(text: &str) -> Vec<Written> {
+    let inside = |c: char| c.is_alphanumeric() || c == '\'' || c == '\u{2019}';
+    let mut words = Vec::new();
+    let mut start = None;
+    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        match (start, inside(c)) {
+            (None, true) => start = Some(at),
+            (Some(from), false) => {
+                let key = word_key(&text[from..at]);
+                if !key.is_empty() {
+                    words.push(((text[..from].encode_utf16().count(), text[from..at].encode_utf16().count()), key));
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    words
+}
+
+/// How the page's word came out in a line, and the other words of content that came out
+/// weak. `None`: the engine found nothing of the line in the recording.
+///
+/// The engine answers word by word in the order of the text; where it cut the text into
+/// words otherwise than it is written (a number, a hyphen), each of its words is given to
+/// the next written word of the same letters.
+pub fn line_verdicts(scored: &Scored, line: &Line) -> Option<(Verdict, Vec<Written>)> {
+    if scored.words.iter().all(|word| word.omitted) {
+        return None;
+    }
+    let written = written(&line.text);
+    let mut verdicts: Vec<Option<Verdict>> = vec![None; written.len()];
+    let verdict = |word: &sov_core::engine::ScoredWord| match word {
+        word if word.omitted => Verdict::Missed,
+        word if word.is_weak(ACCEPT) => Verdict::Weak,
+        _ => Verdict::Right,
+    };
+    if scored.words.len() == written.len() {
+        for (place, word) in verdicts.iter_mut().zip(&scored.words) {
+            *place = Some(verdict(word));
+        }
+    } else {
+        let mut from = 0;
+        for word in &scored.words {
+            let key = word_key(&word.text);
+            if let Some(at) = (from..written.len()).find(|&at| written[at].1 == key) {
+                verdicts[at] = Some(verdict(word));
+                from = at + 1;
+            }
+        }
+    }
+    let target = line.mark.and_then(|mark| written.iter().position(|(place, _)| *place == mark));
+    let of_the_word = target.and_then(|at| verdicts[at]).unwrap_or(Verdict::Missed);
+    let weak = written
+        .iter()
+        .zip(&verdicts)
+        .enumerate()
+        .filter(|(at, ((_, key), verdict))| Some(*at) != target && **verdict == Some(Verdict::Weak) && is_content(key))
+        .map(|(_, ((place, key), _))| (*place, key.clone()))
+        .collect();
+    Some((of_the_word, weak))
 }
 
 /// The folder, under the work folder, that holds the recording of this process's `nth` try
@@ -286,7 +481,7 @@ fn remember(word: &str, score: f64, pcm: &[f32], by: &Judge, paths: &DataPaths) 
     })
 }
 
-/// Hears when a word is over: speech, then most of a second without it.
+/// Hears when what is said is over: speech, then a while without it.
 pub struct Listening {
     frame: usize,
     pending: Vec<f32>,
@@ -294,20 +489,22 @@ pub struct Listening {
     floor: f32,
     heard_ms: u32,
     quiet_ms: u32,
+    silence_ms: u32,
 }
 
 const FRAME_MS: u32 = 20;
 const ENOUGH_SPEECH_MS: u32 = 160;
-const SILENCE_AFTER_MS: u32 = 800;
 
 impl Listening {
-    pub fn new(sample_rate: u32) -> Self {
+    /// `silence_ms`: how long without speech, after speech, is the end.
+    pub fn new(sample_rate: u32, silence_ms: u32) -> Self {
         Self {
             frame: (sample_rate * FRAME_MS / 1000).max(1) as usize,
             pending: Vec::new(),
             floor: f32::MAX,
             heard_ms: 0,
             quiet_ms: 0,
+            silence_ms,
         }
     }
 
@@ -329,7 +526,7 @@ impl Listening {
     }
 
     pub fn finished(&self) -> bool {
-        self.heard_ms >= ENOUGH_SPEECH_MS && self.quiet_ms >= SILENCE_AFTER_MS
+        self.heard_ms >= ENOUGH_SPEECH_MS && self.quiet_ms >= self.silence_ms
     }
 }
 
@@ -439,6 +636,81 @@ mod tests {
         assert_eq!(grade(&empty, Pronunciada), None);
     }
 
+    /// A line as an engine scored it: each of its words with the verdict on it, and
+    /// whether one of its sounds came out as another.
+    fn line(words: &[(&str, f64, bool)]) -> Scored {
+        let words = words
+            .iter()
+            .map(|(text, prob, another)| {
+                let phone = ScoredPhone { ipa: "x".into(), prob: 0.9, start: 0.0, end: 0.0, distinct: another.then_some(0.1), heard: None };
+                ScoredWord { text: (*text).into(), prob: *prob, start: 0.0, end: 0.5, omitted: false, stress_prob: None, phones: vec![phone], syllables: vec![] }
+            })
+            .collect();
+        Scored { engine: "test".into(), rating: Some(0.8), words, warnings: vec![], audio: None }
+    }
+
+    fn asked(text: &str, word: &str) -> Line {
+        let at = text.find(word).unwrap();
+        Line { text: text.into(), mark: Some((text[..at].encode_utf16().count(), word.encode_utf16().count())), clip_id: 1, at_ms: 0, was_weak: true }
+    }
+
+    #[test]
+    fn a_line_gives_the_words_verdict_and_the_other_words_of_content_that_came_out_weak() {
+        let text = "I think the second option is really close.";
+        let right = line(&[("i", 0.9, false), ("think", 0.9, false), ("the", 0.2, false), ("second", 0.3, false), ("option", 0.9, true), ("is", 0.9, false), ("really", 0.9, false), ("close", 0.9, false)]);
+        let (verdict, weak) = line_verdicts(&right, &asked(text, "really")).unwrap();
+        assert_eq!(verdict, Verdict::Right);
+        // "the" is a word of grammar: a low score on it says little, and it is not marked.
+        assert_eq!(weak, [((12, 6), "second".to_owned()), ((19, 6), "option".to_owned())]);
+
+        // The same bar as the night's: not accepted, or a sound that came out as another.
+        let mut off = right.clone();
+        off.words[6].prob = 0.4;
+        assert_eq!(line_verdicts(&off, &asked(text, "really")).unwrap().0, Verdict::Weak);
+        let mut twin = right.clone();
+        twin.words[6].phones[0].distinct = Some(0.2);
+        assert_eq!(line_verdicts(&twin, &asked(text, "really")).unwrap().0, Verdict::Weak);
+        // The page's word is not among the others, weak or not.
+        assert!(line_verdicts(&off, &asked(text, "really")).unwrap().1.iter().all(|(_, word)| word != "really"));
+
+        // Said without the word: the rest still has its verdicts.
+        let mut without = right.clone();
+        without.words[6].omitted = true;
+        assert_eq!(line_verdicts(&without, &asked(text, "really")).unwrap().0, Verdict::Missed);
+        // Nothing of the line was found: no try.
+        let mut nothing = right.clone();
+        nothing.words.iter_mut().for_each(|word| word.omitted = true);
+        assert_eq!(line_verdicts(&nothing, &asked(text, "really")), None);
+    }
+
+    #[test]
+    fn a_line_the_engine_cut_otherwise_than_it_is_written_still_finds_its_word() {
+        // The engine read "2.5" as two words and left the dash out: each of its words goes
+        // to the next written word of the same letters, and the second "really" is the
+        // one that was asked for.
+        let text = "Really, it is 2.5 times - really close.";
+        let scored = line(&[("really", 0.9, false), ("it", 0.9, false), ("is", 0.9, false), ("two", 0.9, false), ("five", 0.9, false), ("times", 0.9, false), ("really", 0.3, false), ("close", 0.9, false)]);
+        let second = Line { mark: Some((26, 6)), ..asked(text, "Really") };
+        assert_eq!(line_verdicts(&scored, &second).unwrap().0, Verdict::Weak);
+        assert_eq!(line_verdicts(&scored, &asked(text, "Really")).unwrap().0, Verdict::Right);
+    }
+
+    #[test]
+    fn a_line_is_given_longer_than_a_word_and_a_pause_does_not_end_it() {
+        let short = line_pace("It is really close.");
+        assert!(short.longest > WORD_PACE.longest && short.silence_ms > WORD_PACE.silence_ms);
+        let long = line_pace(&"word ".repeat(60));
+        assert_eq!(long.longest, Duration::from_secs(30), "and never longer than half a minute");
+        // A second without speech inside the line: a word would be over, the line is not.
+        let mut listening = Listening::new(48_000, short.silence_ms);
+        listening.feed(&tone(200, 0.001));
+        listening.feed(&tone(400, 0.2));
+        listening.feed(&tone(1_000, 0.001));
+        assert!(!listening.finished());
+        listening.feed(&tone(600, 0.001));
+        assert!(listening.finished());
+    }
+
     #[test]
     fn two_tries_of_one_process_never_share_a_recording() {
         assert_ne!(work_folder(7, 0), work_folder(7, 1));
@@ -451,7 +723,7 @@ mod tests {
 
     #[test]
     fn a_word_is_over_after_speech_and_then_silence() {
-        let mut listening = Listening::new(48_000);
+        let mut listening = Listening::new(48_000, WORD_PACE.silence_ms);
         listening.feed(&tone(300, 0.001));
         assert!(!listening.finished(), "the room alone never ends it");
         listening.feed(&tone(400, 0.2));
@@ -464,11 +736,11 @@ mod tests {
 
     #[test]
     fn a_click_is_not_a_word_and_silence_is_never_one() {
-        let mut listening = Listening::new(16_000);
+        let mut listening = Listening::new(16_000, WORD_PACE.silence_ms);
         listening.feed(&vec![0.0; 16_000 * 3]);
         assert!(!listening.finished());
 
-        let mut listening = Listening::new(48_000);
+        let mut listening = Listening::new(48_000, WORD_PACE.silence_ms);
         listening.feed(&tone(200, 0.001));
         listening.feed(&tone(40, 0.3));
         listening.feed(&tone(2_000, 0.001));
@@ -477,8 +749,8 @@ mod tests {
 
     #[test]
     fn samples_may_arrive_in_pieces_of_any_size() {
-        let mut whole = Listening::new(48_000);
-        let mut pieces = Listening::new(48_000);
+        let mut whole = Listening::new(48_000, WORD_PACE.silence_ms);
+        let mut pieces = Listening::new(48_000, WORD_PACE.silence_ms);
         let audio = [tone(200, 0.001), tone(300, 0.2), tone(900, 0.001)].concat();
         whole.feed(&audio);
         for piece in audio.chunks(777) {

@@ -196,6 +196,15 @@ pub struct ScoredWord {
     pub syllables: Vec<ScoredSyllable>,
 }
 
+impl ScoredWord {
+    /// Whether the word is something to work on, as the night judges one (`report.rs`): a
+    /// listener would not accept it, or one of its sounds came out as another.
+    pub fn is_weak(&self, bar: f64) -> bool {
+        let another = |phone: &ScoredPhone| phone.distinct.is_some_and(|distinct| distinct < bar) || (phone.heard.is_some() && phone.prob < bar);
+        self.prob < bar || self.phones.iter().any(another)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ScoredPhone {
     pub ipa: String,

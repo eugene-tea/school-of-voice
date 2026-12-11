@@ -65,7 +65,7 @@ app/macos            the macOS app: AppKit through objc2, and the subcommands
   settings_window.rs   the Settings window: a toolbar of panes
   form.rs              that window's rows: a title, an explanation, a control
   sound.rs             playing a stretch of a clip; the Mac's voice
-  practice.rs          a practice try: record a word, score it
+  practice.rs          a practice try: record a word or a line, score it
   engines.rs           where the engines are on this Mac, and starting the nightly run
   history_copy.rs      the history's copy in iCloud Drive
   mic_access.rs        asking for microphone access, and reading whether it was given
@@ -442,17 +442,35 @@ beside it, a person's own sentences in italics), the plain face for labels, a ha
 under each label, and a column no wider than reads well. A word's page has its sounds with
 the one to work on marked, how that sound is made, and the sentences it was said in.
 
-- **Hear It** is the Mac's voice (`AVSpeechSynthesizer`): the best American English voice
-  the person has downloaded, else the system's.
-- **Hear Yourself** plays the word cut out of the clip with 150 ms around it. A single
-  sound is 20 to 40 ms and cannot be recognised alone.
+- **Model**, beside the word, is the Mac's voice (`AVSpeechSynthesizer`): the best American
+  English voice the person has downloaded, else the system's.
+- **You**, next to it, plays the word cut out of the clip with 150 ms around it. A single
+  sound is 20 to 40 ms and cannot be recognised alone. The two stand by the word because
+  hearing one against the other is the word's own business, and not a step of practice.
 - **Everything of the person's own is played at the level of the Mac's voice**
   (`audio/level.rs`): the speech in it is brought to -20 dBFS, by 20 dB at most, and peaks
   are rounded off. A microphone set for a dictation tool gave clips 5 to 10 dB under the
   voice. Only what is played is changed, never the clip.
-- **Practice** records a word (`practice.rs`), ends when the word is over, and has it scored
-  at once by an engine process that lives as long as the window. The recording is kept in
-  memory, to be heard back.
+- **Say it** lists what can be said of the word, each line with a microphone: the word
+  alone, then each sentence it was said in. A try (`practice.rs`) records the line, ends
+  when it is over, and has it scored at once by an engine process that lives as long as
+  the window. The recording is kept in memory, to be heard back. One try is on the page at
+  a time, under the line it was a try of (`report_model::Spot`).
+- **A sentence is said again as the engine is given any speech:** the recording and the
+  text it should be. No transcriber runs. The engine rates the line and gives each word a
+  verdict; the try shows the verdict on the page's word by the night's own bar
+  (`ScoredWord::is_weak`), against how the word came out there in speech, and marks the
+  other words of content that came out weak (`practice::line_verdicts`). The line is the
+  sentence around the word, and of a sentence longer than fifteen words the part around
+  it, from a comma to a comma where they are near (`report_model::line_of`): a
+  transcriber's segment can run to several sentences, and nobody reads forty words back.
+  A line is given longer than a word, and a second and a half of silence to end it, so
+  that a pause for breath does not.
+- **A try at a sentence is practice and nothing else.** Reading one's own words back is
+  easier than saying them in the middle of something, so the try counts for nothing in
+  speech. With a history kept, the day becomes one the word was practised on
+  (`history::note_practice`), which is the dot under it; no rating is kept of it, since
+  the engine's rating is of the line, and nothing of the line is written anywhere.
 - **A try shows the engine's rating, and has three grades.** The night asks whether a
   listener would take a word at all (a verdict of 0.5), which keeps the morning's list
   short; a verdict is near 1 for any word that passes, so it is no number to practise
@@ -469,13 +487,12 @@ the one to work on marked, how that sound is made, and the sentences it was said
   (`report_model::attempt_advice`): for two sounds at most, and not for a sound the page
   explains already. A try goes wrong in another sound than the day's speech did as often
   as in the same one, and the name of a sound alone is no direction.
-- **The result has room kept for it under the buttons** (`report_model::fullest_try`): as
-  high as the longest verdict the word can have, with its line of sounds, so that the
-  page under it stays where it is while tries come and go. Only a try with advice takes
-  more. The last try stays there, dimmed, while the next one is said.
-- **The buttons** are in two rows, to listen and to practise. On macOS 26 and later they
-  are glass, and Practice, the page's main one, is tinted with the accent colour; before
-  it they are push buttons, and Practice takes the accent as its bezel's colour.
+- **A result opens under its line**, on a plate of its own, and the lines under it move
+  down for it: it belongs to the line, and a place kept empty for it under every line
+  would be most of the page. The last try stays there, dimmed, while the next one is
+  said, with "Listening…" and then "Scoring…" over it.
+- **The microphones are the accent colour and what there is to hear is grey:** saying is
+  what the list is for. While one microphone is open the others wait.
 - **The summary** is a page of the `Standing`. It opens with the chart of speech
   (`report_model::speech` over a `Trend`): a choice of Day, Week, Month and Year, the way
   to the stretch before and after, the stretch's rating set large, and bars on one scale
@@ -494,12 +511,12 @@ the one to work on marked, how that sound is made, and the sentences it was said
   practice is a mark of where the person put their attention, and counts for nothing. A
   word opened from the list stays under Summary in the sidebar, as one opened from the
   bookmarks stays under Bookmarks.
-- **A word's page** opens with its history (`Page::history`, over the buttons): a chart of
+- **A word's page** opens with its history (`Page::history`, under its name): a chart of
   its last 30 days with a slot for every day up to today, a bar where the word was said,
   as high as the share of the times it came out right (`WordDay::right`), and a dot under
-  each day it was practised on. Then the buttons and the room for a try, what to work on,
-  and the sentences. A word of the history with nothing kept of its speech has its name,
-  the buttons and the chart.
+  each day it was practised on. Then what there is to say of it, and last how the sound to
+  work on is made, which is read once. A word of the history with nothing kept of its
+  speech has its name, the chart and the word alone to say.
 - **A chart** (`chart.rs`) is a view that draws plain data: a bar for each day that has a
   value, and a dot under each day that is marked. It reads without colour: the scale's two
   ends and the level to reach (dashed) are written as numbers, and VoiceOver gets the

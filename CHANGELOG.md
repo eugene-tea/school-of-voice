@@ -31,12 +31,17 @@ work.
   that stay in sight (**Summary**, the day and **Bookmarks**) over a list that scrolls: the
   day's weak words, the ones weak most often first, each with how often it came out right
   that week and a dot if you practised it, then the sounds that are habits. A button at its foot scores the clips that
-  wait, without waiting for the night. A word's page marks the sound to work on, says how
-  it is made, and lists the sentences you said the word in, each to play, with the word set
-  heavier. **Hear It** is the Mac's voice, **Hear Yourself** the word out of your own clip.
-- **Practice.** A try at a word is rated out of 100 on the spot, as clean, close or not
-  yet, with the sounds it came out weak in and how each is made. **Hear That Try** plays it
-  back, and **Hear Best Try** the best try still kept.
+  wait, without waiting for the night. A word's page marks the sound to work on and has,
+  beside the word, what there is to hear of it: **Model** is the Mac's voice, **You** the
+  word out of your own clip.
+- **Practice.** Under **Say it** a word's page lists what you can say: the word alone,
+  then each sentence you said it in, each with a microphone. A try at the word is rated
+  out of 100 on the spot, as clean, close or not yet, with the sounds it came out weak in
+  and how each is made. A try at a sentence says how the word came out in it this time,
+  against how it came out in your speech, and marks the other words that came out weak.
+  A result opens under its own line, **Hear That Try** plays it back, and the best try of
+  the word still kept can be heard beside the word. Practice is never counted in your
+  speech.
 - **Search** among the words scored and in what was written down of your speech, **back
   and forward** along the pages visited, and **smaller and larger text**.
 - **Bookmarks**, a page of the words to keep an eye on: a glossary under their first

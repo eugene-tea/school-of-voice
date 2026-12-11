@@ -1,10 +1,11 @@
-//! A row of a page that opens something. A click anywhere in it presses its button, and
-//! it is lit while the pointer is over it, so that the whole row reads as one thing to
-//! click. The button stays what the keyboard and VoiceOver reach.
+//! The page's own views. A row that opens something: a click anywhere in it presses its
+//! button, and it is lit while the pointer is over it, so that the whole row reads as one
+//! thing to click; the button stays what the keyboard and VoiceOver reach. And a plate: a
+//! quiet ground under something that belongs to the line above it.
 
 use objc2::rc::Retained;
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{NSAccessibility, NSBox, NSBoxType, NSButton, NSColor, NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView};
+use objc2_app_kit::{NSAccessibility, NSBezierPath, NSBox, NSBoxType, NSButton, NSColor, NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView};
 use objc2_foundation::{MainThreadMarker, NSObjectProtocol, NSPoint, NSRect, NSSize};
 
 use super::parts::activate;
@@ -125,6 +126,45 @@ impl OpenRow {
             )
         };
         this.addTrackingArea(&area);
+        this
+    }
+}
+
+define_class!(
+    // SAFETY: NSView has no subclassing requirements, and Plate has no ivars.
+    #[unsafe(super = NSView)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SOVPlate"]
+    pub(super) struct Plate;
+
+    // SAFETY: NSObjectProtocol has no safety requirements.
+    unsafe impl NSObjectProtocol for Plate {}
+
+    impl Plate {
+        // SAFETY: signature matches NSView's `drawRect:`.
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: NSRect) {
+            NSColor::quaternarySystemFillColor().setFill();
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(), 8.0, 8.0).fill();
+        }
+    }
+);
+
+impl Plate {
+    /// A plate that holds `inside`, with room around it.
+    pub(super) fn new(mtm: MainThreadMarker, inside: &NSView) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        // SAFETY: NSView's init on a freshly allocated instance.
+        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+        this.setAccessibilityElement(false);
+        inside.setTranslatesAutoresizingMaskIntoConstraints(false);
+        this.addSubview(inside);
+        activate(&[
+            inside.leadingAnchor().constraintEqualToAnchor_constant(&this.leadingAnchor(), 12.0),
+            inside.trailingAnchor().constraintLessThanOrEqualToAnchor_constant(&this.trailingAnchor(), -12.0),
+            inside.topAnchor().constraintEqualToAnchor_constant(&this.topAnchor(), 10.0),
+            inside.bottomAnchor().constraintEqualToAnchor_constant(&this.bottomAnchor(), -10.0),
+        ]);
         this
     }
 }

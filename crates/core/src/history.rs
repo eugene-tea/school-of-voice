@@ -64,11 +64,6 @@ pub struct WordDay {
 }
 
 impl WordDay {
-    /// The day's practice of the word: the average rating of its tries.
-    pub fn rating(&self) -> Option<f64> {
-        (self.tries > 0).then(|| self.rating_sum / f64::from(self.tries))
-    }
-
     /// The day's speech of the word: the share of the times it was said that it came out
     /// right. A verdict counted, where the practice's is a rating.
     pub fn right(&self) -> Option<f64> {
@@ -514,6 +509,18 @@ pub fn record_try(db: &Db, date: &str, engine: &str, word: &str, rating: f64) ->
     Ok(best)
 }
 
+/// Notes that a word was practised on a day without a rating of its own: said in a line of
+/// the person's speech, where the engine rates the line and gives the word a verdict. The
+/// day counts as one the word was practised on; the ratings of its tries stay as they are.
+pub fn note_practice(db: &Db, date: &str, engine: &str, word: &str) -> Result<()> {
+    db.conn().execute(
+        "INSERT INTO word_days (date, engine, word, tries, rating_sum) VALUES (?1, ?2, ?3, 1, 0.0)
+         ON CONFLICT (date, engine, word) DO UPDATE SET tries = tries + 1",
+        params![date, engine, word],
+    )?;
+    Ok(())
+}
+
 /// Forgets the history: every word's days, the days' counts and the averages by sound.
 /// Gives how many rows went. The bookmarks stay: a person put each one there, and takes
 /// each one off.
@@ -873,7 +880,22 @@ mod tests {
         let days = word_days(&db, Some(ENGINE)).unwrap();
         assert_eq!(days.len(), 2);
         assert_eq!((days[0].tries, days[0].best, days[0].last), (2, Some(0.80), Some(0.80)));
-        assert!((days[0].rating().unwrap() - 0.77).abs() < 1e-9);
+        assert!((days[0].rating_sum - 1.54).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_word_said_in_a_line_is_practised_that_day_and_keeps_its_ratings_and_clearing_takes_it() {
+        let mut db = Db::open_in_memory().unwrap();
+        note_practice(&db, "2026-12-09", ENGINE, "really").unwrap();
+        record_try(&db, "2026-12-09", ENGINE, "really", 0.80).unwrap();
+        note_practice(&db, "2026-12-09", ENGINE, "really").unwrap();
+        let days = word_days(&db, Some(ENGINE)).unwrap();
+        assert_eq!((days[0].tries, days[0].best, days[0].last), (3, Some(0.80), Some(0.80)));
+        let standing = standing(ENGINE, &days, &[], "2026-12-09");
+        assert_eq!(standing.word("really").unwrap().practised_days, 1);
+
+        clear(&mut db).unwrap();
+        assert!(word_days(&db, Some(ENGINE)).unwrap().is_empty());
     }
 
     #[test]

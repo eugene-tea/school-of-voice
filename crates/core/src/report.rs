@@ -201,9 +201,14 @@ fn counts(row: &WordRow, ignore: &[String]) -> bool {
         && row.in_dictionary
         && row.heard.is_some_and(|heard| heard >= MIN_HEARD)
         && !row.phones.is_empty()
-        && row.word.chars().all(char::is_alphabetic)
-        && !GRAMMAR_WORDS.contains(&row.word.as_str())
+        && is_content(&row.word)
         && !ignore.iter().any(|ignored| ignored.eq_ignore_ascii_case(&row.word))
+}
+
+/// Whether `word` (lower case) is a word of content: not a number, a grammar word or a
+/// contraction of one. Fluent speakers shorten those, so a low score on one says little.
+pub fn is_content(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(char::is_alphabetic) && !GRAMMAR_WORDS.contains(&word)
 }
 
 /// The first day of the evidence for a report of `date`.

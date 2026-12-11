@@ -8,8 +8,10 @@ where it stands and how to report a barrier.
 - **VoiceOver.** The report's sidebar is two tables whose rows read by their words: the
   three rows that stay in sight, and the list under them that scrolls. A bookmarked word
   says so, and the day's row has a **Choose the day** menu. On a word's page each button
-  is called by the words on it and adds what it does; the play button of a sentence names
-  its sentence. A word's chart reads as a sentence: over how many days it was said, the
+  is called by the words on it and adds what it does; the microphone and the play button
+  of a sentence name the sentence, and a microphone says Stop while it records. What a
+  try is doing ("Listening…", "Scoring…") and its result are text under its line; a
+  sentence try's result names the other weak words, which the page underlines. A word's chart reads as a sentence: over how many days it was said, the
   first and the last value, and on how many days it was practised. A word in the sidebar
   says how often it came out right and whether it was practised. Each word of the Summary's list is a button that says the whole row: how often the word came out
   right and of how many times, whether that is up or down and from what, and whether it
@@ -72,7 +74,8 @@ where it stands and how to report a barrier.
   number is written over a bar. VoiceOver's sentences do not give every bar either: the
   average, the lowest and the highest of speech, the first and the last of a word.
 - Some controls have no menu command and are reached with Full Keyboard Access or
-  VoiceOver: Hear Yourself, Hear That Try, Hear Best Try, the play button of a sentence,
+  VoiceOver: You, Hear That Try, the best try, the microphone and the play button of a
+  sentence,
   the button at the sidebar's foot that scores the clips that wait, and the choices over
   the chart of speech and on the Bookmarks page.
 - With the sound on speakers, what VoiceOver says during a practice try can end up in the

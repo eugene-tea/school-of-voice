@@ -63,19 +63,28 @@ speaker's words down by chance. So the list is short and sorted by evidence: the
 came out weak most often in the last seven days come first, and a word weak a single time
 is as likely the engine's doubt as yours.
 
-A word's page opens with **In your speech**: a chart of the last 30 days, a bar for how
-often the word came out right in each day's speech, and a dot under the days you practised
-it. Under it the page marks
-the sound to work on, says how that sound is made, and lists the sentences you said the word
-in, each to play. Its buttons are in two rows. To listen: **Hear It** (the Mac's voice) and
-**Hear Yourself** (the word cut out of your own clip). To practise: **Practice**, the one
-button in the accent colour, **Hear That Try**, and **Hear Best Try**, the best try of the
-word that is still kept, to measure the next one against.
+A word's page has what there is to hear beside the word itself: **Model** (the Mac's
+voice) and **You** (the word cut out of your own clip), to hear one against the other. The
+sound to work on is marked in the word's sounds and named under them. Then comes **In
+your speech**: a chart of the last 30 days, a bar for how often the word came out right in
+each day's speech, and a dot under the days you practised it.
 
-**Practice** records you saying the word and has it graded on the spot. The result appears
-under the buttons, in room kept for it, so the page does not move as tries come and go: a
-rating out of 100, clean, close or not yet, the sounds the try came out weak in, and how
-each of them is made. They need not be the sound your speech went wrong in.
+**Say it** is everything you can say of the word, one line under another: the word alone,
+then each sentence you said it in. A line begins with a microphone, which takes a try of
+it, and ends with what there is to hear: the best try of the word that is still kept, or
+the sentence as you said it. The result of a try opens under its own line.
+
+- A try at **the word alone** is graded on the spot: a rating out of 100, clean, close or
+  not yet, the sounds the try came out weak in, and how each of them is made. They need
+  not be the sound your speech went wrong in.
+- A try at **a sentence** says the sentence again and shows how the word came out in it
+  this time, against how it came out when you first said it, with the other words that
+  came out weak underlined. Of a long stretch only the sentence around the word is asked
+  for, fifteen words at the most; the rest stands beside it in grey.
+
+Both are practice. A sentence read back on purpose is easier than the same words in the
+middle of a conversation, so neither counts in your speech: a day you practised on gets
+its dot, and that is all. How the sound to work on is made is at the foot of the page.
 
 The bookmark beside a word's name puts the word on the **Bookmarks** page: a glossary of
 the words you are keeping an eye on, under their first letters as a dictionary has them,

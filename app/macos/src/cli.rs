@@ -46,12 +46,15 @@ The nightly run and the report:
   school-of-voice nightly --again    the same for every clip, forgetting earlier results
   school-of-voice report [DATE]      what to work on, for the newest day with scores or DATE
   school-of-voice progress [ENGINE] [--json]
-                                     where you stand over the weeks: today's goal, the days in a
-                                     row, each word's stage; --json is the whole model
+                                     where you stand over the weeks: your speech by the week,
+                                     and each word in it; --json is the whole model
   school-of-voice practice WORD [ENGINE]
                                      hear WORD, say it, and have the try scored and played back
   school-of-voice score FILE WORD [ENGINE]
                                      score a recording (16 kHz mono WAV) as a try of WORD
+  school-of-voice score-line FILE WORD LINE [ENGINE]
+                                     score a recording as LINE said again, for how WORD came
+                                     out in it
 
 The nightly run, the report and practice use the scoring engine chosen in Settings; ENGINE
 (pronunciada, openpronounce) names the other one for a single try.
@@ -98,6 +101,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "progress" => progress(args),
         "practice" => practice(args),
         "score" => score(args),
+        "score-line" => score_line(args),
         "devices" => devices(),
         "glyph" => glyph(args),
         "icon" => icon(args),
@@ -621,7 +625,51 @@ fn score(args: &[String]) -> Outcome {
             print_try(&attempt);
             Ok(())
         }
+        Try::Said(said) => {
+            println!("{}", crate::report_model::said_text(&said));
+            Ok(())
+        }
         Try::NothingHeard => Err("the engine did not find the word in the recording".into()),
+        Try::Failed(why) => Err(why),
+    }
+}
+
+/// Scores a recording as a line said again, for how a word came out in it: what a try at
+/// a sentence of a word's page does, on a file.
+fn score_line(args: &[String]) -> Outcome {
+    use crate::practice::{self, Outcome as Try};
+    let (file, word, line, engine) = match args {
+        [file, word, line] => (file, word, line, None),
+        [file, word, line, engine] => (file, word, line, Some(engine)),
+        _ => return Err(format!("usage: school-of-voice score-line FILE WORD LINE [ENGINE]   (16 kHz mono WAV; {})", engine_ids())),
+    };
+    let settings = settings_with(engine)?;
+    let paths = DataPaths::new(data_dir());
+    paths.ensure().map_err(text)?;
+    let pcm = audio::wav::read(std::path::Path::new(file)).map_err(text)?;
+    let key = sov_core::nightly::word_key(word);
+    // The word where it is first written in the line.
+    let mark = line
+        .match_indices(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .map(|(at, _)| at + 1)
+        .chain([0])
+        .filter_map(|from| {
+            let rest = &line[from..];
+            let to = rest.find(|c: char| !(c.is_alphanumeric() || c == '\'')).unwrap_or(rest.len());
+            (sov_core::nightly::word_key(&rest[..to]) == key).then(|| (line[..from].encode_utf16().count(), rest[..to].encode_utf16().count()))
+        })
+        .min();
+    let asked = practice::Line { text: line.clone(), mark, clip_id: 0, at_ms: 0, was_weak: true };
+    match practice::judge_line(word, &asked, pcm, &paths, &crate::engines::judge(&settings), &Default::default(), false) {
+        Try::Said(said) => {
+            println!("{}", crate::report_model::said_text(&said));
+            Ok(())
+        }
+        Try::Scored(attempt) => {
+            print_try(&attempt);
+            Ok(())
+        }
+        Try::NothingHeard => Err("the engine did not find the line in the recording".into()),
         Try::Failed(why) => Err(why),
     }
 }
@@ -644,7 +692,7 @@ fn practice(args: &[String]) -> Outcome {
     println!("Now say it: {word}");
     let (tx, rx) = std::sync::mpsc::channel();
     let recording = practice::start(
-        word.clone(),
+        practice::Asked::word(word),
         settings.input_device.clone(),
         paths,
         crate::engines::judge(&settings),
@@ -661,6 +709,10 @@ fn practice(args: &[String]) -> Outcome {
             println!("This is how it sounded:");
             player.play(&attempt.pcm);
             wait_until(|| !player.is_busy());
+            Ok(())
+        }
+        Try::Said(said) => {
+            println!("{}", crate::report_model::said_text(&said));
             Ok(())
         }
         Try::NothingHeard => Err("nothing was heard".into()),

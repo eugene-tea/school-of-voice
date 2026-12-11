@@ -14,7 +14,7 @@ use sov_core::trend::{self, Span, Trend, WordRank};
 
 use crate::chart::Chart;
 use crate::engines::Missing;
-use crate::practice::{Attempt, Grade, Outcome, TriedSound};
+use crate::practice::{Asked, Attempt, Grade, Line, LineTry, Outcome, Verdict};
 
 /// One line of the list on the left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -767,6 +767,121 @@ pub struct Sentence {
     /// The word in its clip.
     pub word_start_ms: i64,
     pub word_end_ms: i64,
+    /// Whether the word came out weak here, in speech.
+    pub weak: bool,
+    /// The part of `text` to say again in a practice try, in UTF-16 units (a place and a
+    /// length): the whole of a short sentence. `None`: the word is not found in the text,
+    /// so there is nothing a try could say of it.
+    pub line: Option<(usize, usize)>,
+}
+
+/// A line to say again has this many words at the most: what is said in one breath.
+pub const LINE_WORDS: usize = 15;
+
+/// The part of `text` to say again for the word at `mark` (UTF-16 units): its sentence;
+/// of a sentence longer than [`LINE_WORDS`], that many words around the word, begun and
+/// ended at a comma where one is near. In UTF-16 units, a place and a length.
+pub fn line_of(text: &str, mark: (usize, usize)) -> (usize, usize) {
+    let byte = |units: usize| {
+        let mut counted = 0;
+        text.char_indices().find(|(_, c)| {
+            let here = counted >= units;
+            counted += c.len_utf16();
+            here
+        })
+        .map_or(text.len(), |(at, _)| at)
+    };
+    let (word_from, word_to) = (byte(mark.0), byte(mark.0 + mark.1));
+    let ends = |c: char| matches!(c, '.' | '!' | '?' | '\u{2026}');
+    // The sentence: from after the last full stop before the word that a space follows, to
+    // the first one after it.
+    let from = text[..word_from]
+        .char_indices()
+        .rfind(|(at, c)| ends(*c) && text[at + c.len_utf8()..].starts_with(char::is_whitespace))
+        .map_or(0, |(at, c)| at + c.len_utf8());
+    let to = text[word_to..]
+        .char_indices()
+        .find(|(at, c)| ends(*c) && (text[word_to + at + c.len_utf8()..].starts_with(char::is_whitespace) || word_to + at + c.len_utf8() == text.len()))
+        .map_or(text.len(), |(at, c)| word_to + at + c.len_utf8());
+    // Its words, each with where it begins and ends.
+    let mut words: Vec<(usize, usize)> = Vec::new();
+    let mut begun = None;
+    for (at, c) in text[from..to].char_indices().chain([(to - from, ' ')]) {
+        match (begun, c.is_whitespace()) {
+            (None, false) => begun = Some(from + at),
+            (Some(start), true) => {
+                words.push((start, from + at));
+                begun = None;
+            }
+            _ => {}
+        }
+    }
+    let Some(at) = words.iter().position(|(start, end)| *start <= word_from && word_from < *end) else {
+        return (text[..from].encode_utf16().count(), text[from..to].encode_utf16().count());
+    };
+    let (mut first, mut last) = (0, words.len() - 1);
+    if words.len() > LINE_WORDS {
+        first = at.saturating_sub(LINE_WORDS / 2).min(words.len() - LINE_WORDS);
+        last = first + LINE_WORDS - 1;
+        // A line reads better from one part of the sentence to another: up to three words
+        // are given up at either end to begin after a comma, or to end at one.
+        let parts = |word: usize| text[words[word].0..words[word].1].ends_with([',', ';', ':', '\u{2014}']);
+        if let Some(part) = (first..at.min(first + 3)).rev().find(|word| *word > 0 && parts(word - 1)).filter(|_| first > 0) {
+            first = part;
+        }
+        if let Some(part) = (at.max(last.saturating_sub(3))..last).find(|word| parts(*word)).filter(|_| last + 1 < words.len()) {
+            last = part;
+        }
+    }
+    let (start, end) = (words[first].0, words[last].1);
+    (text[..start].encode_utf16().count(), text[start..end].encode_utf16().count())
+}
+
+/// The part of `text` that is `length` UTF-16 units from `place`.
+pub fn part_of(text: &str, (place, length): (usize, usize)) -> String {
+    String::from_utf16_lossy(&text.encode_utf16().skip(place).take(length).collect::<Vec<u16>>())
+}
+
+/// Where on a word's page a try is made: at the word alone, or at one of its sentences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    Word,
+    Sentence(usize),
+}
+
+/// What a try at `spot` of `page` asks for. `None`: the page is no word's, or the
+/// sentence has nothing to say again.
+pub fn asked_at(page: &Page, spot: Spot) -> Option<Asked> {
+    let word = page.practice.clone()?;
+    let line = match spot {
+        Spot::Word => None,
+        Spot::Sentence(index) => {
+            let sentence = page.sentences.get(index)?;
+            let (place, length) = sentence.line?;
+            let mark = sentence.mark.filter(|mark| mark.0 >= place && mark.0 + mark.1 <= place + length).map(|mark| (mark.0 - place, mark.1));
+            Some(Line {
+                text: part_of(&sentence.text, (place, length)),
+                mark,
+                clip_id: sentence.clip_id,
+                at_ms: sentence.word_start_ms,
+                was_weak: sentence.weak,
+            })
+        }
+    };
+    Some(Asked { word, line })
+}
+
+/// Where on `page` a try of `asked` shows: `None` when it is of a sentence the page no
+/// longer has.
+pub fn spot_of(page: &Page, asked: &Asked) -> Option<Spot> {
+    match &asked.line {
+        None => Some(Spot::Word),
+        Some(line) => page
+            .sentences
+            .iter()
+            .position(|sentence| sentence.clip_id == line.clip_id && sentence.word_start_ms == line.at_ms)
+            .map(Spot::Sentence),
+    }
 }
 
 /// The engine whose numbers `standing` is made of.
@@ -906,13 +1021,16 @@ fn word_summary(word: &FocusWord) -> String {
     let evidence = if word.said == 1 {
         "Said once this week, and it came out weak.".to_owned()
     } else {
-        format!("Weak {} of the {} times you said it this week.", word.weak, word.said)
+        format!("Right {} of the {} times you said it this week.", word.said - word.weak.min(word.said), word.said)
     };
+    // What to work on is said here, by the word: its advice is at the foot of the page.
     let heard = match (&word.trouble, &word.heard) {
         (Trouble::Sound { ipa, .. }, Some(heard)) => {
             format!(" In place of the {}, the engine heard {}.", sound_name(ipa), heard_name(heard))
         }
-        _ => String::new(),
+        (Trouble::Sound { ipa, .. }, None) => format!(" The sound to work on: {}.", sound_name(ipa)),
+        (Trouble::Stress, _) => " To work on: its stress.".to_owned(),
+        (Trouble::Whole, _) => String::new(),
     };
     format!("{evidence}{heard}")
 }
@@ -1022,9 +1140,12 @@ fn sentence(
         Some(app) => format!("{} · {time}", name_of(app)),
         None => time,
     };
+    let mark = place_of(word, segment, occurrence.start_ms);
     Some(Sentence {
         text: segment.text.clone(),
-        mark: place_of(word, segment, occurrence.start_ms),
+        mark,
+        weak: occurrence.weak,
+        line: mark.map(|mark| line_of(&segment.text, mark)),
         source,
         clip_id: occurrence.clip_id,
         start_ms: segment.start_ms,
@@ -1138,10 +1259,33 @@ pub fn attempt_text(attempt: &Attempt) -> String {
     text
 }
 
+/// How the page's word came out in a line said again, in a sentence: the verdict, how
+/// that stands against the same line in speech, and the other words that came out weak.
+pub fn said_text(said: &LineTry) -> String {
+    let word = &said.word;
+    let mut text = format!("{}: ", said.scorer.name());
+    text.push_str(&match (said.verdict, said.was_weak) {
+        (Verdict::Right, true) => format!("✓ “{word}” came out right. In your speech it was weak in this line."),
+        (Verdict::Right, false) => format!("✓ “{word}” came out right, as it did in your speech."),
+        (Verdict::Weak, true) => format!("✗ “{word}” came out weak, as it did in your speech."),
+        (Verdict::Weak, false) => format!("✗ “{word}” came out weak. In your speech it was right in this line."),
+        (Verdict::Missed, _) => format!("“{word}” was not heard in this try. Say the whole line once more."),
+    });
+    if !said.weak.is_empty() {
+        let others: Vec<&str> = said.weak.iter().map(|(_, word)| word.as_str()).collect();
+        text.push_str(&format!(" Also weak: {}.", others.join(", ")));
+    }
+    if let Some(doubt) = &said.doubt {
+        text.push_str(&format!(" The engine is not sure of this recording ({doubt}): try once more."));
+    }
+    text
+}
+
 /// How a practice try came out, in a sentence: on the page, and to VoiceOver.
 pub fn outcome_text(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Scored(attempt) => attempt_text(attempt),
+        Outcome::Said(said) => said_text(said),
         Outcome::NothingHeard => "Nothing was heard. Try again, a little closer to the microphone.".into(),
         Outcome::Failed(why) => format!("That try could not be scored: {why}"),
     }
@@ -1150,35 +1294,6 @@ pub fn outcome_text(outcome: &Outcome) -> String {
 /// Whether one of `page`'s sections is about the sound of this name.
 fn explains(page: &Page, name: &str) -> bool {
     page.sections.iter().any(|section| section.lead.as_deref() == Some(name))
-}
-
-/// The practice try with the longest verdict `page`'s word can have: close, with a try
-/// before it and a best, and to work on the two of its sounds whose names are longest. A
-/// page keeps room for it under its buttons, so that nothing under them moves as tries
-/// come and go.
-pub fn fullest_try(page: &Page, scorer: ScorerKind) -> Attempt {
-    let phones: Vec<&str> = match &page.sounds {
-        Some((text, _)) => text.trim_matches('/').split(' ').filter(|phone| !phone.is_empty()).collect(),
-        None => Vec::new(),
-    };
-    let mut longest: Vec<&str> = Vec::new();
-    for phone in &phones {
-        if !longest.contains(phone) {
-            longest.push(phone);
-        }
-    }
-    longest.sort_by_key(|phone| std::cmp::Reverse(sound_name(phone).len()));
-    longest.truncate(2);
-    Attempt {
-        scorer,
-        score: 0.88,
-        grade: Grade::Close,
-        doubt: None,
-        sounds: phones.iter().map(|phone| TriedSound { ipa: (*phone).to_owned(), weak: longest.contains(phone), heard: None }).collect(),
-        previous: Some(0.88),
-        best_before: Some(0.5),
-        pcm: Vec::new(),
-    }
 }
 
 /// How many of a try's sounds are explained under it: what one more try can hold in mind.
@@ -1272,18 +1387,24 @@ pub fn summary_page(standing: &Standing, scorer: ScorerKind, chosen: ScorerKind,
 /// How a word comes out in speech over the weeks, for its page: the days as a chart, and
 /// what they come to in a line. That it was practised is said, and how well is not: a try
 /// is rated where it is made, and says nothing of the word in speech.
-fn history_section(word: &WordStanding, today: &str) -> Section {
-    let mut text = match (history::right(word.said, word.weak), word.said) {
+fn history_section(word: &WordStanding, today: &str, week_said: bool) -> Section {
+    // Under the word, the page of a word said this week says how it came out this week. A
+    // history no older than that would say the same count again.
+    let older = word.days.first().is_some_and(|first| first.date < sov_core::report::window_start(today));
+    let mut parts: Vec<String> = Vec::new();
+    match (history::right(word.said, word.weak), word.said) {
+        (Some(_), _) if week_said && !older => {}
         (Some(_), said) => {
-            format!("It came out right {} of the {} it was counted in your speech.", said - word.weak.min(said), count(said as usize, "time", "times"))
+            parts.push(format!("It came out right {} of the {} it was counted in your speech.", said - word.weak.min(said), count(said as usize, "time", "times")));
         }
-        (None, _) => "Not counted in your speech yet.".to_owned(),
-    };
+        (None, _) => parts.push("Not counted in your speech yet.".to_owned()),
+    }
     match (word.practised_days, &word.last_practised) {
-        (1, Some(date)) => text.push_str(&format!(" Practised on {}.", long_day(date))),
-        (days @ 2.., Some(date)) => text.push_str(&format!(" Practised on {days} days, the last on {}.", long_day(date))),
+        (1, Some(date)) => parts.push(format!("Practised on {}.", long_day(date))),
+        (days @ 2.., Some(date)) => parts.push(format!("Practised on {days} days, the last on {}.", long_day(date))),
         _ => {}
     }
+    let text = parts.join(" ");
     let chart = word_chart(word, today);
     let note = chart.as_ref().map(|chart| {
         let mut note = "A bar is how often the word came out right in a day's speech, out of 100.".to_owned();
@@ -1411,6 +1532,8 @@ pub fn found_sentence_page(
                     end_ms: segment.end_ms,
                     word_start_ms: segment.start_ms,
                     word_end_ms: segment.end_ms,
+                    weak: false,
+                    line: None,
                 })
                 .collect()
         }
@@ -1456,7 +1579,7 @@ pub fn word_with_history(
     today: &str,
 ) -> Page {
     let Some((history, rated)) = history else { return said.unwrap_or_else(|| plain_word_page(word)) };
-    let mut section = history_section(history, today);
+    let mut section = history_section(history, today, said.is_some());
     section.text = with_whose(&section.text, rated_by(rated, engines));
     Page { history: Some(section), ..said.unwrap_or_else(|| kept_word_page(history)) }
 }
@@ -1471,9 +1594,9 @@ pub fn word_with_history(
 pub struct Practice<R> {
     /// The try on its way: which of the tries it is, its word, and the microphone while it
     /// is open. After that the try is being scored.
-    pending: Option<(u64, String, Option<R>)>,
-    /// The last try that has its result, and the word it was of.
-    last: Option<(String, Outcome)>,
+    pending: Option<(u64, Asked, Option<R>)>,
+    /// The last try that has its result, and what it was of.
+    last: Option<(Asked, Outcome)>,
 }
 
 impl<R> Default for Practice<R> {
@@ -1483,10 +1606,10 @@ impl<R> Default for Practice<R> {
 }
 
 impl<R> Practice<R> {
-    /// A try of `word` has begun: the one before it, if its result is still out, is no
-    /// longer waited for.
-    pub fn begin(&mut self, number: u64, word: String, recording: R) {
-        self.pending = Some((number, word, Some(recording)));
+    /// A try has begun: the one before it, if its result is still out, is no longer
+    /// waited for.
+    pub fn begin(&mut self, number: u64, asked: Asked, recording: R) {
+        self.pending = Some((number, asked, Some(recording)));
     }
 
     /// Closes the microphone of the try being recorded; its result is still waited for.
@@ -1495,17 +1618,17 @@ impl<R> Practice<R> {
         self.pending.as_mut().and_then(|(_, _, recording)| recording.take()).is_some()
     }
 
-    /// A try of `word` could not begin, and why is what there is to show of it.
-    pub fn refuse(&mut self, word: String, why: Outcome) {
+    /// A try could not begin, and why is what there is to show of it.
+    pub fn refuse(&mut self, asked: Asked, why: Outcome) {
         self.pending = None;
-        self.last = Some((word, why));
+        self.last = Some((asked, why));
     }
 
     /// The result of try `number` is here. `false`: nobody waits for it, and it is dropped.
     pub fn arrived(&mut self, number: u64, outcome: Outcome) -> bool {
         match self.pending.take_if(|(waited, _, _)| *waited == number) {
-            Some((_, word, _)) => {
-                self.last = Some((word, outcome));
+            Some((_, asked, _)) => {
+                self.last = Some((asked, outcome));
                 true
             }
             None => false,
@@ -1515,8 +1638,8 @@ impl<R> Practice<R> {
     /// The page is `word`'s now, or no word's: a try of another word goes, its microphone
     /// closed and its result not waited for.
     pub fn keep_to(&mut self, word: Option<&str>) {
-        self.pending.take_if(|(_, tried, _)| Some(tried.as_str()) != word);
-        self.last.take_if(|(tried, _)| Some(tried.as_str()) != word);
+        self.pending.take_if(|(_, tried, _)| Some(tried.word.as_str()) != word);
+        self.last.take_if(|(tried, _)| Some(tried.word.as_str()) != word);
     }
 
     /// Whether the microphone is open.
@@ -1524,14 +1647,19 @@ impl<R> Practice<R> {
         matches!(self.pending, Some((_, _, Some(_))))
     }
 
-    /// Whether a try is on its way: being recorded, or being scored.
-    pub fn is_awaited(&self) -> bool {
-        self.pending.is_some()
-    }
-
     /// The last try that has its result.
     pub fn last(&self) -> Option<&Outcome> {
         self.last.as_ref().map(|(_, outcome)| outcome)
+    }
+
+    /// What the last try that has its result was of.
+    pub fn last_asked(&self) -> Option<&Asked> {
+        self.last.as_ref().map(|(asked, _)| asked)
+    }
+
+    /// What the try on its way is of.
+    pub fn awaited(&self) -> Option<&Asked> {
+        self.pending.as_ref().map(|(_, asked, _)| asked)
     }
 }
 
@@ -1606,6 +1734,7 @@ pub fn footer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::practice::TriedSound;
     use sov_core::db::{StoredSegment, StoredWord};
     use sov_core::report::ACCEPT;
 
@@ -2125,7 +2254,7 @@ mod tests {
         rows.push(spoken_on("2026-12-11", "report", 2, 0));
         let standing = standing(&rows);
         let report = standing.word("report").unwrap();
-        let section = history_section(report, "2026-12-11");
+        let section = history_section(report, "2026-12-11", false);
         assert_eq!((section.heading.as_str(), section.lead.as_deref()), ("In your speech", None));
         assert_eq!(
             section.text,
@@ -2150,13 +2279,13 @@ mod tests {
         );
 
         // Practised and never said: a dot and no bar.
-        let once = history_section(standing.word("right").unwrap(), "2026-12-11");
+        let once = history_section(standing.word("right").unwrap(), "2026-12-11", false);
         assert_eq!(once.text, "Not counted in your speech yet. Practised on Friday, 11 December.");
         let chart = once.chart.unwrap();
         assert_eq!((&chart.values, &chart.marks), (&vec![None], &vec![true]));
 
         // Said and never practised: bars alone, and the note says nothing of dots.
-        let thorough = history_section(standing.word("thorough").unwrap(), "2026-12-11");
+        let thorough = history_section(standing.word("thorough").unwrap(), "2026-12-11", false);
         assert_eq!(thorough.text, "It came out right 1 of the 4 times it was counted in your speech.");
         let chart = thorough.chart.as_ref().unwrap();
         assert_eq!((&chart.values, &chart.marks), (&vec![Some(0.25), None], &vec![false, false]));
@@ -2281,7 +2410,7 @@ mod tests {
 
         assert_eq!(page.title, "think");
         assert_eq!(page.sounds, Some(("/θ ɪ ŋ k/".into(), vec![(1, 1)])));
-        assert_eq!(page.summary, "Weak 5 of the 7 times you said it this week.");
+        assert_eq!(page.summary, "Right 2 of the 7 times you said it this week. The sound to work on: th as in think.");
         assert_eq!(page.say.as_deref(), Some("think"));
         assert_eq!(page.practice.as_deref(), Some("think"));
         assert_eq!(page.sections[0].heading, "The sound to work on in your speech");
@@ -2294,13 +2423,25 @@ mod tests {
         assert_eq!((sentence.start_ms, sentence.end_ms), (2_000, 3_500));
         assert_eq!((sentence.word_start_ms, sentence.word_end_ms), (2_400, 2_900));
         assert_eq!(sentence.mark, Some((2, 5)), "the word is marked in its sentence");
+        assert_eq!((sentence.weak, sentence.line), (true, Some((0, 11))), "a short sentence is said again whole");
+
+        // A try at the word alone asks for the word; one at the sentence, for its line,
+        // with the word marked where it is in the line. Each shows where it was made.
+        assert_eq!(asked_at(&page, Spot::Word), Some(Asked::word("think")));
+        let asked = asked_at(&page, Spot::Sentence(0)).unwrap();
+        let line = asked.line.as_ref().unwrap();
+        assert_eq!((line.text.as_str(), line.mark, line.was_weak), ("I think so.", Some((2, 5)), true));
+        assert_eq!((spot_of(&page, &asked), spot_of(&page, &Asked::word("think"))), (Some(Spot::Sentence(0)), Some(Spot::Word)));
+        assert_eq!(asked_at(&page, Spot::Sentence(1)), None, "the page has no such sentence");
+        let gone = Asked { line: Some(Line { clip_id: 99, ..line.clone() }), ..asked.clone() };
+        assert_eq!(spot_of(&page, &gone), None, "a try of a sentence the page no longer has shows nowhere");
 
         // The second engine's hearing of the sound to work on is part of the summary.
         let heard = FocusWord { heard: Some("s".into()), ..focus("think", 1, th()) };
         let page = word_page(&heard, |_| None, |_| String::new(), |_| String::new());
         assert_eq!(
             page.summary,
-            "Weak 5 of the 7 times you said it this week. In place of the th as in think, the \
+            "Right 2 of the 7 times you said it this week. In place of the th as in think, the \
              engine heard s as in see."
         );
 
@@ -2311,6 +2452,65 @@ mod tests {
         assert!(page.sentences.is_empty(), "a clip whose transcript is gone has no sentence to show");
         let stressed = word_page(&focus("record", 2, Trouble::Stress), |_| None, |_| String::new(), |_| String::new());
         assert_eq!(stressed.sections[0].heading, "The stress");
+        assert!(stressed.summary.ends_with("To work on: its stress."), "{}", stressed.summary);
+    }
+
+    #[test]
+    fn the_line_to_say_again_is_the_words_sentence_and_of_a_long_one_the_part_around_the_word() {
+        let said = |text: &str, word: &str| {
+            let at = text.find(word).unwrap();
+            let mark = (text[..at].encode_utf16().count(), word.encode_utf16().count());
+            part_of(text, line_of(text, mark))
+        };
+        // One sentence of a stretch of several, with its own full stop.
+        let stretch = "It still looks off. Look at the other app, it is so aligned. I see why, but it is really good.";
+        assert_eq!(said(stretch, "really"), "I see why, but it is really good.");
+        assert_eq!(said(stretch, "aligned"), "Look at the other app, it is so aligned.");
+        assert_eq!(said(stretch, "still"), "It still looks off.");
+        assert_eq!(said("no stop at its end really", "really"), "no stop at its end really");
+        // A point inside a number or an abbreviation ends nothing.
+        assert_eq!(said("It is 2.5 times really", "really"), "It is 2.5 times really");
+
+        // A sentence too long for one breath: fifteen words around the word, begun after
+        // a comma and ended at one where they are near.
+        let long = "so what I was trying to say before we got cut off, I think the second option is really close to what we want, and the first one is not worth the time we would spend on it";
+        let line = said(long, "really");
+        assert_eq!(line, "I think the second option is really close to what we want,");
+        assert!(line.split_whitespace().count() <= LINE_WORDS);
+        let flat = "one two three four five six seven eight nine ten eleven really thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty";
+        assert_eq!(said(flat, "really").split_whitespace().count(), LINE_WORDS);
+        assert_eq!(said(flat, "one").split_whitespace().next(), Some("one"), "a word at the start has the start");
+        assert_eq!(said(flat, "twenty").split_whitespace().last(), Some("twenty"));
+
+        // Counted as the window counts: in UTF-16 units.
+        let marked = "\u{1F600} done. Na\u{EF}ve, really.";
+        assert_eq!(said(marked, "really"), "Na\u{EF}ve, really.");
+        assert_eq!(line_of(marked, (16, 6)), (9, 14));
+    }
+
+    #[test]
+    fn a_line_said_again_says_how_the_word_came_out_against_how_it_was_in_speech() {
+        let said = |verdict: Verdict, was_weak: bool| LineTry {
+            scorer: ScorerKind::Pronunciada,
+            word: "really".into(),
+            text: "It is really close.".into(),
+            mark: Some((6, 6)),
+            verdict,
+            was_weak,
+            weak: Vec::new(),
+            doubt: None,
+            pcm: Vec::new(),
+        };
+        assert_eq!(said_text(&said(Verdict::Right, true)), "Pronunciada: ✓ “really” came out right. In your speech it was weak in this line.");
+        assert_eq!(said_text(&said(Verdict::Weak, true)), "Pronunciada: ✗ “really” came out weak, as it did in your speech.");
+        assert_eq!(said_text(&said(Verdict::Right, false)), "Pronunciada: ✓ “really” came out right, as it did in your speech.");
+        assert!(said_text(&said(Verdict::Missed, true)).contains("was not heard in this try"));
+        let more = LineTry { weak: vec![((12, 5), "close".into())], doubt: Some("clipping".into()), ..said(Verdict::Weak, false) };
+        assert_eq!(
+            outcome_text(&Outcome::Said(more)),
+            "Pronunciada: ✗ “really” came out weak. In your speech it was right in this line. Also weak: close. The engine is \
+             not sure of this recording (clipping): try once more."
+        );
     }
 
     #[test]
@@ -2437,58 +2637,41 @@ mod tests {
     }
 
     #[test]
-    fn the_room_kept_for_a_try_is_for_the_longest_verdict_its_word_can_have() {
-        let think = Page { sounds: Some(("/θ ɪ ŋ k/".into(), vec![])), ..page_about("θ") };
-        let fullest = fullest_try(&think, ScorerKind::Pronunciada);
-        assert_eq!(fullest.sounds.len(), 4);
-        assert_eq!(fullest.sounds.iter().filter(|sound| sound.weak).count(), 2);
-        let said = attempt_text(&fullest);
-        assert!(said.ends_with("The try before: 88. Your best yet for this word."), "{said}");
-        // No try that is close in two of the word's sounds says more.
-        for pair in [["θ", "ɪ"], ["θ", "ŋ"], ["θ", "k"], ["ɪ", "ŋ"], ["ɪ", "k"], ["ŋ", "k"]] {
-            let sounds: Vec<(&str, bool)> = ["θ", "ɪ", "ŋ", "k"].iter().map(|ipa| (*ipa, pair.contains(ipa))).collect();
-            assert!(attempt_text(&a_try(0.7, Grade::Close, &sounds, Some(0.9))).len() <= said.len(), "{pair:?}");
-        }
-        // A page that shows no sounds keeps room for the verdict alone.
-        assert!(fullest_try(&Page::default(), ScorerKind::Pronunciada).sounds.is_empty());
-    }
-
-    #[test]
     fn a_result_is_taken_only_from_the_try_that_is_waited_for() {
         use std::rc::Rc;
         // The microphone is open for as long as someone holds it.
         let microphone = Rc::new(());
         let open = |microphone: &Rc<()>| Rc::strong_count(microphone) > 1;
         let mut practice: Practice<Rc<()>> = Practice::default();
-        assert!(!practice.is_awaited() && !practice.stop() && practice.last().is_none());
+        assert!(!practice.awaited().is_some() && !practice.stop() && practice.last().is_none());
 
-        practice.begin(1, "think".into(), microphone.clone());
-        assert!(practice.is_recording() && practice.is_awaited() && open(&microphone));
+        practice.begin(1, Asked::word("think"), microphone.clone());
+        assert!(practice.is_recording() && practice.awaited().is_some() && open(&microphone));
         // Stop closes the microphone; what was said is still being scored.
         assert!(practice.stop());
-        assert!(!practice.is_recording() && practice.is_awaited() && !open(&microphone));
+        assert!(!practice.is_recording() && practice.awaited().is_some() && !open(&microphone));
         assert!(!practice.stop(), "a second Stop finds nothing to stop, and starts nothing");
 
         // The next try begins before that result is here: the result is nobody's, and the
         // try being said goes on.
-        practice.begin(2, "think".into(), microphone.clone());
+        practice.begin(2, Asked::word("think"), microphone.clone());
         assert!(!practice.arrived(1, Outcome::Failed("late".into())));
         assert!(practice.is_recording() && open(&microphone) && practice.last().is_none());
         assert!(practice.arrived(2, Outcome::NothingHeard));
-        assert_eq!((practice.last(), practice.is_awaited(), open(&microphone)), (Some(&Outcome::NothingHeard), false, false));
+        assert_eq!((practice.last(), practice.awaited().is_some(), open(&microphone)), (Some(&Outcome::NothingHeard), false, false));
 
         // The page shown again keeps its try; another word's page ends it and is not told
         // how it came out.
-        practice.begin(3, "think".into(), microphone.clone());
+        practice.begin(3, Asked::word("think"), microphone.clone());
         practice.keep_to(Some("think"));
         assert!(practice.is_recording() && practice.last().is_some());
         practice.keep_to(Some("method"));
-        assert!(!practice.is_awaited() && practice.last().is_none() && !open(&microphone));
+        assert!(!practice.awaited().is_some() && practice.last().is_none() && !open(&microphone));
         assert!(!practice.arrived(3, Outcome::NothingHeard));
         assert!(practice.last().is_none());
 
         // A try that could not begin says why where a result would be, on its word's page.
-        practice.refuse("method".into(), Outcome::Failed("no engine".into()));
+        practice.refuse(Asked::word("method"), Outcome::Failed("no engine".into()));
         assert_eq!(practice.last(), Some(&Outcome::Failed("no engine".into())));
         practice.keep_to(None);
         assert!(practice.last().is_none());

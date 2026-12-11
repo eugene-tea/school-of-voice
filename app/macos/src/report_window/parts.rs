@@ -9,7 +9,7 @@ use objc2::runtime::{AnyObject, Sel};
 use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAccessibility, NSBezelStyle, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl, NSFont,
-    NSFontAttributeName, NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
+    NSFontAttributeName, NSForegroundColorAttributeName, NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
     NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSKernAttributeName, NSLayoutAttribute,
     NSLayoutConstraint, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextField, NSTintProminence,
     NSToolbarItem, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
@@ -240,7 +240,10 @@ pub(super) fn sounds_line(mtm: MainThreadMarker, text: &str, marks: &[(usize, us
 /// A person's own sentence, set as a dictionary sets its examples, with the page's word
 /// heavier where it was said, as a dictionary sets the headword in an example: marked by
 /// its weight, not by colour. The underline is kept for the sound that came out weak.
-pub(super) fn sentence_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>, size: f64) -> Retained<NSTextField> {
+///
+/// `line` is the part of it to say again in a practice try: where that is not the whole,
+/// the rest stands back in grey, as what was said around it.
+pub(super) fn sentence_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>, line: Option<(usize, usize)>, size: f64) -> Retained<NSTextField> {
     let label = prose(mtm, text, size, true);
     let Some((start, length)) = mark else { return label };
     let size = size * SCALE.get();
@@ -254,9 +257,49 @@ pub(super) fn sentence_line(mtm: MainThreadMarker, text: &str, mark: Option<(usi
     unsafe {
         string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, true), whole);
         string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightBold, true), NSRange::new(start, length));
+        if let Some((from, long)) = line.filter(|(from, long)| from + long <= whole.length && *long < whole.length) {
+            let grey = NSColor::secondaryLabelColor();
+            string.addAttribute_value_range(NSForegroundColorAttributeName, &grey, NSRange::new(0, from));
+            string.addAttribute_value_range(NSForegroundColorAttributeName, &grey, NSRange::new(from + long, whole.length - from - long));
+        }
     }
     label.setAttributedStringValue(&string);
     label
+}
+
+/// A line as it was said in a practice try: the page's word heavier, and the other words
+/// that came out weak underlined, as a weak sound is under a headword (not by colour).
+pub(super) fn said_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>, weak: &[(usize, usize)], size: f64) -> Retained<NSTextField> {
+    let label = prose(mtm, text, size, true);
+    let size = size * SCALE.get();
+    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
+    let whole = NSRange::new(0, string.length());
+    let inside = |(start, length): &(usize, usize)| start + length <= whole.length;
+    // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
+    // and the ranges are inside the string.
+    unsafe {
+        string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, true), whole);
+        if let Some((start, length)) = mark.filter(inside) {
+            string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightBold, true), NSRange::new(start, length));
+        }
+        for (start, length) in weak.iter().filter(|place| inside(place)) {
+            string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(1), NSRange::new(*start, *length));
+        }
+    }
+    label.setAttributedStringValue(&string);
+    label
+}
+
+/// A round button without a frame, in grey: what there is to hear at the end of a line,
+/// which is second to the microphone the line begins with.
+pub(super) fn quiet_button(mtm: MainThreadMarker, controller: &Controller, symbol: &str, action: Sel, spoken: &str) -> Retained<NSButton> {
+    let quiet = button(mtm, controller, "", Some(symbol), action, spoken);
+    quiet.setBordered(false);
+    // SAFETY: a constant of AppKit.
+    let larger = NSImageSymbolConfiguration::configurationWithPointSize_weight(20.0, unsafe { NSFontWeightRegular });
+    quiet.setSymbolConfiguration(Some(&larger));
+    quiet.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    quiet
 }
 
 pub(super) fn row_of(mtm: MainThreadMarker, views: &[&NSView], spacing: f64, alignment: NSLayoutAttribute) -> Retained<NSStackView> {

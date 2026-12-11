@@ -47,6 +47,7 @@ cargo run -p school-of-voice -- mic
 | `report [DATE]` | What to work on, for the newest day with scores or `DATE`. |
 | `progress [ENGINE] [--json]` | Where the person stands over the weeks, from the history: how the speech of the week, the month and the year was said, and each word by its speech (the ones weak most often first) with the days it was practised on. `--json` prints the whole model (`history::Standing`), the same data the Summary page is laid out from. |
 | `practice WORD [ENGINE]` | Says `WORD`, records you saying it, prints the verdict and plays the try back. `ENGINE` (`pronunciada`, `openpronounce`) names an engine other than the one chosen in Settings, for this try. |
+| `score-line FILE WORD LINE [ENGINE]` | Scores a recording as `LINE` said again and prints how `WORD` came out in it, with the other words that came out weak: what a try at a sentence of a word's page does. Nothing is kept. |
 | `score FILE WORD [ENGINE]` | Scores a recording (a 16 kHz mono WAV, the kind `export` writes) as a try of `WORD` and prints the verdict. Nothing is kept. Run once for each engine, it puts the same recording before both. |
 | `glyph DIR` | Draws the menu bar glyph's four forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
 | `icon DIR` | Draws the app icon into `DIR` in the sizes of an icon set. `make icon` runs it and makes `packaging/AppIcon.icns`, which is committed and which the bundle carries for systems before macOS 26. |
@@ -176,19 +177,26 @@ What this taught on 12-07, on the first four real clips:
 - [ ] The bookmark beside a word's name fills, the word's row in the sidebar gets the
       mark, and the word is on the **Bookmarks** page under its first letter; a click on it
       there opens its page. Taken off, the mark goes and the word leaves that page.
-- [ ] After a try that is the best of its word, **Hear Best Try** appears and plays it; a
-      lesser try leaves it alone and says what the best is.
-- [ ] A word's page: the sound to work on is heavier and underlined; Hear It says the word;
-      Hear Yourself plays the word from the clip; a sentence's button plays the sentence.
-      Practice is the one button in the accent colour.
-- [ ] Practice: the button turns to Stop, ends by itself after the word (pressed, Stop
-      turns back to Practice at once and the result follows), and the verdict appears under
-      the buttons: the engine's name, a rating, a grade, what a fluent voice
-      gets, the sounds to work on, and the word's sounds with those marked. Under a try
-      that came out weak in a sound the page does not explain: how that sound is made, for
-      two sounds at most. Hear That Try plays it back. The page under the buttons stays
-      where it is from try to try, unless a try has such advice. Nothing is recorded as a
-      clip meanwhile.
+- [ ] After a try that is the best of its word, "best try" and its rating appear at the
+      end of the word's line under **Say it**, with a button that plays it; a lesser try
+      leaves it alone and says what the best is.
+- [ ] A word's page: the sound to work on is heavier and underlined; beside the word,
+      **Model** says it and **You** plays it from the clip; under **Say it**, the button
+      at the end of a sentence plays the sentence.
+- [ ] A try at the word alone (the microphone before it, or ⌘R): the microphone turns to
+      Stop and the other microphones wait, "Listening…" shows under the line, the try ends
+      by itself after the word (or at Stop), "Scoring…" shows, and the verdict opens under
+      the line: the engine's name, a rating, a grade, what a fluent voice gets, the sounds
+      to work on, and the word's sounds with those marked. Under a try that came out weak
+      in a sound the page does not explain: how that sound is made, for two sounds at
+      most. Hear That Try plays it back. Nothing is recorded as a clip meanwhile.
+- [ ] A try at a sentence: it ends after a second and a half of silence or at Stop, a
+      pause inside the sentence does not end it, and the result opens under the sentence:
+      how the word came out, against how it came out in speech, and the line again with
+      the word heavier and the other weak words underlined. Of a stretch of several
+      sentences only the one around the word is in black and asked for. The day gets its
+      practice dot in the chart; the word's rating and best try do not change.
+      `score-line FILE WORD LINE` does the same on a recording.
 - [ ] With an engine chosen that is not installed, Settings shows a row under it with
       Install; pressed, the row names the steps beside a spinner and goes away when the
       engine is there. Without uv the row says so in red and offers Try Again.
@@ -206,10 +214,10 @@ What this taught on 12-07, on the first four real clips:
       sidebar, and Back returns to the list where it was left. In dark mode nothing is
       drawn in black on dark.
 - [ ] A word that was said or practised in the last 30 days opens with **In your speech**
-      over its buttons: a bar for each day it was said and a dot under each day it was
+      under its name: a bar for each day it was said and a dot under each day it was
       practised, today's dot appearing with the first try; a try that beats the word's
       best says so.
-- [ ] Hear Yourself and Hear That Try are as loud as Hear It.
+- [ ] You, a sentence played and Hear That Try are as loud as Model.
 - [ ] ⌘W closes the window, ⌘Q quits, text on the page can be selected and copied.
 - [ ] With VoiceOver every button says what it does.
 

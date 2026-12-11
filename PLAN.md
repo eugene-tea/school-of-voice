@@ -18,6 +18,13 @@ the first four real clips. None of it has been heard by a person yet.
       over on 12-09 after the Dictionary app and seen on screen in light and dark, in a
       copy that was not in front. Still open: the window in front and in use by a person,
       at its narrowest, and with VoiceOver.
+- [ ] **Saying a sentence again, by a person.** Built on 12-11 and run with the Mac's own
+      voice through a loopback device (a right reading came out right, a wrong one weak,
+      by both engines). Not tried by a person at a microphone: whether a second and a half
+      of silence ends a sentence too soon or too late, whether fifteen words is the right
+      length of a line, and whether the verdict on one word in a sentence agrees with the
+      ear. A sound page still counts the times weak where a word's page counts the times
+      right.
 - [ ] **The Summary page, in use.** Built on 12-09 and seen as pictures drawn off screen
       from made-up history, and from a copy of the real one. Not seen by a person: the page
       in front, in dark mode, at its narrowest (the list of words with its arrows), with
