@@ -137,19 +137,11 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
     if page.practice.is_some() {
         say_part(&column, shown);
     }
-    // The evidence is the page's last word: what only a day has comes before it.
-    let (last, before) = match page.sections.split_last() {
-        Some((last, before)) if !page.unrecorded.is_empty() => (Some(last), before),
-        _ => (None, page.sections.as_slice()),
-    };
-    for section in before {
+    for section in &page.sections {
         section_part(&column, section);
     }
     if !page.unrecorded.is_empty() {
         unrecorded_part(&column, &page.unrecorded);
-    }
-    if let Some(last) = last {
-        section_part(&column, last);
     }
     if page.practice.is_none() && !page.sentences.is_empty() {
         sentences_part(&column, &page.sentences);
@@ -162,8 +154,7 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
 fn unrecorded_part(column: &Column, apps: &[Unrecorded]) {
     let (mtm, controller) = (column.mtm, column.controller);
     column.part("Had the microphone, not recorded");
-    let why = "An app that is on no list is not recorded: it may be a call. If you dictated in one of these, say so, and \
-               it is recorded from now on.";
+    let why = "On no list, so not recorded: it may have been a call.";
     column.add(&text(mtm, why, 12.0, true), 10.0);
     for (at, app) in apps.iter().enumerate() {
         let name = text(mtm, &app.name, 13.0, false);
@@ -277,8 +268,12 @@ fn setup_steps(mtm: MainThreadMarker, controller: &Controller, setup: &Setup) ->
             mark.setContentHuggingPriority_forOrientation(900.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
             parts.push(Retained::into_super(Retained::into_super(mark)));
         }
-        words.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
         parts.push(Retained::into_super(words));
+        // What is pressed stands at the line's end, under the one above it, however short the words.
+        let filler = NSView::new(mtm);
+        filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+        filler.setContentCompressionResistancePriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+        parts.push(filler);
         if step.kind == StepKind::Language {
             let popup = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), objc2_foundation::NSRect::ZERO, false);
             for language in sov_core::Language::ALL {

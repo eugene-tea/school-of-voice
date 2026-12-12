@@ -640,8 +640,7 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
         _ => format!("Your speech, {period}: nothing rated."),
     };
     let mut note = format!(
-        "How the speech of each {} was said, every stretch of it rated by {} on the scale of a practice try and weighed by \
-         its words. The dashed line is a fluent voice ({}); nobody gets 100.",
+        "Each {}'s speech, rated by {}. The dashed line is a fluent voice ({}); nobody gets 100.",
         if trend.span == Span::Year { "month" } else if trend.span == Span::Day { "hour" } else { "day" },
         scorer.name(),
         hundred(fluent)
@@ -736,7 +735,7 @@ pub fn order_name(order: WordOrder) -> &'static str {
 pub fn bookmarks_page(marked: &[Marked], order: WordOrder) -> Page {
     let mut page = Page { title: "Bookmarks".into(), ..Page::default() };
     if marked.is_empty() {
-        return Empty::page("Bookmarks", "bookmark", "No Bookmarks", "The bookmark beside a word's name puts the word here, to keep an eye on.");
+        return Empty::page("Bookmarks", "bookmark", "No Bookmarks", "The bookmark beside a word's name puts it here.");
     }
     page.summary = format!(
         "{}. The number beside a word is how often it came out right in your speech, out of 100.",
@@ -867,9 +866,7 @@ pub fn words_part(words: &trend::Words, span: Span, shown: usize) -> WordsPart {
         rows,
         more: words.words.len().saturating_sub(shown),
         note: format!(
-            "An arrow goes from how often a word came out right in the {earlier} to how often in the {unit}, out \
-             of 100. A ring: too little was said, in the {unit} or before it, to compare. A dot after a word: you practised it in the \
-             {unit}."
+            "Arrow: from the {earlier} to the {unit}, out of 100. Ring: too little said to compare. Dot: practised."
         ),
     }
 }
@@ -1078,51 +1075,24 @@ fn with_whose(text: &str, whose: Option<String>) -> String {
 pub fn overview(report: &Report, today: &str, chosen: ScorerKind) -> Page {
     let whose = borrowed(Borrowed::Day, report.engine, chosen);
     let mut page = Page { title: day_title(&report.date, today), ..Page::default() };
-    let Some(overall) = report.overall() else {
+    if report.overall().is_none() {
         page.summary = with_whose("No words were scored on this day.", whose);
         return page;
-    };
-    page.summary = with_whose(
-        &format!(
-            "{} words counted in {}. A listener would accept {:.0}% of them.",
-            report.words,
-            if report.clips == 1 { "one clip".to_owned() } else { format!("{} clips", report.clips) },
-            (overall * 100.0).floor()
-        ),
-        whose,
+    }
+    let counted = format!(
+        "{} in {}.",
+        count(report.words, "word", "words"),
+        if report.clips == 1 { "one clip".to_owned() } else { format!("{} clips", report.clips) }
     );
-    let count = if report.focus.len() == 1 { "One word".to_owned() } else { format!("{} words", report.focus.len()) };
-    let work = match report.level {
-        None => "Nothing came out weak.".to_owned(),
-        Some(4) => format!(
-            "{count} came out weak, and none of them more than once. Nothing here is a habit yet: a single low \
-             score is as likely the engine's doubt as yours."
-        ),
-        Some(_) => format!(
-            "{count} came out weak. The list on the left has the ones weak most often first, each with how often \
-             it came out right this week, and a dot after the ones you practised."
-        ),
+    // How the day went is the chart's and the rows' to say. What they cannot: that nothing
+    // was weak, or that nothing weak is a habit yet.
+    let weak = match report.level {
+        None => " Nothing came out weak.",
+        Some(4) => " No word was weak more than once: none is a habit yet.",
+        Some(_) => "",
     };
-    page.sections.push(section("To work on", work));
-    page.sections.push(section("The evidence", evidence_text(report.language)));
+    page.summary = with_whose(&format!("{counted}{weak}"), whose);
     page
-}
-
-/// What counts as evidence, with the language's own small words for an example.
-fn evidence_text(language: Language) -> String {
-    let small = match language {
-        Language::English => "the, to, of",
-        Language::Spanish => "el, de, que",
-        Language::French => "le, de, et",
-        Language::German => "der, und, zu",
-        Language::Italian => "il, di, che",
-        Language::Portuguese => "o, de, que",
-        Language::Russian => "и, в, на",
-    };
-    format!(
-        "Everything from the last seven days counts. The small words of grammar ({small}) are left out: fluent \
-         speakers shorten them too."
-    )
 }
 
 /// What to work on in a word.
@@ -1353,7 +1323,7 @@ pub fn sound_page(habit: &SoundHabit, language: Language) -> Page {
 
 /// Said on the Summary of someone who has no report yet in any language: the day's page
 /// is where what has to be in place is listed.
-pub const SETUP_IS_UNDER_TODAY: &str = " What has to be in place for your first report is listed under Today.";
+pub const SETUP_IS_UNDER_TODAY: &str = " The setup is under Today.";
 
 /// The day's page before anything is scored in the language practised. Someone who chose
 /// another language a moment ago is told that what they had is kept. Someone with no report
@@ -1368,9 +1338,7 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             "waveform",
             format!("No {} Scored Yet", language.name()),
             format!(
-                "What you dictate in {} is scored at night, and its words appear here the morning after. Your {} \
-                 history is kept: choose the language in Settings to see it.",
-                language.name(),
+                "Your {} history is kept: choose that language in Settings to see it.",
                 kept.join(" and ")
             ),
         );
@@ -1383,9 +1351,7 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             kind: StepKind::Microphone,
             done: Some(true),
             title: "Microphone".into(),
-            detail: "School of Voice may use the microphone. It listens on the Mac's own input unless you choose \
-                     another in Settings."
-                .into(),
+            detail: "Allowed. It uses the Mac's own input unless Settings names another.".into(),
             button: None,
             busy: false,
         },
@@ -1393,9 +1359,7 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             kind: StepKind::Microphone,
             done: Some(false),
             title: "Microphone".into(),
-            detail: "macOS has not asked yet whether School of Voice may use the microphone. Without it nothing is \
-                     recorded."
-                .into(),
+            detail: "Not allowed yet. Without it nothing is recorded.".into(),
             button: Some("Allow…".into()),
             busy: false,
         },
@@ -1403,9 +1367,7 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             kind: StepKind::Microphone,
             done: Some(false),
             title: "Microphone".into(),
-            detail: "The microphone is turned off for School of Voice, so nothing is recorded. System Settings turns \
-                     it on, under Privacy & Security."
-                .into(),
+            detail: "Turned off for School of Voice, so nothing is recorded.".into(),
             button: Some("Open System Settings".into()),
             busy: false,
         },
@@ -1423,10 +1385,7 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             kind: StepKind::Engines,
             done: Some(true),
             title: "Engines".into(),
-            detail: format!(
-                "The transcriber and {} are on this Mac. Your speech is scored here and goes nowhere.",
-                ready.scorer.name()
-            ),
+            detail: format!("{} is installed. Your speech is scored on this Mac.", ready.scorer.name()),
             button: None,
             busy: false,
         },
@@ -1437,12 +1396,7 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             kind: StepKind::Engines,
             done: Some(false),
             title: "Engines".into(),
-            detail: format!(
-                "The transcriber and {first}, the scoring engine to start with, score your speech on this Mac: a \
-                 download of about 1.9 GB, once. A second engine, {second}, can be added in Settings.",
-                first = ScorerKind::Pronunciada.name(),
-                second = ScorerKind::OpenPronounce.name()
-            ),
+            detail: "Scores your speech on this Mac. About 1.9 GB, once. Settings has a second engine.".into(),
             button: Some(format!("Install {}", ScorerKind::Pronunciada.name())),
             busy: false,
         },
@@ -1450,10 +1404,7 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             kind: StepKind::Engines,
             done: Some(false),
             title: "Engines".into(),
-            detail: format!(
-                "{} is the scoring engine chosen in Settings and is not installed yet: a download of about 2.3 GB.",
-                kind.name()
-            ),
+            detail: format!("{} is chosen in Settings and not installed. About 2.3 GB.", kind.name()),
             button: Some(format!("Install {}", kind.name())),
             busy: false,
         },
@@ -1461,17 +1412,15 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
     // The app records only while it runs, and nothing on the day says that it is not running.
     let login = {
         let (done, detail, button) = match ready.login {
-            Login::On => (true, "School of Voice opens when you log in, so it is there when you dictate tomorrow.".to_owned(), None),
+            Login::On => (true, "On.".to_owned(), None),
             Login::Off => (
                 false,
-                "School of Voice records only while it is running. Opened at login, it is there after a restart \
-                 without you thinking of it."
-                    .to_owned(),
+                "It records only while it is running.".to_owned(),
                 Some("Open at Login"),
             ),
             Login::Waiting => (
                 false,
-                "macOS wants you to allow this first: System Settings, General, Login Items & Extensions.".to_owned(),
+                "Allow it first: System Settings, General, Login Items & Extensions.".to_owned(),
                 None,
             ),
             Login::Problem(why) => (false, format!("macOS would not open School of Voice at login: {why}"), Some("Try Again")),
@@ -1484,9 +1433,8 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             done: Some(false),
             title: "Your first recording".into(),
             // Meetings are recorded from the first day, so the first day says so.
-            detail: "Dictate as you usually do, in a code editor, a terminal or Claude, or talk in a meeting with \
-                     headphones on. School of Voice records your own voice alongside, and its menu bar icon shows a \
-                     dot while it does. Settings can leave meetings out."
+            detail: "Dictate as usual, or talk in a meeting with headphones on. The menu bar icon shows a dot while \
+                     your voice is recorded."
                 .into(),
             button: None,
             busy: false,
@@ -1495,7 +1443,7 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             kind: StepKind::Recording,
             done: Some(true),
             title: "Your first recording".into(),
-            detail: format!("{} recorded and waiting to be scored.", count(clips as usize, "clip", "clips")),
+            detail: format!("{} waiting to be scored.", count(clips as usize, "clip", "clips")),
             button: (installed && idle).then(|| "Score Now".to_owned()),
             busy: matches!(ready.work, Work::Scoring(_)),
         },
@@ -1505,9 +1453,7 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             kind: StepKind::Language,
             done: None,
             title: "Language".into(),
-            detail: "The language you practise. Speech in any other language is left out, so choose the one you \
-                     dictate in."
-                .into(),
+            detail: "Speech in any other language is left out.".into(),
             button: None,
             busy: false,
         },
@@ -1520,15 +1466,13 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
         "Today",
         "waveform",
         "Before Your First Report",
-        "School of Voice records your dictation during the day and scores it at night. Five things make sure \
-         there is something to see tomorrow.",
+        "Five things make sure there is a report tomorrow.",
     );
     page.setup = Some(Setup {
         language,
         steps,
         closing: format!(
-            "Each night at {}, or when the Mac next wakes, the day's speech is scored. Come back in the morning: the \
-             words worth working on will be here.",
+            "Scored each night at {}. Come back in the morning.",
             ready.nightly_at
         ),
     });
@@ -1695,8 +1639,7 @@ pub fn summary_page(standing: &Standing, scorer: ScorerKind, chosen: ScorerKind,
             "chart.bar",
             "No History Yet",
             format!(
-                "Nothing is kept of your {} yet. Practise a word, or wait for tonight's run: the numbers start with \
-                 the first of either.",
+                "Nothing is kept of your {} yet. It starts with tonight's run, or with a word you practise.",
                 standing.scoring.language.name()
             ),
         );
@@ -2419,10 +2362,10 @@ mod tests {
             "a language is a choice, and the rest are still to do"
         );
         // The engine to start with is named, and the other is pointed to, not put as a choice.
-        assert!(setup.steps[2].detail.contains("OpenPronounce, can be added in Settings"), "{}", setup.steps[2].detail);
+        assert!(setup.steps[2].detail.ends_with("Settings has a second engine."), "{}", setup.steps[2].detail);
         let second = Ready { scorer: ScorerKind::OpenPronounce, missing: Some(Missing::Scorer(ScorerKind::OpenPronounce)), ..new };
         assert_eq!(nothing_scored_page(&second).setup.unwrap().steps[2].button.as_deref(), Some("Install OpenPronounce"));
-        assert!(setup.closing.starts_with("Each night at 02:00") && setup.closing.contains("Come back in the morning"), "{}", setup.closing);
+        assert_eq!(setup.closing, "Scored each night at 02:00. Come back in the morning.");
 
         // Refused access is put right in System Settings; an install going on has no button.
         let installing = Work::Installing("the models".into());
@@ -2434,7 +2377,7 @@ mod tests {
         let ready = Ready { microphone: MicAccess::Allowed, missing: None, login: &on, clips: 3, ..new };
         let done = nothing_scored_page(&ready).setup.unwrap();
         assert_eq!(state(&done), [(None, None), (Some(true), None), (Some(true), None), (Some(true), None), (Some(true), Some("Score Now".into()))]);
-        assert_eq!(done.steps[4].detail, "3 clips recorded and waiting to be scored.");
+        assert_eq!(done.steps[4].detail, "3 clips waiting to be scored.");
         // macOS may want the person's word in System Settings before it opens the app at login.
         let asked = nothing_scored_page(&Ready { login: &Login::Waiting, ..ready }).setup.unwrap();
         assert_eq!((asked.steps[3].done, asked.steps[3].button.as_deref()), (Some(false), None));
@@ -2511,7 +2454,7 @@ mod tests {
         assert_eq!(kind.before.map(hundred), Some(54));
         assert_eq!(kind.spoken, "kind: right 6 of 9 times, 67 of 100, up from 54 in the seven days before; practised in the day");
         assert_eq!(part.rows[1].spoken, "like: right 16 of 21 times, 76 of 100, down from 85 in the seven days before");
-        assert!(part.note.contains("A dot after a word: you practised it in the day."));
+        assert_eq!(part.note, "Arrow: from the seven days before to the day, out of 100. Ring: too little said to compare. Dot: practised.");
 
         let all = words_part(&words, Span::Week, 20);
         assert_eq!((all.rows.len(), all.more), (3, 0));
@@ -2948,15 +2891,15 @@ mod tests {
         let chosen = ScorerKind::Pronunciada;
         let page = overview(&report(vec![focus("think", 2, th())], vec![]), "2026-12-07", chosen);
         assert_eq!(page.title, "Today");
-        assert_eq!(page.summary, "34 words counted in 4 clips. A listener would accept 82% of them.");
-        assert!(page.sections[0].text.starts_with("One word came out weak. The list on the left has the ones weak most often first"));
-        assert_eq!(page.sections[1].heading, "The evidence");
+        // How the day went is the chart's and the rows' to say: the page opens with the count alone.
+        assert_eq!(page.summary, "34 words in 4 clips.");
+        assert!(page.sections.is_empty());
         let once = overview(&report(vec![focus("a", 4, th()), focus("b", 4, th())], vec![]), "2026-12-07", chosen);
-        assert!(once.sections[0].text.starts_with("2 words came out weak, and none of them more than once."));
+        assert_eq!(once.summary, "34 words in 4 clips. No word was weak more than once: none is a habit yet.");
 
         let clean = overview(&report(vec![], vec![]), "2026-12-08", chosen);
         assert_eq!(clean.title, "Yesterday");
-        assert_eq!(clean.sections[0].text, "Nothing came out weak.");
+        assert_eq!(clean.summary, "34 words in 4 clips. Nothing came out weak.");
 
         let empty = overview(&Report { words: 0, accepted: 0, ..report(vec![], vec![]) }, "2026-12-07", chosen);
         assert_eq!(empty.summary, "No words were scored on this day.");
@@ -2966,7 +2909,7 @@ mod tests {
         let borrowed = overview(&report(vec![], vec![]), "2026-12-08", ScorerKind::OpenPronounce);
         assert_eq!(
             borrowed.summary,
-            "34 words counted in 4 clips. A listener would accept 82% of them. Scored by Pronunciada: OpenPronounce, \
+            "34 words in 4 clips. Nothing came out weak. Scored by Pronunciada: OpenPronounce, \
              chosen in Settings, has not scored this day yet."
         );
     }
@@ -3112,11 +3055,6 @@ mod tests {
         assert_eq!(subtitle(None, by(ScorerKind::OpenPronounce)), "No English speech scored by OpenPronounce yet");
         let german = Scoring::new(Language::German, ScorerKind::Pronunciada);
         assert_eq!(subtitle(None, german), "No German speech scored by Pronunciada yet");
-        // The words of grammar that are named are the language's own.
-        assert!(evidence_text(Language::German).contains("(der, und, zu)") && evidence_text(ENGLISH).contains("(the, to, of)"));
-        for (language, small) in [(ENGLISH, "the"), (Language::German, "der"), (Language::Russian, "и"), (Language::French, "le")] {
-            assert!(!language.is_content(small), "{small} is one of the words left out");
-        }
         // A sound of another language has no words of English put on it.
         assert_eq!((sound_name(Language::German, "ʃ"), sound_name(ENGLISH, "ʃ")), ("/ʃ/".to_owned(), "sh as in she".to_owned()));
         assert_eq!(sound_name(Language::German, STRESS), "word stress");

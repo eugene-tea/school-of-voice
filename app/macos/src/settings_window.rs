@@ -564,13 +564,13 @@ const MEETINGS_DETAIL: &str = "Your microphone only, in a browser, Zoom, Teams, 
 /// What an app's row says under its name: how it is recorded, or that it was not.
 pub fn app_detail(row: &AppRow, meetings: bool) -> String {
     match (row.role, row.unrecorded) {
-        (Some(Role::Dictation), _) => "Recorded while it has the microphone".to_owned(),
-        (Some(Role::Tool), _) => "A dictation tool: recorded in whatever app you dictate into".to_owned(),
-        (Some(Role::Meeting), _) if meetings => "Your side of meetings, on headphones only".to_owned(),
-        (Some(Role::Meeting), _) => "Your side of meetings, once Record my side of meetings is on".to_owned(),
+        (Some(Role::Dictation), _) => "Dictation".to_owned(),
+        (Some(Role::Tool), _) => "Dictation tool, in any app".to_owned(),
+        (Some(Role::Meeting), _) if meetings => "Meetings, headphones only".to_owned(),
+        (Some(Role::Meeting), _) => "Meetings, while they are turned on under Audio".to_owned(),
         (Some(Role::Never), _) => "Never recorded".to_owned(),
-        (None, 1) => "Had the microphone once this week and was not recorded".to_owned(),
-        (None, times) => format!("Had the microphone {times} times this week and was not recorded"),
+        (None, 1) => "Not recorded. Had the microphone once this week".to_owned(),
+        (None, times) => format!("Not recorded. Had the microphone {times} times this week"),
     }
 }
 
@@ -601,11 +601,10 @@ fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarg
     add.setEnabled(values.running);
     form.group(vec![
         Row::new("Another app", Some(view(&add)))
-            .detail("An app that is not listed is not recorded while it has the microphone: it may be a call."),
+            .detail("An app that is not listed is not recorded: it may be a call."),
     ]);
     form.footnote(
-        "What you dictate with the dictation of macOS, or with a dictation tool that is on, is recorded in any app \
-         but one that is never recorded. Apps that are not on this Mac are not listed.",
+        "Dictation tools and the dictation of macOS are recorded in any app but one that is never recorded.",
         None,
     );
     (form, switches)
@@ -885,17 +884,13 @@ fn role_question(name: &str, calls: bool) -> (String, String, Vec<(&'static str,
     if calls {
         (
             format!("Record your side of calls in {name}?"),
-            format!(
-                "{name} is for calls, where other people speak. Only your own voice is recorded, and only while the \
-                 sound is on headphones."
-            ),
+            "Other people speak there. Only your own voice is recorded, and only on headphones.".to_owned(),
             vec![("Record on Headphones", Role::Meeting)],
         )
     } else {
         (
             format!("What do you do in {name}?"),
-            "If you dictate or talk to the app itself, School of Voice records while it has the microphone. If you \
-             talk with other people in it, only your own voice is recorded, and only while the sound is on headphones."
+            "If you talk with other people in it, only your own voice is recorded, and only on headphones."
                 .to_owned(),
             vec![("I Dictate in It", Role::Dictation), ("I Talk with Others", Role::Meeting)],
         )
@@ -1128,7 +1123,7 @@ fn audio(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
     form.group(rows);
     let longest = NOW_LINES.iter().max_by_key(|line| line.len()).copied();
     let now = form.footnote(now_line(values.meetings, values.output.as_ref()), longest);
-    form.footnote("Which apps you are recorded in is under Apps.", None);
+    form.footnote("The apps you are recorded in are under Apps.", None);
     (form, microphone, meetings, headphones, now)
 }
 
@@ -1394,12 +1389,12 @@ mod tests {
     #[test]
     fn an_apps_row_says_how_it_is_recorded_and_its_question_decides_headphones() {
         let row = |role, unrecorded| AppRow { bundle_id: "com.example.App".into(), name: "App".into(), path: None, role, unrecorded };
-        assert_eq!(app_detail(&row(Some(Role::Dictation), 0), true), "Recorded while it has the microphone");
-        assert_eq!(app_detail(&row(Some(Role::Meeting), 0), true), "Your side of meetings, on headphones only");
-        assert!(app_detail(&row(Some(Role::Meeting), 0), false).ends_with("once Record my side of meetings is on"));
+        assert_eq!(app_detail(&row(Some(Role::Dictation), 0), true), "Dictation");
+        assert_eq!(app_detail(&row(Some(Role::Meeting), 0), true), "Meetings, headphones only");
+        assert!(app_detail(&row(Some(Role::Meeting), 0), false).ends_with("while they are turned on under Audio"));
         assert_eq!(app_detail(&row(Some(Role::Never), 4), true), "Never recorded");
-        assert_eq!(app_detail(&row(None, 1), true), "Had the microphone once this week and was not recorded");
-        assert_eq!(app_detail(&row(None, 3), true), "Had the microphone 3 times this week and was not recorded");
+        assert_eq!(app_detail(&row(None, 1), true), "Not recorded. Had the microphone once this week");
+        assert_eq!(app_detail(&row(None, 3), true), "Not recorded. Had the microphone 3 times this week");
         assert!(row(Some(Role::Tool), 0).is_on() && !row(None, 3).is_on() && !row(Some(Role::Never), 0).is_on());
 
         // The call case: an app for calls can only become a meeting place, and an app nobody
@@ -1407,7 +1402,7 @@ mod tests {
         // other people on speakers.
         let (message, text, answers) = role_question("FaceTime", true);
         assert_eq!((message.as_str(), answers), ("Record your side of calls in FaceTime?", vec![("Record on Headphones", Role::Meeting)]));
-        assert!(text.contains("only while the sound is on headphones"), "{text}");
+        assert!(text.ends_with("only on headphones."), "{text}");
         let (message, _, answers) = role_question("ChatGPT", false);
         assert_eq!(message, "What do you do in ChatGPT?");
         assert_eq!(answers, [("I Dictate in It", Role::Dictation), ("I Talk with Others", Role::Meeting)]);

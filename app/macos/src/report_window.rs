@@ -844,11 +844,7 @@ fn day_page(state: &State, report: &Report) -> Page {
             None => ("Another app".to_owned(), false, clips, ms),
         })
         .collect();
-    // Before the evidence, which is the page's last word.
-    if let Some(section) = report_model::sources_section(&sources) {
-        let at = page.sections.len().saturating_sub(1);
-        page.sections.insert(at, section);
-    }
+    page.sections.extend(report_model::sources_section(&sources));
     page.unrecorded = db
         .unrecorded(&report.date, &report.date)
         .unwrap_or_default()
