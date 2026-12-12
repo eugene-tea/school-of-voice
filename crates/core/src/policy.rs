@@ -121,6 +121,101 @@ const BROWSERS: &[&str] = &[
     "ai.perplexity.comet",
 ];
 
+/// What a person calls the apps the lists come with. A pattern that is not here (one put
+/// into the stored rules by hand) is shown as it is written.
+const NAMES: &[(&str, &str)] = &[
+    ("com.microsoft.VSCode", "Visual Studio Code"),
+    ("com.microsoft.VSCodeInsiders", "Visual Studio Code"),
+    ("com.vscodium", "VSCodium"),
+    ("com.todesktop.230313mzl4w4u92", "Cursor"),
+    ("com.exafunction.windsurf", "Windsurf"),
+    ("dev.zed.Zed*", "Zed"),
+    ("com.jetbrains.*", "JetBrains IDEs"),
+    ("com.apple.dt.Xcode", "Xcode"),
+    ("com.sublimetext.*", "Sublime Text"),
+    ("com.panic.Nova", "Nova"),
+    ("com.apple.Terminal", "Terminal"),
+    ("com.googlecode.iterm2", "iTerm"),
+    ("com.mitchellh.ghostty", "Ghostty"),
+    ("dev.warp.*", "Warp"),
+    ("net.kovidgoyal.kitty", "kitty"),
+    ("org.alacritty", "Alacritty"),
+    ("com.github.wez.wezterm", "WezTerm"),
+    ("co.zeit.hyper", "Hyper"),
+    ("com.anthropic.*", "Claude"),
+    ("com.apple.SpeechRecognitionCore.speechrecognitiond", "macOS Dictation"),
+    ("com.apple.inputmethod.ironwood", "macOS Dictation"),
+    ("com.superduper.superwhisper", "Superwhisper"),
+    ("com.electron.wispr-flow", "Wispr Flow"),
+    ("com.goodsnooze.MacWhisper", "MacWhisper"),
+    ("com.prakashjoshipax.VoiceInk", "VoiceInk"),
+    ("com.apple.FaceTime", "FaceTime"),
+    ("com.apple.avconferenced", "FaceTime"),
+    ("com.apple.telephonyutilities.*", "phone calls"),
+    ("com.hnc.Discord*", "Discord"),
+    ("com.skype.skype", "Skype"),
+    ("net.whatsapp.WhatsApp", "WhatsApp"),
+    ("ru.keepcoder.Telegram", "Telegram"),
+    ("org.whispersystems.signal-desktop", "Signal"),
+    ("com.loom.desktop", "Loom"),
+    ("us.zoom.xos", "Zoom"),
+    ("com.microsoft.teams*", "Microsoft Teams"),
+    ("com.tinyspeck.slackmacgap", "Slack"),
+    ("com.cisco.webexmeetingsapp", "Webex"),
+    ("Cisco-Systems.Spark", "Webex"),
+    ("com.apple.Safari*", "Safari"),
+    ("com.google.Chrome*", "Chrome"),
+    ("org.chromium.Chromium", "Chromium"),
+    ("org.mozilla.firefox*", "Firefox"),
+    ("com.microsoft.edgemac*", "Microsoft Edge"),
+    ("company.thebrowser.*", "Arc"),
+    ("com.brave.Browser*", "Brave"),
+    ("com.operasoftware.Opera*", "Opera"),
+    ("com.vivaldi.Vivaldi", "Vivaldi"),
+    ("com.kagi.kagimacOS", "Orion"),
+    ("app.zen-browser.zen", "Zen"),
+    ("com.openai.atlas", "ChatGPT Atlas"),
+    ("ai.perplexity.comet", "Comet"),
+];
+
+/// Where a person is recorded and where never, as names to read: what the rules say, for
+/// a UI to show. Nobody can agree to being recorded in places they were not told of.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Places {
+    /// Speech is recorded alongside dictation in these.
+    pub dictation: Vec<String>,
+    /// The dictation tools that type into the app in front: what they hear is recorded
+    /// when that app is one of the first list.
+    pub tools: Vec<String>,
+    /// A person's own side of a meeting is recorded in these, when [`Meetings`] says so.
+    pub meetings: Vec<String>,
+    /// Nothing is ever recorded while one of these has the microphone.
+    pub never: Vec<String>,
+}
+
+impl AppRules {
+    /// The rules as a person reads them, each app once and in the lists' own order.
+    pub fn places(&self) -> Places {
+        let names = |patterns: &mut dyn Iterator<Item = &String>| {
+            let mut names: Vec<String> = Vec::new();
+            for pattern in patterns {
+                let name = NAMES.iter().find(|(known, _)| known.eq_ignore_ascii_case(pattern)).map_or(pattern.as_str(), |(_, name)| name);
+                if !names.iter().any(|listed| listed == name) {
+                    names.push(name.to_owned());
+                }
+            }
+            names
+        };
+        let is_meeting_place = |pattern: &&String| self.meetings.iter().any(|place| place.eq_ignore_ascii_case(pattern));
+        Places {
+            dictation: names(&mut self.allow.iter()),
+            tools: names(&mut self.dictation.iter()),
+            meetings: names(&mut self.meetings.iter()),
+            never: names(&mut self.block.iter().filter(|pattern| !is_meeting_place(pattern))),
+        }
+    }
+}
+
 pub fn matches(pattern: &str, id: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(prefix) => id
@@ -509,6 +604,35 @@ mod tests {
         for call in CALL_APPS {
             assert!(!rules.is_meeting_place(call.trim_end_matches('*')), "{call}");
         }
+    }
+
+    #[test]
+    fn the_rules_can_be_read_as_names_and_a_private_call_is_among_the_never_recorded() {
+        let places = AppRules::default().places();
+        // Every app the lists come with has a name a person knows it by.
+        for pattern in [DEFAULT_ALLOW, DEFAULT_DICTATION, CALL_APPS, MEETING_APPS, BROWSERS].concat() {
+            assert!(NAMES.iter().any(|(known, _)| *known == pattern), "{pattern} has no name");
+        }
+        let all = [&places.dictation, &places.tools, &places.meetings, &places.never];
+        assert!(all.iter().all(|names| names.iter().all(|name| !name.contains('.') && !name.contains('*'))), "{places:?}");
+        assert_eq!(places.dictation.iter().filter(|name| *name == "Visual Studio Code").count(), 1, "an app is named once");
+        assert_eq!((places.dictation[0].as_str(), places.dictation.last().unwrap().as_str()), ("Visual Studio Code", "Claude"));
+        assert_eq!(places.tools[0], "macOS Dictation");
+
+        // The call case: where other people speak is never recorded, and is said to be so;
+        // a meeting place is not listed as never, and a private call is no meeting place.
+        for call in ["FaceTime", "phone calls", "WhatsApp", "Signal", "Telegram", "Discord"] {
+            assert!(places.never.iter().any(|name| name == call), "{call}");
+            assert!(!places.meetings.iter().any(|name| name == call), "{call}");
+        }
+        for place in ["Zoom", "Microsoft Teams", "Slack", "Webex", "Safari", "Chrome"] {
+            assert!(places.meetings.iter().any(|name| name == place), "{place}");
+            assert!(!places.never.iter().any(|name| name == place), "{place}");
+        }
+
+        // What a person put into the rules by hand is shown as they wrote it.
+        let own = AppRules { block: vec!["com.example.Calls".into()], meetings: vec![], ..AppRules::default() };
+        assert_eq!(own.places().never, ["com.example.Calls"]);
     }
 
     #[test]

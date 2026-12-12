@@ -36,6 +36,7 @@ use objc2_foundation::{
     NSTimeZone,
 };
 use sov_core::engine::ScorerKind;
+use sov_core::policy::Places;
 use sov_core::{Language, Scoring};
 use sov_core::settings::parse_clock;
 use sov_core::Settings;
@@ -143,6 +144,8 @@ pub struct SettingsValues {
     pub dock: bool,
     /// Whether the menu bar item's menu offers to pause.
     pub pauses: bool,
+    /// Where the rules have a person recorded and where never, by name.
+    pub places: Places,
     /// Whether a history of words is kept, and whether a copy of it goes to iCloud Drive.
     pub history: bool,
     pub copy: bool,
@@ -207,6 +210,7 @@ impl SettingsValues {
             missing,
             install,
             meetings: settings.record_meetings,
+            places: settings.rules.places(),
             output: output
                 .map(|output| Output { name: output.name.clone(), headphones: settings.is_headphones(output) }),
             login,
@@ -537,6 +541,31 @@ pub fn clock_of(seconds: f64) -> (u32, u32) {
 const MEETINGS_DETAIL: &str = "Your microphone only, in a browser, Zoom, Teams, Webex or Slack, and only while the \
                                sound is on headphones: on speakers the microphone would hear the others. FaceTime, \
                                phone calls and calls in messengers are never recorded.";
+/// What the three rows of where a person is recorded say: with dictation, as a meeting,
+/// and never.
+pub fn places_details(places: &Places) -> [String; 3] {
+    let listed = |names: &[String]| names.join(", ");
+    [
+        format!(
+            "While you dictate in {}. Also what you dictate into one of them with {}.",
+            listed(&places.dictation),
+            listed(&places.tools)
+        ),
+        format!(
+            "Your own voice in {}, while the sound is on headphones and Record my side of meetings is on. Dictation \
+             typed into one of them is not kept.",
+            listed(&places.meetings)
+        ),
+        format!("{}, and every app that is not named here.", sentence_start(&listed(&places.never))),
+    ]
+}
+
+/// `text` with its first letter a capital: a list that opens a sentence.
+fn sentence_start(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
 const HEADPHONES_DETAIL: &str = "The sound goes there now. Turn this on for something worn on the ears that macOS \
                                  does not know as headphones, such as a USB headset, and off for a Bluetooth \
                                  loudspeaker.";
@@ -953,6 +982,13 @@ fn audio(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
     form.group(rows);
     let longest = NOW_LINES.iter().max_by_key(|line| line.len()).copied();
     let now = form.footnote(now_line(values.meetings, values.output.as_ref()), longest);
+    // Read, not set: a person is to see where they are recorded and where never.
+    let [dictation, meeting, never] = places_details(&values.places);
+    form.group(vec![
+        Row::new("Recorded with dictation", None).detail(&dictation),
+        Row::new("Recorded as meetings", None).detail(&meeting),
+        Row::new("Never recorded", None).detail(&never),
+    ]);
     (form, microphone, meetings, headphones, now)
 }
 
@@ -1189,6 +1225,17 @@ mod tests {
         let german = SettingsValues { language: Language::German, ..values() };
         assert_ne!(german.shape(), values().shape());
         assert_eq!(language_index(Language::German), 3);
+    }
+
+    #[test]
+    fn the_audio_pane_says_where_a_person_is_recorded_and_where_never() {
+        let [dictation, meeting, never] = places_details(&values().places);
+        assert!(dictation.starts_with("While you dictate in Visual Studio Code, ") && dictation.contains("Claude."), "{dictation}");
+        assert!(dictation.ends_with("with macOS Dictation, Superwhisper, Wispr Flow, MacWhisper, VoiceInk."), "{dictation}");
+        assert!(meeting.starts_with("Your own voice in Zoom, Microsoft Teams, Slack, Webex, Safari, "), "{meeting}");
+        assert!(meeting.contains("on headphones") && !meeting.contains("FaceTime"), "{meeting}");
+        assert_eq!(never, "FaceTime, phone calls, Discord, Skype, WhatsApp, Telegram, Signal, Loom, and every app that is not named here.");
+        assert_eq!(sentence_start("phone calls, Skype"), "Phone calls, Skype");
     }
 
     #[test]

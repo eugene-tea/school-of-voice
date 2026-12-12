@@ -161,6 +161,11 @@ A holder nothing could be found out about counts as the app in front. Every othe
 neither starts nor stops anything: a level meter, or a voice assistant listening for its
 name, must not keep dictation from being recorded.
 
+The lists can be read as names (`AppRules::places`): the apps a person is recorded in with
+dictation, the dictation tools, the meeting places, and the apps where nothing ever is
+recorded. Settings shows them, read and not set: nobody can agree to being recorded in
+places they were not told of. A pattern that has no name is shown as it is written.
+
 The verdict takes one more fact, in three states. Meetings are recorded from the first day
 (most people speak most in them, and the setup before the first report says so) until the
 person turns that off in Settings; settings stored without the choice read as off, so a

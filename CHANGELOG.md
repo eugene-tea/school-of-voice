@@ -87,7 +87,9 @@ work.
 - **Settings**, a window of three panes: how long recordings are kept, when the day's
   speech is scored, in which language and by which engine, and whether the app opens at
   login; the
-  microphone and meetings; the history and its copy.
+  microphone and meetings, with the apps you are recorded in while dictating, the ones
+  where your side of a meeting is recorded, and the ones where nothing ever is, each by
+  name; the history and its copy.
 - **A week, three at most.** Clips, transcripts, scores and the recordings of best tries
   are deleted after 7 days; Settings can shorten that, or lengthen it to two or three
   weeks. The data folder is kept out of backups.
