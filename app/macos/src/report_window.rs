@@ -547,6 +547,7 @@ define_class!(
                 }
                 Some(StepKind::Microphone) => crate::mic_access::open_settings(),
                 Some(StepKind::Engines) => install(),
+                Some(StepKind::Login) => crate::app::open_at_login(),
                 Some(StepKind::Recording) => score_now(),
                 Some(StepKind::Language) | None => {}
             }
@@ -788,6 +789,7 @@ fn page_now(state: &State) -> Page {
                 scorer: state.settings.scorer,
                 missing: engines::missing(&state.settings),
                 work: &state.work,
+                login: &crate::login_item::status(),
                 clips: state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings)),
                 nightly_at: &state.settings.nightly_at,
             })

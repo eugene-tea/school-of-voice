@@ -41,13 +41,13 @@ work.
   that stay in sight (**Summary**, the day and **Bookmarks**) over a list that scrolls: the
   day's weak words, the ones weak most often first, each with how often it came out right
   that week and a dot if you practised it, then the sounds that are habits. A button at its foot scores the clips that
-  wait, without waiting for the night. A word's page marks the sound to work on and has,
+  wait, without waiting for the night. The window opens on the day's page. A word's page marks the sound to work on and has,
   beside the word, what there is to hear of it: **Model** is the Mac's voice, **You** the
   word out of your own clip.
 - **Before the first report**, the window says what has to be in place for one, a line
   each with whether it is and the control that puts it right: the language you practise,
-  the microphone, the engines, and a first recording, which can be scored at once without
-  waiting for the night. The sidebar has its three rows from the first day, and a place
+  the microphone, the engines, opening at login, and a first recording, which can be
+  scored at once without waiting for the night. The sidebar has its three rows from the first day, and a place
   with nothing in it yet says so in the middle of the page. After choosing another
   language, the page says that the history of the one before is kept.
 - **Practice.** Under **Say it** a word's page lists what you can say: the word alone,

@@ -14,6 +14,7 @@ use sov_core::trend::{self, Span, Trend, WordRank};
 
 use crate::chart::Chart;
 use crate::engines::Missing;
+use crate::login_item::Login;
 use crate::mic_access::MicAccess;
 use crate::practice::{Asked, Attempt, Grade, Line, LineTry, Outcome, Verdict};
 
@@ -172,11 +173,14 @@ pub fn crossing(rows: &[Row], chosen: usize, down: bool) -> Option<usize> {
     }
 }
 
-/// The row to open on: the day's first word, else the day, else whatever is first that is
-/// a place.
+/// The row to open on: what a search found first, else the day, else whatever is first
+/// that is a place.
 pub fn first_choice(rows: &[Row]) -> usize {
     let first = |wanted: fn(&Row) -> bool| rows.iter().position(wanted);
-    first(|row| matches!(row, Row::Word(_) | Row::FoundWord(_)))
+    // The day before any word of it: its page says how the day went and how much there is
+    // to work on, and a person with no report yet opens on the same row. What a search
+    // found is the first of what was looked for.
+    first(|row| matches!(row, Row::FoundWord(_)))
         .or_else(|| first(|row| matches!(row, Row::Day)))
         .or_else(|| first(|row| row.is_place()))
         .unwrap_or(0)
@@ -416,6 +420,7 @@ pub enum StepKind {
     Language,
     Microphone,
     Engines,
+    Login,
     Recording,
 }
 
@@ -443,6 +448,8 @@ pub struct Ready<'a> {
     pub scorer: ScorerKind,
     pub missing: Option<Missing>,
     pub work: &'a Work,
+    /// Whether macOS opens the app at login.
+    pub login: &'a Login,
     /// Clips recorded and not scored yet.
     pub clips: i64,
     /// When the nightly run starts, as the settings have it.
@@ -1401,6 +1408,26 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             busy: false,
         },
     };
+    // The app records only while it runs, and nothing on the day says that it is not running.
+    let login = {
+        let (done, detail, button) = match ready.login {
+            Login::On => (true, "School of Voice opens when you log in, so it is there when you dictate tomorrow.".to_owned(), None),
+            Login::Off => (
+                false,
+                "School of Voice records only while it is running. Opened at login, it is there after a restart \
+                 without you thinking of it."
+                    .to_owned(),
+                Some("Open at Login"),
+            ),
+            Login::Waiting => (
+                false,
+                "macOS wants you to allow this first: System Settings, General, Login Items & Extensions.".to_owned(),
+                None,
+            ),
+            Login::Problem(why) => (false, format!("macOS would not open School of Voice at login: {why}"), Some("Try Again")),
+        };
+        Step { kind: StepKind::Login, done: Some(done), title: "Open at login".into(), detail, button: button.map(str::to_owned), busy: false }
+    };
     let recording = match ready.clips {
         0 => Step {
             kind: StepKind::Recording,
@@ -1434,13 +1461,14 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
         },
         microphone,
         engines,
+        login,
         recording,
     ];
     let mut page = Empty::page(
         "Today",
         "waveform",
         "Before Your First Report",
-        "School of Voice records your dictation during the day and scores it at night. Four things make sure \
+        "School of Voice records your dictation during the day and scores it at night. Five things make sure \
          there is something to see tomorrow.",
     );
     page.setup = Some(Setup {
@@ -2073,7 +2101,7 @@ mod tests {
         assert_eq!(rows(day, &none, 10), [Summary, Day, Bookmarks, WordsHeading, Word(0), Word(1), Word(2), SoundsHeading, Sound(0)]);
         // No more words than asked for, and no heading for a level that has none of them.
         assert_eq!(rows(day, &none, 2), [Summary, Day, Bookmarks, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
-        assert_eq!(first_choice(&rows(day, &none, 10)), 4);
+        assert_eq!(first_choice(&rows(day, &none, 10)), 1, "the day, not its first word");
 
         let title = |row| row_title(day, &none, "2026-12-08", 10, row);
         assert_eq!(title(Day), "Yesterday", "the day's row is named after its day");
@@ -2309,7 +2337,7 @@ mod tests {
         assert_eq!(row_title(None, &Lists::default(), "2026-12-12", 10, Day), "Today");
 
         // A person who has just installed the app: what has to be in place, and whether it is.
-        let idle = Work::Idle;
+        let (idle, off, on) = (Work::Idle, Login::Off, Login::On);
         let new = Ready {
             language: ENGLISH,
             kept: &[],
@@ -2317,6 +2345,7 @@ mod tests {
             scorer: ScorerKind::Pronunciada,
             missing: Some(Missing::Engines),
             work: &idle,
+            login: &off,
             clips: 0,
             nightly_at: "02:00",
         };
@@ -2324,11 +2353,17 @@ mod tests {
         assert_eq!(page.empty.as_ref().unwrap().title, "Before Your First Report");
         let setup = page.setup.unwrap();
         let kinds: Vec<StepKind> = setup.steps.iter().map(|step| step.kind).collect();
-        assert_eq!(kinds, [StepKind::Language, StepKind::Microphone, StepKind::Engines, StepKind::Recording]);
+        assert_eq!(kinds, [StepKind::Language, StepKind::Microphone, StepKind::Engines, StepKind::Login, StepKind::Recording]);
         let state = |setup: &Setup| -> Vec<(Option<bool>, Option<String>)> { setup.steps.iter().map(|step| (step.done, step.button.clone())).collect() };
         assert_eq!(
             state(&setup),
-            [(None, None), (Some(false), Some("Allow…".into())), (Some(false), Some("Install Pronunciada".into())), (Some(false), None)],
+            [
+                (None, None),
+                (Some(false), Some("Allow…".into())),
+                (Some(false), Some("Install Pronunciada".into())),
+                (Some(false), Some("Open at Login".into())),
+                (Some(false), None)
+            ],
             "a language is a choice, and the rest are still to do"
         );
         // The engine to start with is named, and the other is pointed to, not put as a choice.
@@ -2344,13 +2379,17 @@ mod tests {
         assert_eq!((refused.steps[2].busy, refused.steps[2].button.as_deref(), refused.steps[2].detail.as_str()), (true, None, "Installing: the models…"));
 
         // Everything in place and something said: it can be scored now, without the night.
-        let ready = Ready { microphone: MicAccess::Allowed, missing: None, clips: 3, ..new };
+        let ready = Ready { microphone: MicAccess::Allowed, missing: None, login: &on, clips: 3, ..new };
         let done = nothing_scored_page(&ready).setup.unwrap();
-        assert_eq!(state(&done), [(None, None), (Some(true), None), (Some(true), None), (Some(true), Some("Score Now".into()))]);
-        assert_eq!(done.steps[3].detail, "3 clips recorded and waiting to be scored.");
+        assert_eq!(state(&done), [(None, None), (Some(true), None), (Some(true), None), (Some(true), None), (Some(true), Some("Score Now".into()))]);
+        assert_eq!(done.steps[4].detail, "3 clips recorded and waiting to be scored.");
+        // macOS may want the person's word in System Settings before it opens the app at login.
+        let asked = nothing_scored_page(&Ready { login: &Login::Waiting, ..ready }).setup.unwrap();
+        assert_eq!((asked.steps[3].done, asked.steps[3].button.as_deref()), (Some(false), None));
+        assert!(asked.steps[3].detail.contains("Login Items"), "{}", asked.steps[3].detail);
         // Clips with no engines yet wait for the install, and say so by having no button.
         let waiting = nothing_scored_page(&Ready { clips: 1, ..new }).setup.unwrap();
-        assert_eq!((waiting.steps[3].done, waiting.steps[3].button.as_deref()), (Some(true), None));
+        assert_eq!((waiting.steps[4].done, waiting.steps[4].button.as_deref()), (Some(true), None));
 
         // One who chose another language is told that what they had is kept, and is not set up again.
         let switched = nothing_scored_page(&Ready { language: Language::Russian, kept: &[ENGLISH, Language::Russian], ..ready });
@@ -2364,7 +2403,7 @@ mod tests {
         let day = report(vec![focus("thorough", 1, th())], vec![habit()]);
         let rows = self::rows(Some(&day), &Lists::default(), 10);
         assert_eq!(rows, [Summary, Day, Bookmarks, WordsHeading, Word(0), SoundsHeading, Sound(0)]);
-        assert_eq!(first_choice(&rows), 4, "the day's first word");
+        assert_eq!(first_choice(&rows), 1, "the day");
         let title = |row| row_title(Some(&day), &Lists::default(), "", 10, row);
         assert_eq!((title(Summary), title(Bookmarks)), ("Summary".to_owned(), "Bookmarks".to_owned()));
     }

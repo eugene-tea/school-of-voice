@@ -657,6 +657,17 @@ fn ask_for_microphone() {
     });
 }
 
+/// Has macOS open the app at login, asked for from the first report's setup: the Settings
+/// window and the report say what came of it.
+pub fn open_at_login() {
+    on_main(|app| {
+        app.login = login_item::set(true);
+        tracing::info!(now = ?app.login, "opening at login was asked for in the setup");
+        settings_window::apply(app.settings_values());
+        crate::report_window::reload(app.mtm);
+    });
+}
+
 /// macOS has the person's answer about the microphone: the menu and an open report say what
 /// it is. From any thread.
 pub fn microphone_answered() {
