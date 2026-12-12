@@ -8,6 +8,7 @@ use objc2_avf_audio::{
     AVSpeechUtterance, AVSpeechUtteranceDefaultSpeechRate,
 };
 use objc2_foundation::{NSData, NSString};
+use sov_core::Language;
 use sov_core::audio::{self, CLIP_RATE};
 
 /// Kept around a word cut out of a clip, so its first and last sounds are whole.
@@ -64,14 +65,14 @@ impl Player {
         }
     }
 
-    /// Says `text` in the Mac's best American English voice, a little slower than it
-    /// would read a sentence.
-    pub fn say(&mut self, text: &str) {
+    /// Says `text` in the Mac's best voice for `language`, a little slower than it would
+    /// read a sentence.
+    pub fn say(&mut self, text: &str, language: Language) {
         self.stop();
         // SAFETY: plain calls on objects made here, with valid arguments.
         unsafe {
             let utterance = AVSpeechUtterance::speechUtteranceWithString(&NSString::from_str(text));
-            utterance.setVoice(voice().as_deref());
+            utterance.setVoice(voice(language).as_deref());
             utterance.setRate(AVSpeechUtteranceDefaultSpeechRate * 0.85);
             utterance.setVolume(self.volume);
             self.voice.speakUtterance(&utterance);
@@ -79,18 +80,20 @@ impl Player {
     }
 }
 
-/// The best voice for American English that is on this Mac: one of the enhanced or premium
-/// voices if the person has downloaded any (System Settings, Accessibility, Spoken Content),
-/// else the system's own choice for the language.
-fn voice() -> Option<Retained<AVSpeechSynthesisVoice>> {
+/// The best voice on this Mac for `language`, in the variety the engines were measured
+/// against (American English, Brazilian Portuguese): one of the enhanced or premium voices
+/// if the person has downloaded any (System Settings, Accessibility, Spoken Content), else
+/// the system's own choice for the language.
+fn voice(language: Language) -> Option<Retained<AVSpeechSynthesisVoice>> {
+    let locale = language.locale();
     // SAFETY: class methods and getters with no preconditions.
     unsafe {
         let best = AVSpeechSynthesisVoice::speechVoices()
             .iter()
-            .filter(|voice| voice.language().to_string() == "en-US")
+            .filter(|voice| voice.language().to_string() == locale)
             .filter(|voice| voice.quality().0 >= AVSpeechSynthesisVoiceQuality::Enhanced.0)
             .max_by_key(|voice| voice.quality().0);
-        best.or_else(|| AVSpeechSynthesisVoice::voiceWithLanguage(Some(&NSString::from_str("en-US"))))
+        best.or_else(|| AVSpeechSynthesisVoice::voiceWithLanguage(Some(&NSString::from_str(locale))))
     }
 }
 

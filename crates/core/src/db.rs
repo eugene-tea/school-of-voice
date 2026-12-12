@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::settings::Settings;
-use crate::{Result, UnixMillis};
+use crate::{Language, Result, Scoring, UnixMillis};
 
 /// One entry per schema version, applied in order; `PRAGMA user_version` is how many ran.
 const MIGRATIONS: &[&str] = &[
@@ -16,6 +16,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_4.sql"),
     include_str!("schema_5.sql"),
     include_str!("schema_6.sql"),
+    include_str!("schema_7.sql"),
 ];
 
 pub struct Db {
@@ -33,6 +34,8 @@ pub struct Clip {
     pub frontmost_bundle_id: Option<String>,
     pub trigger: Option<String>,
     pub status: String,
+    /// The language the transcriber heard in it; none before it has a transcript.
+    pub language: Option<Language>,
 }
 
 #[derive(Debug, Clone)]
@@ -49,6 +52,7 @@ pub struct NewClip<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredTranscript {
     pub clip_id: i64,
+    pub language: Language,
     pub text: String,
     pub segments: Vec<StoredSegment>,
     pub confidence: f64,
@@ -148,7 +152,7 @@ pub struct WordRow {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DailyReport {
     pub date: String,
-    pub engine: String,
+    pub scoring: Scoring,
     pub overall_score: Option<f64>,
     pub top_words: String,
     pub problem_sounds: String,
@@ -160,7 +164,7 @@ pub struct DailyReport {
 pub struct PracticeAttempt {
     pub date: String,
     pub word: String,
-    pub engine: String,
+    pub scoring: Scoring,
     pub score: f64,
     pub previous_score: Option<f64>,
     pub attempted_at: UnixMillis,
@@ -173,12 +177,15 @@ pub struct ClipTotals {
     pub oldest_started_at: Option<UnixMillis>,
 }
 
-/// The clips an engine (`?1`) has still to score: those with a transcript and no scores, and
-/// those another engine scored. An engine is done with a clip once the clip has its rating,
-/// or its note that it would not judge it.
-const TO_SCORE: &str = "status = 'transcribed' OR (status = 'scored'
+/// The clips of a language (`?2`) an engine (`?1`) has still to score: those with a
+/// transcript and no scores, and those another engine scored. An engine is done with a clip
+/// once the clip has its rating, or its note that it would not judge it.
+const TO_SCORE: &str = "language = ?2 AND (status = 'transcribed' OR (status = 'scored'
     AND NOT EXISTS (SELECT 1 FROM clip_ratings r WHERE r.clip_id = clips.id AND r.engine = ?1)
-    AND NOT EXISTS (SELECT 1 FROM clip_skips s WHERE s.clip_id = clips.id AND s.engine = ?1))";
+    AND NOT EXISTS (SELECT 1 FROM clip_skips s WHERE s.clip_id = clips.id AND s.engine = ?1)))";
+
+const CLIP_COLUMNS: &str =
+    "id, path, started_at, local_date, duration_ms, bundle_id, frontmost_bundle_id, trigger, status, language";
 
 /// Moves a clip on to `status`. A clip that is gone is this clip's failure and not the
 /// database's: the purge runs beside the nightly run, and may take a clip the run is on.
@@ -251,10 +258,8 @@ impl Db {
 
     /// The newest clips first.
     pub fn recent_clips(&self, limit: u32) -> Result<Vec<Clip>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, path, started_at, local_date, duration_ms, bundle_id, frontmost_bundle_id, trigger, status
-             FROM clips ORDER BY started_at DESC, id DESC LIMIT ?1",
-        )?;
+        let mut stmt =
+            self.conn.prepare(&format!("SELECT {CLIP_COLUMNS} FROM clips ORDER BY started_at DESC, id DESC LIMIT ?1"))?;
         let rows = stmt.query_map([limit], Self::clip_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -262,12 +267,7 @@ impl Db {
     pub fn clip(&self, id: i64) -> Result<Option<Clip>> {
         Ok(self
             .conn
-            .query_row(
-                "SELECT id, path, started_at, local_date, duration_ms, bundle_id, frontmost_bundle_id, trigger, status
-                 FROM clips WHERE id = ?1",
-                [id],
-                Self::clip_from_row,
-            )
+            .query_row(&format!("SELECT {CLIP_COLUMNS} FROM clips WHERE id = ?1"), [id], Self::clip_from_row)
             .optional()?)
     }
 
@@ -282,6 +282,8 @@ impl Db {
             frontmost_bundle_id: row.get(6)?,
             trigger: row.get(7)?,
             status: row.get(8)?,
+            // A code this build does not know is a language it does nothing with.
+            language: row.get::<_, Option<String>>(9)?.as_deref().and_then(Language::from_id),
         })
     }
 
@@ -301,10 +303,7 @@ impl Db {
 
     /// The clips in one state of the nightly run, the oldest first.
     pub fn clips_with_status(&self, status: &str) -> Result<Vec<Clip>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, path, started_at, local_date, duration_ms, bundle_id, frontmost_bundle_id, trigger, status
-             FROM clips WHERE status = ?1 ORDER BY started_at, id",
-        )?;
+        let mut stmt = self.conn.prepare(&format!("SELECT {CLIP_COLUMNS} FROM clips WHERE status = ?1 ORDER BY started_at, id"))?;
         let rows = stmt.query_map([status], Self::clip_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -313,41 +312,42 @@ impl Db {
         Ok(self.conn.query_row("SELECT COUNT(*) FROM clips WHERE status = ?1", [status], |row| row.get(0))?)
     }
 
-    /// The clips `engine` has still to score, the oldest first: the ones just transcribed,
-    /// and the ones only another engine has scored (after the engine was changed).
-    pub fn clips_to_score(&self, engine: &str) -> Result<Vec<Clip>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, path, started_at, local_date, duration_ms, bundle_id, frontmost_bundle_id, trigger, status
-             FROM clips WHERE {TO_SCORE} ORDER BY started_at, id"
-        ))?;
-        let rows = stmt.query_map([engine], Self::clip_from_row)?;
+    /// The clips `by` has still to score, the oldest first: the ones of its language just
+    /// transcribed, and the ones only another engine has scored (after the engine was changed).
+    pub fn clips_to_score(&self, by: Scoring) -> Result<Vec<Clip>> {
+        let mut stmt = self.conn.prepare(&format!("SELECT {CLIP_COLUMNS} FROM clips WHERE {TO_SCORE} ORDER BY started_at, id"))?;
+        let rows = stmt.query_map([by.engine(), by.language.id()], Self::clip_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Notes that `engine` looked at a clip another engine has scored and found nothing it
     /// would judge, so that it does not look again.
-    pub fn skip_clip(&self, clip_id: i64, engine: &str, reason: &str) -> Result<()> {
+    pub fn skip_clip(&self, clip_id: i64, by: Scoring, reason: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO clip_skips (clip_id, engine, reason) VALUES (?1, ?2, ?3)
              ON CONFLICT (clip_id, engine) DO UPDATE SET reason = excluded.reason",
-            params![clip_id, engine, reason],
+            params![clip_id, by.engine(), reason],
         )?;
         Ok(())
     }
 
-    /// How many of the clips that wait for `engine` (for their transcript, after a failure,
+    /// How many of the clips that wait for `by` (for their transcript, after a failure,
     /// or for its scores) were made on another local day than `date`: whether what waits is
     /// that day's alone.
-    pub fn count_clips_waiting_from_other_days(&self, engine: &str, date: &str) -> Result<i64> {
+    pub fn count_clips_waiting_from_other_days(&self, by: Scoring, date: &str) -> Result<i64> {
         Ok(self.conn.query_row(
-            &format!("SELECT COUNT(*) FROM clips WHERE (status IN ('captured', 'failed') OR {TO_SCORE}) AND local_date <> ?2"),
-            [engine, date],
+            &format!("SELECT COUNT(*) FROM clips WHERE (status IN ('captured', 'failed') OR ({TO_SCORE})) AND local_date <> ?3"),
+            [by.engine(), by.language.id(), date],
             |row| row.get(0),
         )?)
     }
 
-    pub fn count_clips_to_score(&self, engine: &str) -> Result<i64> {
-        Ok(self.conn.query_row(&format!("SELECT COUNT(*) FROM clips WHERE {TO_SCORE}"), [engine], |row| row.get(0))?)
+    pub fn count_clips_to_score(&self, by: Scoring) -> Result<i64> {
+        Ok(self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM clips WHERE {TO_SCORE}"),
+            [by.engine(), by.language.id()],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn set_clip_status(&self, id: i64, status: &str, drop_reason: Option<&str>) -> Result<()> {
@@ -379,7 +379,10 @@ impl Db {
         tx.execute("DELETE FROM clip_ratings", [])?;
         tx.execute("DELETE FROM clip_skips", [])?;
         tx.execute("DELETE FROM daily_reports", [])?;
-        let clips = tx.execute("UPDATE clips SET status = 'captured', drop_reason = NULL WHERE status != 'captured'", [])?;
+        let clips = tx.execute(
+            "UPDATE clips SET status = 'captured', drop_reason = NULL, language = NULL WHERE status != 'captured'",
+            [],
+        )?;
         tx.commit()?;
         Ok(clips)
     }
@@ -392,11 +395,12 @@ impl Db {
             .flatten())
     }
 
-    /// Keeps a clip's transcript and marks the clip transcribed, together.
+    /// Keeps a clip's transcript and its language and marks the clip transcribed, together.
     pub fn save_transcript(&mut self, transcript: &StoredTranscript, now: UnixMillis) -> Result<()> {
         let segments = serde_json::to_string(&transcript.segments)?;
         let tx = self.conn.transaction()?;
         mark(&tx, transcript.clip_id, "transcribed")?;
+        tx.execute("UPDATE clips SET language = ?2 WHERE id = ?1", params![transcript.clip_id, transcript.language.id()])?;
         tx.execute(
             "INSERT INTO transcripts (clip_id, text, segments, confidence, model, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -409,22 +413,26 @@ impl Db {
     }
 
     pub fn transcript(&self, clip_id: i64) -> Result<Option<StoredTranscript>> {
-        let row: Option<(String, String, f64, String)> = self
+        let row: Option<(String, String, f64, String, Option<String>)> = self
             .conn
             .query_row(
-                "SELECT text, segments, confidence, model FROM transcripts WHERE clip_id = ?1",
+                "SELECT t.text, t.segments, t.confidence, t.model, c.language
+                   FROM transcripts t JOIN clips c ON c.id = t.clip_id WHERE t.clip_id = ?1",
                 [clip_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
             )
             .optional()?;
-        let Some((text, segments, confidence, model)) = row else { return Ok(None) };
-        Ok(Some(StoredTranscript { clip_id, text, segments: serde_json::from_str(&segments)?, confidence, model }))
+        let Some((text, segments, confidence, model, language)) = row else { return Ok(None) };
+        // A transcript in a language this build does not know is one it cannot use.
+        let Some(language) = language.as_deref().and_then(Language::from_id) else { return Ok(None) };
+        Ok(Some(StoredTranscript { clip_id, language, text, segments: serde_json::from_str(&segments)?, confidence, model }))
     }
 
     /// Keeps an engine's words of a clip and its rating of the clip (`rating_sum` over
     /// `rated` words; none of either when the engine gave no rating) in place of what it
     /// made of the clip before, and marks the clip scored, together.
-    pub fn save_word_scores(&mut self, clip_id: i64, engine: &str, words: &[NewWordScore], rating_sum: f64, rated: u32) -> Result<()> {
+    pub fn save_word_scores(&mut self, clip_id: i64, by: Scoring, words: &[NewWordScore], rating_sum: f64, rated: u32) -> Result<()> {
+        let engine = by.engine();
         let tx = self.conn.transaction()?;
         mark(&tx, clip_id, "scored")?;
         tx.execute("DELETE FROM word_scores WHERE clip_id = ?1 AND engine = ?2", params![clip_id, engine])?;
@@ -461,14 +469,17 @@ impl Db {
         Ok(())
     }
 
-    /// Every word an engine scored in clips of the days `from..=to`, in the order said.
-    pub fn scored_words(&self, engine: &str, from: &str, to: &str) -> Result<Vec<WordRow>> {
-        self.word_rows("w.engine = ?1 AND c.local_date BETWEEN ?2 AND ?3", params![engine, from, to])
+    /// Every word `by` scored in clips of the days `from..=to`, in the order said.
+    pub fn scored_words(&self, by: Scoring, from: &str, to: &str) -> Result<Vec<WordRow>> {
+        self.word_rows(
+            "w.engine = ?1 AND c.language = ?2 AND c.local_date BETWEEN ?3 AND ?4",
+            params![by.engine(), by.language.id(), from, to],
+        )
     }
 
-    /// Every time one word was scored by an engine, in everything still kept.
-    pub fn scored_words_of(&self, engine: &str, word: &str) -> Result<Vec<WordRow>> {
-        self.word_rows("w.engine = ?1 AND w.word = ?2", params![engine, word])
+    /// Every time one word was scored by `by`, in everything still kept.
+    pub fn scored_words_of(&self, by: Scoring, word: &str) -> Result<Vec<WordRow>> {
+        self.word_rows("w.engine = ?1 AND c.language = ?2 AND w.word = ?3", params![by.engine(), by.language.id(), word])
     }
 
     fn word_rows(&self, which: &str, values: &[&dyn rusqlite::ToSql]) -> Result<Vec<WordRow>> {
@@ -513,39 +524,40 @@ impl Db {
         Ok(words)
     }
 
-    /// The days that have words scored by an engine, the newest first.
-    pub fn scored_dates(&self, engine: &str) -> Result<Vec<String>> {
+    /// The days that have words scored by `by`, the newest first.
+    pub fn scored_dates(&self, by: Scoring) -> Result<Vec<String>> {
         // By the clips, a few hundred, and not by their words, tens of thousands: this is
         // asked every time a report is shown.
         let mut stmt = self.conn.prepare(
             "SELECT DISTINCT c.local_date FROM clips c
-              WHERE EXISTS (SELECT 1 FROM word_scores w WHERE w.clip_id = c.id AND w.engine = ?1)
+              WHERE c.language = ?2 AND EXISTS (SELECT 1 FROM word_scores w WHERE w.clip_id = c.id AND w.engine = ?1)
               ORDER BY c.local_date DESC",
         )?;
-        let rows = stmt.query_map([engine], |row| row.get(0))?;
+        let rows = stmt.query_map([by.engine(), by.language.id()], |row| row.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Whether an engine has scored any word of a day.
-    pub fn has_scores(&self, engine: &str, date: &str) -> Result<bool> {
+    /// Whether `by` has scored any word of a day.
+    pub fn has_scores(&self, by: Scoring, date: &str) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM clips c JOIN word_scores w ON w.clip_id = c.id
-                             WHERE c.local_date = ?2 AND w.engine = ?1)",
-            [engine, date],
+                             WHERE c.local_date = ?3 AND c.language = ?2 AND w.engine = ?1)",
+            [by.engine(), by.language.id(), date],
             |row| row.get(0),
         )?)
     }
 
     pub fn save_daily_report(&self, report: &DailyReport) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO daily_reports (date, engine, overall_score, top_words, problem_sounds, clip_count, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT (date, engine) DO UPDATE SET overall_score = excluded.overall_score,
+            "INSERT INTO daily_reports (date, language, engine, overall_score, top_words, problem_sounds, clip_count, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (date, language, engine) DO UPDATE SET overall_score = excluded.overall_score,
                  top_words = excluded.top_words, problem_sounds = excluded.problem_sounds,
                  clip_count = excluded.clip_count, created_at = excluded.created_at",
             params![
                 report.date,
-                report.engine,
+                report.scoring.language.id(),
+                report.scoring.engine(),
                 report.overall_score,
                 report.top_words,
                 report.problem_sounds,
@@ -556,22 +568,22 @@ impl Db {
         Ok(())
     }
 
-    pub fn daily_report(&self, date: &str, engine: &str) -> Result<Option<DailyReport>> {
+    pub fn daily_report(&self, date: &str, by: Scoring) -> Result<Option<DailyReport>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT date, engine, overall_score, top_words, problem_sounds, clip_count, created_at
-                 FROM daily_reports WHERE date = ?1 AND engine = ?2",
-                params![date, engine],
+                "SELECT date, overall_score, top_words, problem_sounds, clip_count, created_at
+                 FROM daily_reports WHERE date = ?1 AND language = ?2 AND engine = ?3",
+                params![date, by.language.id(), by.engine()],
                 |row| {
                     Ok(DailyReport {
                         date: row.get(0)?,
-                        engine: row.get(1)?,
-                        overall_score: row.get(2)?,
-                        top_words: row.get(3)?,
-                        problem_sounds: row.get(4)?,
-                        clip_count: row.get(5)?,
-                        created_at: row.get(6)?,
+                        scoring: by,
+                        overall_score: row.get(1)?,
+                        top_words: row.get(2)?,
+                        problem_sounds: row.get(3)?,
+                        clip_count: row.get(4)?,
+                        created_at: row.get(5)?,
                     })
                 },
             )
@@ -579,18 +591,19 @@ impl Db {
     }
 
     /// Replaces a day's averages by sound: what stays after the day's recordings are gone.
-    pub fn save_sound_progress(&mut self, date: &str, engine: &str, sounds: &[(String, f64, i64)]) -> Result<()> {
+    pub fn save_sound_progress(&mut self, date: &str, by: Scoring, sounds: &[(String, f64, i64)]) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute(
-            "DELETE FROM progress_stats WHERE date = ?1 AND engine = ?2 AND kind = 'sound'",
-            params![date, engine],
+            "DELETE FROM progress_stats WHERE date = ?1 AND language = ?2 AND engine = ?3 AND kind = 'sound'",
+            params![date, by.language.id(), by.engine()],
         )?;
         {
             let mut insert = tx.prepare(
-                "INSERT INTO progress_stats (date, kind, key, engine, avg_score, count) VALUES (?1, 'sound', ?2, ?3, ?4, ?5)",
+                "INSERT INTO progress_stats (date, kind, key, language, engine, avg_score, count)
+                 VALUES (?1, 'sound', ?2, ?3, ?4, ?5, ?6)",
             )?;
             for (sound, average, count) in sounds {
-                insert.execute(params![date, sound, engine, average, count])?;
+                insert.execute(params![date, sound, by.language.id(), by.engine(), average, count])?;
             }
         }
         tx.commit()?;
@@ -599,12 +612,13 @@ impl Db {
 
     pub fn insert_practice_attempt(&self, attempt: &PracticeAttempt) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO practice_attempts (date, word, engine, score, previous_score, attempted_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO practice_attempts (date, word, language, engine, score, previous_score, attempted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 attempt.date,
                 attempt.word,
-                attempt.engine,
+                attempt.scoring.language.id(),
+                attempt.scoring.engine(),
                 attempt.score,
                 attempt.previous_score,
                 attempt.attempted_at
@@ -614,21 +628,21 @@ impl Db {
     }
 
     /// The newest attempt at a word, if it was practised.
-    pub fn last_practice_attempt(&self, word: &str, engine: &str) -> Result<Option<PracticeAttempt>> {
+    pub fn last_practice_attempt(&self, word: &str, by: Scoring) -> Result<Option<PracticeAttempt>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT date, word, engine, score, previous_score, attempted_at FROM practice_attempts
-                 WHERE word = ?1 AND engine = ?2 ORDER BY attempted_at DESC, id DESC LIMIT 1",
-                params![word, engine],
+                "SELECT date, word, score, previous_score, attempted_at FROM practice_attempts
+                 WHERE word = ?1 AND language = ?2 AND engine = ?3 ORDER BY attempted_at DESC, id DESC LIMIT 1",
+                params![word, by.language.id(), by.engine()],
                 |row| {
                     Ok(PracticeAttempt {
                         date: row.get(0)?,
                         word: row.get(1)?,
-                        engine: row.get(2)?,
-                        score: row.get(3)?,
-                        previous_score: row.get(4)?,
-                        attempted_at: row.get(5)?,
+                        scoring: by,
+                        score: row.get(2)?,
+                        previous_score: row.get(3)?,
+                        attempted_at: row.get(4)?,
                     })
                 },
             )
@@ -662,6 +676,11 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::ScorerKind;
+
+    const FIRST: Scoring = Scoring::new(Language::English, ScorerKind::Pronunciada);
+    const SECOND: Scoring = Scoring::new(Language::English, ScorerKind::OpenPronounce);
+    const GERMAN: Scoring = Scoring::new(Language::German, ScorerKind::Pronunciada);
 
     #[test]
     fn a_new_database_has_every_table_of_the_schema() {
@@ -743,6 +762,7 @@ mod tests {
     fn transcript(clip_id: i64) -> StoredTranscript {
         StoredTranscript {
             clip_id,
+            language: Language::English,
             text: "I think so".into(),
             segments: vec![StoredSegment {
                 start_ms: 200,
@@ -796,10 +816,10 @@ mod tests {
         let clips = db.recent_clips(10).unwrap();
         assert_eq!(clips.len(), 1);
         db.save_transcript(&transcript(clips[0].id), 10).unwrap();
-        db.save_word_scores(clips[0].id, "pronunciada", &[word(0, "think", 0.2)], 0.0, 0).unwrap();
-        assert_eq!(db.scored_words("pronunciada", "2026-12-07", "2026-12-07").unwrap().len(), 1);
+        db.save_word_scores(clips[0].id, FIRST, &[word(0, "think", 0.2)], 0.0, 0).unwrap();
+        assert_eq!(db.scored_words(FIRST, "2026-12-07", "2026-12-07").unwrap().len(), 1);
         // A try kept as a probability is not put next to one kept as a rating.
-        assert_eq!(db.last_practice_attempt("never", "pronunciada").unwrap(), None);
+        assert_eq!(db.last_practice_attempt("never", FIRST).unwrap(), None);
     }
 
     #[test]
@@ -826,50 +846,100 @@ mod tests {
             }
         }
         let db = Db::open(&path).unwrap();
-        let days = crate::history::word_days(&db, Some("pronunciada")).unwrap();
+        let days = crate::history::word_days(&db, FIRST).unwrap();
         assert_eq!(days.len(), 2);
         assert_eq!((days[1].tries, days[1].best, days[1].last), (2, Some(0.80), Some(0.77)));
         assert!((days[1].rating_sum - 1.57).abs() < 1e-9);
-        assert_eq!(crate::history::word_days(&db, Some("openpronounce")).unwrap().len(), 1);
+        assert_eq!(crate::history::word_days(&db, SECOND).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn everything_kept_before_languages_is_english() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("coach.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..6] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 6).unwrap();
+            conn.execute_batch(
+                "INSERT INTO clips (id, path, started_at, local_date, duration_ms, status) VALUES
+                     (1, 'clips/a.opus', 1, '2026-12-07', 5, 'scored'), (2, 'clips/b.opus', 2, '2026-12-07', 5, 'captured');
+                 INSERT INTO transcripts (clip_id, text, segments, confidence, model, created_at) VALUES (1, 'I think so', '[]', 0.9, 'small', 3);
+                 INSERT INTO word_scores (clip_id, engine, word, position, score) VALUES (1, 'pronunciada', 'think', 0, 0.2);
+                 INSERT INTO clip_ratings (clip_id, engine, rating_sum, words) VALUES (1, 'pronunciada', 0.8, 1);
+                 INSERT INTO word_days (date, engine, word, said, weak, tries, rating_sum, best, last)
+                     VALUES ('2026-12-07', 'pronunciada', 'think', 3, 2, 1, 0.7, 0.7, 0.7);
+                 INSERT INTO day_totals (date, engine, words, accepted, rating_sum, rated) VALUES ('2026-12-07', 'pronunciada', 40, 30, 32.0, 40);
+                 INSERT INTO progress_stats (date, kind, key, engine, avg_score, count) VALUES ('2026-12-07', 'sound', 'θ', 'pronunciada', 0.4, 12);
+                 INSERT INTO bookmarks (word, marked, changed_at) VALUES ('think', 1, 5);
+                 INSERT INTO best_tries (word, engine, rating, path, made_at) VALUES ('think', 'pronunciada', 0.7, 'tries/pronunciada/think.opus', 6);
+                 INSERT INTO practice_attempts (date, word, engine, score, attempted_at) VALUES ('2026-12-07', 'think', 'pronunciada', 0.7, 6);
+                 INSERT INTO daily_reports (date, engine, overall_score, top_words, problem_sounds, clip_count, created_at)
+                     VALUES ('2026-12-07', 'pronunciada', 0.75, '[]', '[]', 1, 7);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.clip(1).unwrap().unwrap().language, Some(Language::English));
+        assert_eq!(db.clip(2).unwrap().unwrap().language, None, "not heard yet: no language yet");
+        assert_eq!(db.transcript(1).unwrap().unwrap().language, Language::English);
+        assert_eq!(db.scored_words(FIRST, "2026-12-07", "2026-12-07").unwrap().len(), 1);
+        assert_eq!(db.count_clips_to_score(SECOND).unwrap(), 1, "it waits for the other engine as it did");
+
+        let day = &crate::history::word_days(&db, FIRST).unwrap()[0];
+        assert_eq!((day.word.as_str(), day.said, day.weak, day.tries, day.best), ("think", 3, 2, 1, Some(0.7)));
+        let total = &crate::history::day_totals(&db, FIRST).unwrap()[0];
+        assert_eq!((total.words, total.accepted, total.rated), (40, 30, 40));
+        assert_eq!(crate::history::bookmarks(&db, Language::English).unwrap(), ["think"]);
+        assert_eq!(crate::history::export(&db, 1).unwrap().languages["en"].sounds.len(), 1);
+        assert_eq!(db.last_practice_attempt("think", FIRST).unwrap().unwrap().score, 0.7);
+        assert_eq!(db.daily_report("2026-12-07", FIRST).unwrap().unwrap().clip_count, 1);
+        let best: (String, String) =
+            db.conn().query_row("SELECT language, path FROM best_tries WHERE word = 'think'", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        assert_eq!(best, ("en".to_owned(), "tries/pronunciada/think.opus".to_owned()), "the recording stays where it is");
+        assert!(crate::history::word_days(&db, GERMAN).unwrap().is_empty());
     }
 
     #[test]
     fn a_clip_waits_for_each_engine_that_has_not_scored_it() {
         let mut db = Db::open_in_memory().unwrap();
         let id = clip(&db, 1);
-        assert_eq!(db.count_clips_to_score("pronunciada").unwrap(), 0, "not before it has a transcript");
+        assert_eq!(db.count_clips_to_score(FIRST).unwrap(), 0, "not before it has a transcript");
         // It waits from its first moment, and is its own day's.
         let day: String = db.conn().query_row("SELECT local_date FROM clips WHERE id = ?1", [id], |row| row.get(0)).unwrap();
-        assert_eq!(db.count_clips_waiting_from_other_days("pronunciada", &day).unwrap(), 0);
-        assert_eq!(db.count_clips_waiting_from_other_days("pronunciada", "2026-12-10").unwrap(), 1);
+        assert_eq!(db.count_clips_waiting_from_other_days(FIRST, &day).unwrap(), 0);
+        assert_eq!(db.count_clips_waiting_from_other_days(FIRST, "2026-12-10").unwrap(), 1);
         db.save_transcript(&transcript(id), 10).unwrap();
-        assert_eq!(db.count_clips_to_score("pronunciada").unwrap(), 1);
-        assert_eq!(db.count_clips_waiting_from_other_days("pronunciada", "2026-12-10").unwrap(), 1);
-        assert_eq!(db.count_clips_to_score("openpronounce").unwrap(), 1);
+        assert_eq!(db.count_clips_to_score(FIRST).unwrap(), 1);
+        assert_eq!(db.count_clips_waiting_from_other_days(FIRST, "2026-12-10").unwrap(), 1);
+        assert_eq!(db.count_clips_to_score(SECOND).unwrap(), 1);
 
-        db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.2)], 0.0, 0).unwrap();
-        assert_eq!(db.count_clips_to_score("pronunciada").unwrap(), 0);
-        assert_eq!(db.count_clips_waiting_from_other_days("pronunciada", "2026-12-10").unwrap(), 0);
-        assert_eq!(db.count_clips_waiting_from_other_days("openpronounce", "2026-12-10").unwrap(), 1);
-        assert_eq!(db.clips_to_score("openpronounce").unwrap().iter().map(|clip| clip.id).collect::<Vec<_>>(), [id]);
+        db.save_word_scores(id, FIRST, &[word(0, "think", 0.2)], 0.0, 0).unwrap();
+        assert_eq!(db.count_clips_to_score(FIRST).unwrap(), 0);
+        assert_eq!(db.count_clips_waiting_from_other_days(FIRST, "2026-12-10").unwrap(), 0);
+        assert_eq!(db.count_clips_waiting_from_other_days(SECOND, "2026-12-10").unwrap(), 1);
+        assert_eq!(db.clips_to_score(SECOND).unwrap().iter().map(|clip| clip.id).collect::<Vec<_>>(), [id]);
 
-        db.save_word_scores(id, "openpronounce", &[word(0, "think", 0.7)], 0.0, 0).unwrap();
-        assert_eq!(db.count_clips_to_score("openpronounce").unwrap(), 0);
+        db.save_word_scores(id, SECOND, &[word(0, "think", 0.7)], 0.0, 0).unwrap();
+        assert_eq!(db.count_clips_to_score(SECOND).unwrap(), 0);
 
         // A clip an engine would not judge waits for it no longer, and still waits for another.
         db.conn().execute("DELETE FROM word_scores WHERE engine = 'openpronounce'", []).unwrap();
-        db.skip_clip(id, "openpronounce", "the recording does not match the sentence").unwrap();
-        assert_eq!(db.count_clips_to_score("openpronounce").unwrap(), 0);
-        assert_eq!(db.count_clips_to_score("another").unwrap(), 1);
+        db.skip_clip(id, SECOND, "the recording does not match the sentence").unwrap();
+        assert_eq!(db.count_clips_to_score(SECOND).unwrap(), 0);
+        assert_eq!(db.count_clips_to_score(GERMAN).unwrap(), 0, "and it never waited for another language's");
         assert_eq!(db.forget_processing().unwrap(), 1);
         let skips: i64 = db.conn().query_row("SELECT COUNT(*) FROM clip_skips", [], |row| row.get(0)).unwrap();
         assert_eq!(skips, 0, "doing every clip again forgets who would not judge it");
         db.save_transcript(&transcript(id), 10).unwrap();
-        db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.2)], 0.0, 0).unwrap();
+        db.save_word_scores(id, FIRST, &[word(0, "think", 0.2)], 0.0, 0).unwrap();
 
         // A clip that was dropped is nobody's to score.
-        db.set_clip_status(id, "dropped", Some("not English")).unwrap();
-        assert_eq!(db.count_clips_to_score("another").unwrap(), 0);
+        assert_eq!(db.count_clips_to_score(SECOND).unwrap(), 1);
+        db.set_clip_status(id, "dropped", Some("poor recording")).unwrap();
+        assert_eq!(db.count_clips_to_score(SECOND).unwrap(), 0);
     }
 
     #[test]
@@ -882,26 +952,28 @@ mod tests {
         assert_eq!(db.clip(id).unwrap().unwrap().status, "transcribed");
         assert_eq!(db.transcript(id).unwrap().unwrap(), transcript(id));
 
-        db.save_word_scores(id, "pronunciada", &[word(0, "i", 0.9), word(1, "think", 0.2)], 0.0, 0).unwrap();
+        db.save_word_scores(id, FIRST, &[word(0, "i", 0.9), word(1, "think", 0.2)], 0.0, 0).unwrap();
         assert_eq!(db.clip(id).unwrap().unwrap().status, "scored");
         let date = crate::paths::local_date(1_796_666_095_217);
-        let words = db.scored_words("pronunciada", &date, &date).unwrap();
+        let words = db.scored_words(FIRST, &date, &date).unwrap();
         assert_eq!(words.iter().map(|w| w.word.as_str()).collect::<Vec<_>>(), ["i", "think"]);
         assert_eq!(words[1].phones, word(1, "think", 0.2).phones);
         assert_eq!(words[1].bundle_id.as_deref(), Some("com.microsoft.VSCode"));
-        assert_eq!(db.scored_dates("pronunciada").unwrap(), std::slice::from_ref(&date));
-        assert!(db.has_scores("pronunciada", &date).unwrap() && !db.has_scores("pronunciada", "2001-01-01").unwrap());
-        assert!(db.scored_words("another", &date, &date).unwrap().is_empty());
-        assert!(db.scored_dates("another").unwrap().is_empty() && !db.has_scores("another", &date).unwrap());
+        assert_eq!(db.scored_dates(FIRST).unwrap(), std::slice::from_ref(&date));
+        assert!(db.has_scores(FIRST, &date).unwrap() && !db.has_scores(FIRST, "2001-01-01").unwrap());
+        for other in [SECOND, GERMAN] {
+            assert!(db.scored_words(other, &date, &date).unwrap().is_empty());
+            assert!(db.scored_dates(other).unwrap().is_empty() && !db.has_scores(other, &date).unwrap());
+        }
 
         // Scoring again replaces, it does not add.
-        db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.8)], 0.0, 0).unwrap();
-        assert_eq!(db.scored_words("pronunciada", &date, &date).unwrap().len(), 1);
+        db.save_word_scores(id, FIRST, &[word(0, "think", 0.8)], 0.0, 0).unwrap();
+        assert_eq!(db.scored_words(FIRST, &date, &date).unwrap().len(), 1);
 
         // A clip that went meanwhile is said to be gone, and nothing of it is kept.
         db.conn().execute("DELETE FROM clips WHERE id = ?1", [id]).unwrap();
         assert!(matches!(db.save_transcript(&transcript(id), 10), Err(crate::Error::Invalid(_))));
-        let scored = db.save_word_scores(id, "pronunciada", &[word(0, "think", 0.8)], 0.4, 1);
+        let scored = db.save_word_scores(id, FIRST, &[word(0, "think", 0.8)], 0.4, 1);
         assert!(matches!(scored, Err(crate::Error::Invalid(_))));
         let left: i64 = db
             .conn()
@@ -921,10 +993,10 @@ mod tests {
         let scored = clip(&db, 1);
         let dropped = clip(&db, 2);
         db.save_transcript(&transcript(scored), 10).unwrap();
-        db.save_word_scores(scored, "pronunciada", &[word(0, "think", 0.2)], 0.4, 1).unwrap();
-        db.set_clip_status(dropped, "dropped", Some("not English")).unwrap();
+        db.save_word_scores(scored, FIRST, &[word(0, "think", 0.2)], 0.4, 1).unwrap();
+        db.set_clip_status(dropped, "dropped", Some("another language (uk)")).unwrap();
         assert_eq!(db.clip(dropped).unwrap().unwrap().status, "dropped");
-        assert_eq!(db.drop_reason(dropped).unwrap().as_deref(), Some("not English"));
+        assert_eq!(db.drop_reason(dropped).unwrap().as_deref(), Some("another language (uk)"));
         assert_eq!(db.count_clips_with_status("captured").unwrap(), 0);
 
         assert_eq!(db.forget_processing().unwrap(), 2);
@@ -932,7 +1004,7 @@ mod tests {
         assert_eq!(db.clips_with_status("captured").unwrap().len(), 2);
         assert_eq!(db.transcript(scored).unwrap(), None);
         assert_eq!(db.drop_reason(dropped).unwrap(), None);
-        assert!(db.scored_dates("pronunciada").unwrap().is_empty());
+        assert!(db.scored_dates(FIRST).unwrap().is_empty());
         // A clip that is dropped the second time must not go on counting in its day's hours.
         let ratings: i64 = db.conn().query_row("SELECT COUNT(*) FROM clip_ratings", [], |row| row.get(0)).unwrap();
         assert_eq!(ratings, 0);
@@ -943,7 +1015,7 @@ mod tests {
         let mut db = Db::open_in_memory().unwrap();
         let report = DailyReport {
             date: "2026-12-07".into(),
-            engine: "pronunciada".into(),
+            scoring: FIRST,
             overall_score: Some(0.9),
             top_words: "[]".into(),
             problem_sounds: "[]".into(),
@@ -952,10 +1024,10 @@ mod tests {
         };
         db.save_daily_report(&report).unwrap();
         db.save_daily_report(&DailyReport { clip_count: 4, ..report.clone() }).unwrap();
-        assert_eq!(db.daily_report("2026-12-07", "pronunciada").unwrap().unwrap().clip_count, 4);
+        assert_eq!(db.daily_report("2026-12-07", FIRST).unwrap().unwrap().clip_count, 4);
 
-        db.save_sound_progress("2026-12-07", "pronunciada", &[("θ".into(), 0.4, 12)]).unwrap();
-        db.save_sound_progress("2026-12-07", "pronunciada", &[("θ".into(), 0.5, 14)]).unwrap();
+        db.save_sound_progress("2026-12-07", FIRST, &[("θ".into(), 0.4, 12)]).unwrap();
+        db.save_sound_progress("2026-12-07", FIRST, &[("θ".into(), 0.5, 14)]).unwrap();
         let (average, count): (f64, i64) = db
             .conn()
             .query_row("SELECT avg_score, count FROM progress_stats WHERE key = 'θ'", [], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -965,14 +1037,14 @@ mod tests {
         let attempt = PracticeAttempt {
             date: "2026-12-08".into(),
             word: "think".into(),
-            engine: "pronunciada".into(),
+            scoring: FIRST,
             score: 0.7,
             previous_score: Some(0.2),
             attempted_at: 9,
         };
-        assert_eq!(db.last_practice_attempt("think", "pronunciada").unwrap(), None);
+        assert_eq!(db.last_practice_attempt("think", FIRST).unwrap(), None);
         db.insert_practice_attempt(&attempt).unwrap();
-        assert_eq!(db.last_practice_attempt("think", "pronunciada").unwrap(), Some(attempt));
+        assert_eq!(db.last_practice_attempt("think", FIRST).unwrap(), Some(attempt));
     }
 
     #[test]

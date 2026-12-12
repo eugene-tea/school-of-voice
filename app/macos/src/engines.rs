@@ -9,7 +9,7 @@ use std::sync::{Condvar, Mutex};
 
 use sov_core::engine::{self, EnginePaths, Installed, Launch, Scored, Scorer, ScorerKind, Sidecar, Transcriber, Transcript};
 use sov_core::nightly::{self, Night, Progress, Summary};
-use sov_core::{DataPaths, Db, Settings, now_ms};
+use sov_core::{DataPaths, Db, Language, Settings, now_ms};
 use sov_platform_macos::data_dir;
 
 /// `SCHOOL_OF_VOICE_ENGINES` moves the engines, so that a test folder need not install its own.
@@ -157,6 +157,7 @@ fn install_each(
 pub fn judge(settings: &Settings) -> crate::practice::Judge {
     crate::practice::Judge {
         scorer: settings.scorer,
+        language: settings.language,
         engines: engine_paths().scorer(settings.scorer),
         launch: launch(settings, false, false),
         history: settings.keep_history,
@@ -166,12 +167,12 @@ pub fn judge(settings: &Settings) -> crate::practice::Judge {
 /// The clips the next run has work to do on, with `settings.scorer` as the engine.
 pub fn waiting(db: &Db, settings: &Settings) -> i64 {
     let count = |status: &str| db.count_clips_with_status(status).unwrap_or(0);
-    count("captured") + count("failed") + db.count_clips_to_score(settings.scorer.id()).unwrap_or(0)
+    count("captured") + count("failed") + db.count_clips_to_score(settings.scoring()).unwrap_or(0)
 }
 
 /// Whether every clip that waits was made on `date`, the local day.
 pub fn waiting_is_of(db: &Db, settings: &Settings, date: &str) -> bool {
-    db.count_clips_waiting_from_other_days(settings.scorer.id(), date).is_ok_and(|others| others == 0)
+    db.count_clips_waiting_from_other_days(settings.scoring(), date).is_ok_and(|others| others == 0)
 }
 
 /// Holds `nightly.lock` for as long as it lives: one run at a time, whoever starts it.
@@ -342,16 +343,16 @@ impl<P, F: FnMut(Role) -> sov_core::Result<P>> Turns<P, F> {
 struct Transcribing<'a, P, F>(&'a RefCell<Turns<P, F>>);
 
 impl<P: Transcriber, F: FnMut(Role) -> sov_core::Result<P>> Transcriber for Transcribing<'_, P, F> {
-    fn transcribe(&mut self, wav: &Path) -> sov_core::Result<Transcript> {
-        self.0.borrow_mut().of(Role::Transcriber)?.transcribe(wav)
+    fn transcribe(&mut self, wav: &Path, languages: &[Language]) -> sov_core::Result<Transcript> {
+        self.0.borrow_mut().of(Role::Transcriber)?.transcribe(wav, languages)
     }
 }
 
 struct Scoring<'a, P, F>(&'a RefCell<Turns<P, F>>);
 
 impl<P: Scorer, F: FnMut(Role) -> sov_core::Result<P>> Scorer for Scoring<'_, P, F> {
-    fn score(&mut self, wav: &Path, text: &str) -> sov_core::Result<Scored> {
-        self.0.borrow_mut().of(Role::Scorer)?.score(wav, text)
+    fn score(&mut self, wav: &Path, text: &str, language: Language) -> sov_core::Result<Scored> {
+        self.0.borrow_mut().of(Role::Scorer)?.score(wav, text, language)
     }
 }
 
@@ -377,14 +378,14 @@ impl Drop for Running {
 }
 
 impl Transcriber for Running {
-    fn transcribe(&mut self, wav: &Path) -> sov_core::Result<Transcript> {
-        self.0.transcribe(wav)
+    fn transcribe(&mut self, wav: &Path, languages: &[Language]) -> sov_core::Result<Transcript> {
+        self.0.transcribe(wav, languages)
     }
 }
 
 impl Scorer for Running {
-    fn score(&mut self, wav: &Path, text: &str) -> sov_core::Result<Scored> {
-        self.0.score(wav, text)
+    fn score(&mut self, wav: &Path, text: &str, language: Language) -> sov_core::Result<Scored> {
+        self.0.score(wav, text, language)
     }
 }
 
@@ -416,14 +417,14 @@ mod tests {
     }
 
     impl Transcriber for Fake<'_> {
-        fn transcribe(&mut self, _wav: &Path) -> sov_core::Result<Transcript> {
+        fn transcribe(&mut self, _wav: &Path, _languages: &[Language]) -> sov_core::Result<Transcript> {
             self.1.borrow_mut().push("transcribes".into());
             Err(sov_core::Error::Engine("no speech".into()))
         }
     }
 
     impl Scorer for Fake<'_> {
-        fn score(&mut self, _wav: &Path, _text: &str) -> sov_core::Result<Scored> {
+        fn score(&mut self, _wav: &Path, _text: &str, _language: Language) -> sov_core::Result<Scored> {
             self.1.borrow_mut().push("scores".into());
             Err(sov_core::Error::Engine("no speech".into()))
         }
@@ -440,10 +441,10 @@ mod tests {
             }));
             assert!(log.borrow().is_empty(), "a run with nothing to do starts nothing");
             let (mut transcriber, mut scorer) = (Transcribing(&turns), Scoring(&turns));
-            let _ = transcriber.transcribe(wav);
-            let _ = transcriber.transcribe(wav);
-            let _ = scorer.score(wav, "so");
-            let _ = scorer.score(wav, "so");
+            let _ = transcriber.transcribe(wav, &[Language::English]);
+            let _ = transcriber.transcribe(wav, &[Language::English]);
+            let _ = scorer.score(wav, "so", Language::English);
+            let _ = scorer.score(wav, "so", Language::English);
         }
         assert_eq!(
             log.borrow().as_slice(),
@@ -457,7 +458,7 @@ mod tests {
                 log.borrow_mut().push(format!("{role:?} starts"));
                 Ok(Fake(role, &log))
             }));
-            let _ = Scoring(&turns).score(wav, "so");
+            let _ = Scoring(&turns).score(wav, "so", Language::English);
         }
         assert_eq!(log.borrow().as_slice(), ["Scorer starts", "scores", "Scorer ends"]);
     }
@@ -465,7 +466,7 @@ mod tests {
     #[test]
     fn a_process_that_will_not_start_ends_the_run_and_marks_no_clip() {
         let turns: RefCell<Turns<Fake, _>> = RefCell::new(Turns::new(|_| Err(sov_core::Error::Engine("no interpreter".into()))));
-        let failed = Transcribing(&turns).transcribe(Path::new("speech.wav"));
+        let failed = Transcribing(&turns).transcribe(Path::new("speech.wav"), &[Language::English]);
         assert!(matches!(failed, Err(sov_core::Error::EngineDown(_))), "{failed:?}");
     }
 

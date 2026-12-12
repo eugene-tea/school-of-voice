@@ -395,7 +395,7 @@ mod tests {
             .iter()
             .map(|&(date, said, weak, tries)| crate::history::WordDay {
                 date: date.into(),
-                engine: "pronunciada".into(),
+                scoring: crate::Scoring::default(),
                 word: name.into(),
                 said,
                 weak,
@@ -405,7 +405,7 @@ mod tests {
                 last: (tries > 0).then_some(0.9),
             })
             .collect();
-        crate::history::standing("pronunciada", &days, &[], "2026-12-10").words.remove(0)
+        crate::history::standing(crate::Scoring::default(), &days, &[], "2026-12-10").words.remove(0)
     }
 
     #[test]

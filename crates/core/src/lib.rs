@@ -10,6 +10,7 @@ pub mod capture;
 pub mod db;
 pub mod engine;
 pub mod history;
+pub mod language;
 pub mod nightly;
 pub mod paths;
 pub mod policy;
@@ -22,6 +23,7 @@ pub mod trend;
 pub mod tries;
 
 pub use db::{Clip, Db, NewClip};
+pub use language::{Language, Scoring};
 pub use paths::DataPaths;
 pub use settings::Settings;
 

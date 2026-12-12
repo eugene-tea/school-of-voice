@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Error, IoContext, Result};
+use crate::{Error, IoContext, Language, Result};
 
 /// The scoring engines a person can choose between. Each keeps its scores under its own
 /// name, so a day can be scored by both and the two compared.
@@ -51,9 +51,16 @@ impl ScorerKind {
         Self::ALL.into_iter().find(|kind| kind.id() == id)
     }
 
-    /// Every engine, this one first: the order in which to look for numbers to show. What
-    /// another engine scored is still the person's, and is shown under that engine's name
-    /// where this one has nothing yet.
+    /// Whether the engine scores speech in `language`. The second engine is measured in
+    /// English alone, and needs a program this app does not install for any other.
+    pub fn scores(self, language: Language) -> bool {
+        match self {
+            ScorerKind::Pronunciada => true,
+            ScorerKind::OpenPronounce => language == Language::English,
+        }
+    }
+
+    /// Every engine, this one first.
     pub fn first(self) -> impl Iterator<Item = ScorerKind> {
         std::iter::once(self).chain(Self::ALL.into_iter().filter(move |kind| *kind != self))
     }
@@ -62,34 +69,6 @@ impl ScorerKind {
         match self {
             ScorerKind::Pronunciada => "Pronunciada",
             ScorerKind::OpenPronounce => "OpenPronounce",
-        }
-    }
-
-    /// What the engine's rating ([`Scored::rating`]) gives a clear reading by a fluent voice.
-    /// Neither engine gives such a reading 1.0: both learned the scale from people rating
-    /// learners, who rarely gave the top mark. Measured on 2026-12-09 with a voice of the
-    /// Mac saying 59 single words: the middle one was 0.92 and 0.79.
-    pub fn fluent_rating(self) -> f64 {
-        match self {
-            ScorerKind::Pronunciada => 0.9,
-            ScorerKind::OpenPronounce => 0.8,
-        }
-    }
-
-    /// Where a rating stands between poor and fluent, 0 to 1: 0 for a rating thirty points
-    /// under a fluent voice's or lower, 1 for a fluent voice's or higher. A chart colours by
-    /// it, from red to green.
-    pub fn grade(self, rating: f64) -> f64 {
-        const BELOW: f64 = 0.3;
-        ((rating - (self.fluent_rating() - BELOW)) / BELOW).clamp(0.0, 1.0)
-    }
-
-    /// A practice try is clean from this rating up: where the lowest tenth of the same
-    /// voice's words began (0.87 and 0.69).
-    pub fn clean_rating(self) -> f64 {
-        match self {
-            ScorerKind::Pronunciada => 0.85,
-            ScorerKind::OpenPronounce => 0.7,
         }
     }
 }
@@ -228,13 +207,15 @@ pub struct ScoredSyllable {
 }
 
 pub trait Transcriber {
-    /// `wav`: 16 kHz mono.
-    fn transcribe(&mut self, wav: &Path) -> Result<Transcript>;
+    /// `wav`: 16 kHz mono. The transcriber says which language it heard, whichever it is,
+    /// and writes the words down only when it is one of `languages`: speech in any other
+    /// is not to be read by anything.
+    fn transcribe(&mut self, wav: &Path, languages: &[Language]) -> Result<Transcript>;
 }
 
 pub trait Scorer {
-    /// `wav`: 16 kHz mono, someone saying `text`.
-    fn score(&mut self, wav: &Path, text: &str) -> Result<Scored>;
+    /// `wav`: 16 kHz mono, someone saying `text` in `language`.
+    fn score(&mut self, wav: &Path, text: &str, language: Language) -> Result<Scored>;
 }
 
 /// Where an environment is kept: one folder that can be deleted as a whole.
@@ -554,15 +535,16 @@ impl Sidecar {
 }
 
 impl Transcriber for Sidecar {
-    fn transcribe(&mut self, wav: &Path) -> Result<Transcript> {
-        let answer = self.call(json!({"op": "transcribe", "wav": wav, "model": self.whisper_model}), CALL_TIMEOUT)?;
+    fn transcribe(&mut self, wav: &Path, languages: &[Language]) -> Result<Transcript> {
+        let request = json!({"op": "transcribe", "wav": wav, "model": self.whisper_model, "languages": languages});
+        let answer = self.call(request, CALL_TIMEOUT)?;
         Ok(serde_json::from_value(answer)?)
     }
 }
 
 impl Scorer for Sidecar {
-    fn score(&mut self, wav: &Path, text: &str) -> Result<Scored> {
-        let answer = self.call(json!({"op": "score", "wav": wav, "text": text}), CALL_TIMEOUT)?;
+    fn score(&mut self, wav: &Path, text: &str, language: Language) -> Result<Scored> {
+        let answer = self.call(json!({"op": "score", "wav": wav, "text": text, "language": language}), CALL_TIMEOUT)?;
         Ok(serde_json::from_value(answer)?)
     }
 }
@@ -620,7 +602,6 @@ mod tests {
     fn each_engine_has_a_name_of_its_own_to_keep_scores_under() {
         for kind in ScorerKind::ALL {
             assert_eq!(ScorerKind::from_id(kind.id()), Some(kind));
-            assert!(kind.clean_rating() < kind.fluent_rating(), "a fluent reading must be able to be clean");
         }
         assert_eq!(ScorerKind::from_id("another"), None);
         assert_eq!(serde_json::to_string(&ScorerKind::OpenPronounce).unwrap(), "\"openpronounce\"");

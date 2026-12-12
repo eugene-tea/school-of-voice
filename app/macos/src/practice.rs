@@ -18,8 +18,8 @@ use sov_core::db::PracticeAttempt;
 use sov_core::engine::{Launch, Scored, Scorer, ScorerKind, Sidecar};
 use sov_core::paths::local_date;
 use sov_core::nightly::word_key;
-use sov_core::report::{ACCEPT, is_content};
-use sov_core::{DataPaths, Db, engine, now_ms};
+use sov_core::report::ACCEPT;
+use sov_core::{DataPaths, Db, Language, Scoring, engine, now_ms};
 use sov_platform::AudioCapture;
 use sov_platform::cpal_capture::CpalCapture;
 
@@ -115,8 +115,8 @@ pub type SharedEngine = Arc<Mutex<Option<Sidecar>>>;
 /// take this word, this sound? They sit near 1 for anything a listener would take, an
 /// accent included, so they say "not yet" and little else. Its rating is the grade: how
 /// accurately the recording was said, on the scale of the people the engine learned from,
-/// where a fluent voice gets about [`ScorerKind::fluent_rating`] and never 1. The rating is
-/// the number shown, and a try is clean from [`ScorerKind::clean_rating`] up with every
+/// where a fluent voice gets about [`Scoring::fluent_rating`] and never 1. The rating is
+/// the number shown, and a try is clean from [`Scoring::clean_rating`] up with every
 /// sound in place.
 ///
 /// Measured on 2026-12-09 with a voice of the Mac saying 17 words right and 18 near misses
@@ -146,8 +146,9 @@ pub struct TriedSound {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attempt {
-    /// The engine that judged it.
+    /// The engine that judged it, and the language it judged it in.
     pub scorer: ScorerKind,
+    pub language: Language,
     /// The engine's rating of the try, 0 to 1: the number shown.
     pub score: f64,
     pub grade: Grade,
@@ -191,14 +192,23 @@ impl Drop for Recording {
     }
 }
 
-/// The engine a try is scored by: which one, where its environment is, how it is started.
+/// The engine a try is scored by: which one, in which language, where its environment is,
+/// how it is started.
 #[derive(Debug, Clone)]
 pub struct Judge {
     pub scorer: ScorerKind,
+    pub language: Language,
     pub engines: engine::EnginePaths,
     pub launch: Launch,
     /// Whether the try joins the word's history (a setting).
     pub history: bool,
+}
+
+impl Judge {
+    /// Whose numbers a try's are.
+    pub fn scoring(&self) -> Scoring {
+        Scoring::new(self.language, self.scorer)
+    }
 }
 
 /// Starts recording what was `asked` from `device`. `done` gets the outcome on the
@@ -278,7 +288,7 @@ fn scored(text: &str, pcm: &[f32], paths: &DataPaths, by: &Judge, shared: &Share
             Some(sidecar) => Ok(sidecar),
             None => Sidecar::start(&by.engines, &by.launch).map(|sidecar| engine.insert(sidecar)),
         };
-        let scored = started.and_then(|sidecar| sidecar.score(&wav, text));
+        let scored = started.and_then(|sidecar| sidecar.score(&wav, text, by.language));
         if matches!(scored, Err(sov_core::Error::EngineDown(_))) {
             *engine = None;
         }
@@ -305,12 +315,12 @@ pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &
         Ok(scored) => scored,
         Err(why) => return Outcome::Failed(why),
     };
-    let Some((score, grade, sounds)) = grade(&scored, by.scorer) else {
+    let Some((score, grade, sounds)) = grade(&scored, by.scoring()) else {
         return Outcome::NothingHeard;
     };
     let doubt = doubt_of(&scored);
     let (previous, best_before) = if note { remember(word, score, &pcm, by, paths) } else { (None, None) };
-    Outcome::Scored(Attempt { scorer: by.scorer, score, grade, doubt, sounds, previous, best_before, pcm })
+    Outcome::Scored(Attempt { scorer: by.scorer, language: by.language, score, grade, doubt, sounds, previous, best_before, pcm })
 }
 
 /// Has `pcm` (16 kHz) scored as `line` said again, for how `word` came out in it. The day
@@ -322,11 +332,11 @@ pub fn judge_line(word: &str, line: &Line, pcm: Vec<f32>, paths: &DataPaths, by:
         Ok(scored) => scored,
         Err(why) => return Outcome::Failed(why),
     };
-    let Some((verdict, weak)) = line_verdicts(&scored, line) else {
+    let Some((verdict, weak)) = line_verdicts(&scored, line, by.language) else {
         return Outcome::NothingHeard;
     };
     if note && by.history && verdict != Verdict::Missed {
-        let noted = Db::open(&paths.db()).and_then(|db| sov_core::history::note_practice(&db, &local_date(now_ms()), by.scorer.id(), word));
+        let noted = Db::open(&paths.db()).and_then(|db| sov_core::history::note_practice(&db, &local_date(now_ms()), by.scoring(), word));
         if let Err(err) = noted {
             tracing::warn!("a practice try could not be noted: {err}");
         }
@@ -371,7 +381,7 @@ fn written(text: &str) -> Vec<Written> {
 /// The engine answers word by word in the order of the text; where it cut the text into
 /// words otherwise than it is written (a number, a hyphen), each of its words is given to
 /// the next written word of the same letters.
-pub fn line_verdicts(scored: &Scored, line: &Line) -> Option<(Verdict, Vec<Written>)> {
+pub fn line_verdicts(scored: &Scored, line: &Line, language: Language) -> Option<(Verdict, Vec<Written>)> {
     if scored.words.iter().all(|word| word.omitted) {
         return None;
     }
@@ -402,7 +412,7 @@ pub fn line_verdicts(scored: &Scored, line: &Line) -> Option<(Verdict, Vec<Writt
         .iter()
         .zip(&verdicts)
         .enumerate()
-        .filter(|(at, ((_, key), verdict))| Some(*at) != target && **verdict == Some(Verdict::Weak) && is_content(key))
+        .filter(|(at, ((_, key), verdict))| Some(*at) != target && **verdict == Some(Verdict::Weak) && language.is_content(key))
         .map(|(_, ((place, key), _))| (*place, key.clone()))
         .collect();
     Some((of_the_word, weak))
@@ -416,7 +426,7 @@ fn work_folder(process: u32, nth: u64) -> String {
 
 /// The rating, the grade and the sounds of a try. `None`: the engine did not find the word
 /// in the recording.
-pub fn grade(scored: &Scored, scorer: ScorerKind) -> Option<(f64, Grade, Vec<TriedSound>)> {
+pub fn grade(scored: &Scored, by: Scoring) -> Option<(f64, Grade, Vec<TriedSound>)> {
     if scored.words.iter().any(|word| word.omitted) {
         return None;
     }
@@ -436,7 +446,7 @@ pub fn grade(scored: &Scored, scorer: ScorerKind) -> Option<(f64, Grade, Vec<Tri
     let in_place = !sounds.iter().any(|sound| sound.weak);
     let grade = match score {
         _ if accepted < ACCEPT => Grade::NotYet,
-        score if score >= scorer.clean_rating() && in_place => Grade::Clean,
+        score if score >= by.clean_rating() && in_place => Grade::Clean,
         _ => Grade::Close,
     };
     // A try that is not clean always says where to look: with no sound under the bar, at
@@ -457,13 +467,13 @@ pub fn grade(scored: &Scored, scorer: ScorerKind) -> Option<(f64, Grade, Vec<Tri
 /// best try of the word so far (`sov_core::tries`), to be heard again.
 fn remember(word: &str, score: f64, pcm: &[f32], by: &Judge, paths: &DataPaths) -> (Option<f64>, Option<f64>) {
     let now = now_ms();
-    let engine = by.scorer.id();
+    let engine = by.scoring();
     let noted = Db::open(&paths.db()).and_then(|db| {
         let previous = db.last_practice_attempt(word, engine)?.map(|attempt| attempt.score);
         db.insert_practice_attempt(&PracticeAttempt {
             date: local_date(now),
             word: word.to_owned(),
-            engine: engine.to_owned(),
+            scoring: engine,
             score,
             previous_score: previous,
             attempted_at: now,
@@ -566,12 +576,12 @@ mod tests {
         // What the first engine gave "directory" said right by a voice of the Mac, and said
         // as "tirectory".
         let right = tried(0.89, 0.94, &[("d", 0.62, Some(0.95)), ("ɜ˞", 0.97, None), ("k", 0.98, Some(1.0))]);
-        let (score, grade_of, sounds) = grade(&right, Pronunciada).unwrap();
+        let (score, grade_of, sounds) = grade(&right, Scoring::new(Language::English, Pronunciada)).unwrap();
         assert_eq!((score, grade_of), (0.89, Grade::Clean), "the number shown is the rating");
         assert!(weak(&sounds).is_empty());
 
         let off = tried(0.84, 0.61, &[("d", 0.26, Some(0.82)), ("ɜ˞", 0.37, None), ("k", 0.94, Some(1.0))]);
-        let (_, grade_of, sounds) = grade(&off, Pronunciada).unwrap();
+        let (_, grade_of, sounds) = grade(&off, Scoring::new(Language::English, Pronunciada)).unwrap();
         assert_eq!(grade_of, Grade::Close, "a listener would take it, and it is not clean");
         assert_eq!(weak(&sounds), ["d", "ɜ˞"]);
     }
@@ -581,7 +591,7 @@ mod tests {
         // Said with an accent: the verdict is near 1 on the word and on every sound, and the
         // rating is where the first person's own words were (0.77 in the middle).
         let accented = tried(0.77, 0.99, &[("n", 0.99, Some(1.0)), ("ɛ", 0.98, None), ("v", 0.97, Some(0.9)), ("ɜ˞", 0.71, None)]);
-        let (score, grade_of, sounds) = grade(&accented, Pronunciada).unwrap();
+        let (score, grade_of, sounds) = grade(&accented, Scoring::new(Language::English, Pronunciada)).unwrap();
         assert_eq!((score, grade_of), (0.77, Grade::Close));
         assert_eq!(weak(&sounds), ["ɜ˞"], "with no sound under the bar, the lowest is the one to look at");
     }
@@ -590,15 +600,20 @@ mod tests {
     fn each_engine_has_a_bar_of_its_own() {
         // The second engine gives a fluent voice about 0.8: 0.78 is clean by it and not by the first.
         let sounds = [("w", 0.99, None), ("ɚ", 0.98, None), ("k", 0.99, None)];
-        assert_eq!(grade(&tried(0.78, 1.0, &sounds), OpenPronounce).unwrap().1, Grade::Clean);
-        assert_eq!(grade(&tried(0.78, 1.0, &sounds), Pronunciada).unwrap().1, Grade::Close);
+        assert_eq!(grade(&tried(0.78, 1.0, &sounds), Scoring::new(Language::English, OpenPronounce)).unwrap().1, Grade::Clean);
+        assert_eq!(grade(&tried(0.78, 1.0, &sounds), Scoring::new(Language::English, Pronunciada)).unwrap().1, Grade::Close);
+        // A language has a scale of its own: a rating short of clean in English is clean in
+        // German, where a fluent voice gets less.
+        let tried = tried(0.82, 1.0, &sounds);
+        assert_eq!(grade(&tried, Scoring::new(Language::English, Pronunciada)).unwrap().1, Grade::Close);
+        assert_eq!(grade(&tried, Scoring::new(Language::German, Pronunciada)).unwrap().1, Grade::Clean);
     }
 
     #[test]
     fn a_near_twin_is_not_clean_however_high_the_word_scores() {
         // "sink" for "think" by the first engine: the word passes, the th did not come out as itself.
         let (_, grade_of, sounds) =
-            grade(&tried(0.88, 0.89, &[("θ", 0.58, Some(0.03)), ("ɪ", 0.9, None), ("k", 0.9, Some(1.0))]), Pronunciada).unwrap();
+            grade(&tried(0.88, 0.89, &[("θ", 0.58, Some(0.03)), ("ɪ", 0.9, None), ("k", 0.9, Some(1.0))]), Scoring::new(Language::English, Pronunciada)).unwrap();
         assert_eq!(grade_of, Grade::Close);
         assert_eq!(weak(&sounds), ["θ"]);
     }
@@ -610,7 +625,7 @@ mod tests {
         doze.words[0].phones[0].heard = Some("d".into());
         doze.words[0].phones[1].heard = Some("o".into());
         doze.words[0].phones[2].heard = Some("s".into());
-        let (score, grade_of, sounds) = grade(&doze, OpenPronounce).unwrap();
+        let (score, grade_of, sounds) = grade(&doze, Scoring::new(Language::English, OpenPronounce)).unwrap();
         assert_eq!((score, grade_of), (0.62, Grade::Close));
         let heard: Vec<_> = sounds.iter().map(|sound| sound.heard.as_deref()).collect();
         assert_eq!(heard, [Some("d"), None, Some("s")], "a sound it accepted is not second-guessed");
@@ -620,20 +635,20 @@ mod tests {
     fn an_engine_without_a_rating_is_shown_by_its_verdict() {
         let mut plain = tried(0.0, 0.93, &[("d", 0.9, None)]);
         plain.rating = None;
-        assert_eq!(grade(&plain, Pronunciada).unwrap().0, 0.93);
+        assert_eq!(grade(&plain, Scoring::new(Language::English, Pronunciada)).unwrap().0, 0.93);
     }
 
     #[test]
     fn a_word_a_listener_would_not_take_is_not_yet_and_a_word_not_found_is_no_try() {
         // A rating that would be close does not save a word the engine would not accept.
-        let (_, grade_of, _) = grade(&tried(0.63, 0.24, &[("θ", 0.20, Some(0.28)), ("ɹ", 0.9, Some(1.0))]), Pronunciada).unwrap();
+        let (_, grade_of, _) = grade(&tried(0.63, 0.24, &[("θ", 0.20, Some(0.28)), ("ɹ", 0.9, Some(1.0))]), Scoring::new(Language::English, Pronunciada)).unwrap();
         assert_eq!(grade_of, Grade::NotYet);
 
         let mut missing = tried(0.0, 0.0, &[("d", 0.1, None)]);
         missing.words[0].omitted = true;
-        assert_eq!(grade(&missing, Pronunciada), None);
+        assert_eq!(grade(&missing, Scoring::new(Language::English, Pronunciada)), None);
         let empty = Scored { engine: "test".into(), rating: None, words: vec![], warnings: vec![], audio: None };
-        assert_eq!(grade(&empty, Pronunciada), None);
+        assert_eq!(grade(&empty, Scoring::new(Language::English, Pronunciada)), None);
     }
 
     /// A line as an engine scored it: each of its words with the verdict on it, and
@@ -658,7 +673,7 @@ mod tests {
     fn a_line_gives_the_words_verdict_and_the_other_words_of_content_that_came_out_weak() {
         let text = "I think the second option is really close.";
         let right = line(&[("i", 0.9, false), ("think", 0.9, false), ("the", 0.2, false), ("second", 0.3, false), ("option", 0.9, true), ("is", 0.9, false), ("really", 0.9, false), ("close", 0.9, false)]);
-        let (verdict, weak) = line_verdicts(&right, &asked(text, "really")).unwrap();
+        let (verdict, weak) = line_verdicts(&right, &asked(text, "really"), Language::English).unwrap();
         assert_eq!(verdict, Verdict::Right);
         // "the" is a word of grammar: a low score on it says little, and it is not marked.
         assert_eq!(weak, [((12, 6), "second".to_owned()), ((19, 6), "option".to_owned())]);
@@ -666,21 +681,21 @@ mod tests {
         // The same bar as the night's: not accepted, or a sound that came out as another.
         let mut off = right.clone();
         off.words[6].prob = 0.4;
-        assert_eq!(line_verdicts(&off, &asked(text, "really")).unwrap().0, Verdict::Weak);
+        assert_eq!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().0, Verdict::Weak);
         let mut twin = right.clone();
         twin.words[6].phones[0].distinct = Some(0.2);
-        assert_eq!(line_verdicts(&twin, &asked(text, "really")).unwrap().0, Verdict::Weak);
+        assert_eq!(line_verdicts(&twin, &asked(text, "really"), Language::English).unwrap().0, Verdict::Weak);
         // The page's word is not among the others, weak or not.
-        assert!(line_verdicts(&off, &asked(text, "really")).unwrap().1.iter().all(|(_, word)| word != "really"));
+        assert!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().1.iter().all(|(_, word)| word != "really"));
 
         // Said without the word: the rest still has its verdicts.
         let mut without = right.clone();
         without.words[6].omitted = true;
-        assert_eq!(line_verdicts(&without, &asked(text, "really")).unwrap().0, Verdict::Missed);
+        assert_eq!(line_verdicts(&without, &asked(text, "really"), Language::English).unwrap().0, Verdict::Missed);
         // Nothing of the line was found: no try.
         let mut nothing = right.clone();
         nothing.words.iter_mut().for_each(|word| word.omitted = true);
-        assert_eq!(line_verdicts(&nothing, &asked(text, "really")), None);
+        assert_eq!(line_verdicts(&nothing, &asked(text, "really"), Language::English), None);
     }
 
     #[test]
@@ -691,8 +706,8 @@ mod tests {
         let text = "Really, it is 2.5 times - really close.";
         let scored = line(&[("really", 0.9, false), ("it", 0.9, false), ("is", 0.9, false), ("two", 0.9, false), ("five", 0.9, false), ("times", 0.9, false), ("really", 0.3, false), ("close", 0.9, false)]);
         let second = Line { mark: Some((26, 6)), ..asked(text, "Really") };
-        assert_eq!(line_verdicts(&scored, &second).unwrap().0, Verdict::Weak);
-        assert_eq!(line_verdicts(&scored, &asked(text, "Really")).unwrap().0, Verdict::Right);
+        assert_eq!(line_verdicts(&scored, &second, Language::English).unwrap().0, Verdict::Weak);
+        assert_eq!(line_verdicts(&scored, &asked(text, "Really"), Language::English).unwrap().0, Verdict::Right);
     }
 
     #[test]

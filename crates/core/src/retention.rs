@@ -177,6 +177,10 @@ fn modified_ms(meta: &std::fs::Metadata) -> Option<UnixMillis> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::ScorerKind;
+    use crate::{Language, Scoring};
+
+    const FIRST: Scoring = Scoring::new(Language::English, ScorerKind::Pronunciada);
     use crate::NewClip;
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -253,16 +257,17 @@ mod tests {
     fn a_clips_rating_goes_with_the_clip_and_the_days_rating_stays() {
         let mut fx = fixture();
         let (old_id, _) = fx.clip(7.01);
-        fx.db.save_word_scores(old_id, "pronunciada", &[], 45.0, 50).unwrap();
+        fx.db.conn().execute("UPDATE clips SET language = 'en' WHERE id = ?1", [old_id]).unwrap();
+        fx.db.save_word_scores(old_id, FIRST, &[], 45.0, 50).unwrap();
         let date = crate::paths::local_date(NOW - (7.01 * DAY_MS as f64) as i64);
-        crate::history::record_rating(&fx.db, &date, "pronunciada").unwrap();
+        crate::history::record_rating(&fx.db, &date, FIRST).unwrap();
 
         purge(&fx.db, &fx.paths, NOW, 7).unwrap();
 
         let kept: i64 = fx.db.conn().query_row("SELECT COUNT(*) FROM clip_ratings", [], |row| row.get(0)).unwrap();
         assert_eq!(kept, 0, "it says when someone spoke");
-        assert!(crate::history::hours(&fx.db, "pronunciada", &date).unwrap().is_empty());
-        let day = &crate::history::day_totals(&fx.db, Some("pronunciada")).unwrap()[0];
+        assert!(crate::history::hours(&fx.db, FIRST, &date).unwrap().is_empty());
+        let day = &crate::history::day_totals(&fx.db, FIRST).unwrap()[0];
         assert_eq!(day.score(), Some(0.9), "the day's one number is history");
     }
 
@@ -323,7 +328,7 @@ mod tests {
                     [id],
                 )
                 .unwrap();
-            fx.db.skip_clip(id, "openpronounce", "too noisy").unwrap();
+            fx.db.skip_clip(id, FIRST.by(ScorerKind::OpenPronounce), "too noisy").unwrap();
         }
 
         purge(&fx.db, &fx.paths, NOW, 7).unwrap();
@@ -340,18 +345,20 @@ mod tests {
         for age_days in [8, 3] {
             let at = NOW - age_days * DAY_MS;
             conn.execute(
-                "INSERT INTO daily_reports (date, engine, overall_score, top_words, problem_sounds, clip_count, created_at)
-                 VALUES (?1, 'pronunciada', 0.8, '[]', '[]', 4, ?2)",
+                "INSERT INTO daily_reports (date, language, engine, overall_score, top_words, problem_sounds, clip_count, created_at)
+                 VALUES (?1, 'en', 'pronunciada', 0.8, '[]', '[]', 4, ?2)",
                 params![local_date(at), at],
             )
             .unwrap();
             conn.execute(
-                "INSERT INTO practice_attempts (date, word, engine, score, attempted_at) VALUES (?1, 'thorough', 'pronunciada', 0.6, ?2)",
+                "INSERT INTO practice_attempts (date, word, language, engine, score, attempted_at)
+                 VALUES (?1, 'thorough', 'en', 'pronunciada', 0.6, ?2)",
                 params![local_date(at), at],
             )
             .unwrap();
             conn.execute(
-                "INSERT INTO progress_stats (date, kind, key, engine, avg_score, count) VALUES (?1, 'sound', 'TH', 'pronunciada', 0.6, 12)",
+                "INSERT INTO progress_stats (date, kind, key, language, engine, avg_score, count)
+                 VALUES (?1, 'sound', 'TH', 'en', 'pronunciada', 0.6, 12)",
                 params![local_date(at)],
             )
             .unwrap();
@@ -371,21 +378,21 @@ mod tests {
         let pcm: Vec<f32> = (0..8_000).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
         let keep = |word: &str, age_days: f64| {
             let at = NOW - (age_days * DAY_MS as f64) as i64;
-            assert!(crate::tries::keep_if_best(&fx.db, &fx.paths, word, "pronunciada", 0.8, &pcm, at).unwrap());
-            let file = fx.paths.resolve(&crate::tries::rel_path(word, "pronunciada"));
+            assert!(crate::tries::keep_if_best(&fx.db, &fx.paths, word, FIRST, 0.8, &pcm, at).unwrap());
+            let file = fx.paths.resolve(&crate::tries::rel_path(word, FIRST));
             std::fs::File::options().write(true).open(&file).unwrap().set_modified(UNIX_EPOCH + Duration::from_millis(at as u64)).unwrap();
             file
         };
         let old = keep("thorough", 7.5);
         let new = keep("method", 2.0);
-        let stray = fx.file("tries/pronunciada/gone.opus", NOW - 2 * 3_600_000);
+        let stray = fx.file("tries/pronunciada-en/gone.opus", NOW - 2 * 3_600_000);
 
         let report = purge(&fx.db, &fx.paths, NOW, 7).unwrap();
 
         assert_eq!(report.best_tries, 1);
         assert!(!old.exists() && new.exists() && !stray.exists());
         assert_eq!(fx.count("best_tries"), 1);
-        assert_eq!(crate::tries::best(&fx.db, &fx.paths, "thorough", "pronunciada").unwrap(), None);
+        assert_eq!(crate::tries::best(&fx.db, &fx.paths, "thorough", FIRST).unwrap(), None);
         // Kept for three weeks when a person chose that.
         let older = keep("rather", 20.0);
         purge(&fx.db, &fx.paths, NOW, 21).unwrap();
@@ -397,8 +404,8 @@ mod tests {
         let mut fx = fixture();
         for age_days in [300, 8, 3] {
             let date = local_date(NOW - age_days * DAY_MS);
-            crate::history::record_try(&fx.db, &date, "pronunciada", "thorough", 0.7).unwrap();
-            crate::history::record_speech(&mut fx.db, &date, "pronunciada", &[("thorough".into(), 3, 1)], 40, 30, true).unwrap();
+            crate::history::record_try(&fx.db, &date, FIRST, "thorough", 0.7).unwrap();
+            crate::history::record_speech(&mut fx.db, &date, FIRST, &[("thorough".into(), 3, 1)], 40, 30, true).unwrap();
         }
 
         purge(&fx.db, &fx.paths, NOW, 7).unwrap();

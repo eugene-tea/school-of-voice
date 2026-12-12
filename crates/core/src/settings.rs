@@ -5,7 +5,7 @@ use sov_platform::SoundOutput;
 
 use crate::engine::ScorerKind;
 use crate::policy::{AppRules, Meetings};
-use crate::{DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, UnixMillis};
+use crate::{DEFAULT_RETENTION_DAYS, Language, MAX_RETENTION_DAYS, Scoring, UnixMillis};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -26,13 +26,19 @@ pub struct Settings {
     pub max_clip_secs: u32,
     /// Words never reported (project names, jargon the scorer gets wrong).
     pub ignore_words: Vec<String>,
+    /// The language a person practises: the one whose speech is transcribed, scored and
+    /// shown. Speech in any other is recognised as such and left out. A code this build does
+    /// not know reads as English.
+    #[serde(deserialize_with = "known")]
+    pub language: Language,
     /// The transcriber's model. A multilingual one, so that speech in another language is
     /// recognised as such and left out. The large one by default: the scorer is told what
     /// was said by the transcriber, and a smaller model's mishearings ("Opus" as "operas")
     /// come back as mispronunciations that never happened.
     pub whisper_model: String,
     /// The engine that scores the night's clips and the practice tries. A value this build
-    /// does not know reads as the first engine.
+    /// does not know reads as the first engine, and so does an engine that does not score
+    /// the language practised.
     #[serde(deserialize_with = "known")]
     pub scorer: ScorerKind,
     /// How many words the report puts forward for a day.
@@ -81,6 +87,7 @@ impl Default for Settings {
             min_speech_ms: 400,
             max_clip_secs: 300,
             ignore_words: Vec::new(),
+            language: Language::default(),
             whisper_model: "large-v3-turbo".into(),
             scorer: ScorerKind::default(),
             report_words: 10,
@@ -122,6 +129,9 @@ impl Settings {
         self.max_clip_secs = self.max_clip_secs.clamp(10, 900);
         self.report_words = self.report_words.clamp(5, 50);
         self.text_size = self.text_size.clamp(TEXT_SIZES.0, TEXT_SIZES.1);
+        if !self.scorer.scores(self.language) {
+            self.scorer = ScorerKind::default();
+        }
         // A copy of a history that is not kept would be a copy of nothing.
         self.history_copy &= self.keep_history;
         if self.whisper_model.trim().is_empty() {
@@ -131,6 +141,22 @@ impl Settings {
             self.nightly_at = Settings::default().nightly_at;
         }
         self
+    }
+
+    /// Whose numbers are made and shown: the chosen engine's, of the language practised.
+    pub fn scoring(&self) -> Scoring {
+        Scoring::new(self.language, self.scorer)
+    }
+
+    /// The languages whose speech is transcribed and scored. One today; the nightly run and
+    /// everything kept take a list, so that a person with two or three can have them all.
+    pub fn languages(&self) -> Vec<Language> {
+        vec![self.language]
+    }
+
+    /// Whether the person asked for `word` (lower case) to be left out of every count.
+    pub fn ignores(&self, word: &str) -> bool {
+        self.ignore_words.iter().any(|ignored| ignored.to_lowercase() == word)
     }
 
     /// Whether `output` is worn on the ears: what the person said about it, else what the
@@ -267,6 +293,31 @@ mod tests {
         // Written by a build with a third engine: the rest of the settings must still load.
         let newer: Settings = serde_json::from_str(r#"{"scorer":"another","retention_days":3}"#).unwrap();
         assert_eq!((newer.scorer, newer.retention_days), (ScorerKind::Pronunciada, 3));
+    }
+
+    #[test]
+    fn english_is_practised_until_another_language_is_chosen() {
+        let stored: Settings = serde_json::from_str(r#"{"nightly_at":"03:00"}"#).unwrap();
+        assert_eq!((stored.language, stored.languages()), (Language::English, vec![Language::English]));
+
+        let german = Settings { language: Language::German, ..Settings::default() };
+        let json = serde_json::to_string(&german).unwrap();
+        assert!(json.contains(r#""language":"de""#), "{json}");
+        let read: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(read.scoring(), Scoring::new(Language::German, ScorerKind::Pronunciada));
+
+        // The second engine scores English alone: with another language the first one scores.
+        let odd = Settings { language: Language::German, scorer: ScorerKind::OpenPronounce, ..Settings::default() }.sanitized();
+        assert_eq!(odd.scorer, ScorerKind::Pronunciada);
+        let english = Settings { scorer: ScorerKind::OpenPronounce, ..Settings::default() }.sanitized();
+        assert_eq!(english.scorer, ScorerKind::OpenPronounce);
+
+        // Written by a build with a ninth language: the rest of the settings must still load.
+        let newer: Settings = serde_json::from_str(r#"{"language":"nl","retention_days":3}"#).unwrap();
+        assert_eq!((newer.language, newer.retention_days), (Language::English, 3));
+
+        let words = Settings { ignore_words: vec!["Über".into(), "Kubernetes".into()], ..Settings::default() };
+        assert!(words.ignores("über") && words.ignores("kubernetes") && !words.ignores("uber"));
     }
 
     #[test]

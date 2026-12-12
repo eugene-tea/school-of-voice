@@ -6,7 +6,7 @@ answer per line on standard output, both JSON), with the requests a scorer answe
   {"op": "hello"}
   {"op": "prepare"}                                    downloads what is missing; the only
                                                        request that may use the network
-  {"op": "score", "wav": "/path.wav", "text": "what was said"}
+  {"op": "score", "wav": "/path.wav", "text": "what was said", "language": "en"}
 
 The engine is called as its authors publish it and its answer is handed back under the names
 the app reads. Nothing here judges pronunciation: a probability the engine gives as "the
@@ -132,6 +132,10 @@ def prepare(_request):
 
 def score(request):
     wav, text = field(request, "wav"), field(request, "text")
+    # English is the language the engine's authors measured, and the only one it reads
+    # without a program this app does not install.
+    if field(request, "language") != "en":
+        raise ValueError("this engine scores English only")
     import soundfile
 
     openpronounce = engine()

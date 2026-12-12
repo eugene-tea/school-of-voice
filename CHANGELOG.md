@@ -30,6 +30,13 @@ work.
   on the Mac. Each number is kept with the engine that gave it: after a change of engine
   the report goes on showing the other one's, under its name, until the new one has its
   own.
+- **Seven languages, one at a time.** Settings has the language you practise: English,
+  Spanish, French, German, Italian, Portuguese or Russian. Speech in any other language is
+  recognised as such and left out, not written down and not scored. Each language has its
+  own history, bookmarks and best tries, so choosing another one and coming back loses
+  nothing. The Mac's voice models a word in its language, and a practice try is judged on
+  that language's own scale. English has both engines and plain names for its sounds; the
+  other languages are scored by Pronunciada, and their sounds are shown by their symbols.
 - **The report**, a window in the manner of the Dictionary app. Its sidebar has three rows
   that stay in sight (**Summary**, the day and **Bookmarks**) over a list that scrolls: the
   day's weak words, the ones weak most often first, each with how often it came out right
@@ -72,7 +79,8 @@ work.
   of Voice**, **Settings…** and **About School of Voice**. **Show in the Dock** adds a Dock
   icon and the app's menus.
 - **Settings**, a window of three panes: how long recordings are kept, when the day's
-  speech is scored and by which engine, and whether the app opens at login; the
+  speech is scored, in which language and by which engine, and whether the app opens at
+  login; the
   microphone and meetings; the history and its copy.
 - **A week, three at most.** Clips, transcripts, scores and the recordings of best tries
   are deleted after 7 days; Settings can shorten that, or lengthen it to two or three

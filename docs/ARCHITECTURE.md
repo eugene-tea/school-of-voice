@@ -83,6 +83,7 @@ crates/core          the same on every OS
   trend.rs             the day's rating by the hour, the week, the month and the year
   tries.rs             the best practice try of a word, as a recording
   sounds.rs            the sounds of English: how each is spelled and made
+  language.rs          the languages to practise; whose numbers a number is (`Scoring`)
   db.rs, schema*.sql   coach.db
   paths.rs             where things are in the data folder
   retention.rs         the purge
@@ -193,6 +194,43 @@ long is cut in the middle of a word.
 - **Opus** is libopus transpiled to Rust (`unsafe-libopus`): the same bitstream, with no C
   toolchain in the build on any OS. 32 kb/s, 20 ms frames, in an Ogg container (RFC 7845).
 
+## Languages (`language.rs`)
+
+A number means what it does in one language. "die" said well in German is not "die" said
+well in English, and an engine's scale in one language was not measured in another. So a
+language is in the key of everything scored or kept, beside the engine. The pair is a
+`Scoring`, and it is what the queries of `db.rs`, `history.rs`, `report.rs`, `search.rs`
+and `tries.rs` take: nothing reads or writes a score without saying whose it is.
+
+- **A clip's language** is what the transcriber heard in it (`clips.language`, set with its
+  transcript). Its words and ratings are that language's. The transcriber is told which
+  languages to write down (`Transcriber::transcribe`), names the language of any recording,
+  and decodes nothing of one that was not asked for: such a clip is dropped with the code
+  of the language as the reason. The scorer is told the language of each recording
+  (`Scorer::score`).
+- **What stays after the clip** carries the language in its own rows: a word's days, a
+  day's counts and rating, the averages by sound, the bookmarks, the best tries. The copy
+  of the history has a part for each language.
+- **What depends on the language** is asked of `Language` or of `Scoring`, never written
+  for English where it is used: the small words of grammar that are no evidence
+  (`Language::is_content`), the variety a model voice speaks (`Language::locale`), what a
+  fluent voice is rated and from where a try is clean (`Scoring::fluent_rating`,
+  `Scoring::clean_rating`, measured for each language), which engines score it
+  (`ScorerKind::scores`). The plain names of sounds (`sounds.rs`) are English's; a sound of
+  another language is shown by its symbol until that language has a list.
+
+One language is practised at a time (`Settings::language`). The nightly run and the storage
+do not depend on that: the run takes the languages from `Settings::languages` and scores
+each clip in its own, so a person with two or three languages needs a setting that holds
+them and a way to choose which one a window shows, and nothing underneath.
+
+The list is the languages the first engine scores as it is installed, in which a word is
+what stands between two spaces, and in which the engine accepts a fluent voice's single
+words. That leaves out Mandarin and Japanese (they need packages the lock does not have, and
+have no spaces) and Korean (the engine rejected 16 of 40 single words said by the Mac's
+Korean voice, each at its first consonant, where it rejected none of them inside a
+sentence).
+
 ## The engines (`engine.rs`, `scoring/`)
 
 The transcriber (Whisper, through faster-whisper) and the scorer (Pronunciada) are the
@@ -243,8 +281,9 @@ Both answer in one shape (`Scored`):
   and not as its nearest twin. From the second, the sound it **heard in place** of one.
 
 Each engine's scores are kept under its name, and the nightly run scores for the engine
-chosen every clip that has a transcript and no scores of that engine: the ones just
-transcribed, and after a change the ones only the other engine has scored. Transcripts are
+chosen every clip of the language practised that has a transcript and no scores of that
+engine: the ones just transcribed, and after a change the ones only the other engine has
+scored. Transcripts are
 made once and serve both. A clip one engine scored and the other will not judge stays as it
 is, with a note (`clip_skips`) that the other has looked.
 
@@ -275,7 +314,8 @@ Each clip goes `captured` → `transcribed` → `scored`, or to `dropped` with i
 to `failed` to be tried again the next night. A run that is stopped loses nothing.
 
 1. **Transcribe.** The clip is unpacked to a WAV file in a folder of the run's own, read by
-   the transcriber, and removed. A clip in another language is dropped. So is a segment
+   the transcriber, and removed. A clip in a language the person does not practise is
+   dropped, with nothing of it written down. So is a segment
    whose words the transcriber gave a mean probability under 0.45, or that it marked as
    silence or as repeating itself: the scorer is told what was said by the transcriber, and
    a wrong word in the transcript comes back as a mispronunciation that never happened.
@@ -321,8 +361,10 @@ down by chance. The report's work is to keep the list short and in the right ord
 
 - **What counts.** A word is evidence when it was said, the transcriber gave it at least
   0.6, the engine knew it, and it is a word of content: not a number, not one of the small
-  words of grammar (fluent speakers shorten those, and the engine hears a shortened word as
-  a weak one), not on the person's list of words to leave out.
+  words of grammar of its language (fluent speakers shorten those, and the engine hears a
+  shortened word as a weak one), not on the person's list of words to leave out. In French
+  and Italian a word written onto its article ("l'heure") counts as the word after the
+  apostrophe.
 - **What is weak.** A word a listener would probably not accept (below 0.5, the bar the
   first engine's authors set), or one with a consonant that came out as another sound. For
   the second engine that is a sound it would not accept and heard as another; what it
@@ -370,7 +412,7 @@ clip that has scores and no rating is scored once more at the next run, for its 
 `trend.rs` lays the days out as a UI shows them: a day by its hours, a week or a month by
 its days, a year by its months, each with the rating of the whole stretch, and whether
 there is an earlier and a later stretch to go to. A week begins on the day the UI says
-weeks begin on. `ScorerKind::grade` says where a rating stands between poor (thirty points
+weeks begin on. `Scoring::grade` says where a rating stands between poor (thirty points
 under a fluent voice) and fluent, which a UI turns into a colour.
 
 The nightly run writes a day's speech when it saves the day (`report::save_day`); doing a
@@ -379,8 +421,9 @@ is made (`history::record_try`). The days scored before there was a history join
 app's start (`history::catch_up`).
 
 Two measures are kept apart: **speech** (weak 2 of 5, by the engine's verdict) and
-**practice** (the engine's rating of a try). Each engine has a history of its own: their
-numbers are on different scales.
+**practice** (the engine's rating of a try). Each engine has a history of its own, and so
+has each language: their numbers are on different scales, and a word of one is not a word
+of the other.
 
 Speech is the measure of a word, and the only one the pages chart or rank. From the rows
 comes a `Standing`, which is plain data and can be written as JSON (`school-of-voice
@@ -396,7 +439,9 @@ yet a word said well, and a count of tries rewards trying.
 database does not have, and writes the file again, whole or not at all. Where both have the
 same word on the same day, the row with more behind it (times said plus tries) stays: two
 Macs that both heard a day cannot be added up, since neither knows what the other counted.
-A file of a newer format is left alone. The core knows only a folder; on a Mac the app
+The file has a part for each language; one written before there were languages has a
+single part and is read as English. A language or an engine the build does not know is
+passed over, and a file of a newer format is left alone. The core knows only a folder; on a Mac the app
 gives it `School of Voice` in iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs`),
 an ordinary folder that macOS carries. That needs no entitlement, which a build signed with
 a local certificate could not have. The copy is brought up to date at the app's start,
@@ -462,8 +507,9 @@ beside it, a person's own sentences in italics), the plain face for labels, a ha
 under each label, and a column no wider than reads well. A word's page has its sounds with
 the one to work on marked, how that sound is made, and the sentences it was said in.
 
-- **Model**, beside the word, is the Mac's voice (`AVSpeechSynthesizer`): the best American
-  English voice the person has downloaded, else the system's.
+- **Model**, beside the word, is the Mac's voice (`AVSpeechSynthesizer`) in the language
+  practised: the best voice of its variety (American English, Brazilian Portuguese) the
+  person has downloaded, else the system's.
 - **You**, next to it, plays the word cut out of the clip with 150 ms around it. A single
   sound is 20 to 40 ms and cannot be recognised alone. The two stand by the word because
   hearing one against the other is the word's own business, and not a step of practice.
@@ -678,7 +724,7 @@ over a wallpaper that makes the other items white (seen 12-08).
 ## Storage
 
 `~/Library/Application Support/School of Voice/` (Application Support, so there is no
-file-access prompt): `coach.db`, `clips/YYYY-MM-DD/HHMMSS-mmm.opus`, `tries/<engine>/<word>.opus`
+file-access prompt): `coach.db`, `clips/YYYY-MM-DD/HHMMSS-mmm.opus`, `tries/<engine>-<language>/<word>.opus`
 (the best practice try of a word), `engines/` (the Python environment and the models) and
 `work/` (one recording at a time, while an engine reads it). Folders are 0700, files 0600.
 The log is `~/Library/Logs/School of Voice/YYYY-MM-DD.log`; a day's log goes after a week,

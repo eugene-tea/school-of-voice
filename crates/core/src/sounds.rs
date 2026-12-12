@@ -7,6 +7,12 @@
 //!
 //! The second engine writes a few of the sounds in its own way and joins a vowel to the r
 //! after it; [`lookup`] reads those as the sounds listed here.
+//!
+//! The list is English's. A symbol stands for a sound of one language (the r of German is
+//! not the r of English, and "as in red" would mislead), so a sound of any other language
+//! has no entry and is shown as its symbol until that language has a list of its own.
+
+use crate::Language;
 
 /// What kind of sound it is; decides the wording around it and the order in a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -37,7 +43,10 @@ impl Sound {
     }
 }
 
-pub fn lookup(ipa: &str) -> Option<&'static Sound> {
+pub fn lookup(language: Language, ipa: &str) -> Option<&'static Sound> {
+    if language != Language::English {
+        return None;
+    }
     let ipa = listed(ipa);
     ENGLISH.iter().find(|sound| sound.ipa == ipa)
 }
@@ -60,8 +69,8 @@ fn listed(ipa: &str) -> &str {
 }
 
 /// A label for any symbol, known or not.
-pub fn label(ipa: &str) -> String {
-    lookup(ipa).map(Sound::label).unwrap_or_else(|| format!("/{ipa}/"))
+pub fn label(language: Language, ipa: &str) -> String {
+    lookup(language, ipa).map(Sound::label).unwrap_or_else(|| format!("/{ipa}/"))
 }
 
 const fn consonant(ipa: &'static str, spelling: &'static str, example: &'static str, how: &'static str) -> Sound {
@@ -350,10 +359,10 @@ mod tests {
     #[test]
     fn every_sound_of_the_second_engine_is_read_as_one_of_the_list() {
         for ipa in SECOND_INVENTORY.split(' ') {
-            assert!(lookup(ipa).is_some(), "/{ipa}/ has no advice");
+            assert!(lookup(Language::English, ipa).is_some(), "/{ipa}/ has no advice");
         }
-        assert_eq!(label("ɚ"), label("ɜ˞"));
-        assert_eq!(label("ɡ"), "g as in go");
+        assert_eq!(label(Language::English, "ɚ"), label(Language::English, "ɜ˞"));
+        assert_eq!(label(Language::English, "ɡ"), "g as in go");
     }
 
     #[test]
@@ -363,7 +372,10 @@ mod tests {
             assert!(sound.how.ends_with('.'), "{}: the advice is a sentence", sound.ipa);
             assert!(!sound.how.contains("  "), "{}: a line break left two spaces", sound.ipa);
         }
-        assert_eq!(label("θ"), "th as in think");
-        assert_eq!(label("ʘ"), "/ʘ/");
+        assert_eq!(label(Language::English, "θ"), "th as in think");
+        assert_eq!(label(Language::English, "ʘ"), "/ʘ/");
+        // The same symbol in another language is another sound, and has no words here yet.
+        assert_eq!(label(Language::German, "θ"), "/θ/");
+        assert_eq!(lookup(Language::German, "ʃ"), None);
     }
 }

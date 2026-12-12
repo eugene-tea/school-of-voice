@@ -98,7 +98,7 @@ the first four real clips. None of it has been heard by a person yet.
 
 ## 2. What the first real data left open
 
-- [ ] **The bar of a clean try** (`ScorerKind::clean_rating`: 0.85 and 0.7) comes from one
+- [ ] **The bar of a clean try** (`Scoring::clean_rating`: for English 0.85 and 0.7) comes from one
       voice of the Mac saying 59 words: it is where the lowest tenth of them began. No
       person's careful tries have been measured against it. Of 17 right words by that
       voice the first engine refused 2 and the second 5; of 18 near misses the first let
@@ -197,6 +197,31 @@ the first four real clips. None of it has been heard by a person yet.
 
 ## 5. The report and practice
 
+- [ ] **The languages other than English, with people who learn them.** Spanish, French,
+      German, Italian, Portuguese and Russian were checked with the Mac's voices alone:
+      clips are transcribed and scored, a native voice's sentences pass, and each has its
+      own fluent and clean ratings from 40 single words. Nobody learning one has used it.
+      To find out: whether the bars hold for a person's tries, and whether the lists of
+      grammar words (`language.rs`) leave out the right ones.
+- [ ] **A strong accent may be taken for another language.** The transcriber names the
+      language of a clip, and a clip in a language not practised is dropped. German read
+      by a French voice was heard as French. To measure with real speech: how often a
+      learner's clip is taken for their first language, and whether to accept a clip when
+      the practised language is the transcriber's second guess.
+- [ ] **Two or three languages at once.** The storage, the nightly run and the engines'
+      protocol take a list of languages and keep each apart. What is missing is the
+      setting that holds more than one, and a way to choose which language a window shows.
+- [ ] **Plain names for the sounds of each language**, as English has ("th as in think",
+      and how it is made). Until then a sound of another language is its symbol.
+- [ ] **A word as its language writes it.** Words are kept in lower case, which is wrong
+      for a German noun, and a French word written onto its article ("l'heure") is kept
+      with the article, apart from the same word without it.
+- [ ] **Korean, Mandarin and Japanese.** The first engine scores all three. Korean was
+      left out because the engine rejected 16 of 40 single words by the Mac's Korean voice
+      at their first consonant, and its words change their endings, so one word would be
+      many rows. Mandarin and Japanese need packages the lock does not have (Japanese
+      about 300 MB), and a way to count words that are not set apart by spaces.
+
 - [ ] Leave a word out from its page ("not a mistake", "never show this word").
 - [ ] A word typed into the search field that was never said has no page. It could have
       one (Hear It, Practice, a bookmark), which would make any word practisable.
@@ -254,5 +279,9 @@ the first four real clips. None of it has been heard by a person yet.
   it.
 - **No `pmset`, no launchd job.** The app is running anyway; a timer on the wall clock
   starts the run at its hour or at the first wake after it.
-- **Out of scope for now:** feedback in real time, sync or accounts, languages other than
-  English, pacing and filler words.
+- **A language is in the key of everything scored or kept.** One language is practised at
+  a time, and each has a history of its own. It was built this way before the first
+  release, while only one person's data had to be moved: adding a language to the keys
+  later would have meant moving everyone's.
+- **Out of scope for now:** feedback in real time, sync or accounts, pacing and filler
+  words.

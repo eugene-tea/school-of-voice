@@ -39,7 +39,7 @@ Notes for anyone changing this code, people and coding agents alike.
   (`crates/core/src/retention.rs`) and a test there, in the same change that adds it. It
   goes after a week unless the person chose otherwise, and never stays longer than three
   (`MAX_RETENTION_DAYS`). The history (`crates/core/src/history.rs`) is the one exception,
-  and stays one: a word, a day and numbers, never audio, a sentence, an app or a time of
+  and stays one: a word, its language, a day and numbers, never audio, a sentence, an app or a time of
   day; only for words that gave trouble, were practised or were bookmarked; only while the
   person keeps a history; and cleared by them whole. (The bookmarks are the person's own
   list and are theirs to take off.) A day's own numbers, its counts and its one rating,
@@ -50,6 +50,12 @@ Notes for anyone changing this code, people and coding agents alike.
 - **Other UIs will follow.** Where a person stands (the report, the history's `Standing`)
   is worked out in `crates/core` as plain data that can be written as JSON; a UI words it
   and lays it out, and decides nothing.
+- **A number names its language and its engine.** Everything scored or kept is keyed by
+  both (`Scoring`, `crates/core/src/language.rs`), and nothing of one language is counted
+  into another. What differs between languages (the words of grammar, a fluent voice's
+  rating, the voice that models a word) is asked of `Language` or `Scoring`, and never
+  written for English where it is used. A new table or query of scores takes a `Scoring`,
+  with a test that another language's rows stay out.
 - **Other people are not recorded.** A change to the lists or to the verdict
   (`crates/core/src/policy.rs`) comes with a test for the call case.
 - **The core stays portable.** `crates/core` reaches the OS only through the traits of

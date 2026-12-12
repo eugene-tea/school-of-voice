@@ -51,7 +51,7 @@ use sov_core::paths::{local_date, local_time};
 use sov_core::report::{self, Report};
 use sov_core::tries::{self, BestTry};
 use sov_core::trend::{self, Span};
-use sov_core::{DataPaths, Db, Settings, UnixMillis, audio, now_ms, search};
+use sov_core::{DataPaths, Db, Scoring, Settings, UnixMillis, audio, now_ms, search};
 use sov_platform_macos::data_dir;
 
 use crate::engines;
@@ -616,12 +616,11 @@ fn settle_speech(state: &mut State) {
 fn read_standing(state: &mut State) {
     let today = local_date(now_ms());
     state.standing = state.db.as_ref().and_then(|db| history::load(db, &state.settings, &today).ok());
-    let shown = state.standing.as_ref().map(|standing| report_model::engine_of(standing, state.settings.scorer));
+    let shown = state.standing.as_ref().map(|standing| standing.scoring.scorer);
     state.elsewhere = match &state.db {
-        Some(db) => ScorerKind::ALL
-            .into_iter()
-            .filter(|kind| Some(*kind) != shown)
-            .filter_map(|kind| history::load_by(db, &state.settings, &today, kind).ok())
+        Some(db) => Scoring::all(state.settings.language)
+            .filter(|by| Some(by.scorer) != shown)
+            .filter_map(|by| history::load_by(db, &state.settings, &today, by).ok())
             .filter(|standing| !standing.days.is_empty())
             .collect(),
         None => Vec::new(),
@@ -637,7 +636,7 @@ fn day_engine(state: &State) -> ScorerKind {
 /// Looks for what is being searched for, among that engine's scores.
 fn find(state: &mut State) {
     state.lists.found = match (&state.db, state.query.is_empty()) {
-        (Some(db), false) => search::search(db, day_engine(state).id(), &state.query, FOUND).ok(),
+        (Some(db), false) => search::search(db, state.settings.scoring().by(day_engine(state)), &state.query, FOUND).ok(),
         _ => None,
     };
 }
@@ -648,12 +647,12 @@ fn speech_of(state: &State, standing: &Standing) -> Option<Speech> {
     let span = state.settings.speech_span;
     let anchor = state.speech_anchor.min(today);
     let hours = match (span, &state.db) {
-        (Span::Day, Some(db)) => history::hours(db, &standing.engine, &anchor.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+        (Span::Day, Some(db)) => history::hours(db, standing.scoring, &anchor.format("%Y-%m-%d").to_string()).unwrap_or_default(),
         _ => Vec::new(),
     };
     let trend = trend::trend(span, anchor, today, &standing.days, &hours, week_start());
     let rated_ever = standing.days.iter().any(|day| day.score_words > 0);
-    Some(report_model::speech(&trend, report_model::engine_of(standing, state.settings.scorer), &hour_name, state.settings.retention_days, rated_ever))
+    Some(report_model::speech(&trend, standing.scoring, &hour_name, state.settings.retention_days, rated_ever))
 }
 
 /// The words of the stretch the chart of speech is on. None while no history of words is
@@ -682,15 +681,15 @@ fn page_of_word(state: &State, word: &str) -> Page {
     let transcript = |clip| db.and_then(|db| db.transcript(clip).ok().flatten());
     // The word's history by the engine shown, else by another that has one of it.
     let standings = || state.standing.iter().chain(&state.elsewhere);
-    let history = standings().find_map(|standing| Some((standing.word(word)?, report_model::engine_of(standing, chosen))));
+    let history = standings().find_map(|standing| Some((standing.word(word)?, standing.scoring.scorer)));
     let today = standings().next().map_or_else(|| local_date(now_ms()), |standing| standing.today.clone());
     let of_the_day = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == word));
     let said = match of_the_day {
-        Some(focus) => Some(report_model::word_page(focus, transcript, app_name, crate::app::clock)),
+        Some(focus) => Some(report_model::word_page(focus, state.settings.language, transcript, app_name, crate::app::clock)),
         None => {
             let by_the_days = Settings { scorer: day_engine(state), ..state.settings.clone() };
             db.and_then(|db| report::find_word(db, word, &by_the_days).ok().flatten())
-                .map(|found| report_model::found_word_page(&found, transcript, app_name, day_clock))
+                .map(|found| report_model::found_word_page(&found, state.settings.language, transcript, app_name, day_clock))
         }
     };
     report_model::word_with_history(word, said, history, Engines { chosen, day: day_engine(state) }, &today)
@@ -714,7 +713,7 @@ fn page_now(state: &State) -> Page {
         (_, Some(_), Some(word)) => page_of_word(state, &word),
         (_, Some(Row::Summary), _) => match &state.standing {
             Some(standing) => {
-                let kept = report_model::engine_of(standing, scorer);
+                let kept = standing.scoring.scorer;
                 let mut page = report_model::summary_page(standing, kept, scorer, state.settings.keep_history);
                 page.speech = speech_of(state, standing);
                 page.words = words_of(state, standing);
@@ -732,7 +731,7 @@ fn page_now(state: &State) -> Page {
             let transcript = found.and_then(|found| state.db.as_ref()?.transcript(found.clip_id).ok().flatten());
             found.map(|found| report_model::found_sentence_page(found, transcript.as_ref(), app_name, day_clock)).unwrap_or_default()
         }
-        (Some(report), Some(Row::Sound(index)), _) => report.sounds.get(index).map(report_model::sound_page).unwrap_or_default(),
+        (Some(report), Some(Row::Sound(index)), _) => report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language)).unwrap_or_default(),
         (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
         (Some(report), _, _) => report_model::overview(report, &local_date(now_ms()), scorer),
         (None, _, _) => report_model::empty_page(),
@@ -743,8 +742,8 @@ fn page_now(state: &State) -> Page {
 fn page_shown(state: &mut State) -> Shown {
     settle_speech(state);
     state.page = page_now(state);
-    let scorer = state.settings.scorer;
-    state.best = state.page.practice.as_deref().and_then(|word| tries::best(state.db.as_ref()?, &state.paths, word, scorer.id()).ok().flatten());
+    let by = state.settings.scoring();
+    state.best = state.page.practice.as_deref().and_then(|word| tries::best(state.db.as_ref()?, &state.paths, word, by).ok().flatten());
     // A try belongs to the page of its word: on another page it is over, and unheard.
     state.practice.keep_to(state.page.practice.as_deref());
     Shown {
@@ -840,7 +839,7 @@ fn load(mtm: MainThreadMarker, date: Option<String>) {
     let Some((views, _)) = views() else { return };
     let shown = with_state(|state| {
         let was = place_now(state).map(|place| place.target);
-        state.dates = state.db.as_ref().and_then(|db| report::dates(db).ok()).unwrap_or_default();
+        state.dates = state.db.as_ref().and_then(|db| report::dates(db, state.settings.language).ok()).unwrap_or_default();
         let date = date.filter(|date| state.dates.contains(date)).or_else(|| state.dates.first().cloned());
         state.report = match (&state.db, &date) {
             (Some(db), Some(date)) => report::load(db, date, &state.settings).ok(),
@@ -858,7 +857,7 @@ fn load(mtm: MainThreadMarker, date: Option<String>) {
             .unwrap_or_else(|| report_model::first_choice(&state.rows));
         state.day_titles = state.dates.iter().map(|date| report_model::day_title(date, &today)).collect();
         state.day_chosen = date.and_then(|date| state.dates.iter().position(|d| *d == date)).unwrap_or(0);
-        report_model::subtitle(state.report.as_ref(), day_engine(state))
+        report_model::subtitle(state.report.as_ref(), state.settings.scoring().by(day_engine(state)))
     });
     let Some(subtitle) = shown else { return };
     views.window.setSubtitle(&ns(&subtitle));
@@ -979,7 +978,7 @@ fn toggle_bookmark(mtm: MainThreadMarker) {
         let word = state.page.practice.clone()?;
         let marked = !state.marked.contains(&word);
         // A connection of its own: the window's is for reading.
-        let kept = Db::open(&state.paths.db()).and_then(|db| history::set_bookmark(&db, &word, marked, now_ms()));
+        let kept = Db::open(&state.paths.db()).and_then(|db| history::set_bookmark(&db, state.settings.language, &word, marked, now_ms()));
         if let Err(err) = kept {
             tracing::warn!("a bookmark could not be kept: {err}");
             return None;
@@ -1101,7 +1100,7 @@ pub fn offer(command: Command) -> (bool, Option<String>) {
 fn hear_it() {
     with_state(|state| {
         if let Some(text) = state.page.say.clone() {
-            state.player.say(&text);
+            state.player.say(&text, state.settings.language);
         }
     });
 }
@@ -1286,19 +1285,23 @@ fn install() {
     );
 }
 
-/// Another scoring engine was chosen in Settings: the open window shows what that engine
-/// has scored (and the other's numbers, under its name, where it has none yet), and its
-/// practice goes to that engine.
-pub fn set_scorer(mtm: MainThreadMarker, scorer: ScorerKind) {
+/// Another language or another engine was chosen in Settings: an open report is read
+/// again as that one's.
+pub fn set_scoring(mtm: MainThreadMarker, by: Scoring) {
     let changed = with_state(|state| {
-        if state.settings.scorer == scorer {
+        if state.settings.scoring() == by {
             return false;
         }
-        state.settings.scorer = scorer;
-        // The process that is running is the other engine's, and so are the last try and
-        // the one on its way. A new place for the new engine's process: a try of the other
-        // engine that is still being scored keeps the old one, and may start its process
-        // there yet.
+        if state.settings.language != by.language {
+            // The word that is open and the places visited are of the language that was.
+            state.opened = None;
+            state.trail = Trail::default();
+        }
+        state.settings.language = by.language;
+        state.settings.scorer = by.scorer;
+        // The process that is running was started for what was chosen before, and so were
+        // the last try and the one on its way. A new place for the next process: a try that
+        // is still being scored keeps the old one, and may start its process there yet.
         retire(std::mem::take(&mut state.engine));
         state.practice = Practice::default();
         state.problem = None;

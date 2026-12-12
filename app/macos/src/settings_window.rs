@@ -36,6 +36,7 @@ use objc2_foundation::{
     NSTimeZone,
 };
 use sov_core::engine::ScorerKind;
+use sov_core::{Language, Scoring};
 use sov_core::settings::parse_clock;
 use sov_core::Settings;
 use sov_platform::SoundOutput;
@@ -128,7 +129,8 @@ pub struct SettingsValues {
     pub retention_days: u32,
     /// When the nightly run starts: hour and minute.
     pub nightly_at: (u32, u32),
-    /// The scoring engine chosen.
+    /// The language practised, and the scoring engine chosen for it.
+    pub language: Language,
     pub scorer: ScorerKind,
     /// What has to be installed before anything is scored, and how its install is going.
     pub missing: Option<Missing>,
@@ -153,6 +155,7 @@ struct Shape<'a> {
     running: bool,
     microphones: Vec<String>,
     output: Option<&'a str>,
+    language: Language,
     scorer: ScorerKind,
     install: Option<InstallRow>,
     drive: &'a Drive,
@@ -199,6 +202,7 @@ impl SettingsValues {
             microphone: settings.input_device.clone(),
             retention_days: settings.retention_days,
             nightly_at: parse_clock(&settings.nightly_at).unwrap_or((2, 0)),
+            language: settings.language,
             scorer: settings.scorer,
             missing,
             install,
@@ -221,6 +225,7 @@ impl SettingsValues {
             running: self.running,
             microphones: microphone_items(&self.microphones, self.microphone.as_deref()).0,
             output: self.output.as_ref().map(|output| output.name.as_str()),
+            language: self.language,
             scorer: self.scorer,
             install: install_row(self),
             drive: &self.drive,
@@ -298,6 +303,7 @@ pub enum Change {
     Microphone(Option<String>),
     RetentionDays(u32),
     NightlyAt(u32, u32),
+    Language(Language),
     Scorer(ScorerKind),
     /// Install what the engine chosen needs. Changes no setting.
     Install,
@@ -326,6 +332,7 @@ impl Change {
             Change::Microphone(_) => "microphone",
             Change::RetentionDays(_) => "retention",
             Change::NightlyAt(..) => "nightly time",
+            Change::Language(_) => "language",
             Change::Scorer(_) => "scoring engine",
             Change::Install => "install",
             Change::Meetings(_) => "meetings",
@@ -356,6 +363,13 @@ impl Change {
             Change::Microphone(id) => settings.input_device = id.clone(),
             Change::RetentionDays(days) => settings.retention_days = *days,
             Change::NightlyAt(hour, minute) => settings.nightly_at = format!("{hour:02}:{minute:02}"),
+            Change::Language(language) => {
+                settings.language = *language;
+                // An engine that does not score the language gives way to the one that does.
+                if !settings.scorer.scores(*language) {
+                    settings.scorer = ScorerKind::default();
+                }
+            }
             Change::Scorer(scorer) => settings.scorer = *scorer,
             Change::Meetings(on) => settings.record_meetings = *on,
             Change::Headphones(headphones) => {
@@ -382,6 +396,7 @@ mod tag {
     pub const PAUSES: isize = 13;
     pub const RECORDINGS: isize = 14;
     pub const LOGIN: isize = 15;
+    pub const LANGUAGE: isize = 16;
     /// The toolbar items: `PANE + n` for the nth pane.
     pub const PANE: isize = 100;
 }
@@ -456,8 +471,26 @@ pub fn login_detail(login: &Login) -> (String, bool) {
     }
 }
 
+/// What the row of the language says under its title.
+pub const LANGUAGE_DETAIL: &str = "The language you practise. Speech in any other language is recognised as such and left \
+     out: it is not written down or scored. Each language keeps its own history, and choosing another one \
+     loses nothing.";
+
+/// The engines that score `language`, as the row of the scoring engine offers them.
+fn engines_for(language: Language) -> Vec<ScorerKind> {
+    Scoring::all(language).map(|by| by.scorer).collect()
+}
+
 /// What the row of the scoring engine says under its title.
-pub fn scorer_detail(scorer: ScorerKind) -> &'static str {
+pub fn scorer_detail(scorer: ScorerKind, language: Language) -> String {
+    let engine = scorer_words(scorer);
+    match ScorerKind::ALL.into_iter().find(|kind| !kind.scores(language)) {
+        Some(other) => format!("{engine} {} scores English only.", other.name()),
+        None => engine.to_owned(),
+    }
+}
+
+fn scorer_words(scorer: ScorerKind) -> &'static str {
     match scorer {
         ScorerKind::OpenPronounce => {
             "Names the sound it heard in place of one it would not accept, and is strict about the ends of words. \
@@ -536,6 +569,7 @@ struct Controls {
     microphone: Retained<NSPopUpButton>,
     retention: Retained<NSPopUpButton>,
     nightly: Retained<NSDatePicker>,
+    language: Retained<NSPopUpButton>,
     scorer: Retained<NSPopUpButton>,
     meetings: Retained<NSSwitch>,
     /// Absent while the Mac has no sound output.
@@ -677,7 +711,8 @@ fn change_for(open: &Open, tag: isize) -> Option<Change> {
             let (hour, minute) = clock_of(controls.nightly.dateValue().timeIntervalSince1970());
             Change::NightlyAt(hour, minute)
         }
-        tag::SCORER => Change::Scorer(*ScorerKind::ALL.get(index(&controls.scorer))?),
+        tag::LANGUAGE => Change::Language(*Language::ALL.get(index(&controls.language))?),
+        tag::SCORER => Change::Scorer(*engines_for(open.shown.language).get(index(&controls.scorer))?),
         tag::INSTALL => Change::Install,
         tag::MEETINGS => Change::Meetings(form::is_on(&controls.meetings)),
         tag::HEADPHONES => Change::Headphones(form::is_on(controls.headphones.as_ref()?)),
@@ -758,11 +793,16 @@ type General = (
     Retained<NSPopUpButton>,
     Retained<NSDatePicker>,
     Retained<NSPopUpButton>,
+    Retained<NSPopUpButton>,
     [Retained<NSSwitch>; 3],
 );
 
-fn scorer_index(scorer: ScorerKind) -> usize {
-    ScorerKind::ALL.iter().position(|kind| *kind == scorer).unwrap_or(0)
+fn scorer_index(scorer: ScorerKind, language: Language) -> usize {
+    engines_for(language).iter().position(|kind| *kind == scorer).unwrap_or(0)
+}
+
+fn language_index(language: Language) -> usize {
+    Language::ALL.iter().position(|each| *each == language).unwrap_or(0)
 }
 
 fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> General {
@@ -770,9 +810,11 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     let days: Vec<String> = RETENTIONS.iter().copied().map(retention_title).collect();
     let retention = form::popup(mtm, &days, retention_index(values.retention_days), target, tag::RETENTION);
     let nightly = time_field(mtm, values.nightly_at, target);
-    let engines: Vec<String> = ScorerKind::ALL.iter().map(|kind| kind.name().to_owned()).collect();
-    let scorer = form::popup(mtm, &engines, scorer_index(values.scorer), target, tag::SCORER);
-    for control in [&**retention as &objc2_app_kit::NSControl, &**nightly, &**scorer] {
+    let languages: Vec<String> = Language::ALL.iter().map(|language| language.name().to_owned()).collect();
+    let language = form::popup(mtm, &languages, language_index(values.language), target, tag::LANGUAGE);
+    let engines: Vec<String> = engines_for(values.language).iter().map(|kind| kind.name().to_owned()).collect();
+    let scorer = form::popup(mtm, &engines, scorer_index(values.scorer, values.language), target, tag::SCORER);
+    for control in [&**retention as &objc2_app_kit::NSControl, &**nightly, &**language, &**scorer] {
         control.setEnabled(values.running);
     }
 
@@ -794,7 +836,8 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
              them when it wakes.",
         ),
     ]);
-    rows.push(Row::new("Scoring engine", Some(view(&scorer))).detail(scorer_detail(values.scorer)));
+    rows.push(Row::new("Language", Some(view(&language))).detail(LANGUAGE_DETAIL));
+    rows.push(Row::new("Scoring engine", Some(view(&scorer))).detail(scorer_detail(values.scorer, values.language)));
     if let Some(install) = install_row(values) {
         // An install needs nothing of the capture service, so the button works without it.
         let trailing = match install.button {
@@ -829,7 +872,7 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
         ),
     ]);
     form.footnote("Recordings stay on this Mac.", None);
-    (form, retention, nightly, scorer, [login, dock, pauses])
+    (form, retention, nightly, language, scorer, [login, dock, pauses])
 }
 
 /// The Progress pane and its controls: the history and its copy.
@@ -919,13 +962,13 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
         let (view, height) = form.finish();
         PaneView { pane, view: view.into_super(), height }
     };
-    let (general_form, retention, nightly, scorer, [login, dock, pauses]) = general(mtm, values, target);
+    let (general_form, retention, nightly, language, scorer, [login, dock, pauses]) = general(mtm, values, target);
     let (audio_form, microphone, meetings, headphones, now) = audio(mtm, values, target);
     let (progress_form, history, copy) = progress(mtm, values, target);
     let panes =
         vec![pane(Pane::General, general_form), pane(Pane::Audio, audio_form), pane(Pane::Progress, progress_form)];
     let controls =
-        Controls { microphone, retention, nightly, scorer, meetings, headphones, now, login, dock, pauses, history, copy };
+        Controls { microphone, retention, nightly, language, scorer, meetings, headphones, now, login, dock, pauses, history, copy };
     (panes, controls)
 }
 
@@ -1058,7 +1101,8 @@ pub fn apply(values: SettingsValues) {
         if clock_of(controls.nightly.dateValue().timeIntervalSince1970()) != values.nightly_at {
             controls.nightly.setDateValue(&NSDate::dateWithTimeIntervalSince1970(seconds_of(values.nightly_at)));
         }
-        controls.scorer.selectItemAtIndex(scorer_index(values.scorer) as isize);
+        controls.language.selectItemAtIndex(language_index(values.language) as isize);
+        controls.scorer.selectItemAtIndex(scorer_index(values.scorer, values.language) as isize);
         form::set_switch(&controls.meetings, values.meetings);
         if let (Some(headphones), Some(output)) = (&controls.headphones, &values.output) {
             form::set_switch(headphones, output.headphones);
@@ -1125,6 +1169,29 @@ mod tests {
     }
 
     #[test]
+    fn another_language_is_scored_by_an_engine_that_scores_it() {
+        let mut settings = Settings { scorer: ScorerKind::OpenPronounce, ..Settings::default() };
+        Change::Language(Language::German).apply_to(&mut settings, None);
+        assert_eq!((settings.language, settings.scorer), (Language::German, ScorerKind::Pronunciada));
+        assert_eq!(Change::Language(Language::German).kind(), "language", "the log names no language");
+
+        // The row of the engine offers what scores the language, and says who does not.
+        assert_eq!(engines_for(Language::English), ScorerKind::ALL);
+        assert_eq!(engines_for(Language::German), [ScorerKind::Pronunciada]);
+        assert_eq!(scorer_index(ScorerKind::OpenPronounce, Language::English), 1);
+        assert_eq!(scorer_index(ScorerKind::OpenPronounce, Language::German), 0);
+        let english = scorer_detail(ScorerKind::Pronunciada, Language::English);
+        let german = scorer_detail(ScorerKind::Pronunciada, Language::German);
+        assert!(!english.contains("English only"), "{english}");
+        assert_eq!(german, format!("{english} OpenPronounce scores English only."));
+
+        // The language is in what decides the rows: another one builds the pane again.
+        let german = SettingsValues { language: Language::German, ..values() };
+        assert_ne!(german.shape(), values().shape());
+        assert_eq!(language_index(Language::German), 3);
+    }
+
+    #[test]
     fn every_pane_is_found_by_its_identifier_and_its_toolbar_item() {
         for pane in Pane::ALL {
             assert_eq!(Pane::from_id(pane.id()), Some(pane));
@@ -1139,6 +1206,7 @@ mod tests {
             tag::MEETINGS,
             tag::HEADPHONES,
             tag::SCORER,
+            tag::LANGUAGE,
             tag::INSTALL,
             tag::DOCK,
             tag::HISTORY,

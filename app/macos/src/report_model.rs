@@ -2,7 +2,7 @@
 //! (`report_window.rs`) only lays these out.
 
 use chrono::NaiveDate;
-use sov_core::UnixMillis;
+use sov_core::{Language, Scoring, UnixMillis};
 use sov_core::db::{StoredSegment, StoredTranscript};
 use sov_core::engine::ScorerKind;
 use sov_core::history::{self, Marked, Standing, WordOrder, WordStanding};
@@ -194,7 +194,7 @@ pub fn more_title(limit: usize) -> String {
 
 pub fn row_title(report: Option<&Report>, lists: &Lists, today: &str, limit: usize, row: Row) -> String {
     let word = |index: usize| report.and_then(|report| report.focus.get(index)).map(|word| word.word.clone());
-    let sound = |index: usize| report.and_then(|report| report.sounds.get(index)).map(|sound| sound_name(&sound.ipa));
+    let sound = |index: usize| report.and_then(|report| report.sounds.get(index)).map(|sound| sound_name(report.map_or(Language::English, |report| report.language), &sound.ipa));
     match row {
         Row::Summary => "Summary".into(),
         Row::Day => report.map(|report| day_title(&report.date, today)).unwrap_or_default(),
@@ -344,9 +344,10 @@ pub fn text_scale(step: i32) -> f64 {
     1.0 + 0.1 * f64::from(step)
 }
 
-/// A sound for someone who does not read phonetic symbols: "th as in think".
-pub fn sound_name(ipa: &str) -> String {
-    if ipa == STRESS { "word stress".into() } else { sounds::label(ipa) }
+/// A sound of `language` for someone who does not read phonetic symbols: "th as in think".
+/// A language whose sounds have no such names yet gets the symbol.
+pub fn sound_name(language: Language, ipa: &str) -> String {
+    if ipa == STRESS { "word stress".into() } else { sounds::label(language, ipa) }
 }
 
 /// A day as a person names it, seen from `today`.
@@ -473,8 +474,9 @@ fn bar_name(span: Span, key: &str, hour_name: &dyn Fn(u32) -> String) -> String 
 /// The chart of speech for a stretch of time. `hour_name` writes an hour of the clock as
 /// the person's Mac does ("9 AM"); `kept_days` is how long recordings are kept, which is
 /// how long a day's hours can be shown; `rated_ever` is whether any day has a rating yet.
-pub fn speech(trend: &Trend, scorer: ScorerKind, hour_name: &dyn Fn(u32) -> String, kept_days: u32, rated_ever: bool) -> Speech {
-    let fluent = scorer.fluent_rating();
+pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kept_days: u32, rated_ever: bool) -> Speech {
+    let scorer = by.scorer;
+    let fluent = by.fluent_rating();
     let values: Vec<Option<f64>> = trend.bars.iter().map(|bar| bar.score).collect();
     let ticks: Vec<(usize, String)> = match trend.span {
         Span::Day => [0, 6, 12, 18].into_iter().map(|hour| (hour as usize, hour_name(hour))).collect(),
@@ -542,7 +544,7 @@ pub fn speech(trend: &Trend, scorer: ScorerKind, hour_name: &dyn Fn(u32) -> Stri
     Speech {
         span: trend.span,
         value: trend.average.map_or_else(|| "–".to_owned(), |average| hundred(average).to_string()),
-        grade: trend.average.map(|average| scorer.grade(average)),
+        grade: trend.average.map(|average| by.grade(average)),
         detail: match (trend.average, trend.span) {
             (None, Span::Day) => "Nothing rated on this day".to_owned(),
             (None, _) => format!("Nothing rated in this {whole}"),
@@ -884,11 +886,6 @@ pub fn spot_of(page: &Page, asked: &Asked) -> Option<Spot> {
     }
 }
 
-/// The engine whose numbers `standing` is made of.
-pub fn engine_of(standing: &Standing, chosen: ScorerKind) -> ScorerKind {
-    ScorerKind::from_id(&standing.engine).unwrap_or(chosen)
-}
-
 /// The day a chart of a day by the hour opens on: the newest one up to `anchor` that has a
 /// rating. Today's speech is rated tonight, so today would open empty every time.
 pub fn rated_day(standing: &Standing, anchor: NaiveDate) -> Option<NaiveDate> {
@@ -896,10 +893,13 @@ pub fn rated_day(standing: &Standing, anchor: NaiveDate) -> Option<NaiveDate> {
     standing.days.iter().rev().find(|day| day.score_words > 0 && day.date <= anchor).and_then(|day| parse_day(&day.date))
 }
 
-/// The line under the window's title: how much there is to work on, and whose judgment it is.
-pub fn subtitle(report: Option<&Report>, scorer: ScorerKind) -> String {
+/// The line under the window's title: how much there is to work on, and whose judgment it
+/// is. With nothing to show it names the language too: someone who chose another one a
+/// moment ago is to see that what they had is the other language's, and not gone.
+pub fn subtitle(report: Option<&Report>, by: Scoring) -> String {
+    let scorer = by.scorer;
     let count = match report.map(|report| report.focus.len()) {
-        None => return format!("Nothing scored by {} yet", scorer.name()),
+        None => return format!("No {} speech scored by {} yet", by.language.name(), scorer.name()),
         Some(0) => "Nothing to work on".to_owned(),
         Some(1) => "1 word to work on".to_owned(),
         Some(count) => format!("{count} words to work on"),
@@ -985,25 +985,38 @@ pub fn overview(report: &Report, today: &str, chosen: ScorerKind) -> Page {
         ),
     };
     page.sections.push(section("To work on", work));
-    page.sections.push(section(
-        "The evidence",
-        "Everything from the last seven days counts. The small words of grammar (the, to, of) are left out: fluent \
-         speakers shorten them too.",
-    ));
+    page.sections.push(section("The evidence", evidence_text(report.language)));
     page
 }
 
+/// What counts as evidence, with the language's own small words for an example.
+fn evidence_text(language: Language) -> String {
+    let small = match language {
+        Language::English => "the, to, of",
+        Language::Spanish => "el, de, que",
+        Language::French => "le, de, et",
+        Language::German => "der, und, zu",
+        Language::Italian => "il, di, che",
+        Language::Portuguese => "o, de, que",
+        Language::Russian => "и, в, на",
+    };
+    format!(
+        "Everything from the last seven days counts. The small words of grammar ({small}) are left out: fluent \
+         speakers shorten them too."
+    )
+}
+
 /// What to work on in a word.
-fn advice(word: &FocusWord) -> Section {
+fn advice(word: &FocusWord, language: Language) -> Section {
     match &word.trouble {
         Trouble::Sound { ipa, .. } => Section {
             // A practice try can come out weak in another sound, and says so beside its
             // result: this one is the habit.
             heading: "The sound to work on in your speech".into(),
-            lead: Some(sound_name(ipa)),
+            lead: Some(sound_name(language, ipa)),
             chart: None,
             note: None,
-            text: sounds::lookup(ipa).map(|sound| sound.how).unwrap_or("Listen to it, then to yourself.").to_owned(),
+            text: sounds::lookup(language, ipa).map(|sound| sound.how).unwrap_or("Listen to it, then to yourself.").to_owned(),
         },
         Trouble::Stress => section(
             "The stress",
@@ -1017,7 +1030,7 @@ fn advice(word: &FocusWord) -> Section {
     }
 }
 
-fn word_summary(word: &FocusWord) -> String {
+fn word_summary(word: &FocusWord, language: Language) -> String {
     let evidence = if word.said == 1 {
         "Said once this week, and it came out weak.".to_owned()
     } else {
@@ -1026,9 +1039,9 @@ fn word_summary(word: &FocusWord) -> String {
     // What to work on is said here, by the word: its advice is at the foot of the page.
     let heard = match (&word.trouble, &word.heard) {
         (Trouble::Sound { ipa, .. }, Some(heard)) => {
-            format!(" In place of the {}, the engine heard {}.", sound_name(ipa), heard_name(heard))
+            format!(" In place of the {}, the engine heard {}.", sound_name(language, ipa), heard_name(language, heard))
         }
-        (Trouble::Sound { ipa, .. }, None) => format!(" The sound to work on: {}.", sound_name(ipa)),
+        (Trouble::Sound { ipa, .. }, None) => format!(" The sound to work on: {}.", sound_name(language, ipa)),
         (Trouble::Stress, _) => " To work on: its stress.".to_owned(),
         (Trouble::Whole, _) => String::new(),
     };
@@ -1036,8 +1049,8 @@ fn word_summary(word: &FocusWord) -> String {
 }
 
 /// A sound an engine says it heard in place of another: its name, or "nothing".
-pub fn heard_name(heard: &str) -> String {
-    if heard.is_empty() { "nothing".into() } else { sound_name(heard) }
+pub fn heard_name(language: Language, heard: &str) -> String {
+    if heard.is_empty() { "nothing".into() } else { sound_name(language, heard) }
 }
 
 /// A word's sounds between slashes, and where the `marked` one is in UTF-16 units.
@@ -1061,6 +1074,7 @@ pub fn sounds_text(phones: &[String], marked: &[usize]) -> (String, Vec<(usize, 
 /// time of day.
 pub fn word_page(
     word: &FocusWord,
+    language: Language,
     transcript: impl Fn(i64) -> Option<StoredTranscript>,
     name_of: impl Fn(&str) -> String,
     clock: impl Fn(UnixMillis) -> String,
@@ -1079,7 +1093,7 @@ pub fn word_page(
     Page {
         title: word.word.clone(),
         sounds: Some(sounds_text(&word.phones, &marked)),
-        summary: word_summary(word),
+        summary: word_summary(word, language),
         say: Some(word.word.clone()),
         practice: Some(word.word.clone()),
         hear_word: true,
@@ -1087,7 +1101,7 @@ pub fn word_page(
         glossary: None,
         words: None,
         history: None,
-        sections: vec![advice(word)],
+        sections: vec![advice(word, language)],
         sentences,
     }
 }
@@ -1156,16 +1170,22 @@ fn sentence(
 }
 
 /// The page of a sound that is a habit.
-pub fn sound_page(habit: &SoundHabit) -> Page {
-    let known = sounds::lookup(&habit.ipa);
+pub fn sound_page(habit: &SoundHabit, language: Language) -> Page {
+    let known = sounds::lookup(language, &habit.ipa);
     let mut sections = Vec::new();
     match known {
         Some(sound) => sections.push(section("How it is made", sound.how)),
-        None if habit.ipa == STRESS => sections.push(section(
-            "What to listen for",
-            "In an English word one part is longer and louder than the rest. When it is the wrong part, the word \
-             is hard to recognise even with every sound right.",
-        )),
+        None if habit.ipa == STRESS => {
+            let name = language.name();
+            let article = if name.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
+            sections.push(section(
+                "What to listen for",
+                format!(
+                    "In {article} {name} word one part is longer and louder than the rest. When it is the wrong part, \
+                     the word is hard to recognise even with every sound right."
+                ),
+            ));
+        }
         None => {}
     }
     if !habit.words.is_empty() {
@@ -1175,7 +1195,7 @@ pub fn sound_page(habit: &SoundHabit) -> Page {
         let heard: Vec<String> = habit
             .heard
             .iter()
-            .map(|(heard, count)| format!("{}, {}", heard_name(heard), if *count == 1 { "once".into() } else { format!("{count} times") }))
+            .map(|(heard, count)| format!("{}, {}", heard_name(language, heard), if *count == 1 { "once".into() } else { format!("{count} times") }))
             .collect();
         sections.push(section(
             "What the engine heard in its place",
@@ -1187,7 +1207,7 @@ pub fn sound_page(habit: &SoundHabit) -> Page {
         ));
     }
     Page {
-        title: sound_name(&habit.ipa),
+        title: sound_name(language, &habit.ipa),
         sounds: known.map(|sound| (format!("/{}/", sound.ipa), Vec::new())),
         summary: format!(
             "Weak {} of the {} times you said it this week.",
@@ -1229,13 +1249,15 @@ pub fn attempt_text(attempt: &Attempt) -> String {
     });
     // The scale has no 100 on it for anyone: without this, 80 reads as a fifth missing.
     if attempt.grade != Grade::Clean {
-        text.push_str(&format!(" A fluent voice gets about {}.", score(attempt.scorer.fluent_rating())));
+        text.push_str(&format!(" A fluent voice gets about {}.", score(Scoring::new(attempt.language, attempt.scorer).fluent_rating())));
     }
     let mut names: Vec<String> = Vec::new();
     for sound in attempt.sounds.iter().filter(|sound| sound.weak) {
         let name = match sound.heard.as_deref() {
-            Some(heard) => format!("{} (the engine heard {})", sound_name(&sound.ipa), heard_name(heard)),
-            None => sound_name(&sound.ipa),
+            Some(heard) => {
+                format!("{} (the engine heard {})", sound_name(attempt.language, &sound.ipa), heard_name(attempt.language, heard))
+            }
+            None => sound_name(attempt.language, &sound.ipa),
         };
         if !names.contains(&name) {
             names.push(name);
@@ -1306,11 +1328,11 @@ const TRY_ADVICE: usize = 2;
 pub fn attempt_advice(attempt: &Attempt, page: &Page) -> Vec<(String, String)> {
     let mut advice: Vec<(String, String)> = Vec::new();
     for sound in attempt.sounds.iter().filter(|sound| sound.weak) {
-        let name = sound_name(&sound.ipa);
+        let name = sound_name(attempt.language, &sound.ipa);
         if explains(page, &name) || advice.iter().any(|(known, _)| *known == name) {
             continue;
         }
-        if let Some(known) = sounds::lookup(&sound.ipa) {
+        if let Some(known) = sounds::lookup(attempt.language, &sound.ipa) {
             advice.push((name, known.how.to_owned()));
         }
     }
@@ -1370,9 +1392,11 @@ fn spoken(name: &str, dates: &[&str], values: &[Option<f64>]) -> String {
 pub fn summary_page(standing: &Standing, scorer: ScorerKind, chosen: ScorerKind, keeping: bool) -> Page {
     let mut page = Page { title: "Summary".into(), ..Page::default() };
     let Some(first) = standing.days.first() else {
-        page.summary = "Nothing is kept yet. Practise a word, or wait for tonight's run: the numbers start with the \
-                        first of either."
-            .into();
+        page.summary = format!(
+            "Nothing is kept of your {} yet. Practise a word, or wait for tonight's run: the numbers start with the \
+             first of either.",
+            standing.scoring.language.name()
+        );
         return page;
     };
     page.summary = format!("Scored by {}. Kept since {}.", scorer.name(), long_day(&first.date));
@@ -1475,6 +1499,7 @@ fn plain_word_page(word: &str) -> Page {
 /// first. `clock` writes the day as well as the time, since they are of many days.
 pub fn found_word_page(
     word: &FocusWord,
+    language: Language,
     transcript: impl Fn(i64) -> Option<StoredTranscript>,
     name_of: impl Fn(&str) -> String,
     clock: impl Fn(UnixMillis) -> String,
@@ -1495,7 +1520,7 @@ pub fn found_word_page(
         say: Some(word.word.clone()),
         practice: Some(word.word.clone()),
         hear_word: true,
-        sections: if word.weak > 0 { vec![advice(word)] } else { Vec::new() },
+        sections: if word.weak > 0 { vec![advice(word, language)] } else { Vec::new() },
         sentences,
         ..Page::default()
     }
@@ -1734,6 +1759,9 @@ pub fn footer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sov_core::Scoring;
+
+    const ENGLISH: Language = Language::English;
     use crate::practice::TriedSound;
     use sov_core::db::{StoredSegment, StoredWord};
     use sov_core::report::ACCEPT;
@@ -1774,6 +1802,7 @@ mod tests {
 
     fn report(focus: Vec<FocusWord>, sounds: Vec<SoundHabit>) -> Report {
         Report {
+            language: ENGLISH,
             engine: ScorerKind::Pronunciada,
             date: "2026-12-07".into(),
             clips: 4,
@@ -1969,6 +1998,7 @@ mod tests {
         let sentence = found_sentence();
         let segment = |text: &str, start_ms| StoredSegment { start_ms, end_ms: start_ms + 1_800, text: text.into(), confidence: 0.9, words: Vec::<StoredWord>::new() };
         let transcript = StoredTranscript {
+            language: ENGLISH,
             clip_id: 7,
             text: String::new(),
             segments: vec![segment("First.", 0), segment("I think the method works.", 2_000), segment("Third.", 4_000), segment("Fourth.", 6_000)],
@@ -1994,13 +2024,13 @@ mod tests {
     fn a_word_looked_for_shows_every_time_it_is_kept_and_says_so_when_it_was_never_weak() {
         let transcript = |_| None;
         let never = FocusWord { weak: 0, weak_today: 0, said: 4, weak_phones: vec![0, 0, 0, 0], trouble: Trouble::Whole, ..focus("think", 4, Trouble::Whole) };
-        let page = found_word_page(&never, transcript, |_| String::new(), |_| String::new());
+        let page = found_word_page(&never, ENGLISH, transcript, |_| String::new(), |_| String::new());
         assert_eq!(page.summary, "Said 4 times in what is kept, and never weak.");
         assert!(page.sections.is_empty() && page.hear_word);
         assert_eq!(page.sounds, Some(("/θ ɪ ŋ k/".into(), vec![])), "nothing to mark");
         assert_eq!((page.practice.as_deref(), page.say.as_deref()), (Some("think"), Some("think")));
 
-        let weak = found_word_page(&focus("think", 1, th()), transcript, |_| String::new(), |_| String::new());
+        let weak = found_word_page(&focus("think", 1, th()), ENGLISH, transcript, |_| String::new(), |_| String::new());
         assert_eq!(weak.summary, "Said 7 times in what is kept, and weak 5 times.");
         assert_eq!(weak.sections.len(), 1);
         assert_eq!(plain_word_page("morning").practice.as_deref(), Some("morning"));
@@ -2010,7 +2040,7 @@ mod tests {
     fn tried(date: &str, word: &str, ratings: &[f64]) -> history::WordDay {
         history::WordDay {
             date: date.into(),
-            engine: "pronunciada".into(),
+            scoring: Scoring::default(),
             word: word.into(),
             said: 0,
             weak: 0,
@@ -2027,10 +2057,10 @@ mod tests {
 
     fn standing(rows: &[history::WordDay]) -> Standing {
         let totals = [
-            history::DayTotal { date: "2026-12-08".into(), engine: "pronunciada".into(), words: 200, accepted: 150, rating_sum: 164.0, rated: 200 },
-            history::DayTotal { date: "2026-12-10".into(), engine: "pronunciada".into(), words: 100, accepted: 81, rating_sum: 88.0, rated: 100 },
+            history::DayTotal { date: "2026-12-08".into(), scoring: Scoring::default(), words: 200, accepted: 150, rating_sum: 164.0, rated: 200 },
+            history::DayTotal { date: "2026-12-10".into(), scoring: Scoring::default(), words: 100, accepted: 81, rating_sum: 88.0, rated: 100 },
         ];
-        history::standing("pronunciada", rows, &totals, "2026-12-11")
+        history::standing(Scoring::default(), rows, &totals, "2026-12-11")
     }
 
     fn weeks() -> Vec<history::WordDay> {
@@ -2067,17 +2097,13 @@ mod tests {
         assert_eq!(page.summary, "Scored by Pronunciada. Kept since Tuesday, 8 December.");
         assert!(page.sections.is_empty(), "the page is the chart of speech and the words of its stretch");
 
-        let nothing = history::standing("pronunciada", &[], &[], "2026-12-11");
+        let nothing = history::standing(Scoring::default(), &[], &[], "2026-12-11");
         let page = summary_page(&nothing, ScorerKind::Pronunciada, ScorerKind::Pronunciada, true);
-        assert!(page.summary.starts_with("Nothing is kept yet."), "{}", page.summary);
+        assert!(page.summary.starts_with("Nothing is kept of your English yet."), "{}", page.summary);
         assert!(page.words.is_none() && page.sections.is_empty());
 
         let off = summary_page(&standing(&weeks()), ScorerKind::Pronunciada, ScorerKind::Pronunciada, false);
         assert!(off.summary.ends_with("turned off in Settings, so no word is followed from here on."), "{}", off.summary);
-        // A history names its engine; one that names none known is taken for the chosen one's.
-        let (first, second) = (ScorerKind::Pronunciada, ScorerKind::OpenPronounce);
-        let named = |engine: &str| history::standing(engine, &[], &[], "2026-12-11");
-        assert_eq!((engine_of(&named("openpronounce"), first), engine_of(&named("?"), first)), (second, first));
         // Another engine's history than the chosen one's says whose it is, after all else.
         let other = summary_page(&standing(&weeks()), ScorerKind::Pronunciada, ScorerKind::OpenPronounce, true);
         assert_eq!(
@@ -2156,7 +2182,7 @@ mod tests {
     fn the_chart_of_speech_names_its_stretch_its_average_and_its_bars() {
         // Rated 82 on the 8th (200 words) and 88 on the 10th (100 words); today is the 11th.
         let standing = standing(&[]);
-        let scorer = ScorerKind::Pronunciada;
+        let scorer = Scoring::default();
         let week = sov_core::trend::trend(Span::Week, day("2026-12-11"), day("2026-12-11"), &standing.days, &[], chrono::Weekday::Mon);
         let shown = speech(&week, scorer, &hour, 7, true);
         assert_eq!((shown.period.as_str(), shown.value.as_str()), ("7 – 13 December 2026", "84"));
@@ -2186,7 +2212,7 @@ mod tests {
     #[test]
     fn a_day_is_shown_by_the_hour_and_says_so_when_its_hours_are_gone() {
         let standing = standing(&[]);
-        let scorer = ScorerKind::Pronunciada;
+        let scorer = Scoring::default();
         let hours = [
             history::HourPoint { hour: 9, score_sum: 90.0, score_words: 100 },
             history::HourPoint { hour: 21, score_sum: 70.0, score_words: 100 },
@@ -2314,7 +2340,7 @@ mod tests {
         let standing = standing(&weeks());
         let (first, second) = (ScorerKind::Pronunciada, ScorerKind::OpenPronounce);
         let history = Some((standing.word("report").unwrap(), first));
-        let said = || word_page(&focus("report", 1, th()), |_| None, |_| String::new(), |_| String::new());
+        let said = || word_page(&focus("report", 1, th()), ENGLISH, |_| None, |_| String::new(), |_| String::new());
         let history_of = |page: &Page| page.history.as_ref().map(|section| section.text.clone()).unwrap_or_default();
         let practised = "Not counted in your speech yet. Practised on 2 days, the last on Thursday, 10 December.";
 
@@ -2399,6 +2425,7 @@ mod tests {
                 words: Vec::<StoredWord>::new(),
             };
             Some(StoredTranscript {
+                language: ENGLISH,
                 clip_id,
                 text: String::new(),
                 segments: vec![segment(0, "Okay."), segment(2_000, "I think so.")],
@@ -2406,7 +2433,7 @@ mod tests {
                 model: "m".into(),
             })
         };
-        let page = word_page(&focus("think", 1, th()), transcript, |_| "Claude".into(), |at| format!("@{at}"));
+        let page = word_page(&focus("think", 1, th()), ENGLISH, transcript, |_| "Claude".into(), |at| format!("@{at}"));
 
         assert_eq!(page.title, "think");
         assert_eq!(page.sounds, Some(("/θ ɪ ŋ k/".into(), vec![(1, 1)])));
@@ -2438,7 +2465,7 @@ mod tests {
 
         // The second engine's hearing of the sound to work on is part of the summary.
         let heard = FocusWord { heard: Some("s".into()), ..focus("think", 1, th()) };
-        let page = word_page(&heard, |_| None, |_| String::new(), |_| String::new());
+        let page = word_page(&heard, ENGLISH, |_| None, |_| String::new(), |_| String::new());
         assert_eq!(
             page.summary,
             "Right 2 of the 7 times you said it this week. In place of the th as in think, the \
@@ -2446,11 +2473,11 @@ mod tests {
         );
 
         let once = FocusWord { said: 1, weak: 1, level: 4, ..focus("already", 4, Trouble::Whole) };
-        let page = word_page(&once, |_| None, |_| String::new(), |_| String::new());
+        let page = word_page(&once, ENGLISH, |_| None, |_| String::new(), |_| String::new());
         assert_eq!(page.summary, "Said once this week, and it came out weak.");
         assert_eq!(page.sections[0].heading, "The word as a whole");
         assert!(page.sentences.is_empty(), "a clip whose transcript is gone has no sentence to show");
-        let stressed = word_page(&focus("record", 2, Trouble::Stress), |_| None, |_| String::new(), |_| String::new());
+        let stressed = word_page(&focus("record", 2, Trouble::Stress), ENGLISH, |_| None, |_| String::new(), |_| String::new());
         assert_eq!(stressed.sections[0].heading, "The stress");
         assert!(stressed.summary.ends_with("To work on: its stress."), "{}", stressed.summary);
     }
@@ -2515,7 +2542,7 @@ mod tests {
 
     #[test]
     fn a_sounds_page_says_how_it_is_made_and_in_which_words() {
-        let page = sound_page(&habit());
+        let page = sound_page(&habit(), ENGLISH);
         assert_eq!(page.title, "th as in think");
         assert_eq!(page.sounds, Some(("/θ/".into(), vec![])));
         assert_eq!(page.summary, "Weak 30 of the 40 times you said it this week.");
@@ -2526,12 +2553,15 @@ mod tests {
 
         // The second engine's symbol for a sound is read as the sound, and what it heard is listed.
         let z = SoundHabit { ipa: "ɚ".into(), heard: vec![("a".into(), 12), (String::new(), 1)], ..habit() };
-        let page = sound_page(&z);
+        let page = sound_page(&z, ENGLISH);
         assert_eq!(page.title, "er as in bird");
         assert_eq!(page.sections[2].heading, "What the engine heard in its place");
         assert!(page.sections[2].text.starts_with("/a/, 12 times; nothing, once. This is the engine's hearing"), "{}", page.sections[2].text);
 
-        let stress = sound_page(&SoundHabit { ipa: STRESS.into(), words: vec![], ..habit() });
+        let stress = sound_page(&SoundHabit { ipa: STRESS.into(), words: vec![], ..habit() }, ENGLISH);
+        let german = sound_page(&SoundHabit { ipa: STRESS.into(), words: vec![], ..habit() }, Language::German);
+        assert!(german.sections[0].text.starts_with("In a German word one part"), "{}", german.sections[0].text);
+        assert!(stress.sections[0].text.starts_with("In an English word one part"), "{}", stress.sections[0].text);
         assert_eq!(stress.title, "word stress");
         assert_eq!((stress.sounds, stress.say), (None, None));
         assert_eq!(stress.sections.len(), 1);
@@ -2569,6 +2599,7 @@ mod tests {
     /// one to work on.
     fn a_try(score: f64, grade: Grade, sounds: &[(&str, bool)], previous: Option<f64>) -> Attempt {
         Attempt {
+            language: ENGLISH,
             scorer: ScorerKind::Pronunciada,
             score,
             grade,
@@ -2582,7 +2613,7 @@ mod tests {
 
     /// A page with a section about one sound.
     fn page_about(ipa: &str) -> Page {
-        Page { sections: vec![Section { lead: Some(sound_name(ipa)), ..section("", "") }], ..Page::default() }
+        Page { sections: vec![Section { lead: Some(sound_name(ENGLISH, ipa)), ..section("", "") }], ..Page::default() }
     }
 
     #[test]
@@ -2681,6 +2712,7 @@ mod tests {
     fn the_second_engine_says_what_it_heard_and_when_it_doubts_the_recording() {
         let heard = |ipa: &str, heard: Option<&str>| TriedSound { ipa: ipa.into(), weak: heard.is_some(), heard: heard.map(str::to_owned) };
         let doze = Attempt {
+            language: ENGLISH,
             scorer: ScorerKind::OpenPronounce,
             score: 0.62,
             grade: Grade::Close,
@@ -2700,12 +2732,23 @@ mod tests {
 
     #[test]
     fn the_line_under_the_title_counts_the_words_and_names_the_engine() {
-        assert_eq!(subtitle(None, ScorerKind::OpenPronounce), "Nothing scored by OpenPronounce yet");
+        let by = |scorer| Scoring::new(ENGLISH, scorer);
+        assert_eq!(subtitle(None, by(ScorerKind::OpenPronounce)), "No English speech scored by OpenPronounce yet");
+        let german = Scoring::new(Language::German, ScorerKind::Pronunciada);
+        assert_eq!(subtitle(None, german), "No German speech scored by Pronunciada yet");
+        // The words of grammar that are named are the language's own.
+        assert!(evidence_text(Language::German).contains("(der, und, zu)") && evidence_text(ENGLISH).contains("(the, to, of)"));
+        for (language, small) in [(ENGLISH, "the"), (Language::German, "der"), (Language::Russian, "и"), (Language::French, "le")] {
+            assert!(!language.is_content(small), "{small} is one of the words left out");
+        }
+        // A sound of another language has no words of English put on it.
+        assert_eq!((sound_name(Language::German, "ʃ"), sound_name(ENGLISH, "ʃ")), ("/ʃ/".to_owned(), "sh as in she".to_owned()));
+        assert_eq!(sound_name(Language::German, STRESS), "word stress");
         let day = |words: Vec<FocusWord>| report(words, vec![]);
-        assert_eq!(subtitle(Some(&day(vec![])), ScorerKind::Pronunciada), "Nothing to work on · scored by Pronunciada");
-        assert_eq!(subtitle(Some(&day(vec![focus("think", 1, th())])), ScorerKind::Pronunciada), "1 word to work on · scored by Pronunciada");
+        assert_eq!(subtitle(Some(&day(vec![])), by(ScorerKind::Pronunciada)), "Nothing to work on · scored by Pronunciada");
+        assert_eq!(subtitle(Some(&day(vec![focus("think", 1, th())])), by(ScorerKind::Pronunciada)), "1 word to work on · scored by Pronunciada");
         let two = day(vec![focus("think", 1, th()), focus("three", 2, th())]);
-        assert_eq!(subtitle(Some(&two), ScorerKind::OpenPronounce), "2 words to work on · scored by OpenPronounce");
+        assert_eq!(subtitle(Some(&two), by(ScorerKind::OpenPronounce)), "2 words to work on · scored by OpenPronounce");
     }
 
     #[test]

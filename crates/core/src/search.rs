@@ -9,7 +9,7 @@ use rusqlite::params;
 use serde::Serialize;
 
 use crate::db::StoredSegment;
-use crate::{Db, Result, UnixMillis};
+use crate::{Db, Result, Scoring, UnixMillis};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FoundWord {
@@ -62,9 +62,9 @@ fn anywhere(text: &str) -> String {
     pattern
 }
 
-/// Looks for `query` among the words `engine` scored and in the transcripts, and gives at
-/// most `limit` of each.
-pub fn search(db: &Db, engine: &str, query: &str, limit: usize) -> Result<Found> {
+/// Looks for `query` among the words `by` scored and in the transcripts of its language,
+/// and gives at most `limit` of each.
+pub fn search(db: &Db, by: Scoring, query: &str, limit: usize) -> Result<Found> {
     let query = normalized(query);
     if query.is_empty() {
         return Ok(Found::default());
@@ -76,13 +76,13 @@ pub fn search(db: &Db, engine: &str, query: &str, limit: usize) -> Result<Found>
     // A phrase is no word.
     if !query.contains(' ') {
         let mut stmt = db.conn().prepare(
-            "SELECT word, COUNT(*) FROM word_scores
-              WHERE engine = ?1 AND omitted = 0 AND word LIKE ?2 ESCAPE '\\'
-              GROUP BY word
-              ORDER BY word = ?3 DESC, word LIKE ?4 ESCAPE '\\' DESC, COUNT(*) DESC, word
+            "SELECT w.word, COUNT(*) FROM word_scores w JOIN clips c ON c.id = w.clip_id
+              WHERE w.engine = ?1 AND c.language = ?6 AND w.omitted = 0 AND w.word LIKE ?2 ESCAPE '\\'
+              GROUP BY w.word
+              ORDER BY w.word = ?3 DESC, w.word LIKE ?4 ESCAPE '\\' DESC, COUNT(*) DESC, w.word
               LIMIT ?5",
         )?;
-        let rows = stmt.query_map(params![engine, pattern, query, begins, limit as i64], |row| {
+        let rows = stmt.query_map(params![by.engine(), pattern, query, begins, limit as i64, by.language.id()], |row| {
             Ok(FoundWord { word: row.get(0)?, said: row.get(1)? })
         })?;
         words = rows.collect::<rusqlite::Result<_>>()?;
@@ -91,9 +91,9 @@ pub fn search(db: &Db, engine: &str, query: &str, limit: usize) -> Result<Found>
     let mut sentences = Vec::new();
     let mut stmt = db.conn().prepare(
         "SELECT t.clip_id, t.segments, c.started_at, c.bundle_id FROM transcripts t JOIN clips c ON c.id = t.clip_id
-          WHERE t.text LIKE ?1 ESCAPE '\\' ORDER BY c.started_at DESC, c.id DESC",
+          WHERE c.language = ?2 AND t.text LIKE ?1 ESCAPE '\\' ORDER BY c.started_at DESC, c.id DESC",
     )?;
-    let mut rows = stmt.query(params![pattern])?;
+    let mut rows = stmt.query(params![pattern, by.language.id()])?;
     'clips: while let Some(row) = rows.next()? {
         let (clip_id, segments, clip_started_at, bundle_id): (i64, String, UnixMillis, Option<String>) =
             (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
@@ -121,6 +121,10 @@ pub fn search(db: &Db, engine: &str, query: &str, limit: usize) -> Result<Found>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Language;
+    use crate::engine::ScorerKind;
+
+    const FIRST: Scoring = Scoring::new(Language::English, ScorerKind::Pronunciada);
     use crate::NewClip;
     use crate::db::{NewWordScore, StoredTranscript, StoredWord};
 
@@ -148,7 +152,7 @@ mod tests {
             })
             .collect();
         let text = sentences.join(" ");
-        db.save_transcript(&StoredTranscript { clip_id: id, text, segments, confidence: 0.9, model: "test".into() }, started_at).unwrap();
+        db.save_transcript(&StoredTranscript { clip_id: id, language: Language::English, text, segments, confidence: 0.9, model: "test".into() }, started_at).unwrap();
         let words: Vec<NewWordScore> = sentences
             .iter()
             .flat_map(|sentence| sentence.split_whitespace())
@@ -167,7 +171,7 @@ mod tests {
                 phones: Vec::new(),
             })
             .collect();
-        db.save_word_scores(id, "pronunciada", &words, 0.0, 0).unwrap();
+        db.save_word_scores(id, FIRST, &words, 0.0, 0).unwrap();
         id
     }
 
@@ -177,15 +181,17 @@ mod tests {
         clip(&mut db, 1_000, &["The method is thorough.", "Methods think, I think."]);
         clip(&mut db, 2_000, &["I think the rethink went through."]);
 
-        let found = search(&db, "pronunciada", "  Think ", 10).unwrap();
+        let found = search(&db, FIRST, "  Think ", 10).unwrap();
         assert_eq!(found.query, "think");
         let words: Vec<(&str, u32)> = found.words.iter().map(|word| (word.word.as_str(), word.said)).collect();
         assert_eq!(words, [("think", 3), ("rethink", 1)]);
-        let th = search(&db, "pronunciada", "th", 10).unwrap();
+        let th = search(&db, FIRST, "th", 10).unwrap();
         let words: Vec<&str> = th.words.iter().map(|word| word.word.as_str()).collect();
         assert_eq!(words, ["think", "the", "thorough", "through", "method", "methods", "rethink"], "said three times, then twice");
-        assert_eq!(search(&db, "pronunciada", "th", 2).unwrap().words.len(), 2);
-        assert!(search(&db, "openpronounce", "think", 10).unwrap().words.is_empty(), "the other engine scored nothing");
+        assert_eq!(search(&db, FIRST, "th", 2).unwrap().words.len(), 2);
+        assert!(search(&db, FIRST.by(ScorerKind::OpenPronounce), "think", 10).unwrap().words.is_empty(), "the other engine scored nothing");
+        let german = Scoring::new(Language::German, ScorerKind::Pronunciada);
+        assert!(search(&db, german, "think", 10).unwrap().is_empty(), "and nothing of it is German");
     }
 
     #[test]
@@ -194,7 +200,7 @@ mod tests {
         let first = clip(&mut db, 1_000, &["The method is thorough.", "Methods think, I think."]);
         let second = clip(&mut db, 2_000, &["I think the rethink went through."]);
 
-        let found = search(&db, "pronunciada", "i think", 10).unwrap();
+        let found = search(&db, FIRST, "i think", 10).unwrap();
         assert!(found.words.is_empty(), "a phrase is no word");
         let sentences: Vec<(i64, usize, &str)> =
             found.sentences.iter().map(|sentence| (sentence.clip_id, sentence.segment, sentence.text.as_str())).collect();
@@ -202,18 +208,18 @@ mod tests {
         assert_eq!((found.sentences[1].start_ms, found.sentences[1].end_ms), (2_000, 3_800));
         assert_eq!(found.sentences[0].bundle_id.as_deref(), Some("com.microsoft.VSCode"));
 
-        assert_eq!(search(&db, "pronunciada", "think", 1).unwrap().sentences.len(), 1);
-        assert!(search(&db, "pronunciada", "nothing of the kind", 10).unwrap().is_empty());
-        assert!(search(&db, "pronunciada", "   ", 10).unwrap().is_empty());
+        assert_eq!(search(&db, FIRST, "think", 1).unwrap().sentences.len(), 1);
+        assert!(search(&db, FIRST, "nothing of the kind", 10).unwrap().is_empty());
+        assert!(search(&db, FIRST, "   ", 10).unwrap().is_empty());
     }
 
     #[test]
     fn what_is_typed_is_looked_for_as_it_stands() {
         let mut db = Db::open_in_memory().unwrap();
         clip(&mut db, 1_000, &["It is 100% done.", "A snake_case name."]);
-        assert_eq!(search(&db, "pronunciada", "100%", 10).unwrap().sentences.len(), 1);
-        assert_eq!(search(&db, "pronunciada", "%", 10).unwrap().sentences.len(), 1, "a percent sign, not anything");
-        assert_eq!(search(&db, "pronunciada", "e_c", 10).unwrap().sentences.len(), 1);
-        assert!(search(&db, "pronunciada", "s_a", 10).unwrap().sentences.is_empty(), "an underscore is not any letter");
+        assert_eq!(search(&db, FIRST, "100%", 10).unwrap().sentences.len(), 1);
+        assert_eq!(search(&db, FIRST, "%", 10).unwrap().sentences.len(), 1, "a percent sign, not anything");
+        assert_eq!(search(&db, FIRST, "e_c", 10).unwrap().sentences.len(), 1);
+        assert!(search(&db, FIRST, "s_a", 10).unwrap().sentences.is_empty(), "an underscore is not any letter");
     }
 }

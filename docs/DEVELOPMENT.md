@@ -45,10 +45,10 @@ cargo run -p school-of-voice -- mic
 | `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. |
 | `nightly` | Transcribes and scores the clips that are waiting, now. `nightly --again` forgets every transcript and score first and does all the clips again: for after the model or an engine changed. |
 | `report [DATE]` | What to work on, for the newest day with scores or `DATE`. |
-| `progress [ENGINE] [--json]` | Where the person stands over the weeks, from the history: how the speech of the week, the month and the year was said, and each word by its speech (the ones weak most often first) with the days it was practised on. `--json` prints the whole model (`history::Standing`), the same data the Summary page is laid out from. |
-| `practice WORD [ENGINE]` | Says `WORD`, records you saying it, prints the verdict and plays the try back. `ENGINE` (`pronunciada`, `openpronounce`) names an engine other than the one chosen in Settings, for this try. |
-| `score-line FILE WORD LINE [ENGINE]` | Scores a recording as `LINE` said again and prints how `WORD` came out in it, with the other words that came out weak: what a try at a sentence of a word's page does. Nothing is kept. |
-| `score FILE WORD [ENGINE]` | Scores a recording (a 16 kHz mono WAV, the kind `export` writes) as a try of `WORD` and prints the verdict. Nothing is kept. Run once for each engine, it puts the same recording before both. |
+| `progress [ENGINE] [LANGUAGE] [--json]` | Where the person stands over the weeks in the language practised or named, from the history: how the speech of the week, the month and the year was said, and each word by its speech (the ones weak most often first) with the days it was practised on. `--json` prints the whole model (`history::Standing`), the same data the Summary page is laid out from. |
+| `practice WORD [ENGINE] [LANGUAGE]` | Says `WORD`, records you saying it, prints the verdict and plays the try back. `ENGINE` (`pronunciada`, `openpronounce`) and `LANGUAGE` (`en`, `es`, `fr`, `de`, `it`, `pt`, `ru`) name another than the one chosen in Settings, for this try, in either order. The second engine scores English alone. |
+| `score-line FILE WORD LINE [ENGINE] [LANGUAGE]` | Scores a recording as `LINE` said again and prints how `WORD` came out in it, with the other words that came out weak: what a try at a sentence of a word's page does. Nothing is kept. |
+| `score FILE WORD [ENGINE] [LANGUAGE]` | Scores a recording (a 16 kHz mono WAV, the kind `export` writes) as a try of `WORD` and prints the verdict. Nothing is kept. Run once for each engine, it puts the same recording before both. |
 | `glyph DIR` | Draws the menu bar glyph's four forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
 | `icon DIR` | Draws the app icon into `DIR` in the sizes of an icon set. `make icon` runs it and makes `packaging/AppIcon.icns`, which is committed and which the bundle carries for systems before macOS 26. |
 | `icon-document DIR` | Writes the app icon into `DIR` as an Icon Composer document: `icon.json` and its layers as SVG. `make icon` runs it into `packaging/AppIcon.icon` and compiles that into `packaging/Assets.car` (needs Xcode 26 or later); both are committed. |
@@ -78,7 +78,7 @@ cargo run -p school-of-voice -- mic
   and the capture service driven step by step with a fake microphone (`capture.rs`:
   dictation becomes a clip with its details, a call produces none, pauses, long recordings,
   a failing device). The nightly run with a scripted transcriber and scorer (`nightly.rs`:
-  another language, an unsure transcript, a poor recording, a long dictation, an engine that
+  a language that is not practised, one that is, an unsure transcript, a poor recording, a long dictation, an engine that
   is gone, a clip that cannot be read), and the report's levels (`report.rs`). No test
   starts Python or needs the engines.
 - **platform-macos**: reads the real audio system's process list (no microphone is opened)
@@ -139,6 +139,12 @@ device, in a folder of their own and muted:
   is scored once more, `report` is the other engine's, and a third `nightly` finds nothing
   to do.
 
+- **Another language:** set `"language"` in the folder's settings (`"de"`), make clips with
+  a voice of that language (`say -v Anna`), and run `nightly`. The German clips are scored
+  and an English one is dropped as "another language (en)"; `report` and `progress` are
+  German's, and `progress en` still has what English had. A word from a file: `school-of-voice
+  score sprechen.wav sprechen de`.
+
 What this taught on 12-07, on the first four real clips:
 
 - **The small Whisper model is not enough.** It heard "Opus" as "operas" and "directory" as
@@ -149,6 +155,24 @@ What this taught on 12-07, on the first four real clips:
   sidecar reads the WAV itself and hands over samples.
 - **The engine's main score lets a near twin pass.** "sink" for "think" scored 0.89. Its
   second question (`contrast`) gave 0.03. The second question is asked of every consonant.
+
+And on 12-12, with the Mac's voices in eight languages, 40 single words each:
+
+- **A language has a scale of its own.** The middle rating of a native voice was 0.92 in
+  English and 0.84 to 0.88 in Spanish, French, German, Italian, Portuguese and Russian; the
+  lowest tenth began at 0.88 in English and at 0.78 to 0.82 in the others. What a fluent
+  voice gets and from where a try is clean are set for each language
+  (`Scoring::fluent_rating`, `Scoring::clean_rating`).
+- **A word judged in the wrong language is judged wrong.** The German voice's "sprechen"
+  was 91 as German and 75 as English, with three English sounds named to work on.
+- **The voice matters for a single word.** The compact Spanish, Italian and Portuguese
+  voices had 6 or 7 words of 40 rejected, each at a p, t or k that begins the word; a
+  better Spanish voice had none, and the same words inside a sentence had one or none.
+  Korean had 16 of 40 rejected the same way, with one voice to try, and is not offered.
+- **A voice of one language reading another is heard as its own.** German read by the
+  French, Italian, Russian and Korean voices was taken for those languages and dropped. A
+  person's accent is far milder than that, but how strong an accent can be before a clip
+  is taken for the speaker's first language has not been measured.
 
 ## Checking the report by hand
 

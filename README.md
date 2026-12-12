@@ -152,6 +152,19 @@ has numbers of its own, the report goes on showing the other engine's, and says 
 are: a day it has not scored yet, the Summary while it has no history, a word it has not
 rated. The two are never put into one average or one chart.
 
+### Languages
+
+One language is practised at a time, chosen in Settings: English, Spanish, French, German,
+Italian, Portuguese or Russian. The transcriber recognises the language of every clip, and
+speech in any other language than the one chosen is left out: it is not written down and
+not scored. Each language keeps a history of its own, so going from one to another and
+back loses nothing.
+
+English is where the app is furthest. Both engines score it, and each of its sounds has a
+plain name and a note on how it is made ("th as in think"). The other languages are scored
+by Pronunciada alone, and their sounds are shown by their phonetic symbols. They were
+checked with the Mac's own voices and not yet with people learning them.
+
 Neither is part of the app. **Install**, in Settings or at the foot of the report's
 sidebar, puts the transcriber and Pronunciada, with a Python of their own, into the data
 folder (about 1.9 GB) from a lock file that pins the version and checksum of every package.
@@ -164,15 +177,15 @@ folder removes all of it.
 
 ### What a score means
 
-Both engines learned from people rating learners of English, and both give two kinds of
-number.
+Both engines learned from people rating learners, and both give two kinds of number.
 
 - **A verdict:** the probability that a listener would accept a word or a sound. It is near
   100% for anything a listener can follow, with an accent or without. The night's report is
   built from verdicts: it lists what a listener would stumble on.
 - **A rating:** how accurately a recording was said, out of 100, on the raters' scale. This
-  is what a practice try shows. Nobody gets 100: a fluent voice gets about 90 from
-  Pronunciada and about 80 from OpenPronounce, and the line under a try says so.
+  is what a practice try shows. Nobody gets 100: in English a fluent voice gets about 90
+  from Pronunciada and about 80 from OpenPronounce, in the other languages about 85, and
+  the line under a try says so.
 
 Neither engine measures an accent as such. An accent that listeners follow passes the
 verdict and shows in the rating.

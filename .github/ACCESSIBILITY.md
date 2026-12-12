@@ -66,6 +66,8 @@ where it stands and how to report a barrier.
   welcome.
 - The larger text applies to the page only. The sidebar, Settings and the menus keep their
   size.
+- A word of another language than English is read by VoiceOver in the voice VoiceOver is
+  set to, not in the word's language. **Model** on a word's page says it in its language.
 - The headings of the sidebar and the grey explanations are the system's greys, as in the
   Finder's sidebar. Without Increase Contrast they are fainter than the 4.5 to 1 that
   WCAG asks of text.

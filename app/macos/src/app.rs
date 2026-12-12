@@ -331,9 +331,9 @@ impl App {
             self.settings = self.settings.clone().sanitized();
             match &change {
                 Change::NightlyAt(hour, minute) => schedule_nightly((*hour, *minute)),
-                // An open report is of the engine that was chosen before, and its practice
-                // records from the microphone that was.
-                Change::Scorer(scorer) => crate::report_window::set_scorer(self.mtm, *scorer),
+                // An open report is of the language and the engine that were chosen before,
+                // and its practice records from the microphone that was.
+                Change::Scorer(_) | Change::Language(_) => crate::report_window::set_scoring(self.mtm, self.settings.scoring()),
                 Change::Microphone(device) => crate::report_window::set_microphone(device.clone()),
                 Change::Dock(on) => {
                     show_in_dock(self.mtm, *on);

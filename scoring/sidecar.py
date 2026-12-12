@@ -10,8 +10,10 @@ Requests:
   {"op": "hello"}
   {"op": "prepare", "whisper_model": "small"}         downloads what is missing; the only
                                                        request that may use the network
-  {"op": "transcribe", "wav": "/path.wav", "model": "small"}
-  {"op": "score", "wav": "/path.wav", "text": "what was said"}
+  {"op": "transcribe", "wav": "/path.wav", "model": "small", "languages": ["en"]}
+  {"op": "score", "wav": "/path.wav", "text": "what was said", "language": "en"}
+A language is its ISO 639-1 code. The transcriber names the language of any recording, and
+writes down the words only of one in "languages".
 Every answer has "ok"; when it is false, "error" says why, and "setup" is true when the
 reason is a model or a package that is missing, which no later request would get past.
 
@@ -49,7 +51,7 @@ WHISPER_DIR = os.path.join(MODELS, "whisper")
 SCORER_PRECISION = "q4"
 
 _whisper = {}
-_scorer = None
+_scorers = {}
 
 
 class Setup(Exception):
@@ -133,18 +135,23 @@ def whisper(name):
     return _whisper[name]
 
 
-def scorer():
-    global _scorer
-    if _scorer is None:
+def scorer(language):
+    """The engine for one language. One model hears every language; what differs is how a
+    text is read into the sounds it should have."""
+    if language not in _scorers:
         if not ONLINE and not scorer_cached():
             raise Setup("the pronunciation model is not installed")
-        try:
-            import pronunciada
+        import pronunciada
 
-            _scorer = pronunciada.Scorer("en", precision=SCORER_PRECISION, threads=THREADS)
+        try:
+            _scorers[language] = pronunciada.Scorer(language, precision=SCORER_PRECISION, threads=THREADS)
+        except ValueError as error:
+            # A language the engine does not score, or one whose own packages are not in
+            # the lock: this request's fault, and no other's.
+            raise ValueError(f"the pronunciation engine does not score {language!r}: {error}") from error
         except Exception as error:
             raise Setup(f"the pronunciation engine could not be loaded: {error}") from error
-    return _scorer
+    return _scorers[language]
 
 
 def drop_other_whisper_models(name):
@@ -179,7 +186,8 @@ def prepare(request):
         raise RuntimeError("prepare needs SOV_ALLOW_NETWORK=1")
     name = field(request, "whisper_model")
     whisper(name)
-    scorer()
+    # The model is the same for every language, so the first one fetches it for all.
+    scorer("en")
     drop_other_whisper_models(name)
     return {
         "whisper_model": name,
@@ -202,9 +210,9 @@ def transcribe(request):
         raise ValueError(str(error)) from error
     if rate != 16000 or samples.ndim != 1:
         raise ValueError(f"expected 16 kHz mono, got {rate} Hz with shape {samples.shape}")
+    languages = field(request, "languages")
     segments, info = model.transcribe(
         samples,
-        language=request.get("language"),
         beam_size=5,
         word_timestamps=True,
         condition_on_previous_text=False,
@@ -216,9 +224,9 @@ def transcribe(request):
         "language_probability": info.language_probability,
         "segments": [],
     }
-    # Decoding happens while the segments are read. A recording in another language is not
-    # decoded at all.
-    if info.language != "en":
+    # Decoding happens while the segments are read. A recording in a language nobody asked
+    # for is not decoded at all.
+    if info.language not in languages:
         return out
     for segment in segments:
         out["segments"].append(
@@ -239,11 +247,11 @@ def transcribe(request):
 
 
 def score(request):
-    wav, text = field(request, "wav"), field(request, "text")
+    wav, text, language = field(request, "wav"), field(request, "text"), field(request, "language")
     from pronunciada.report import payload
     from pronunciada.text.ipa import is_vowel
 
-    result = scorer().score(wav, text)
+    result = scorer(language).score(wav, text)
     out = payload(result, debug=False)
     out.pop("timing_ms", None)
     # The engine's second question, for each consonant that was said: the probability that it

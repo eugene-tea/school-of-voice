@@ -16,7 +16,7 @@ use sov_core::capture::{self, Deps, Event, Status};
 use sov_core::engine::ScorerKind;
 use sov_core::paths::local_time;
 use sov_core::policy::Verdict;
-use sov_core::{DataPaths, Db, Settings, audio, now_ms, retention};
+use sov_core::{DataPaths, Db, Language, Settings, audio, now_ms, retention};
 use sov_platform::cpal_capture::{CpalCapture, input_devices};
 use sov_platform::{FrontmostApp, MicActivity, MicSnapshot};
 use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, log_dir, sound_output};
@@ -45,19 +45,20 @@ The nightly run and the report:
   school-of-voice nightly            transcribe and score the clips that are waiting, now
   school-of-voice nightly --again    the same for every clip, forgetting earlier results
   school-of-voice report [DATE]      what to work on, for the newest day with scores or DATE
-  school-of-voice progress [ENGINE] [--json]
+  school-of-voice progress [ENGINE] [LANGUAGE] [--json]
                                      where you stand over the weeks: your speech by the week,
                                      and each word in it; --json is the whole model
-  school-of-voice practice WORD [ENGINE]
+  school-of-voice practice WORD [ENGINE] [LANGUAGE]
                                      hear WORD, say it, and have the try scored and played back
-  school-of-voice score FILE WORD [ENGINE]
+  school-of-voice score FILE WORD [ENGINE] [LANGUAGE]
                                      score a recording (16 kHz mono WAV) as a try of WORD
-  school-of-voice score-line FILE WORD LINE [ENGINE]
+  school-of-voice score-line FILE WORD LINE [ENGINE] [LANGUAGE]
                                      score a recording as LINE said again, for how WORD came
                                      out in it
 
-The nightly run, the report and practice use the scoring engine chosen in Settings; ENGINE
-(pronunciada, openpronounce) names the other one for a single try.
+The nightly run, the report and practice use the language and the scoring engine chosen in
+Settings. ENGINE (pronunciada, openpronounce) and LANGUAGE (en, es, fr, de, it, pt, ru)
+name another for a single try; the second engine scores English alone.
 
 Looking closer:
   school-of-voice devices            the input devices, and where the sound goes
@@ -426,7 +427,9 @@ fn report(args: &[String]) -> Outcome {
     let settings = db.load_settings().map_err(text)?;
     let date = match args.first() {
         Some(date) => date.clone(),
-        None => report::latest_date(&db).map_err(text)?.ok_or("nothing has been scored yet: school-of-voice nightly")?,
+        None => report::latest_date(&db, settings.language)
+            .map_err(text)?
+            .ok_or_else(|| format!("nothing in {} has been scored yet: school-of-voice nightly", settings.language.name()))?,
     };
     let report = report::load(&db, &date, &settings).map_err(text)?;
     let Some(overall) = report.overall() else {
@@ -434,13 +437,14 @@ fn report(args: &[String]) -> Outcome {
         return Ok(());
     };
     println!(
-        "{date}: {} words in {} clips, {:.0}% of them clear, scored by {}",
+        "{date}: {} {} words in {} clips, {:.0}% of them clear, scored by {}",
         report.words,
+        report.language.name(),
         report.clips,
         overall * 100.0,
         report.engine.name()
     );
-    let name = |ipa: &str| if ipa == STRESS { "word stress".to_owned() } else { format!("/{ipa}/, {}", sounds::label(ipa)) };
+    let name = |ipa: &str| if ipa == STRESS { "word stress".to_owned() } else { format!("/{ipa}/, {}", sounds::label(report.language, ipa)) };
     if !report.sounds.is_empty() {
         println!("\nSounds that are habits:");
         for sound in &report.sounds {
@@ -526,35 +530,33 @@ fn wait_until(done: impl Fn() -> bool) {
     }
 }
 
-/// Where the person stands over the weeks, by the engine chosen or named: the history as
-/// the report window's Summary reads it.
+/// Where the person stands over the weeks, in the language and by the engine chosen or
+/// named: the history as the report window's Summary reads it.
 fn progress(args: &[String]) -> Outcome {
     use sov_core::history;
     use sov_core::paths::local_date;
     let json = args.iter().any(|arg| arg == "--json");
     let (_, db) = existing_db()?;
-    let mut settings = db.load_settings().map_err(text)?;
-    if let Some(id) = args.iter().find(|arg| *arg != "--json") {
-        settings.scorer = ScorerKind::from_id(id).ok_or_else(|| format!("no engine is called {id}: {}", engine_ids()))?;
-    }
+    let names: Vec<String> = args.iter().filter(|arg| *arg != "--json").cloned().collect();
+    let (settings, engine_named) = named(db.load_settings().map_err(text)?, &names)?;
     // An engine that is named is shown by its own numbers, with or without any; else the
     // one chosen, or while it has no history the one that has.
     let today = local_date(now_ms());
-    let standing = match args.iter().any(|arg| arg != "--json") {
-        true => history::load_by(&db, &settings, &today, settings.scorer),
+    let standing = match engine_named {
+        true => history::load_by(&db, &settings, &today, settings.scoring()),
         false => history::load(&db, &settings, &today),
     }
     .map_err(text)?;
-    let engine = ScorerKind::from_id(&standing.engine).unwrap_or(settings.scorer);
+    let engine = standing.scoring.scorer;
     if json {
         println!("{}", history::to_json(&standing).map_err(text)?);
         return Ok(());
     }
     let Some(first) = standing.days.first() else {
-        println!("{}: nothing is kept yet", engine.name());
+        println!("{} by {}: nothing is kept yet", standing.scoring.language.name(), engine.name());
         return Ok(());
     };
-    println!("{}, kept since {}", engine.name(), first.date);
+    println!("{} by {}, kept since {}", standing.scoring.language.name(), engine.name(), first.date);
     // How the speech itself was said: the week, the month and the year today is in.
     if let Ok(today) = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d") {
         use sov_core::trend::{Span, trend};
@@ -582,12 +584,30 @@ fn progress(args: &[String]) -> Outcome {
     Ok(())
 }
 
-/// The settings with the scoring engine named on the command line, if one was.
-fn settings_with(engine: Option<&String>) -> Result<Settings, String> {
-    let mut settings = settings();
-    if let Some(id) = engine {
-        settings.scorer = ScorerKind::from_id(id).ok_or_else(|| format!("no engine is called {id}: {}", engine_ids()))?;
+/// `settings` with the scoring engine and the language named on the command line, in
+/// either order, where they were; and whether an engine was.
+fn named(mut settings: Settings, names: &[String]) -> Result<(Settings, bool), String> {
+    let mut engine_named = false;
+    for name in names {
+        if let Some(scorer) = ScorerKind::from_id(name) {
+            settings.scorer = scorer;
+            engine_named = true;
+        } else if let Some(language) = Language::from_id(name) {
+            settings.language = language;
+        } else {
+            return Err(format!("no engine or language is called {name}: {}", names_known()));
+        }
     }
+    if !settings.scorer.scores(settings.language) {
+        return Err(format!("{} does not score {}", settings.scorer.name(), settings.language.name()));
+    }
+    Ok((settings, engine_named))
+}
+
+/// The settings with the scoring engine and the language named on the command line, for
+/// an engine that is installed.
+fn settings_with(names: &[String]) -> Result<Settings, String> {
+    let (settings, _) = named(settings(), names)?;
     if !crate::engines::scorer_installed(settings.scorer, &settings) {
         let install = match settings.scorer {
             ScorerKind::Pronunciada => "engines install",
@@ -598,8 +618,8 @@ fn settings_with(engine: Option<&String>) -> Result<Settings, String> {
     Ok(settings)
 }
 
-fn engine_ids() -> String {
-    ScorerKind::ALL.map(ScorerKind::id).join(", ")
+fn names_known() -> String {
+    format!("engines {}; languages {}", ScorerKind::ALL.map(ScorerKind::id).join(", "), Language::ALL.map(Language::id).join(", "))
 }
 
 fn print_try(attempt: &crate::practice::Attempt) {
@@ -611,12 +631,11 @@ fn print_try(attempt: &crate::practice::Attempt) {
 /// same recording before both engines.
 fn score(args: &[String]) -> Outcome {
     use crate::practice::{self, Outcome as Try};
-    let (file, word, engine) = match args {
-        [file, word] => (file, word, None),
-        [file, word, engine] => (file, word, Some(engine)),
-        _ => return Err(format!("usage: school-of-voice score FILE WORD [ENGINE]   (16 kHz mono WAV; {})", engine_ids())),
+    let (file, word, names) = match args {
+        [file, word, names @ ..] if names.len() <= 2 => (file, word, names),
+        _ => return Err(format!("usage: school-of-voice score FILE WORD [ENGINE] [LANGUAGE]   (16 kHz mono WAV; {})", names_known())),
     };
-    let settings = settings_with(engine)?;
+    let settings = settings_with(names)?;
     let paths = DataPaths::new(data_dir());
     paths.ensure().map_err(text)?;
     let pcm = audio::wav::read(std::path::Path::new(file)).map_err(text)?;
@@ -638,12 +657,13 @@ fn score(args: &[String]) -> Outcome {
 /// a sentence of a word's page does, on a file.
 fn score_line(args: &[String]) -> Outcome {
     use crate::practice::{self, Outcome as Try};
-    let (file, word, line, engine) = match args {
-        [file, word, line] => (file, word, line, None),
-        [file, word, line, engine] => (file, word, line, Some(engine)),
-        _ => return Err(format!("usage: school-of-voice score-line FILE WORD LINE [ENGINE]   (16 kHz mono WAV; {})", engine_ids())),
+    let (file, word, line, names) = match args {
+        [file, word, line, names @ ..] if names.len() <= 2 => (file, word, line, names),
+        _ => {
+            return Err(format!("usage: school-of-voice score-line FILE WORD LINE [ENGINE] [LANGUAGE]   (16 kHz mono WAV; {})", names_known()));
+        }
     };
-    let settings = settings_with(engine)?;
+    let settings = settings_with(names)?;
     let paths = DataPaths::new(data_dir());
     paths.ensure().map_err(text)?;
     let pcm = audio::wav::read(std::path::Path::new(file)).map_err(text)?;
@@ -676,17 +696,16 @@ fn score_line(args: &[String]) -> Outcome {
 
 fn practice(args: &[String]) -> Outcome {
     use crate::practice::{self, Outcome as Try};
-    let (word, engine) = match args {
-        [word] => (word, None),
-        [word, engine] => (word, Some(engine)),
-        _ => return Err(format!("usage: school-of-voice practice WORD [ENGINE]   ({})", engine_ids())),
+    let (word, names) = match args {
+        [word, names @ ..] if names.len() <= 2 => (word, names),
+        _ => return Err(format!("usage: school-of-voice practice WORD [ENGINE] [LANGUAGE]   ({})", names_known())),
     };
     let paths = DataPaths::new(data_dir());
     paths.ensure().map_err(text)?;
-    let settings = settings_with(engine)?;
+    let settings = settings_with(names)?;
     let mut player = crate::sound::Player::new();
     println!("Listen.");
-    player.say(word);
+    player.say(word, settings.language);
     wait_until(|| !player.is_busy());
 
     println!("Now say it: {word}");
