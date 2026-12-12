@@ -161,6 +161,19 @@ A holder nothing could be found out about counts as the app in front. Every othe
 neither starts nor stops anything: a level meter, or a voice assistant listening for its
 name, must not keep dictation from being recorded.
 
+Each app has one role (`policy::Role`): dictation, a dictation tool, a meeting place, or
+never. The lists the app comes with give the roles, and what a person chose for an app
+comes before them (`AppRules::choices`). Only the choices are stored, so a list that a
+newer build adds to reaches a person who has settings already. Of two choices that fit an
+app, the one that records less holds. An app chosen as a place where the person talks with
+others is a meeting place, recorded on headphones only: no choice can have other people
+recorded on speakers.
+
+An app no list names that has the microphone, with nothing recorded, is noted
+(`unrecorded_apps`: its bundle ID, the day, how many times; nothing it heard and no time
+of day), so that the report can say that it was not recorded and offer the choice. A
+system daemon has no app to name and is not noted. The notes go with the retention.
+
 The lists can be read as names (`AppRules::places`): the apps a person is recorded in with
 dictation, the dictation tools, the meeting places, and the apps where nothing ever is
 recorded. Settings shows them, read and not set: nobody can agree to being recorded in

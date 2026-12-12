@@ -17,6 +17,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_5.sql"),
     include_str!("schema_6.sql"),
     include_str!("schema_7.sql"),
+    include_str!("schema_8.sql"),
 ];
 
 pub struct Db {
@@ -649,6 +650,27 @@ impl Db {
             .optional()?)
     }
 
+    /// Notes that the app `bundle_id` had the microphone on `date` and nothing was recorded.
+    pub fn note_unrecorded(&self, date: &str, bundle_id: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO unrecorded_apps (date, bundle_id, times) VALUES (?1, ?2, 1)
+             ON CONFLICT (date, bundle_id) DO UPDATE SET times = times + 1",
+            params![date, bundle_id],
+        )?;
+        Ok(())
+    }
+
+    /// The apps that had the microphone and were not recorded on the days `from..=to`, each
+    /// with how many times, the most often first.
+    pub fn unrecorded(&self, from: &str, to: &str) -> Result<Vec<(String, u32)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT bundle_id, SUM(times) FROM unrecorded_apps WHERE date BETWEEN ?1 AND ?2
+              GROUP BY bundle_id ORDER BY SUM(times) DESC, bundle_id",
+        )?;
+        let rows = stmt.query_map([from, to], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// The stored settings, or the defaults when none were saved yet. Fields a newer or
     /// older build does not know fall back to their defaults.
     pub fn load_settings(&self) -> Result<Settings> {
@@ -708,6 +730,7 @@ mod tests {
                 "progress_stats",
                 "settings",
                 "transcripts",
+                "unrecorded_apps",
                 "word_days",
                 "word_scores"
             ]
@@ -1052,7 +1075,7 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         assert_eq!(db.load_settings().unwrap(), Settings::default());
         let mut settings = Settings { retention_days: 3, ..Settings::default() };
-        settings.rules.allow.push("com.example.Editor".into());
+        settings.rules.choose("com.example.Editor", crate::policy::Role::Dictation);
         db.save_settings(&settings).unwrap();
         assert_eq!(db.load_settings().unwrap(), settings);
 

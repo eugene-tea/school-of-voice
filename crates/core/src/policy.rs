@@ -9,37 +9,94 @@
 //! microphone hears nobody else ([`Meetings`]).
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
 use sov_platform::MicHolder;
 
-/// Bundle IDs, compared without regard to case. A pattern ending in `*` matches every ID
-/// that starts with what is before it (`com.jetbrains.*`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AppRules {
-    /// Speech for these is kept.
-    pub allow: Vec<String>,
+/// What an app is to the capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// While it has the microphone, or is in front and a dictation tool is typing into it or
+    /// a process no list names has the microphone, nothing is recorded: other people speak
+    /// there. Comes before every other role.
+    Never,
+    /// A place where meetings are held: like [`Role::Never`], but for a person's own side of
+    /// a meeting when [`Meetings`] says so.
+    Meeting,
+    /// Speech for it is kept.
+    Dictation,
     /// Dictation that types into whatever app is in front: the system's, and tools that do
-    /// the same. Speech for these is kept too, and belongs to the app in front.
-    pub dictation: Vec<String>,
-    /// While one of these has the microphone, nothing is recorded; nor while one is in front
-    /// and the microphone is held by a dictation tool, which would write into it, or by a
-    /// process no list names, which may be its call. Wins over the other two.
-    pub block: Vec<String>,
-    /// Of the blocked apps, the places where meetings are held. There the block gives way
-    /// to a person's own side of a meeting, when [`Meetings`] says so. An app for private
-    /// calls is not on this list and stays blocked whatever is asked.
-    pub meetings: Vec<String>,
+    /// the same. Speech for it is kept too, and belongs to the app in front.
+    Tool,
 }
 
-impl Default for AppRules {
-    fn default() -> Self {
-        let list = |ids: &[&[&str]]| ids.iter().flat_map(|ids| ids.iter()).map(|id| id.to_string()).collect();
-        Self {
-            allow: list(&[DEFAULT_ALLOW]),
-            dictation: list(&[DEFAULT_DICTATION]),
-            block: list(&[CALL_APPS, MEETING_APPS, BROWSERS]),
-            meetings: list(&[MEETING_APPS, BROWSERS]),
+/// Which app has which [`Role`]: the lists the app comes with, and before them what a
+/// person chose. Only the choices are stored, so a list that a newer build adds to reaches
+/// a person who has settings already.
+///
+/// An app is named by its bundle ID, compared without regard to case. A pattern ending in
+/// `*` matches every ID that starts with what is before it (`com.jetbrains.*`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AppRules {
+    /// What a person chose for an app or a pattern.
+    pub choices: BTreeMap<String, Role>,
+}
+
+/// Rules as they are stored. Before there were choices, the four lists were stored whole:
+/// what such lists have beyond the ones the app comes with was a person's own, and is read
+/// as their choices. A role this build does not know is passed over, so that the rest of
+/// the settings still load.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct StoredRules {
+    choices: BTreeMap<String, serde_json::Value>,
+    allow: Vec<String>,
+    dictation: Vec<String>,
+    block: Vec<String>,
+    meetings: Option<Vec<String>>,
+}
+
+impl<'de> Deserialize<'de> for AppRules {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let stored = StoredRules::deserialize(deserializer)?;
+        let mut rules = AppRules::default();
+        let listed = |list: &[String], pattern: &str| list.iter().any(|each| each.eq_ignore_ascii_case(pattern));
+        for pattern in &stored.block {
+            let place = match &stored.meetings {
+                Some(meetings) => listed(meetings, pattern),
+                None => built_in(pattern) == Some(Role::Meeting),
+            };
+            rules.choose(pattern, if place { Role::Meeting } else { Role::Never });
         }
+        for (list, role) in [(&stored.allow, Role::Dictation), (&stored.dictation, Role::Tool)] {
+            for pattern in list.iter().filter(|pattern| !listed(&stored.block, pattern)) {
+                rules.choose(pattern, role);
+            }
+        }
+        for (pattern, role) in stored.choices {
+            if let Ok(role) = serde_json::from_value(role) {
+                rules.choose(&pattern, role);
+            }
+        }
+        Ok(rules)
+    }
+}
+
+/// The role the lists the app comes with give `id`, an app's bundle ID or one of the lists'
+/// own patterns. Where other people speak comes first.
+fn built_in(id: &str) -> Option<Role> {
+    let among = |list: &[&str]| list.iter().any(|pattern| matches(pattern, id));
+    if among(CALL_APPS) {
+        Some(Role::Never)
+    } else if among(MEETING_APPS) || among(BROWSERS) {
+        Some(Role::Meeting)
+    } else if among(DEFAULT_ALLOW) {
+        Some(Role::Dictation)
+    } else if among(DEFAULT_DICTATION) {
+        Some(Role::Tool)
+    } else {
+        None
     }
 }
 
@@ -194,26 +251,58 @@ pub struct Places {
 }
 
 impl AppRules {
+    /// The role of the app with bundle ID `id`: what a person chose for it, else what the
+    /// lists give it, else none. Of two choices that fit, the one that records less holds.
+    pub fn role(&self, id: &str) -> Option<Role> {
+        self.choices.iter().filter(|(pattern, _)| matches(pattern, id)).map(|(_, role)| *role).min().or_else(|| built_in(id))
+    }
+
+    /// Gives `id` (a bundle ID or a pattern) the role a person chose for it. Choosing what
+    /// the lists say anyway keeps nothing.
+    pub fn choose(&mut self, id: &str, role: Role) {
+        self.forget(id);
+        if built_in(id) != Some(role) {
+            self.choices.insert(id.to_owned(), role);
+        }
+    }
+
+    /// Takes back what a person chose for `id`: the lists decide again.
+    pub fn forget(&mut self, id: &str) {
+        self.choices.retain(|chosen, _| !chosen.eq_ignore_ascii_case(id));
+    }
+
+    /// Every app the rules name with its role: the lists' own, each as a person left it,
+    /// then what a person added.
+    pub fn listed(&self) -> Vec<(String, Role)> {
+        let chosen = |pattern: &str| self.choices.iter().find(|(each, _)| each.eq_ignore_ascii_case(pattern)).map(|(_, role)| *role);
+        let own = [DEFAULT_ALLOW, DEFAULT_DICTATION, MEETING_APPS, BROWSERS, CALL_APPS].concat();
+        let mut listed: Vec<(String, Role)> =
+            own.iter().filter_map(|pattern| Some(((*pattern).to_owned(), chosen(pattern).or_else(|| built_in(pattern))?))).collect();
+        let added = self.choices.iter().filter(|(pattern, _)| !own.iter().any(|each| each.eq_ignore_ascii_case(pattern)));
+        listed.extend(added.map(|(pattern, role)| (pattern.clone(), *role)));
+        listed
+    }
+
     /// The rules as a person reads them, each app once and in the lists' own order.
     pub fn places(&self) -> Places {
-        let names = |patterns: &mut dyn Iterator<Item = &String>| {
+        let listed = self.listed();
+        let names = |role: Role| {
             let mut names: Vec<String> = Vec::new();
-            for pattern in patterns {
-                let name = NAMES.iter().find(|(known, _)| known.eq_ignore_ascii_case(pattern)).map_or(pattern.as_str(), |(_, name)| name);
-                if !names.iter().any(|listed| listed == name) {
+            for (pattern, _) in listed.iter().filter(|(_, each)| *each == role) {
+                let name = name_of(pattern).unwrap_or(pattern);
+                if !names.iter().any(|known| known == name) {
                     names.push(name.to_owned());
                 }
             }
             names
         };
-        let is_meeting_place = |pattern: &&String| self.meetings.iter().any(|place| place.eq_ignore_ascii_case(pattern));
-        Places {
-            dictation: names(&mut self.allow.iter()),
-            tools: names(&mut self.dictation.iter()),
-            meetings: names(&mut self.meetings.iter()),
-            never: names(&mut self.block.iter().filter(|pattern| !is_meeting_place(pattern))),
-        }
+        Places { dictation: names(Role::Dictation), tools: names(Role::Tool), meetings: names(Role::Meeting), never: names(Role::Never) }
     }
+}
+
+/// What a person calls an app the lists come with, by its bundle ID or the lists' pattern.
+pub fn name_of(id: &str) -> Option<&'static str> {
+    NAMES.iter().find(|(pattern, _)| pattern.eq_ignore_ascii_case(id) || matches(pattern, id)).map(|(_, name)| *name)
 }
 
 pub fn matches(pattern: &str, id: &str) -> bool {
@@ -254,19 +343,19 @@ pub enum Verdict {
 
 impl AppRules {
     pub fn allows(&self, id: &str) -> bool {
-        self.allow.iter().any(|pattern| matches(pattern, id))
+        self.role(id) == Some(Role::Dictation)
     }
 
     pub fn is_dictation(&self, id: &str) -> bool {
-        self.dictation.iter().any(|pattern| matches(pattern, id))
+        self.role(id) == Some(Role::Tool)
     }
 
     pub fn blocks(&self, id: &str) -> bool {
-        self.block.iter().any(|pattern| matches(pattern, id))
+        matches!(self.role(id), Some(Role::Never | Role::Meeting))
     }
 
     pub fn is_meeting_place(&self, id: &str) -> bool {
-        self.meetings.iter().any(|pattern| matches(pattern, id))
+        self.role(id) == Some(Role::Meeting)
     }
 
     /// The verdict on one moment: `holders` have the microphone open, `frontmost` is the app
@@ -481,12 +570,9 @@ mod tests {
 
     #[test]
     fn block_wins_over_allow() {
-        let rules = AppRules {
-            allow: vec!["com.example.*".into()],
-            dictation: vec![],
-            block: vec!["com.example.Calls".into()],
-            meetings: vec![],
-        };
+        let mut rules = AppRules::default();
+        rules.choose("com.example.*", Role::Dictation);
+        rules.choose("com.example.Calls", Role::Never);
         assert!(matches!(rules.evaluate(&[app(1, "com.example.Calls")], None, Meetings::Off), Verdict::Blocked { .. }));
         assert!(matches!(rules.evaluate(&[app(1, "com.example.Editor")], None, Meetings::Off), Verdict::Record { .. }));
     }
@@ -596,7 +682,7 @@ mod tests {
     #[test]
     fn every_meeting_place_is_blocked_until_a_meeting_may_be_recorded() {
         let rules = AppRules::default();
-        for place in &rules.meetings {
+        for place in [MEETING_APPS, BROWSERS].concat() {
             let id = place.trim_end_matches('*');
             assert!(rules.blocks(id), "{place}");
         }
@@ -604,6 +690,54 @@ mod tests {
         for call in CALL_APPS {
             assert!(!rules.is_meeting_place(call.trim_end_matches('*')), "{call}");
         }
+    }
+
+    #[test]
+    fn a_persons_choice_comes_before_the_lists_and_only_the_choice_is_stored() {
+        let mut rules = AppRules::default();
+        assert_eq!(serde_json::to_string(&rules).unwrap(), r#"{"choices":{}}"#, "the lists are the app's, not the person's");
+        assert_eq!((rules.role("com.microsoft.VSCode"), rules.role("com.example.NewEditor")), (Some(Role::Dictation), None));
+
+        // An app no list names, allowed: recorded as itself. The call case: one the person
+        // talks with people in is a meeting place, recorded on headphones and never on speakers.
+        rules.choose("com.example.NewEditor", Role::Dictation);
+        rules.choose("com.example.Rooms", Role::Meeting);
+        let editor = [app(1, "com.example.NewEditor")];
+        assert!(matches!(rules.evaluate(&editor, None, Meetings::Off), Verdict::Record { .. }));
+        let rooms = [app(1, "com.example.Rooms")];
+        assert!(matches!(rules.evaluate(&rooms, None, Meetings::Headphones), Verdict::Meeting { .. }));
+        assert!(matches!(rules.evaluate(&rooms, None, Meetings::Speakers), Verdict::Speakers { .. }));
+        assert!(matches!(rules.evaluate(&rooms, None, Meetings::Off), Verdict::Blocked { .. }));
+
+        // An app of the lists, turned off: nothing is recorded while it has the microphone.
+        rules.choose("com.microsoft.VSCode", Role::Never);
+        assert!(matches!(rules.evaluate(&[app(1, "com.microsoft.VSCode")], None, Meetings::Off), Verdict::Blocked { .. }));
+        // A private call cannot be chosen into being recorded on speakers: as a meeting place it needs headphones.
+        rules.choose("com.apple.FaceTime", Role::Meeting);
+        assert!(matches!(rules.evaluate(&[app(1, "com.apple.FaceTime")], None, Meetings::Speakers), Verdict::Speakers { .. }));
+
+        // Stored and read back, the choices are as they were; choosing what the lists say keeps nothing.
+        let read: AppRules = serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
+        assert_eq!(read, rules);
+        rules.choose("com.microsoft.VSCode", Role::Dictation);
+        rules.forget("com.example.rooms");
+        assert_eq!(rules.choices.keys().collect::<Vec<_>>(), ["com.apple.FaceTime", "com.example.NewEditor"]);
+
+        // Lists stored whole by an earlier build: what equals the app's own is dropped, the
+        // rest is the person's. A role a newer build wrote is passed over.
+        let old = r#"{"allow":["com.microsoft.VSCode","com.example.Mine"],"dictation":[],"block":["com.apple.FaceTime","us.zoom.xos","com.example.Calls"],"meetings":["us.zoom.xos"]}"#;
+        let old: AppRules = serde_json::from_str(old).unwrap();
+        assert_eq!(
+            old.choices.iter().map(|(id, role)| (id.as_str(), *role)).collect::<Vec<_>>(),
+            [("com.example.Calls", Role::Never), ("com.example.Mine", Role::Dictation)]
+        );
+        let newer: AppRules = serde_json::from_str(r#"{"choices":{"com.example.A":"dictation","com.example.B":"hologram"}}"#).unwrap();
+        assert_eq!(newer.choices.len(), 1);
+
+        // Every app the rules name is listed once with its role, the person's last.
+        let listed = old.listed();
+        assert_eq!(listed.iter().filter(|(id, _)| id == "com.microsoft.VSCode").count(), 1);
+        assert_eq!(listed.last(), Some(&("com.example.Mine".to_owned(), Role::Dictation)));
     }
 
     #[test]
@@ -639,8 +773,9 @@ mod tests {
         assert_eq!(unknown, Verdict::NotAllowed);
 
         // What a person put into the rules by hand is shown as they wrote it.
-        let own = AppRules { block: vec!["com.example.Calls".into()], meetings: vec![], ..AppRules::default() };
-        assert_eq!(own.places().never, ["com.example.Calls"]);
+        let mut own = AppRules::default();
+        own.choose("com.example.Calls", Role::Never);
+        assert_eq!(own.places().never.last().map(String::as_str), Some("com.example.Calls"));
     }
 
     #[test]

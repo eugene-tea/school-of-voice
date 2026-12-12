@@ -146,6 +146,9 @@ pub struct Engine {
     holders: MicSnapshot,
     recording: Option<Recording>,
     status: Option<Status>,
+    /// The apps no list names that have the microphone now with nothing recorded: each was
+    /// noted once, when it took it.
+    unrecorded: Vec<String>,
     next_purge: UnixMillis,
 }
 
@@ -169,6 +172,7 @@ impl Engine {
             holders: MicSnapshot::default(),
             recording: None,
             status: None,
+            unrecorded: Vec::new(),
             next_purge: 0,
         })
     }
@@ -270,6 +274,8 @@ impl Engine {
         let verdict =
             (!paused).then(|| self.settings.rules.evaluate(&self.holders.holders, front.as_deref(), meetings));
 
+        self.note_unrecorded(verdict.as_ref(), now);
+
         match (&verdict, self.recording.as_ref().map(|recording| recording.meeting)) {
             (Some(Verdict::Record { app, trigger }), None) => {
                 self.start(app.clone(), trigger.clone(), front, false, now);
@@ -303,6 +309,26 @@ impl Engine {
             self.status = Some(status.clone());
             (self.events)(Event::Status { status });
         }
+    }
+
+    /// An app no list names has the microphone and nothing is recorded: its bundle ID and
+    /// the day are kept, once for each time it takes the microphone, so that a person can
+    /// be told and can choose. A system daemon has no app to name and is passed over.
+    fn note_unrecorded(&mut self, verdict: Option<&Verdict>, now: UnixMillis) {
+        let mut unknown: Vec<String> = Vec::new();
+        if verdict == Some(&Verdict::NotAllowed) && self.recording.is_none() {
+            for id in self.holders.holders.iter().filter_map(|holder| holder.app_bundle_id.as_deref()) {
+                if self.settings.rules.role(id).is_none() && !unknown.iter().any(|known| known == id) {
+                    unknown.push(id.to_owned());
+                }
+            }
+        }
+        for id in unknown.iter().filter(|id| !self.unrecorded.contains(id)) {
+            if let Err(err) = self.db.note_unrecorded(&crate::paths::local_date(now), id) {
+                tracing::warn!(%err, "an app that was not recorded could not be noted");
+            }
+        }
+        self.unrecorded = unknown;
     }
 
     fn start(
@@ -912,6 +938,39 @@ mod tests {
             assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 0, "{status:?}: the microphone is never opened");
             assert_eq!(rig.rows(), 0);
         }
+    }
+
+    #[test]
+    fn an_app_no_list_names_is_not_recorded_and_is_noted_by_name_once_each_time() {
+        let mut rig = rig();
+        let day = crate::paths::local_date(T0);
+        let unrecorded = |rig: &Rig| Db::open(&rig.paths.db()).unwrap().unrecorded(&day, &day).unwrap();
+        *rig.front.0.lock().unwrap() = Some("com.example.NewEditor".into());
+
+        rig.engine.set_holders(holder("com.example.NewEditor"), T0);
+        rig.hear(&[(true, 2_000)], T0 + 2_000);
+        assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 0, "nothing of it is heard");
+        assert_eq!(unrecorded(&rig), [("com.example.NewEditor".to_owned(), 1)], "once, however long it holds the microphone");
+        rig.engine.set_holders(nobody(), T0 + 2_000);
+        rig.engine.set_holders(holder("com.example.NewEditor"), T0 + 5_000);
+        assert_eq!(unrecorded(&rig), [("com.example.NewEditor".to_owned(), 2)]);
+        rig.engine.set_holders(nobody(), T0 + 6_000);
+
+        // A call app is refused, not unknown, and a daemon has no app to name: neither is noted.
+        rig.engine.set_holders(holder("com.apple.FaceTime"), T0 + 7_000);
+        let mut daemon = holder("com.apple.corespeechd");
+        daemon.holders[0].app_bundle_id = None;
+        rig.engine.set_holders(daemon, T0 + 8_000);
+        rig.engine.set_holders(nobody(), T0 + 9_000);
+        assert_eq!(unrecorded(&rig).len(), 1);
+
+        // Chosen for dictation, it is recorded and no longer noted.
+        rig.engine.command(Command::UpdateSettings(Box::new(|s| s.rules.choose("com.example.NewEditor", crate::policy::Role::Dictation))), T0 + 9_000);
+        rig.engine.set_holders(holder("com.example.NewEditor"), T0 + 10_000);
+        rig.hear(&[(false, 300), (true, 1_500), (false, 300)], T0 + 12_100);
+        rig.engine.set_holders(nobody(), T0 + 12_100);
+        assert_eq!(rig.saved().len(), 1);
+        assert_eq!(unrecorded(&rig), [("com.example.NewEditor".to_owned(), 2)]);
     }
 
     #[test]

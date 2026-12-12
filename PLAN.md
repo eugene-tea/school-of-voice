@@ -197,6 +197,18 @@ the first four real clips. None of it has been heard by a person yet.
 
 ## 5. The report and practice
 
+- [ ] **The apps a person is recorded in, shown and chosen.** The core has it: a role for
+      each app, a person's choices before the built-in lists, and a note of each app that
+      had the microphone and was not recorded. To build: an Apps pane in Settings that
+      lists the apps on this Mac with their role, as System Settings lists apps under
+      Privacy, with a way to add one; the day's page saying which apps the speech came
+      from and which had the microphone unrecorded, with the choice there (asking whether
+      the person dictates in it or talks with others, which decides headphones only); and
+      the setup before the first report naming an unrecorded app.
+- [ ] **One way to show a word.** The Summary's row (the word, the arrow from the stretch
+      before, how often right, the practice dot) on the day's page and the Bookmarks too,
+      and the day's page as the Summary's layout for one day: its rating, the chart by the
+      hour, the words against the week before.
 - [ ] **The languages other than English, with people who learn them.** Spanish, French,
       German, Italian, Portuguese and Russian were checked with the Mac's voices alone:
       clips are transcribed and scored, a native voice's sentences pass, and each has its

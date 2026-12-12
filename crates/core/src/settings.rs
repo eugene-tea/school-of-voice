@@ -361,7 +361,9 @@ mod tests {
         let settings: Settings = serde_json::from_str(stored).unwrap();
         assert!(!settings.record_meetings, "a person who never chose it is not switched on by a newer build");
         assert_eq!(settings.nightly_at, "03:00");
-        assert_eq!(settings.rules.allow, ["a"]);
+        // What the stored lists had beyond the app's own was the person's, and is their choice now.
+        assert_eq!(settings.rules.choices.iter().collect::<Vec<_>>(), [(&"a".to_owned(), &crate::policy::Role::Dictation)]);
+        assert!(settings.rules.allows("a") && settings.rules.allows("com.microsoft.VSCode"));
         // The places for meetings come with the defaults, and the stored block still holds.
         assert!(settings.rules.is_meeting_place("com.apple.Safari") && settings.rules.blocks("com.apple.Safari"));
     }

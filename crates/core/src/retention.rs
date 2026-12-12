@@ -35,6 +35,8 @@ pub struct PurgeReport {
     pub practice_attempts: u64,
     /// Best tries whose recordings went.
     pub best_tries: u64,
+    /// Notes of an app that had the microphone and was not recorded.
+    pub unrecorded_apps: u64,
     /// What could not be removed, and why. The purge goes on past each.
     pub problems: Vec<String>,
 }
@@ -59,6 +61,8 @@ pub fn purge(db: &Db, paths: &DataPaths, now: UnixMillis, retention_days: u32) -
     report.practice_attempts =
         conn.execute("DELETE FROM practice_attempts WHERE attempted_at < ?1", [cutoff])? as u64;
     report.best_tries = conn.execute("DELETE FROM best_tries WHERE made_at < ?1", [cutoff])? as u64;
+    // Which app someone worked in on a day: it goes with that day's clips.
+    report.unrecorded_apps = conn.execute("DELETE FROM unrecorded_apps WHERE date <= ?1", [local_date(cutoff)])? as u64;
 
     let known: HashSet<String> = {
         let mut stmt = conn.prepare("SELECT path FROM clips")?;
@@ -356,6 +360,10 @@ mod tests {
                 params![local_date(at), at],
             )
             .unwrap();
+            fx.db.note_unrecorded(&local_date(at), "com.example.Editor").unwrap();
+            if age_days == 3 {
+                fx.db.note_unrecorded(&local_date(at), "com.example.Editor").unwrap();
+            }
             conn.execute(
                 "INSERT INTO progress_stats (date, kind, key, language, engine, avg_score, count)
                  VALUES (?1, 'sound', 'TH', 'en', 'pronunciada', 0.6, 12)",
@@ -366,7 +374,8 @@ mod tests {
 
         let report = purge(&fx.db, &fx.paths, NOW, 7).unwrap();
 
-        assert_eq!((report.daily_reports, report.practice_attempts), (1, 1));
+        assert_eq!((report.daily_reports, report.practice_attempts, report.unrecorded_apps), (1, 1, 1));
+        assert_eq!(fx.db.unrecorded("2000-01-01", "2999-12-31").unwrap(), [("com.example.Editor".to_owned(), 2)], "the newer day's stays");
         assert_eq!(fx.count("daily_reports"), 1);
         assert_eq!(fx.count("practice_attempts"), 1);
         assert_eq!(fx.count("progress_stats"), 2);
