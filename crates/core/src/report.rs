@@ -82,11 +82,15 @@ impl Report {
         (self.words > 0).then(|| self.accepted as f64 / self.words as f64)
     }
 
-    /// The first `limit` of the day's weak words.
-    pub fn top(&self, limit: usize) -> &[FocusWord] {
-        &self.focus[..self.focus.len().min(limit)]
+    /// The day's weak words that are put forward: the first [`TOP_WORDS`] of them.
+    pub fn top(&self) -> &[FocusWord] {
+        &self.focus[..self.focus.len().min(TOP_WORDS)]
     }
 }
+
+/// How many of a day's weak words a report puts forward: enough to work through, in one
+/// list of one length.
+pub const TOP_WORDS: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SoundHabit {
@@ -476,7 +480,7 @@ pub fn save_day(db: &mut Db, date: &str, by: Scoring, settings: &Settings, now: 
         weak: u32,
     }
     let top: Vec<Word> = report
-        .top(settings.report_words as usize)
+        .top()
         .iter()
         .map(|word| Word { word: &word.word, level: word.level, said: word.said, weak: word.weak })
         .collect();
@@ -599,7 +603,7 @@ mod tests {
         let levels: Vec<(&str, u8)> = report.focus.iter().map(|w| (w.word.as_str(), w.level)).collect();
         assert_eq!(levels, [("weather", 1), ("little", 2), ("really", 3), ("figure", 4)], "twice of two before twice of six");
         assert_eq!(report.level, Some(1));
-        assert_eq!(report.top(2).len(), 2);
+        assert_eq!(report.top().len(), 4, "all of them, while there are no more than are put forward");
         assert_eq!((report.words, report.accepted), (18, 9));
         assert_eq!(report.overall(), Some(0.5));
 

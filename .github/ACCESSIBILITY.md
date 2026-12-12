@@ -40,11 +40,12 @@ where it stands and how to report a barrier.
 
   The arrow keys move through the sidebar, from its three fixed rows into the list under
   them and back. The windows are built of the system's own controls, which Full Keyboard
-  Access reaches; the two controls inside the sidebar's rows (the day's chooser and Show
-  20 Words) have the menu commands above.
+  Access reaches; the control inside the sidebar's rows (the day's chooser) has the menu
+  commands above.
 - **Voice Control.** A button is called by the words on it ("Click Practice").
-- **A newer version** is a line of text at the foot of the sidebar and a button, **Update**,
-  which VoiceOver reads with that line. Nothing comes up by itself.
+- **A newer version** is offered in the system's own alert, as a sheet on the window:
+  VoiceOver reads its title and text, Return answers its first button and Escape is
+  **Later**.
 - **Light and dark.** Every colour is one of the system's, so each window follows the
   appearance of the Mac.
 - **Increase Contrast.** The system's greys darken. A chart's numbers are in the colour of text in

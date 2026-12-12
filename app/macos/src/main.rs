@@ -7,6 +7,7 @@
 compile_error!("this is the macOS app; other systems get an app of their own on the same core");
 
 mod about;
+mod alert;
 mod app;
 mod apps;
 mod chart;

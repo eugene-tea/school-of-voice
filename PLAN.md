@@ -38,7 +38,7 @@ the first four real clips. None of it has been heard by a person yet.
       answers when refused, and how long a second Mac waits for the file.
 - [ ] **The report window as made over on 12-09, in use.** Run on 12-09 in a copy of the
       app on made-up days, on screen in dark mode, driven through the system's
-      accessibility: choosing a word, back, the earlier day, Show 20 Words and back to 10,
+      accessibility: choosing a word, back, the earlier day, the longer list of words (a switch since removed),
       larger text, a search typed and its results, the bookmark put on from the menu,
       Practice with no engine installed, the About panel and the Settings window all did
       what they should. Still not done by anyone: the day's chooser opened by hand, the

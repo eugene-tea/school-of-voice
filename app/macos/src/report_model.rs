@@ -29,8 +29,6 @@ pub enum Row {
     WordsHeading,
     /// A word, by its place in the report's focus list.
     Word(usize),
-    /// "Show 20 words", or 10: a button, not a place.
-    More,
     /// "Sounds": not selectable.
     SoundsHeading,
     /// A sound that is a habit, by its place in the report's list.
@@ -54,7 +52,7 @@ impl Row {
 
     /// Whether choosing the row shows a page.
     pub fn is_place(self) -> bool {
-        !self.is_heading() && self != Row::More
+        !self.is_heading()
     }
 
     /// Whether the row is one of the anchors: the pages that are always there, which the
@@ -101,14 +99,6 @@ pub fn word_speech(word: &FocusWord, practised: bool) -> WordSpeech {
     }
 }
 
-/// The shorter and the longer list of a day's words.
-const LIST_LENGTHS: (usize, usize) = (10, 20);
-
-/// The other of the two lengths than the one a list of `limit` words has.
-pub fn other_length(limit: usize) -> usize {
-    if limit > LIST_LENGTHS.0 { LIST_LENGTHS.0 } else { LIST_LENGTHS.1 }
-}
-
 /// What the lists of the sidebar hold besides the day's report.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Lists {
@@ -119,10 +109,9 @@ pub struct Lists {
 }
 
 /// The list. With a search on, what it found. Else: the summary, the day and the bookmarks
-/// (the anchors, each a page of its own), the first `limit` words of the day, the ones
-/// weak most often first, with the button that lengthens or shortens the list, then the
-/// sounds. Empty with nothing to show at all.
-pub fn rows(report: Option<&Report>, lists: &Lists, limit: usize) -> Vec<Row> {
+/// (the anchors, each a page of its own), the words the day's report puts forward, the
+/// ones weak most often first, then the sounds. Empty with nothing to show at all.
+pub fn rows(report: Option<&Report>, lists: &Lists) -> Vec<Row> {
     let mut rows = Vec::new();
     if let Some(found) = &lists.found {
         if !found.words.is_empty() {
@@ -142,10 +131,7 @@ pub fn rows(report: Option<&Report>, lists: &Lists, limit: usize) -> Vec<Row> {
         if !report.focus.is_empty() {
             rows.push(Row::WordsHeading);
         }
-        rows.extend((0..report.top(limit).len()).map(Row::Word));
-        if report.focus.len() > LIST_LENGTHS.0 {
-            rows.push(Row::More);
-        }
+        rows.extend((0..report.top().len()).map(Row::Word));
         if !report.sounds.is_empty() {
             rows.push(Row::SoundsHeading);
             rows.extend((0..report.sounds.len()).map(Row::Sound));
@@ -186,19 +172,13 @@ pub fn first_choice(rows: &[Row]) -> usize {
         .unwrap_or(0)
 }
 
-/// What the button under a day's words says, with `limit` of them listed.
-pub fn more_title(limit: usize) -> String {
-    format!("Show {} Words", other_length(limit))
-}
-
-pub fn row_title(report: Option<&Report>, lists: &Lists, today: &str, limit: usize, row: Row) -> String {
+pub fn row_title(report: Option<&Report>, lists: &Lists, today: &str, row: Row) -> String {
     let word = |index: usize| report.and_then(|report| report.focus.get(index)).map(|word| word.word.clone());
     let sound = |index: usize| report.and_then(|report| report.sounds.get(index)).map(|sound| sound_name(report.map_or(Language::English, |report| report.language), &sound.ipa));
     match row {
         Row::Summary => "Summary".into(),
         Row::Day => report.map_or_else(|| "Today".to_owned(), |report| day_title(&report.date, today)),
         Row::WordsHeading => "Weak most often".into(),
-        Row::More => more_title(limit),
         Row::SoundsHeading => "Sounds".into(),
         Row::Bookmarks => "Bookmarks".into(),
         Row::FoundWordsHeading => "Words".into(),
@@ -217,7 +197,7 @@ pub fn row_title(report: Option<&Report>, lists: &Lists, today: &str, limit: usi
 /// The word a row is of, when it is a word's.
 pub fn row_word(report: Option<&Report>, lists: &Lists, row: Row) -> Option<String> {
     match row {
-        Row::Word(_) | Row::FoundWord(_) => Some(row_title(report, lists, "", 0, row)),
+        Row::Word(_) | Row::FoundWord(_) => Some(row_title(report, lists, "", row)),
         _ => None,
     }
 }
@@ -2121,20 +2101,18 @@ mod tests {
         );
         use Row::*;
         let (day, none) = (Some(&report), Lists::default());
-        assert_eq!(rows(day, &none, 10), [Summary, Day, Bookmarks, WordsHeading, Word(0), Word(1), Word(2), SoundsHeading, Sound(0)]);
-        // No more words than asked for, and no heading for a level that has none of them.
-        assert_eq!(rows(day, &none, 2), [Summary, Day, Bookmarks, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
-        assert_eq!(first_choice(&rows(day, &none, 10)), 1, "the day, not its first word");
+        assert_eq!(rows(day, &none), [Summary, Day, Bookmarks, WordsHeading, Word(0), Word(1), Word(2), SoundsHeading, Sound(0)]);
+        assert_eq!(first_choice(&rows(day, &none)), 1, "the day, not its first word");
 
-        let title = |row| row_title(day, &none, "2026-12-08", 10, row);
+        let title = |row| row_title(day, &none, "2026-12-08", row);
         assert_eq!(title(Day), "Yesterday", "the day's row is named after its day");
         assert_eq!(title(WordsHeading), "Weak most often");
         assert_eq!(title(Word(1)), "method");
         assert_eq!(title(Sound(0)), "th as in think");
 
         let quiet = self::report(vec![], vec![]);
-        assert_eq!(rows(Some(&quiet), &none, 10), [Summary, Day, Bookmarks]);
-        assert_eq!(first_choice(&rows(Some(&quiet), &none, 10)), 1);
+        assert_eq!(rows(Some(&quiet), &none), [Summary, Day, Bookmarks]);
+        assert_eq!(first_choice(&rows(Some(&quiet), &none)), 1);
     }
 
     #[test]
@@ -2151,11 +2129,10 @@ mod tests {
         for row in [Word(0), Sound(0), FoundWord(0), FoundSentence(0)] {
             assert!(row.is_content() && row.is_place() && row.symbol().is_none() && !row.is_anchor() && !row.is_heading(), "{row:?}");
         }
-        // A heading is no place, and neither is the button under the day's words.
+        // A heading is no place.
         for row in [WordsHeading, SoundsHeading, FoundWordsHeading, FoundSentencesHeading] {
             assert!(row.is_heading() && !row.is_place() && !row.is_content() && !row.is_anchor(), "{row:?}");
         }
-        assert!(!More.is_place() && !More.is_heading() && !More.is_content());
     }
 
     #[test]
@@ -2176,20 +2153,11 @@ mod tests {
     }
 
     #[test]
-    fn a_long_day_has_a_button_that_lengthens_the_list_and_then_shortens_it() {
-        let words: Vec<FocusWord> = (0..12).map(|index| focus(&format!("word{index}"), 4, Trouble::Whole)).collect();
+    fn a_long_day_lists_its_first_twenty_words_and_no_more() {
+        let words: Vec<FocusWord> = (0..25).map(|index| focus(&format!("word{index}"), 4, Trouble::Whole)).collect();
         let long = report(words, vec![]);
-        use Row::*;
-        let short = rows(Some(&long), &Lists::default(), 10);
-        // The three places, the level's heading, ten words and the button.
-        assert_eq!(short.len(), 3 + 1 + 10 + 1);
-        assert_eq!(short.last(), Some(&More));
-        assert_eq!(rows(Some(&long), &Lists::default(), 20).len(), 3 + 1 + 12 + 1);
-        assert_eq!((more_title(10), more_title(20)), ("Show 20 Words".to_owned(), "Show 10 Words".to_owned()));
-        assert_eq!((other_length(10), other_length(20)), (20, 10), "which is what the button then does");
-        // A day with no more words than the short list has nothing to lengthen.
-        let day = report(vec![focus("think", 1, th())], vec![]);
-        assert!(!rows(Some(&day), &Lists::default(), 10).contains(&More));
+        // The three places, the heading and twenty words: one list of one length.
+        assert_eq!(rows(Some(&long), &Lists::default()).len(), 3 + 1 + 20);
     }
 
     #[test]
@@ -2217,14 +2185,14 @@ mod tests {
     fn a_place_is_found_again_by_what_it_holds() {
         let day = report(vec![focus("think", 1, th()), focus("method", 1, th())], vec![habit()]);
         let lists = lists(&["method", "thorough"]);
-        let rows = rows(Some(&day), &lists, 10);
+        let rows = rows(Some(&day), &lists);
         use Row::*;
         assert_eq!(rows, [Summary, Day, Bookmarks, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
         let target = |row| target_of(Some(&day), &lists, row);
         assert_eq!(target(Word(1)), Some(Target::Word("method".into())));
         assert_eq!(target(Bookmarks), Some(Target::Bookmarks));
         assert_eq!(target(Sound(0)), Some(Target::Sound("θ".into())));
-        assert_eq!((target(WordsHeading), target(More)), (None, None));
+        assert_eq!(target(WordsHeading), None);
         let find = |target: Target| row_of(Some(&day), &lists, &rows, &target);
         assert_eq!(find(Target::Bookmarks), Some(2));
         assert_eq!(find(Target::Marked("method".into())), Some(2), "a word opened from the bookmarks is under them, though the day lists it too");
@@ -2253,14 +2221,14 @@ mod tests {
         let lists = Lists { found: Some(found), ..lists(&["method"]) };
         let day = report(vec![focus("think", 1, th())], vec![habit()]);
         use Row::*;
-        let rows = rows(Some(&day), &lists, 10);
+        let rows = rows(Some(&day), &lists);
         assert_eq!(rows, [FoundWordsHeading, FoundWord(0), FoundSentencesHeading, FoundSentence(0)]);
         assert_eq!(first_choice(&rows), 1);
-        assert_eq!(row_title(Some(&day), &lists, "", 10, FoundSentence(0)), "I think the method works.");
+        assert_eq!(row_title(Some(&day), &lists, "", FoundSentence(0)), "I think the method works.");
         assert_eq!(target_of(Some(&day), &lists, FoundSentence(0)), Some(Target::FoundSentence(7, 1)));
 
         let nothing = Lists { found: Some(Found::default()), ..Lists::default() };
-        assert!(self::rows(Some(&day), &nothing, 10).is_empty());
+        assert!(self::rows(Some(&day), &nothing).is_empty());
         let said = nothing_found_page("xyz", 7).empty.unwrap();
         assert_eq!((said.symbol, said.title.as_str()), ("magnifyingglass", "No Results for “xyz”"));
         assert!(said.text.ends_with("goes back 7 days."), "{}", said.text);
@@ -2354,10 +2322,10 @@ mod tests {
     fn the_three_places_are_listed_from_the_first_day_and_each_says_what_it_will_hold() {
         use Row::*;
         // With nothing at all the list is not empty: an empty one reads as a window that failed.
-        let rows = rows(None, &Lists::default(), 10);
+        let rows = rows(None, &Lists::default());
         assert_eq!(rows, [Summary, Day, Bookmarks]);
         assert_eq!(first_choice(&rows), 1, "the day");
-        assert_eq!(row_title(None, &Lists::default(), "2026-12-12", 10, Day), "Today");
+        assert_eq!(row_title(None, &Lists::default(), "2026-12-12", Day), "Today");
 
         // A person who has just installed the app: what has to be in place, and whether it is.
         let (idle, off, on) = (Work::Idle, Login::Off, Login::On);
@@ -2440,10 +2408,10 @@ mod tests {
         assert!(two.text.contains("Your English and German history is kept"), "{}", two.text);
 
         let day = report(vec![focus("thorough", 1, th())], vec![habit()]);
-        let rows = self::rows(Some(&day), &Lists::default(), 10);
+        let rows = self::rows(Some(&day), &Lists::default());
         assert_eq!(rows, [Summary, Day, Bookmarks, WordsHeading, Word(0), SoundsHeading, Sound(0)]);
         assert_eq!(first_choice(&rows), 1, "the day");
-        let title = |row| row_title(Some(&day), &Lists::default(), "", 10, row);
+        let title = |row| row_title(Some(&day), &Lists::default(), "", row);
         assert_eq!((title(Summary), title(Bookmarks)), ("Summary".to_owned(), "Bookmarks".to_owned()));
     }
 

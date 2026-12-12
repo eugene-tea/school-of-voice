@@ -41,8 +41,6 @@ pub struct Settings {
     /// the language practised.
     #[serde(deserialize_with = "known")]
     pub scorer: ScorerKind,
-    /// How many words the report puts forward for a day.
-    pub report_words: u32,
     /// Whether a person's own side of meetings is recorded, in the places the rules name
     /// and only while the sound is on headphones. On from the first day: meetings are where
     /// most people speak most, and the setup before the first report says that they are
@@ -98,7 +96,6 @@ impl Default for Settings {
             language: Language::default(),
             whisper_model: "large-v3-turbo".into(),
             scorer: ScorerKind::default(),
-            report_words: 10,
             record_meetings: true,
             headphones: Vec::new(),
             speakers: Vec::new(),
@@ -136,7 +133,6 @@ impl Settings {
         self.retention_days = self.retention_days.clamp(1, MAX_RETENTION_DAYS);
         self.min_speech_ms = self.min_speech_ms.clamp(100, 5_000);
         self.max_clip_secs = self.max_clip_secs.clamp(10, 900);
-        self.report_words = self.report_words.clamp(5, 50);
         self.text_size = self.text_size.clamp(TEXT_SIZES.0, TEXT_SIZES.1);
         if !self.scorer.scores(self.language) {
             self.scorer = ScorerKind::default();

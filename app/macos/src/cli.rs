@@ -74,6 +74,8 @@ Looking closer:
                                      (general, audio, apps, progress)
   school-of-voice about FILE [--dark|--light]
                                      draw the About panel into FILE (PNG)
+  school-of-voice alert FILE update|download|newest|unreachable|failed [--dark|--light]
+                                     draw an alert about updates into FILE (PNG)
   school-of-voice voiceover report [ROW [QUERY]] | settings [PANE] | about
                                      what a window hands to VoiceOver: each thing it stops on,
                                      with its kind, its name and what it holds; a control
@@ -110,6 +112,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "window" => window(args),
         "settings" => settings_window(args),
         "about" => about(args),
+        "alert" => alert(args),
         "voiceover" => voiceover(args),
         "paths" => {
             println!("data  {}", data_dir().display());
@@ -462,7 +465,7 @@ fn report(args: &[String]) -> Outcome {
         None => println!("\nNothing came out weak."),
         Some(level) => {
             println!("\nTo work on, the ones weak most often first ({} words came out weak; the lowest level is {level}):", report.focus.len());
-            for word in report.top(settings.report_words as usize) {
+            for word in report.top() {
                 let trouble = match &word.trouble {
                     Trouble::Sound { ipa, .. } => name(ipa),
                     Trouble::Stress => "the stress".into(),
@@ -748,10 +751,6 @@ fn report_window(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWi
         _ => return Err("the report window takes a row of its list and, after it, what to search for".into()),
     };
     let row = row.map(|row| row.parse().map_err(|_| format!("not a row: {row}"))).transpose()?;
-    // For a picture of the line that says a newer version is out.
-    if let Some(version) = std::env::var("SCHOOL_OF_VOICE_UPDATE_SHOWN").ok().filter(|version| !version.is_empty()) {
-        crate::updates::pretend(&version);
-    }
     crate::report_window::prepared(mtm, row, query).ok_or_else(|| "the window could not be built".into())
 }
 
@@ -807,6 +806,19 @@ fn about_panel(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWind
         return Err("the About panel takes nothing more".into());
     }
     crate::about::prepared(mtm).ok_or_else(|| "the panel could not be built".into())
+}
+
+/// An alert about updates, built and not shown.
+fn alert_window(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWindow>, String> {
+    let [which] = args else { return Err(ALERTS.into()) };
+    let spec = crate::updates::example(which).ok_or(ALERTS)?;
+    Ok(crate::alert::prepared(mtm, spec))
+}
+
+const ALERTS: &str = "which alert: update, download, newest, unreachable or failed";
+
+fn alert(args: &[String]) -> Outcome {
+    draw(args, "alert FILE update|download|newest|unreachable|failed [--dark|--light]", alert_window)
 }
 
 fn about(args: &[String]) -> Outcome {

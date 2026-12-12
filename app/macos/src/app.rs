@@ -227,12 +227,12 @@ impl App {
     /// Opens the window of the reports, or brings it forward, for a person who asked. The
     /// one moment a newer version is asked after unasked: they are looking.
     fn open_report(&self) {
-        self.show_report();
-        crate::updates::window_opened(self.settings.check_for_updates);
+        self.show_report(true);
     }
 
-    /// Opens the window of the reports, or brings it forward.
-    fn show_report(&self) {
+    /// Opens the window of the reports, or brings it forward: `asked` for by the person, or
+    /// by the app itself, which asks nothing of GitHub for it.
+    fn show_report(&self, asked: bool) {
         // A change made in the window goes to the capture service, the one writer of the
         // settings.
         let save = |change: Box<dyn FnOnce(&mut Settings) + Send>| {
@@ -243,6 +243,7 @@ impl App {
             });
         };
         crate::report_window::show(self.mtm, Box::new(save));
+        crate::updates::window_opened(asked, self.settings.check_for_updates);
     }
 
     /// Whether the window is to open by itself at this start, with what is left to set up.
@@ -594,7 +595,6 @@ fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, target: &MainMe
             NSMenuItem::separatorItem(mtm),
             with(report_does("Earlier Day", "[", Command::EarlierDay), NSEventModifierFlags::Command | NSEventModifierFlags::Option),
             with(report_does("Later Day", "]", Command::LaterDay), NSEventModifierFlags::Command | NSEventModifierFlags::Option),
-            report_does("Show 20 Words", "l", Command::ListLength),
             NSMenuItem::separatorItem(mtm),
             report_does("Make Text Bigger", "+", Command::LargerText),
             report_does("Make Text Smaller", "-", Command::SmallerText),
@@ -865,8 +865,7 @@ pub fn run() -> ExitCode {
             } else {
                 tracing::info!("the setup is not done: the window opens with it");
             }
-            // Opened by the app: nothing is asked of GitHub for it.
-            app.show_report();
+            app.show_report(false);
         });
     }
     schedule_nightly(nightly_time());

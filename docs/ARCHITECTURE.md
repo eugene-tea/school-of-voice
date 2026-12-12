@@ -746,14 +746,20 @@ What is the app's own is when and where:
 
 - **GitHub is asked when the window is opened**, if the person has **Check for updates**
   on, nothing is known yet and a day has passed since the last answer (`updates::asks`;
-  the time is in `.update-checked` in the data folder). A newer version found is not
-  taken as an answer for the day, so it is found again after a restart. The menu's
+  the time is in `.update-checked` in the data folder). The menu's
   **Check for Updates…** opens the window and asks at once. There is no timer: someone
   who never opens the window is told nothing, and nothing is asked for them.
-- **It is said at the foot of the sidebar** (`updates::line`), under what the app has
-  going on: the version, and **Update**, or **Download** in a copy that cannot replace
-  itself (one in a folder it may not write, or a build that is not the developer's). No
-  alert comes up.
+- **It is said in a sheet on the window** (`alert.rs`, Stage Manager's: the standard
+  `NSAlert` begun as a sheet, which runs no modal loop, so the capture service goes on
+  reporting while it waits; with the window gone meanwhile it stands by itself). The
+  offer has **Install and Relaunch** (**Download** in a copy that cannot replace itself:
+  one in a folder it may not write, or a build that is not the developer's), **Later**,
+  which is also Escape and the window closing, and **Skip This Version**
+  (`.update-skipped`: the window's own asking then says nothing of that version or an
+  older one; the menu's still does). Any answer is the day's. Nothing newer, and no
+  answer from GitHub, are said only to someone who asked. What goes on meanwhile, the
+  download and the wait for a recording to end, is a line at the foot of the sidebar
+  (`updates::line`).
 - **It goes in on the click, and not under a recording.** The download and the proof run
   at once; a copy that is ready while the capture is recording waits for the status that
   ends it. The app then quits its own way, and the new version opens the window again

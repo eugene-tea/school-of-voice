@@ -19,7 +19,7 @@ use sov_core::paths::local_date;
 
 use crate::report_model::{self, Row};
 
-use super::parts::{activate, button, hide_from_voiceover, ns, serif, target};
+use super::parts::{activate, hide_from_voiceover, ns, serif, target};
 use super::{Controller, Views, views, with_state};
 
 thread_local! {
@@ -205,7 +205,7 @@ pub(super) fn line(row: NSInteger) -> Option<Line> {
     with_state(|state| {
         let kind = *state.rows.get(usize::try_from(row).ok()?)?;
         let report = state.report.as_ref();
-        let title = report_model::row_title(report, &state.lists, &local_date(now_ms()), state.settings.report_words as usize, kind);
+        let title = report_model::row_title(report, &state.lists, &local_date(now_ms()), kind);
         let marked = report_model::row_word(report, &state.lists, kind).is_some_and(|word| state.marked.contains(&word));
         let days = (kind == Row::Day && state.day_titles.len() > 1).then(|| (state.day_titles.clone(), state.day_chosen));
         let speech = match kind {
@@ -251,20 +251,6 @@ pub(super) fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &L
         cell.addSubview(&view);
         Some(view)
     };
-    if shown.kind == Row::More {
-        let more = button(mtm, controller, &shown.title, None, sel!(limitChanged:), &shown.title);
-        more.setBordered(false);
-        more.setFont(Some(&NSFont::systemFontOfSize(12.0)));
-        more.setContentTintColor(Some(&NSColor::controlAccentColor()));
-        more.setTranslatesAutoresizingMaskIntoConstraints(false);
-        cell.addSubview(&more);
-        activate(&[
-            more.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), 2.0),
-            more.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
-        ]);
-        return Retained::into_super(cell);
-    }
-
     let label = NSTextField::labelWithString(&ns(&shown.title), mtm);
     if shown.kind.is_heading() {
         // SAFETY: a constant of AppKit.

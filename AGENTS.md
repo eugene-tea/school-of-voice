@@ -30,8 +30,9 @@ Notes for anyone changing this code, people and coding agents alike.
 
 - **Zero interference.** Nothing new may show, play or ask anything during the day, and
   nothing may run while no dictation is going on. No polling while idle. A newer version
-  is said in the window a person opened, never in an alert, and never goes in while they
-  are being recorded.
+  is said in a sheet on the window a person opened, never over anything else, and never
+  goes in while they are being recorded. What the app says in answer to something done
+  in a window is a sheet on that window (`alert.rs`).
 - **Fully local.** The app makes no network connection outside the downloads of engines and
   models, which a person starts, and the check for a newer version: one request to GitHub
   that carries nothing of the person or the Mac, made when they open the window, at most

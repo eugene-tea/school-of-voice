@@ -38,11 +38,11 @@ with **Install** in the app. That step needs [uv](https://docs.astral.sh/uv/) on
 
 When you open the window, the app asks GitHub whether a newer version is out, at most once
 a day. The request says nothing about you or your Mac, and **Check for updates** in
-Settings turns it off. A newer version is said at the foot of the window's sidebar, with
-**Update**: one click downloads it from GitHub, checks that it is signed by the same
+Settings turns it off. A newer version is offered in a sheet on that window, with **Install
+and Relaunch**, **Later** and **Skip This Version**: the first downloads it from GitHub, checks that it is signed by the same
 developer and notarized by Apple, and puts it in place of the old one, which is put back if
-anything fails. Nothing is installed without that click, and never while you are being
-recorded. Every version is also on the
+anything fails. Nothing is installed without that click, and a version that is ready
+while you are being recorded waits for the recording to end. Every version is also on the
 [releases page](https://github.com/eugene-tea/school-of-voice/releases).
 
 ## The report
@@ -53,8 +53,7 @@ of the Dictionary app: a sidebar of words, and a word's page beside it set like 
 The sidebar starts with three rows that stay in sight while the list under them scrolls:
 **Summary** (where you stand over the weeks), the day (Today, Yesterday, or its date) and
 **Bookmarks**. The chevrons on the day's row choose another day. Under them are the day's
-words, the ones weak most often first, **Show 20 Words** when there are more than ten, and
-the sounds that are habits. Beside each word is how often it came out right in the week up
+words, the twenty weak most often, and the sounds that are habits. Beside each word is how often it came out right in the week up
 to that day, and a dot after it if you practised it in that week. While clips wait to be scored, a button at the foot of
 the sidebar scores them now (**Score Today's 12 Clips**), without waiting for the night.
 

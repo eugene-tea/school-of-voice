@@ -55,6 +55,7 @@ cargo run -p school-of-voice -- mic
 | `window FILE [ROW [QUERY]] [--dark\|--light]` | Draws the report window into `FILE` as a PNG without showing it, on row `ROW` of its list, with `QUERY` searched for, in the appearance named (the Mac's own when none is). The picture holds a person's own words: keep it out of the repository. |
 | `settings FILE [PANE] [--dark\|--light]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general`, `audio` or `progress`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
 | `about FILE [--dark\|--light]` | Draws the About panel into `FILE` as a PNG. Outside a bundle it shows the crate's version and a plain icon. |
+| `alert FILE update\|download\|newest\|unreachable\|failed [--dark\|--light]` | Draws one of the alerts about updates into `FILE` as a PNG, with a made-up newer version. In the app each is a sheet on the window. |
 | `voiceover report [ROW [QUERY]]`, `voiceover settings [PANE]`, `voiceover about` | Prints what the window hands to VoiceOver, a line for each thing it stops on: the kind, the name in double quotes, what it holds in single quotes, the help in brackets. A control without a name is marked `NO NAME` and the command fails. Run it after a change to a window. The output holds a person's own words. |
 
 ## Environment
@@ -68,8 +69,6 @@ cargo run -p school-of-voice -- mic
 - `SCHOOL_OF_VOICE_MUTE=1`: everything is played and said at no volume.
 - `SCHOOL_OF_VOICE_NO_PROMPT=1`: the app does not ask for the microphone at launch, and
   does not open its window with the setup.
-- `SCHOOL_OF_VOICE_UPDATE_SHOWN=<version>`: `window` and `voiceover report` show the line
-  that says this version is out, for a picture of it.
 - `SCHOOL_OF_VOICE_UPDATE_VERSION=<version>` and `SCHOOL_OF_VOICE_UPDATE_DMG=<file>`, read
   only by a build with `--features update-test`: the check offers that version without
   asking GitHub, and the install takes that disk image in place of the download.
@@ -196,8 +195,7 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
 - [ ] With a list longer than the window, Summary, the day and Bookmarks stay in sight
       while the rest scrolls, and the arrow keys go from one part into the other.
 - [ ] The chevrons on the day's row list the days, the one shown ticked; choosing another
-      changes the words under it. With more than ten words, **Show 20 Words** is under them
-      and turns into **Show 10 Words**.
+      changes the words under it, twenty at most.
 - [ ] With clips that wait, the button at the sidebar's foot says how many (**Score
       Today's 3 Clips** when all are today's, **Score 3 Clips** otherwise); pressed, the
       foot names the clip in hand, and the button is gone when none waits.

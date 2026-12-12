@@ -99,9 +99,8 @@ struct Views {
     page: Retained<NSStackView>,
     foot: Retained<NSTextField>,
     action: Retained<NSButton>,
-    /// A newer version: the line that says so, and its button.
+    /// What goes on about a newer version: its download, its wait for a recording to end.
     update: Retained<NSTextField>,
-    update_action: Retained<NSButton>,
 }
 
 struct State {
@@ -348,12 +347,6 @@ define_class!(
             }
         }
 
-        /// The button under the day's words: the longer list, or the shorter.
-        #[unsafe(method(limitChanged:))]
-        fn limit_changed(&self, _sender: Option<&AnyObject>) {
-            after_the_click(other_length);
-        }
-
         /// Back (the first segment) and forward.
         #[unsafe(method(navigate:))]
         fn navigate(&self, sender: Option<&AnyObject>) {
@@ -584,11 +577,6 @@ define_class!(
             } else if scoring.is_some() {
                 set_scoring(self.mtm(), Scoring::new(language, ScorerKind::default()));
             }
-        }
-
-        #[unsafe(method(updateAction:))]
-        fn update_action(&self, _sender: Option<&AnyObject>) {
-            crate::updates::act();
         }
 
         #[unsafe(method(footAction:))]
@@ -914,25 +902,25 @@ fn show_foot() {
         views.action.setAccessibilityLabel(Some(&ns(&title)));
         views.action.setAccessibilityHelp((!line.is_empty()).then(|| ns(&line)).as_deref());
     }
-    let (line, action) = crate::updates::line(&crate::updates::state());
+    let line = crate::updates::line(&crate::updates::state());
     views.update.setStringValue(&ns(&line));
     views.update.setHidden(line.is_empty());
-    views.update_action.setHidden(action.is_none());
-    if let Some((title, _)) = action {
-        views.update_action.setTitle(&ns(title));
-        views.update_action.setAccessibilityLabel(Some(&ns(title)));
-        views.update_action.setAccessibilityHelp(Some(&ns(&line)));
-    }
 }
 
-/// What there is to say about a newer version changed: an open window says it.
+/// What goes on about a newer version changed: an open window says it.
 pub fn update_changed() {
     show_foot();
 }
 
+/// The window, while there is one: what the app says in answer to something done in it
+/// comes down over it as a sheet.
+pub fn window() -> Option<Retained<NSWindow>> {
+    views().map(|(views, _)| views.window)
+}
+
 /// Builds the list again from what the state holds.
 fn rebuild_rows(state: &mut State) {
-    state.rows = report_model::rows(state.report.as_ref(), &state.lists, state.settings.report_words as usize);
+    state.rows = report_model::rows(state.report.as_ref(), &state.lists);
 }
 
 /// Where the window is: the day, what is searched for, and the place chosen.
@@ -1167,8 +1155,6 @@ pub enum Command {
     /// The day before the one shown, and the day after: what the chooser in the day's row does.
     EarlierDay,
     LaterDay,
-    /// The longer list of the day's words, or the shorter: the button under them.
-    ListLength,
     /// The page's word said by the Mac.
     HearIt,
     /// Starts a practice try of the page's word, or stops the one going on.
@@ -1179,7 +1165,7 @@ pub enum Command {
 
 impl Command {
     /// Every command; a menu item names one by its place here.
-    pub const ALL: [Command; 11] = [
+    pub const ALL: [Command; 10] = [
         Command::Back,
         Command::Forward,
         Command::LargerText,
@@ -1187,7 +1173,6 @@ impl Command {
         Command::Find,
         Command::EarlierDay,
         Command::LaterDay,
-        Command::ListLength,
         Command::HearIt,
         Command::Practise,
         Command::Bookmark,
@@ -1207,7 +1192,6 @@ pub fn command(mtm: MainThreadMarker, command: Command) {
         // The days are listed newest first.
         Command::EarlierDay => other_day(mtm, 1),
         Command::LaterDay => other_day(mtm, -1),
-        Command::ListLength => other_length(mtm),
         Command::HearIt => hear_it(),
         Command::Practise => practise(mtm, Spot::Word),
         Command::Bookmark => toggle_bookmark(mtm),
@@ -1228,9 +1212,6 @@ pub fn offer(command: Command) -> (bool, Option<String>) {
             Command::Find => (true, None),
             Command::EarlierDay => (state.day_chosen + 1 < state.dates.len(), None),
             Command::LaterDay => (state.day_chosen > 0 && !state.dates.is_empty(), None),
-            Command::ListLength => {
-                (state.rows.contains(&Row::More), Some(report_model::more_title(state.settings.report_words as usize)))
-            }
             Command::HearIt => (state.page.say.is_some(), None),
             Command::Practise => (word.is_some(), Some(if state.practice.is_recording() { "Stop" } else { "Practice" }.to_owned())),
             Command::Bookmark => {
@@ -1258,16 +1239,6 @@ fn other_day(mtm: MainThreadMarker, by: isize) {
         load(mtm, date);
         visit();
     }
-}
-
-/// The longer list of the day's words, or the shorter.
-fn other_length(mtm: MainThreadMarker) {
-    with_state(|state| {
-        let words = report_model::other_length(state.settings.report_words as usize) as u32;
-        state.settings.report_words = words;
-        (state.save)(Box::new(move |settings| settings.report_words = words));
-    });
-    reload(mtm);
 }
 
 /// Starts a practice try at `spot` of the page (its word alone, or one of its sentences),
@@ -1620,13 +1591,10 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     below.setSpacing(8.0);
     below.addArrangedSubview(&foot);
     below.addArrangedSubview(&action);
-    // A newer version, under what the app itself has going on.
+    // A newer version on its way in, under what the app itself has going on.
     let update = text(mtm, "", 11.0, true);
     update.setSelectable(false);
-    let update_action = button(mtm, &controller, "Update", None, sel!(updateAction:), "Update");
-    raised(&update_action, false);
     below.addArrangedSubview(&update);
-    below.addArrangedSubview(&update_action);
 
     // A table gives itself the height of its rows and of the room it keeps round them,
     // whenever it lays them out. Held to a height by a constraint it takes its own back at
@@ -1755,7 +1723,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     let (smallest, largest) = sov_core::settings::TEXT_SIZES;
     text_size.setEnabled_forSegment(settings.text_size > smallest, 0);
     text_size.setEnabled_forSegment(settings.text_size < largest, 1);
-    let views = Views { window: window.clone(), head, head_height, table, nav, text: text_size, search, page, foot, action, update, update_action };
+    let views = Views { window: window.clone(), head, head_height, table, nav, text: text_size, search, page, foot, action, update };
     let state = State {
         paths,
         db,
