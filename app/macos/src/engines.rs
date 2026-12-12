@@ -44,7 +44,23 @@ pub fn launch(settings: &Settings, background: bool, show_output: bool) -> Launc
         threads: if background { 4 } else { 0 },
         online: false,
         show_output,
+        whisper_from: None,
     }
+}
+
+/// A copy of the transcriber's model that another program on this Mac downloaded, in the
+/// form the transcriber reads: an install starts from it and has that much less to fetch.
+pub fn found_whisper(settings: &Settings) -> Option<engine::FoundModel> {
+    let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let hubs: Vec<PathBuf> = [
+        env("HF_HUB_CACHE"),
+        env("HF_HOME").map(|home| home.join("hub")),
+        env("HOME").map(|home| home.join(".cache").join("huggingface").join("hub")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    engine::find_whisper(&settings.whisper_model, &hubs)
 }
 
 /// The next time the clock shows `at` (hour, minute), after `now`.
@@ -94,15 +110,18 @@ pub fn missing(settings: &Settings) -> Option<Missing> {
 
 /// What the install of `missing` puts on the Mac, with `scorer` as the engine chosen: for the
 /// line under an Install button.
-pub fn install_note(missing: Missing, scorer: ScorerKind) -> &'static str {
+/// `whisper_found`: a copy of the transcriber's model is on the Mac already ([`found_whisper`]).
+pub fn install_note(missing: Missing, scorer: ScorerKind, whisper_found: bool) -> String {
+    let whisper = if whisper_found { "Whisper, found on this Mac" } else { "Whisper (1.5 GB)" };
     match (missing, scorer) {
-        (Missing::Scorer(_), _) => "A download of about 2.3 GB. It runs only on this Mac.",
+        (Missing::Scorer(_), _) => "A download of about 2.3 GB. It runs only on this Mac.".to_owned(),
         (Missing::Engines, ScorerKind::Pronunciada) => {
-            "The transcriber and the scoring engine: a download of about 1.9 GB. They run only on this Mac."
+            format!("{whisper} writes down what you said, and Pronunciada (0.4 GB) scores it. Both run only on this Mac.")
         }
-        (Missing::Engines, ScorerKind::OpenPronounce) => {
-            "The transcriber and both scoring engines: a download of about 4.2 GB. They run only on this Mac."
-        }
+        (Missing::Engines, ScorerKind::OpenPronounce) => format!(
+            "{whisper} writes down what you said; Pronunciada (0.4 GB) and OpenPronounce (2.3 GB) score it. All run only \
+             on this Mac."
+        ),
     }
 }
 
@@ -119,7 +138,8 @@ pub fn install_missing(settings: &Settings, show_output: bool, say: &mut dyn FnM
         "uv is needed to install the engines and was not found. It is at docs.astral.sh/uv; install it and try again \
          (SCHOOL_OF_VOICE_UV names it).",
     )?;
-    let launch = launch(settings, false, show_output);
+    let mut launch = launch(settings, false, show_output);
+    launch.whisper_from = found_whisper(settings).map(|found| found.dir);
     install_each(
         || missing(settings),
         |missing| match missing {

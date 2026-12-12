@@ -169,6 +169,12 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
   voices had 6 or 7 words of 40 rejected, each at a p, t or k that begins the word; a
   better Spanish voice had none, and the same words inside a sentence had one or none.
   Korean had 16 of 40 rejected the same way, with one voice to try, and is not offered.
+- **A model cache links to its large files.** The cache of the transcriber's library
+  keeps a file of over a gigabyte in a folder of its own beside the models and puts a link
+  in the model's folder. A copy of the model's folder alone has a link to nowhere, and the
+  library then downloads the file again without a word: on a fast line that takes
+  thirteen seconds and looks like a copy that worked. Whether a copy is whole is checked
+  with the network off.
 - **A voice of one language reading another is heard as its own.** German read by the
   French, Italian, Russian and Korean voices was taken for those languages and dropped. A
   person's accent is far milder than that, but how strong an accent can be before a clip

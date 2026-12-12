@@ -270,6 +270,15 @@ build a Python environment from the lock there (with a Python of its own, so not
 on the Mac can change it), and downloads the two models there. Deleting the folder removes
 all of it.
 
+Before an install the app looks for the transcriber's model in the caches other programs
+keep (`engine::find_whisper`): one made for this transcriber, with its weights whole. A
+model for another transcriber (whisper.cpp, MLX, Core ML, the original) is the same
+weights in another form and cannot be read. What is found is copied into the app's own
+folder, as a clone where the file system makes them, with the files a cache keeps
+elsewhere and links to brought over themselves; the library then fetches only what the
+copy lacks. The other program's copy is left alone, and deleting the app's folder still
+removes everything the app has.
+
 The app talks to `scoring/sidecar.py` over its standard input and output, a line of JSON
 each way. The script calls the two packages and hands back what they return: it judges
 nothing. It is started offline unless the install is running, so a missing model is an

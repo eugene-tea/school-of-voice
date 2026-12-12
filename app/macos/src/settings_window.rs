@@ -153,6 +153,7 @@ pub struct SettingsValues {
     pub pauses: bool,
     /// The apps on this Mac that the capture has a role for, or that were not recorded.
     pub apps: Vec<AppRow>,
+    pub whisper_found: bool,
     /// Whether a history of words is kept, and whether a copy of it goes to iCloud Drive.
     pub history: bool,
     pub copy: bool,
@@ -197,6 +198,9 @@ pub struct Outside {
     pub login: Login,
     /// The apps on this Mac as the Apps pane lists them.
     pub apps: Vec<AppRow>,
+    /// Whether a copy of the transcriber's model is on this Mac already, for an install to
+    /// start from.
+    pub whisper_found: bool,
 }
 
 
@@ -209,7 +213,7 @@ impl SettingsValues {
         output: Option<&SoundOutput>,
         outside: Outside,
     ) -> Self {
-        let Outside { missing, install, drive, login, apps } = outside;
+        let Outside { missing, install, drive, login, apps, whisper_found } = outside;
         Self {
             running,
             microphones,
@@ -222,6 +226,7 @@ impl SettingsValues {
             install,
             meetings: settings.record_meetings,
             apps,
+            whisper_found,
             output: output
                 .map(|output| Output { name: output.name.clone(), headphones: settings.is_headphones(output) }),
             login,
@@ -293,7 +298,7 @@ pub fn install_row(values: &SettingsValues) -> Option<InstallRow> {
     Some(match &values.install {
         Install::Idle => InstallRow {
             title: format!("{} {} not installed", capital(&what), if missing == Missing::Engines { "are" } else { "is" }),
-            detail: format!("Nothing is scored until then. {}", install_note(missing, values.scorer)),
+            detail: format!("Nothing is scored until then. {}", install_note(missing, values.scorer, values.whisper_found)),
             failed: false,
             button: Some("Install"),
         },
@@ -1616,7 +1621,7 @@ mod tests {
         let nothing = SettingsValues { missing: Some(Missing::Engines), ..values() };
         let row = install_row(&nothing).unwrap();
         assert_eq!(row.title, "The engines are not installed");
-        assert!(row.detail.contains("1.9 GB"), "{}", row.detail);
+        assert!(row.detail.contains("Whisper (1.5 GB)") && row.detail.contains("Pronunciada (0.4 GB)"), "{}", row.detail);
     }
 
     #[test]

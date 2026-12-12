@@ -425,6 +425,8 @@ pub struct Setup {
 pub enum StepKind {
     Language,
     Microphone,
+    /// The transcriber: installed with the scoring engine, and listed apart from it.
+    Transcriber,
     Engines,
     Login,
     Recording,
@@ -453,6 +455,9 @@ pub struct Ready<'a> {
     /// The scoring engine chosen in Settings.
     pub scorer: ScorerKind,
     pub missing: Option<Missing>,
+    /// Whether a copy of the transcriber's model is on this Mac already: an install starts
+    /// from it, and has that much less to download.
+    pub whisper_found: bool,
     pub work: &'a Work,
     /// Whether macOS opens the app at login.
     pub login: &'a Login,
@@ -1372,42 +1377,43 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             busy: false,
         },
     };
+    // Two things are installed in one go, and are two things to a person: what writes down
+    // their speech, which may be on the Mac already, and what scores it.
+    let whisper = {
+        let (done, detail) = match (ready.missing, ready.whisper_found) {
+            (Some(Missing::Engines), true) => (false, "Writes down what you said. Found on this Mac: nothing to download."),
+            (Some(Missing::Engines), false) => (false, "Writes down what you said. A download of 1.5 GB."),
+            _ => (true, "Installed. It writes down what you said."),
+        };
+        Step { kind: StepKind::Transcriber, done: Some(done), title: "Whisper".into(), detail: detail.into(), button: None, busy: false }
+    };
+    let scorer = |done: bool, name: &str, detail: String, button: Option<&str>, busy: bool| Step {
+        kind: StepKind::Engines,
+        done: Some(done),
+        title: name.to_owned(),
+        detail,
+        button: button.map(str::to_owned),
+        busy,
+    };
+    let first = ScorerKind::Pronunciada.name();
     let engines = match (ready.work, ready.missing) {
-        (Work::Installing(step), _) => Step {
-            kind: StepKind::Engines,
-            done: Some(false),
-            title: "Engines".into(),
-            detail: format!("Installing: {step}…"),
-            button: None,
-            busy: true,
-        },
-        (_, None) => Step {
-            kind: StepKind::Engines,
-            done: Some(true),
-            title: "Engines".into(),
-            detail: format!("{} is installed. Your speech is scored on this Mac.", ready.scorer.name()),
-            button: None,
-            busy: false,
-        },
-        // The engine to start with is the one that comes with the transcriber. The other
-        // is a second download on top of it, so it is offered where it is chosen, in
-        // Settings, and not as a choice to make before anything has been heard.
-        (_, Some(Missing::Engines)) => Step {
-            kind: StepKind::Engines,
-            done: Some(false),
-            title: "Engines".into(),
-            detail: "Scores your speech on this Mac. About 1.9 GB, once. Settings has a second engine.".into(),
-            button: Some(format!("Install {}", ScorerKind::Pronunciada.name())),
-            busy: false,
-        },
-        (_, Some(Missing::Scorer(kind))) => Step {
-            kind: StepKind::Engines,
-            done: Some(false),
-            title: "Engines".into(),
-            detail: format!("{} is chosen in Settings and not installed. About 2.3 GB.", kind.name()),
-            button: Some(format!("Install {}", kind.name())),
-            busy: false,
-        },
+        (Work::Installing(step), missing) => {
+            let name = if let Some(Missing::Scorer(kind)) = missing { kind.name() } else { first };
+            scorer(false, name, format!("Installing: {step}…"), None, true)
+        }
+        (_, None) => scorer(true, ready.scorer.name(), "Installed. It scores how you said it, on this Mac.".into(), None, false),
+        // The engine to start with comes with the transcriber. The other is a second
+        // download on top of it, so it is offered where it is chosen, in Settings.
+        (_, Some(Missing::Engines)) => scorer(
+            false,
+            first,
+            "Scores how you said it, on this Mac. A download of 0.4 GB. Settings has a second engine.".into(),
+            Some(if ready.whisper_found { "Install" } else { "Install Both" }),
+            false,
+        ),
+        (_, Some(Missing::Scorer(kind))) => {
+            scorer(false, kind.name(), "Chosen in Settings and not installed. A download of 2.3 GB.".into(), Some("Install"), false)
+        }
     };
     // The app records only while it runs, and nothing on the day says that it is not running.
     let login = {
@@ -1458,6 +1464,7 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             busy: false,
         },
         microphone,
+        whisper,
         engines,
         login,
         recording,
@@ -1466,7 +1473,7 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
         "Today",
         "waveform",
         "Before Your First Report",
-        "Five things make sure there is a report tomorrow.",
+        "Six things make sure there is a report tomorrow.",
     );
     page.setup = Some(Setup {
         language,
@@ -2339,6 +2346,7 @@ mod tests {
             microphone: MicAccess::NotAsked,
             scorer: ScorerKind::Pronunciada,
             missing: Some(Missing::Engines),
+            whisper_found: false,
             work: &idle,
             login: &off,
             clips: 0,
@@ -2348,43 +2356,58 @@ mod tests {
         assert_eq!(page.empty.as_ref().unwrap().title, "Before Your First Report");
         let setup = page.setup.unwrap();
         let kinds: Vec<StepKind> = setup.steps.iter().map(|step| step.kind).collect();
-        assert_eq!(kinds, [StepKind::Language, StepKind::Microphone, StepKind::Engines, StepKind::Login, StepKind::Recording]);
+        assert_eq!(
+            kinds,
+            [StepKind::Language, StepKind::Microphone, StepKind::Transcriber, StepKind::Engines, StepKind::Login, StepKind::Recording]
+        );
         let state = |setup: &Setup| -> Vec<(Option<bool>, Option<String>)> { setup.steps.iter().map(|step| (step.done, step.button.clone())).collect() };
         assert_eq!(
             state(&setup),
             [
                 (None, None),
                 (Some(false), Some("Allow…".into())),
-                (Some(false), Some("Install Pronunciada".into())),
+                (Some(false), None),
+                (Some(false), Some("Install Both".into())),
                 (Some(false), Some("Open at Login".into())),
                 (Some(false), None)
             ],
             "a language is a choice, and the rest are still to do"
         );
-        // The engine to start with is named, and the other is pointed to, not put as a choice.
-        assert!(setup.steps[2].detail.ends_with("Settings has a second engine."), "{}", setup.steps[2].detail);
+        // What writes the speech down and what scores it are two things, each with its size;
+        // the engine to start with is named, and the other is pointed to, not put as a choice.
+        assert_eq!((setup.steps[2].title.as_str(), setup.steps[3].title.as_str()), ("Whisper", "Pronunciada"));
+        assert!(setup.steps[2].detail.ends_with("A download of 1.5 GB."), "{}", setup.steps[2].detail);
+        assert!(setup.steps[3].detail.contains("0.4 GB") && setup.steps[3].detail.ends_with("Settings has a second engine."), "{}", setup.steps[3].detail);
+        // A copy of the transcriber's model on the Mac already: nothing of it to download.
+        let found = nothing_scored_page(&Ready { whisper_found: true, ..new }).setup.unwrap();
+        assert!(found.steps[2].detail.ends_with("Found on this Mac: nothing to download."), "{}", found.steps[2].detail);
+        assert_eq!(found.steps[3].button.as_deref(), Some("Install"));
         let second = Ready { scorer: ScorerKind::OpenPronounce, missing: Some(Missing::Scorer(ScorerKind::OpenPronounce)), ..new };
-        assert_eq!(nothing_scored_page(&second).setup.unwrap().steps[2].button.as_deref(), Some("Install OpenPronounce"));
+        let second = nothing_scored_page(&second).setup.unwrap();
+        assert_eq!((second.steps[2].done, second.steps[3].title.as_str(), second.steps[3].button.as_deref()), (Some(true), "OpenPronounce", Some("Install")));
         assert_eq!(setup.closing, "Scored each night at 02:00. Come back in the morning.");
 
         // Refused access is put right in System Settings; an install going on has no button.
         let installing = Work::Installing("the models".into());
         let refused = nothing_scored_page(&Ready { microphone: MicAccess::Denied, work: &installing, ..new }).setup.unwrap();
         assert_eq!(refused.steps[1].button.as_deref(), Some("Open System Settings"));
-        assert_eq!((refused.steps[2].busy, refused.steps[2].button.as_deref(), refused.steps[2].detail.as_str()), (true, None, "Installing: the models…"));
+        assert_eq!((refused.steps[3].busy, refused.steps[3].button.as_deref(), refused.steps[3].detail.as_str()), (true, None, "Installing: the models…"));
 
         // Everything in place and something said: it can be scored now, without the night.
         let ready = Ready { microphone: MicAccess::Allowed, missing: None, login: &on, clips: 3, ..new };
         let done = nothing_scored_page(&ready).setup.unwrap();
-        assert_eq!(state(&done), [(None, None), (Some(true), None), (Some(true), None), (Some(true), None), (Some(true), Some("Score Now".into()))]);
-        assert_eq!(done.steps[4].detail, "3 clips waiting to be scored.");
+        assert_eq!(
+            state(&done),
+            [(None, None), (Some(true), None), (Some(true), None), (Some(true), None), (Some(true), None), (Some(true), Some("Score Now".into()))]
+        );
+        assert_eq!(done.steps[5].detail, "3 clips waiting to be scored.");
         // macOS may want the person's word in System Settings before it opens the app at login.
         let asked = nothing_scored_page(&Ready { login: &Login::Waiting, ..ready }).setup.unwrap();
-        assert_eq!((asked.steps[3].done, asked.steps[3].button.as_deref()), (Some(false), None));
-        assert!(asked.steps[3].detail.contains("Login Items"), "{}", asked.steps[3].detail);
+        assert_eq!((asked.steps[4].done, asked.steps[4].button.as_deref()), (Some(false), None));
+        assert!(asked.steps[4].detail.contains("Login Items"), "{}", asked.steps[4].detail);
         // Clips with no engines yet wait for the install, and say so by having no button.
         let waiting = nothing_scored_page(&Ready { clips: 1, ..new }).setup.unwrap();
-        assert_eq!((waiting.steps[4].done, waiting.steps[4].button.as_deref()), (Some(true), None));
+        assert_eq!((waiting.steps[5].done, waiting.steps[5].button.as_deref()), (Some(true), None));
 
         // One who chose another language is told that what they had is kept, and is not set up again.
         let switched = nothing_scored_page(&Ready { language: Language::Russian, kept: &[ENGLISH, Language::Russian], ..ready });

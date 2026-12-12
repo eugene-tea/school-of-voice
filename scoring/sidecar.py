@@ -9,7 +9,9 @@ nothing here decides what a result means: that is the app's side.
 Requests:
   {"op": "hello"}
   {"op": "prepare", "whisper_model": "small"}         downloads what is missing; the only
-                                                       request that may use the network
+                                                       request that may use the network.
+                                                       "whisper_from" names a copy of the model
+                                                       found on this machine, to start from
   {"op": "transcribe", "wav": "/path.wav", "model": "small", "languages": ["en"]}
   {"op": "score", "wav": "/path.wav", "text": "what was said", "language": "en"}
 A language is its ISO 639-1 code. The transcriber names the language of any recording, and
@@ -171,6 +173,42 @@ def drop_other_whisper_models(name):
         cache.delete_revisions(*others).execute()
 
 
+def seed_whisper(found):
+    """Starts the transcriber's model from a copy another program downloaded.
+
+    The copy goes into the app's folder like any other model, so deleting that folder still
+    removes everything, and the other program's copy is left as it is. The library then
+    looks the model up at its source and fetches whatever the copy lacks.
+    """
+    import shutil
+    import subprocess
+
+    def clone(source, target, tree=False):
+        # A clone where the file system makes them: no second gigabyte on the disk.
+        flags = "-Rc" if tree else "-c"
+        if subprocess.run(["cp", flags, source, target], capture_output=True).returncode != 0:
+            if tree:
+                shutil.rmtree(target, ignore_errors=True)
+                shutil.copytree(source, target, symlinks=True)
+            else:
+                shutil.copyfile(source, target)
+
+    target = os.path.join(WHISPER_DIR, os.path.basename(os.path.normpath(found)))
+    if os.path.exists(target) or not os.path.isdir(found):
+        return
+    os.makedirs(WHISPER_DIR, exist_ok=True)
+    clone(found, target, tree=True)
+    # A cache keeps its large files in a place of its own beside the models and links to
+    # them: a link copied as a link points nowhere here, so the file itself is brought over.
+    blobs = os.path.join(found, "blobs")
+    for name in os.listdir(blobs) if os.path.isdir(blobs) else []:
+        source, copied = os.path.join(blobs, name), os.path.join(target, "blobs", name)
+        if os.path.islink(source) and os.path.isfile(source):
+            if os.path.lexists(copied):
+                os.remove(copied)
+            clone(os.path.realpath(source), copied)
+
+
 def hello(_request):
     return {
         "python": sys.version.split()[0],
@@ -185,6 +223,8 @@ def prepare(request):
     if not ONLINE:
         raise RuntimeError("prepare needs SOV_ALLOW_NETWORK=1")
     name = field(request, "whisper_model")
+    if request.get("whisper_from") and not whisper_cached(name):
+        seed_whisper(request["whisper_from"])
     whisper(name)
     # The model is the same for every language, so the first one fetches it for all.
     scorer("en")

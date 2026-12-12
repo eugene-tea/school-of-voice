@@ -563,7 +563,7 @@ define_class!(
                 Some(StepKind::Engines) => install(),
                 Some(StepKind::Login) => crate::app::open_at_login(),
                 Some(StepKind::Recording) => score_now(),
-                Some(StepKind::Language) | None => {}
+                Some(StepKind::Language | StepKind::Transcriber) | None => {}
             }
         }
 
@@ -810,6 +810,7 @@ fn page_now(state: &State) -> Page {
                 microphone: crate::mic_access::status(),
                 scorer: state.settings.scorer,
                 missing: engines::missing(&state.settings),
+                whisper_found: engines::found_whisper(&state.settings).is_some(),
                 work: &state.work,
                 login: &crate::login_item::status(),
                 clips: state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings)),

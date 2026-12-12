@@ -167,7 +167,10 @@ checked with the Mac's own voices and not yet with people learning them.
 
 Neither is part of the app. **Install**, in Settings or at the foot of the report's
 sidebar, puts the transcriber and Pronunciada, with a Python of their own, into the data
-folder (about 1.9 GB) from a lock file that pins the version and checksum of every package.
+folder from a lock file that pins the version and checksum of every package: Whisper's
+model is 1.5 GB, Pronunciada with its Python 0.4 GB. If another program on the Mac has
+already downloaded the same Whisper model in the form this transcriber reads, the install
+starts from a copy of it and downloads only what is missing.
 OpenPronounce is a second download of about 2.3 GB, offered the same way once it is chosen.
 Because it is under the AGPL it is never built into the app or shipped with it: it comes
 from the Python package index to your Mac and runs there as a program of its own.

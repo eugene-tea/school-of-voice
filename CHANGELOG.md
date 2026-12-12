@@ -26,8 +26,10 @@ work.
   engines to choose between, Pronunciada and OpenPronounce. A run that starts as the Mac
   wakes waits while you are being recorded, and goes on between your dictations; the two
   engines' models are never in memory together. The engines are downloaded when
-  you press **Install**, about 1.9 GB (OpenPronounce 2.3 GB more), and that step needs uv
-  on the Mac. Each number is kept with the engine that gave it: after a change of engine
+  you press **Install**: Whisper, which writes down what you said (1.5 GB), and
+  Pronunciada, which scores it (0.4 GB); OpenPronounce is 2.3 GB more. A Whisper model that
+  another program already downloaded in the same form is used, and not downloaded again.
+  The install needs uv on the Mac. Each number is kept with the engine that gave it: after a change of engine
   the report goes on showing the other one's, under its name, until the new one has its
   own.
 - **Seven languages, one at a time.** Settings has the language you practise: English,

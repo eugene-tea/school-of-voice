@@ -244,6 +244,7 @@ impl App {
                 drive: self.drive.clone(),
                 login: self.login.clone(),
                 apps: crate::apps::listed(&self.settings.rules),
+                whisper_found: crate::engines::found_whisper(&self.settings).is_some(),
             },
         )
     }

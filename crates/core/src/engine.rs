@@ -361,6 +361,42 @@ pub struct Launch {
     pub online: bool,
     /// Shows what the process prints (download progress), for a run in a terminal.
     pub show_output: bool,
+    /// For an install: a copy of the transcriber's model found on this machine
+    /// ([`find_whisper`]), to start from in place of downloading it.
+    pub whisper_from: Option<PathBuf>,
+}
+
+/// A copy of the transcriber's model that another program on this machine downloaded, in
+/// the form the transcriber reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundModel {
+    /// The model's folder in that program's cache.
+    pub dir: PathBuf,
+    pub bytes: u64,
+}
+
+/// Looks in `hubs` for the transcriber's model `name`: the caches its library and others
+/// like it keep, a folder for each model, named after where it came from. A model for
+/// another transcriber (whisper.cpp, MLX, Core ML, the original) is another form of the
+/// same weights and cannot be read: only one made for this transcriber counts, and only
+/// when its weights are whole.
+pub fn find_whisper(name: &str, hubs: &[PathBuf]) -> Option<FoundModel> {
+    let wanted = format!("--faster-whisper-{name}");
+    for hub in hubs {
+        let models = std::fs::read_dir(hub).into_iter().flatten().flatten().map(|entry| entry.path());
+        for dir in models.filter(|dir| dir.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("models--") && name.ends_with(&wanted))) {
+            let snapshots = std::fs::read_dir(dir.join("snapshots")).into_iter().flatten().flatten();
+            // The weights by the name the snapshot has them under: a link into the blobs.
+            let whole = snapshots.filter_map(|snapshot| std::fs::metadata(snapshot.path().join("model.bin")).ok()).any(|weights| weights.len() > 0);
+            if whole {
+                let blobs = std::fs::read_dir(dir.join("blobs")).into_iter().flatten().flatten();
+                // A cache may keep a large file elsewhere and link to it: the file's size, not the link's.
+                let bytes = blobs.filter_map(|blob| std::fs::metadata(blob.path()).ok()).map(|blob| blob.len()).sum();
+                return Some(FoundModel { dir, bytes });
+            }
+        }
+    }
+    None
 }
 
 /// Builds the Python environment from the lock and downloads the models, into
@@ -371,7 +407,8 @@ pub fn install(paths: &EnginePaths, uv: &Path, launch: &Launch, say: &mut dyn Fn
     sync(paths, uv, launch)?;
 
     say("the models");
-    let (prepared, hello) = prepare(paths, launch, json!({"op": "prepare", "whisper_model": launch.whisper_model}))?;
+    let request = json!({"op": "prepare", "whisper_model": launch.whisper_model, "whisper_from": launch.whisper_from});
+    let (prepared, hello) = prepare(paths, launch, request)?;
     let installed = Installed {
         python: text(&hello, "python"),
         pronunciada: text(&hello, "pronunciada"),
@@ -703,5 +740,29 @@ mod tests {
         let heard: Vec<_> = scored.words[0].phones.iter().map(|phone| phone.heard.as_deref()).collect();
         assert_eq!(heard, [Some("d"), None, Some("")]);
         assert_eq!(scored.words[0].stress_prob, None);
+    }
+
+    #[test]
+    fn a_model_another_program_downloaded_is_found_only_in_the_form_the_transcriber_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = dir.path().join("hub");
+        let model = |folder: &str, weights: &[u8]| {
+            let at = hub.join(folder);
+            std::fs::create_dir_all(at.join("snapshots").join("abc")).unwrap();
+            std::fs::create_dir_all(at.join("blobs")).unwrap();
+            std::fs::write(at.join("blobs").join("b1"), weights).unwrap();
+            std::fs::write(at.join("snapshots").join("abc").join("model.bin"), weights).unwrap();
+            at
+        };
+        // The same weights for another transcriber, and a download of ours that was cut short.
+        model("models--mlx-community--whisper-large-v3-turbo", b"weights");
+        model("models--someone--faster-whisper-small", b"");
+        let hubs = [dir.path().join("no such folder"), hub.clone()];
+        assert_eq!(find_whisper("large-v3-turbo", &hubs), None);
+        assert_eq!(find_whisper("small", &hubs), None, "weights that are not whole are no model");
+
+        let ours = model("models--mobiuslabsgmbh--faster-whisper-large-v3-turbo", b"weights");
+        assert_eq!(find_whisper("large-v3-turbo", &hubs), Some(FoundModel { dir: ours, bytes: 7 }));
+        assert_eq!(find_whisper("large-v3", &hubs), None, "another size is another model");
     }
 }
