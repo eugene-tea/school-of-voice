@@ -84,12 +84,16 @@ work.
   says the same in words, and has the pauses (which Settings can take out), **Open School
   of Voice**, **Settings…** and **About School of Voice**. **Show in the Dock** adds a Dock
   icon and the app's menus.
-- **Settings**, a window of three panes: how long recordings are kept, when the day's
+- **Settings**, a window of four panes: how long recordings are kept, when the day's
   speech is scored, in which language and by which engine, and whether the app opens at
-  login; the
-  microphone and meetings, with the apps you are recorded in while dictating, the ones
-  where your side of a meeting is recorded, and the ones where nothing ever is, each by
-  name; the history and its copy.
+  login; the microphone and meetings; the apps; the history and its copy.
+- **The apps you are recorded in**, listed as System Settings lists apps under Privacy:
+  the ones on this Mac, each with its icon, a line on how it is recorded (while it has the
+  microphone, as your side of meetings on headphones, or never) and a switch. An app that
+  had the microphone and was not recorded is listed too, with how often. Turning on an app
+  the list does not know asks whether you dictate in it or talk with other people, and in
+  the second case only your own voice is recorded, on headphones. **Add App…** takes any
+  app on the Mac.
 - **A week, three at most.** Clips, transcripts, scores and the recordings of best tries
   are deleted after 7 days; Settings can shorten that, or lengthen it to two or three
   weeks. The data folder is kept out of backups.

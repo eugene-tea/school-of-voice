@@ -257,6 +257,11 @@ impl AppRules {
         self.choices.iter().filter(|(pattern, _)| matches(pattern, id)).map(|(_, role)| *role).min().or_else(|| built_in(id))
     }
 
+    /// The role the lists the app comes with give `id`, whatever a person chose.
+    pub fn own_role(id: &str) -> Option<Role> {
+        built_in(id)
+    }
+
     /// Gives `id` (a bundle ID or a pattern) the role a person chose for it. Choosing what
     /// the lists say anyway keeps nothing.
     pub fn choose(&mut self, id: &str, role: Role) {

@@ -243,6 +243,7 @@ impl App {
                 install: self.install.clone(),
                 drive: self.drive.clone(),
                 login: self.login.clone(),
+                apps: crate::apps::listed(&self.settings.rules),
             },
         )
     }
@@ -313,6 +314,7 @@ impl App {
     fn on_settings_change(&mut self, change: Change) {
         if change == Change::Looked {
             self.look();
+            crate::apps::refresh();
         } else if change == Change::Install {
             tracing::info!("an install was asked for in Settings");
             self.install_engines();
@@ -449,6 +451,8 @@ impl App {
             MenuAction::About => crate::about::show(self.mtm),
             MenuAction::OpenSettings => {
                 self.look();
+                // Which apps are on this Mac is looked at when the window is asked for.
+                crate::apps::refresh();
                 settings_window::show(self.mtm, self.settings_values(), |change| {
                     with_app(|app| app.on_settings_change(change));
                 });

@@ -28,15 +28,18 @@ use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSBackingStoreType, NSColor, NSDatePicker, NSDatePickerElementFlags,
-    NSDatePickerStyle, NSImage, NSPopUpButton, NSSwitch, NSTextField, NSToolbar, NSToolbarDelegate,
+    NSDatePickerStyle, NSImage, NSModalResponseOK, NSOpenPanel, NSPopUpButton, NSScrollView, NSSwitch, NSTextField, NSToolbar,
+    NSToolbarDelegate,
     NSToolbarDisplayMode, NSToolbarItem, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSDate, NSNotification, NSObject, NSPoint, NSRect, NSSize, NSString,
-    NSTimeZone,
+    NSTimeZone, NSURL,
 };
 use sov_core::engine::ScorerKind;
-use sov_core::policy::Places;
+use sov_core::policy::Role;
+
+use crate::apps::AppRow;
 use sov_core::{Language, Scoring};
 use sov_core::settings::parse_clock;
 use sov_core::Settings;
@@ -55,17 +58,19 @@ pub enum Pane {
     #[default]
     General,
     Audio,
+    Apps,
     Progress,
 }
 
 impl Pane {
-    pub const ALL: [Pane; 3] = [Pane::General, Pane::Audio, Pane::Progress];
+    pub const ALL: [Pane; 4] = [Pane::General, Pane::Audio, Pane::Apps, Pane::Progress];
 
     /// Its toolbar item identifier.
     pub fn id(self) -> &'static str {
         match self {
             Pane::General => "general",
             Pane::Audio => "audio",
+            Pane::Apps => "apps",
             Pane::Progress => "progress",
         }
     }
@@ -79,6 +84,7 @@ impl Pane {
         match self {
             Pane::General => "General",
             Pane::Audio => "Audio",
+            Pane::Apps => "Apps",
             Pane::Progress => "Progress",
         }
     }
@@ -88,6 +94,7 @@ impl Pane {
         match self {
             Pane::General => "gearshape",
             Pane::Audio => "mic",
+            Pane::Apps => "square.grid.2x2",
             Pane::Progress => "chart.line.uptrend.xyaxis",
         }
     }
@@ -144,8 +151,8 @@ pub struct SettingsValues {
     pub dock: bool,
     /// Whether the menu bar item's menu offers to pause.
     pub pauses: bool,
-    /// Where the rules have a person recorded and where never, by name.
-    pub places: Places,
+    /// The apps on this Mac that the capture has a role for, or that were not recorded.
+    pub apps: Vec<AppRow>,
     /// Whether a history of words is kept, and whether a copy of it goes to iCloud Drive.
     pub history: bool,
     pub copy: bool,
@@ -164,6 +171,8 @@ struct Shape<'a> {
     drive: &'a Drive,
     copy: bool,
     login: (&'static str, bool),
+    apps: &'a [AppRow],
+    meetings: bool,
 }
 
 /// What stands between the history and its copy in iCloud Drive.
@@ -186,6 +195,8 @@ pub struct Outside {
     pub install: Install,
     pub drive: Drive,
     pub login: Login,
+    /// The apps on this Mac as the Apps pane lists them.
+    pub apps: Vec<AppRow>,
 }
 
 
@@ -198,7 +209,7 @@ impl SettingsValues {
         output: Option<&SoundOutput>,
         outside: Outside,
     ) -> Self {
-        let Outside { missing, install, drive, login } = outside;
+        let Outside { missing, install, drive, login, apps } = outside;
         Self {
             running,
             microphones,
@@ -210,7 +221,7 @@ impl SettingsValues {
             missing,
             install,
             meetings: settings.record_meetings,
-            places: settings.rules.places(),
+            apps,
             output: output
                 .map(|output| Output { name: output.name.clone(), headphones: settings.is_headphones(output) }),
             login,
@@ -239,6 +250,8 @@ impl SettingsValues {
                 Login::Waiting => ("waiting", true),
                 Login::Problem(_) => ("problem", true),
             },
+            apps: &self.apps,
+            meetings: self.meetings,
         }
     }
 }
@@ -312,6 +325,8 @@ pub enum Change {
     /// Install what the engine chosen needs. Changes no setting.
     Install,
     Meetings(bool),
+    /// What the app with this bundle ID is to the capture from now on.
+    App(String, Role),
     /// Where the sound goes now is headphones, or is not.
     Headphones(bool),
     /// Have macOS start the app at login, or no longer. Changes no setting: macOS keeps it.
@@ -340,6 +355,7 @@ impl Change {
             Change::Scorer(_) => "scoring engine",
             Change::Install => "install",
             Change::Meetings(_) => "meetings",
+            Change::App(..) => "an app's role",
             Change::Headphones(_) => "headphones",
             Change::Login(_) => "open at login",
             Change::Dock(_) => "dock",
@@ -376,6 +392,7 @@ impl Change {
             }
             Change::Scorer(scorer) => settings.scorer = *scorer,
             Change::Meetings(on) => settings.record_meetings = *on,
+            Change::App(id, role) => settings.rules.choose(id, *role),
             Change::Headphones(headphones) => {
                 if let Some(output) = output {
                     settings.say_headphones(output, *headphones);
@@ -401,6 +418,9 @@ mod tag {
     pub const RECORDINGS: isize = 14;
     pub const LOGIN: isize = 15;
     pub const LANGUAGE: isize = 16;
+    pub const ADD_APP: isize = 17;
+    /// The switch of the app in this row of the list is `APP` and its row.
+    pub const APP: isize = 1000;
     /// The toolbar items: `PANE + n` for the nth pane.
     pub const PANE: isize = 100;
 }
@@ -541,34 +561,54 @@ pub fn clock_of(seconds: f64) -> (u32, u32) {
 const MEETINGS_DETAIL: &str = "Your microphone only, in a browser, Zoom, Teams, Webex or Slack, and only while the \
                                sound is on headphones: on speakers the microphone would hear the others. FaceTime, \
                                phone calls and calls in messengers are never recorded.";
-/// What the three rows of where a person is recorded say: with dictation, as a meeting,
-/// and never.
-pub fn places_details(places: &Places) -> [String; 3] {
-    let listed = |names: &[String]| names.join(", ");
-    [
-        format!(
-            "Whenever one of these has the microphone: {}. And whatever you dictate with {}, in any app but the ones \
-             below.",
-            listed(&places.dictation),
-            listed(&places.tools)
-        ),
-        format!(
-            "Your own voice in {}, while the sound is on headphones and Record my side of meetings is on. Otherwise \
-             nothing in them is recorded.",
-            listed(&places.meetings)
-        ),
-        format!(
-            "{}. And any other app that opens the microphone itself: it is on none of these lists, so nothing is \
-             recorded while it does.",
-            sentence_start(&listed(&places.never))
-        ),
-    ]
+/// What an app's row says under its name: how it is recorded, or that it was not.
+pub fn app_detail(row: &AppRow, meetings: bool) -> String {
+    match (row.role, row.unrecorded) {
+        (Some(Role::Dictation), _) => "Recorded while it has the microphone".to_owned(),
+        (Some(Role::Tool), _) => "A dictation tool: recorded in whatever app you dictate into".to_owned(),
+        (Some(Role::Meeting), _) if meetings => "Your side of meetings, on headphones only".to_owned(),
+        (Some(Role::Meeting), _) => "Your side of meetings, once Record my side of meetings is on".to_owned(),
+        (Some(Role::Never), _) => "Never recorded".to_owned(),
+        (None, 1) => "Had the microphone once this week and was not recorded".to_owned(),
+        (None, times) => format!("Had the microphone {times} times this week and was not recorded"),
+    }
 }
 
-/// `text` with its first letter a capital: a list that opens a sentence.
-fn sentence_start(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+/// The pane of the apps: the ones on this Mac that the capture knows or met, each with its
+/// switch, as System Settings lists apps under Privacy.
+fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> (Form, Vec<Retained<NSSwitch>>) {
+    let mut form = Form::new(mtm, WIDTH);
+    let mut switches = Vec::new();
+    let mut rows = Vec::new();
+    if !values.running {
+        rows.push(stopped_row());
+    }
+    for (index, app) in values.apps.iter().enumerate() {
+        let switch = form::switch(mtm, app.is_on(), target, tag::APP + index as isize);
+        switch.setEnabled(values.running);
+        let mut row = Row::new(&app.name, Some(view(&switch))).detail(app_detail(app, values.meetings));
+        if let Some(path) = &app.path {
+            row = row.icon(crate::apps::icon(path));
+        }
+        rows.push(row);
+        switches.push(switch);
+    }
+    if values.apps.is_empty() {
+        rows.push(Row::new("No app that School of Voice knows is on this Mac", None));
+    }
+    form.group(rows);
+    let add = form::button(mtm, "Add App…", target, tag::ADD_APP);
+    add.setEnabled(values.running);
+    form.group(vec![
+        Row::new("Another app", Some(view(&add)))
+            .detail("An app that is not listed is not recorded while it has the microphone: it may be a call."),
+    ]);
+    form.footnote(
+        "What you dictate with the dictation of macOS, or with a dictation tool that is on, is recorded in any app \
+         but one that is never recorded. Apps that are not on this Mac are not listed.",
+        None,
+    );
+    (form, switches)
 }
 
 const HEADPHONES_DETAIL: &str = "The sound goes there now. Turn this on for something worn on the ears that macOS \
@@ -603,6 +643,8 @@ struct Controls {
     microphone: Retained<NSPopUpButton>,
     retention: Retained<NSPopUpButton>,
     nightly: Retained<NSDatePicker>,
+    /// The switches of the apps, in the order of the list.
+    apps: Vec<Retained<NSSwitch>>,
     language: Retained<NSPopUpButton>,
     scorer: Retained<NSPopUpButton>,
     meetings: Retained<NSSwitch>,
@@ -767,6 +809,24 @@ fn clicked(tag: isize) {
         DispatchQueue::main().exec_async(move || select(pane, true));
         return;
     }
+    // After the click, outside every borrow: the questions run the event loop.
+    if tag == tag::ADD_APP {
+        DispatchQueue::main().exec_async(|| {
+            if let Some(mtm) = MainThreadMarker::new() {
+                add_app(mtm);
+            }
+        });
+        return;
+    }
+    if let Some(index) = tag.checked_sub(tag::APP).and_then(|index| usize::try_from(index).ok()) {
+        let row = OPEN.with(|open| open.borrow().as_ref().and_then(|open| open.shown.apps.get(index).cloned()));
+        DispatchQueue::main().exec_async(move || {
+            if let (Some(row), Some(mtm)) = (row, MainThreadMarker::new()) {
+                toggle_app(mtm, &row, index);
+            }
+        });
+        return;
+    }
     let change = OPEN.with(|open| open.borrow().as_ref().and_then(|open| change_for(open, tag)));
     match change {
         // After the click, outside every borrow: the question runs the event loop.
@@ -781,6 +841,87 @@ fn clicked(tag: isize) {
 }
 
 /// Asks before the history goes: it cannot be brought back.
+/// What the app's switch was turned to. Off is never. On is what the lists say of the app,
+/// where they have it recorded; for an app they do not know, or know as one for calls, the
+/// person says what they do in it, since that decides whether other people would be heard.
+fn toggle_app(mtm: MainThreadMarker, row: &AppRow, index: usize) {
+    let role = if row.is_on() {
+        Some(Role::Never)
+    } else {
+        match sov_core::policy::AppRules::own_role(&row.bundle_id) {
+            Some(Role::Never) => ask_role(mtm, &row.name, true),
+            Some(own) => Some(own),
+            None => ask_role(mtm, &row.name, false),
+        }
+    };
+    match role {
+        Some(role) => deliver(Change::App(row.bundle_id.clone(), role)),
+        // Nothing was chosen: the switch goes back to where it was.
+        None => OPEN.with(|open| {
+            if let Some(switch) = open.borrow().as_ref().and_then(|open| open.controls.apps.get(index).cloned()) {
+                form::set_switch(&switch, row.is_on());
+            }
+        }),
+    }
+}
+
+/// Asks what a person does in an app, which decides how it is recorded. `calls`: the app
+/// is one for calls, and can only be recorded as a meeting place.
+fn ask_role(mtm: MainThreadMarker, name: &str, calls: bool) -> Option<Role> {
+    let (message, text, answers) = role_question(name, calls);
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(&message));
+    alert.setInformativeText(&NSString::from_str(&text));
+    for (title, _) in &answers {
+        alert.addButtonWithTitle(&NSString::from_str(title));
+    }
+    alert.addButtonWithTitle(&NSString::from_str("Cancel"));
+    let pressed = usize::try_from(alert.runModal() - NSAlertFirstButtonReturn).ok()?;
+    answers.get(pressed).map(|(_, role)| *role)
+}
+
+/// The words of that question, and the role each answer stands for.
+fn role_question(name: &str, calls: bool) -> (String, String, Vec<(&'static str, Role)>) {
+    if calls {
+        (
+            format!("Record your side of calls in {name}?"),
+            format!(
+                "{name} is for calls, where other people speak. Only your own voice is recorded, and only while the \
+                 sound is on headphones."
+            ),
+            vec![("Record on Headphones", Role::Meeting)],
+        )
+    } else {
+        (
+            format!("What do you do in {name}?"),
+            "If you dictate or talk to the app itself, School of Voice records while it has the microphone. If you \
+             talk with other people in it, only your own voice is recorded, and only while the sound is on headphones."
+                .to_owned(),
+            vec![("I Dictate in It", Role::Dictation), ("I Talk with Others", Role::Meeting)],
+        )
+    }
+}
+
+/// Has a person pick an app from the Mac to be recorded in, and asks what they do in it.
+fn add_app(mtm: MainThreadMarker) {
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseFiles(true);
+    panel.setCanChooseDirectories(false);
+    panel.setAllowsMultipleSelection(false);
+    panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str("/Applications"))));
+    panel.setPrompt(Some(&NSString::from_str("Add")));
+    panel.setMessage(Some(&NSString::from_str("Choose an app to be recorded in.")));
+    if panel.runModal() != NSModalResponseOK {
+        return;
+    }
+    let chosen = panel.URL().and_then(|url| url.path()).and_then(|path| crate::apps::at(std::path::Path::new(&path.to_string())));
+    let Some(app) = chosen else { return };
+    let calls = sov_core::policy::AppRules::own_role(&app.bundle_id) == Some(Role::Never);
+    if let Some(role) = ask_role(mtm, &app.name, calls) {
+        deliver(Change::App(app.bundle_id, role));
+    }
+}
+
 fn confirm_clear(mtm: MainThreadMarker) -> bool {
     let copy = OPEN.with(|open| open.borrow().as_ref().is_some_and(|open| open.shown.copy));
     let alert = NSAlert::new(mtm);
@@ -987,13 +1128,7 @@ fn audio(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
     form.group(rows);
     let longest = NOW_LINES.iter().max_by_key(|line| line.len()).copied();
     let now = form.footnote(now_line(values.meetings, values.output.as_ref()), longest);
-    // Read, not set: a person is to see where they are recorded and where never.
-    let [dictation, meeting, never] = places_details(&values.places);
-    form.group(vec![
-        Row::new("Recorded with dictation", None).detail(&dictation),
-        Row::new("Recorded as meetings", None).detail(&meeting),
-        Row::new("Never recorded", None).detail(&never),
-    ]);
+    form.footnote("Which apps you are recorded in is under Apps.", None);
     (form, microphone, meetings, headphones, now)
 }
 
@@ -1006,11 +1141,35 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
     let (general_form, retention, nightly, language, scorer, [login, dock, pauses]) = general(mtm, values, target);
     let (audio_form, microphone, meetings, headphones, now) = audio(mtm, values, target);
     let (progress_form, history, copy) = progress(mtm, values, target);
-    let panes =
-        vec![pane(Pane::General, general_form), pane(Pane::Audio, audio_form), pane(Pane::Progress, progress_form)];
-    let controls =
-        Controls { microphone, retention, nightly, language, scorer, meetings, headphones, now, login, dock, pauses, history, copy };
+    let (apps_form, apps) = apps_pane(mtm, values, target);
+    let panes = vec![
+        pane(Pane::General, general_form),
+        pane(Pane::Audio, audio_form),
+        scrolling(mtm, Pane::Apps, apps_form),
+        pane(Pane::Progress, progress_form),
+    ];
+    let controls = Controls {
+        microphone, retention, nightly, language, scorer, meetings, headphones, now, login, dock, pauses, history, copy, apps,
+    };
     (panes, controls)
+}
+
+/// The tallest a pane is: a longer one scrolls, as a list of apps does in System Settings.
+const TALLEST: f64 = 560.0;
+
+/// A pane whose form scrolls when it is longer than [`TALLEST`].
+fn scrolling(mtm: MainThreadMarker, pane: Pane, form: Form) -> PaneView {
+    let (view, height) = form.finish();
+    if height <= TALLEST {
+        return PaneView { pane, view: view.into_super(), height };
+    }
+    let scroll = NSScrollView::new(mtm);
+    scroll.setHasVerticalScroller(true);
+    scroll.setAutohidesScrollers(true);
+    scroll.setDrawsBackground(false);
+    scroll.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, TALLEST)));
+    scroll.setDocumentView(Some(&view));
+    PaneView { pane, view: Retained::into_super(scroll), height: TALLEST }
 }
 
 /// Opens the window (or brings it to the front) with `values`; each change a person makes
@@ -1233,15 +1392,34 @@ mod tests {
     }
 
     #[test]
-    fn the_audio_pane_says_where_a_person_is_recorded_and_where_never() {
-        let [dictation, meeting, never] = places_details(&values().places);
-        assert!(dictation.starts_with("Whenever one of these has the microphone: Visual Studio Code, ") && dictation.contains("Claude."), "{dictation}");
-        // A dictation tool is recorded in whatever app is in front, not in the listed ones alone.
-        assert!(dictation.ends_with("with macOS Dictation, Superwhisper, Wispr Flow, MacWhisper, VoiceInk, in any app but the ones below."), "{dictation}");
-        assert!(meeting.starts_with("Your own voice in Zoom, Microsoft Teams, Slack, Webex, Safari, "), "{meeting}");
-        assert!(meeting.contains("on headphones") && !meeting.contains("FaceTime"), "{meeting}");
-        assert!(never.starts_with("FaceTime, phone calls, Discord, Skype, WhatsApp, Telegram, Signal, Loom. And any other app that opens"), "{never}");
-        assert_eq!(sentence_start("phone calls, Skype"), "Phone calls, Skype");
+    fn an_apps_row_says_how_it_is_recorded_and_its_question_decides_headphones() {
+        let row = |role, unrecorded| AppRow { bundle_id: "com.example.App".into(), name: "App".into(), path: None, role, unrecorded };
+        assert_eq!(app_detail(&row(Some(Role::Dictation), 0), true), "Recorded while it has the microphone");
+        assert_eq!(app_detail(&row(Some(Role::Meeting), 0), true), "Your side of meetings, on headphones only");
+        assert!(app_detail(&row(Some(Role::Meeting), 0), false).ends_with("once Record my side of meetings is on"));
+        assert_eq!(app_detail(&row(Some(Role::Never), 4), true), "Never recorded");
+        assert_eq!(app_detail(&row(None, 1), true), "Had the microphone once this week and was not recorded");
+        assert_eq!(app_detail(&row(None, 3), true), "Had the microphone 3 times this week and was not recorded");
+        assert!(row(Some(Role::Tool), 0).is_on() && !row(None, 3).is_on() && !row(Some(Role::Never), 0).is_on());
+
+        // The call case: an app for calls can only become a meeting place, and an app nobody
+        // knows becomes one when the person talks with others in it. Neither answer records
+        // other people on speakers.
+        let (message, text, answers) = role_question("FaceTime", true);
+        assert_eq!((message.as_str(), answers), ("Record your side of calls in FaceTime?", vec![("Record on Headphones", Role::Meeting)]));
+        assert!(text.contains("only while the sound is on headphones"), "{text}");
+        let (message, _, answers) = role_question("ChatGPT", false);
+        assert_eq!(message, "What do you do in ChatGPT?");
+        assert_eq!(answers, [("I Dictate in It", Role::Dictation), ("I Talk with Others", Role::Meeting)]);
+
+        let mut settings = Settings::default();
+        Change::App("com.openai.chat".into(), Role::Dictation).apply_to(&mut settings, None);
+        Change::App("com.microsoft.VSCode".into(), Role::Never).apply_to(&mut settings, None);
+        assert!(settings.rules.allows("com.openai.chat") && settings.rules.blocks("com.microsoft.VSCode"));
+        // Turned on again, an app of the lists is the lists' again, and nothing is kept of the choice.
+        Change::App("com.microsoft.VSCode".into(), Role::Dictation).apply_to(&mut settings, None);
+        assert_eq!(settings.rules.choices.len(), 1);
+        assert_eq!(Change::App("com.openai.chat".into(), Role::Never).kind(), "an app's role", "the log names no app");
     }
 
     #[test]
@@ -1260,6 +1438,7 @@ mod tests {
             tag::HEADPHONES,
             tag::SCORER,
             tag::LANGUAGE,
+            tag::ADD_APP,
             tag::INSTALL,
             tag::DOCK,
             tag::HISTORY,

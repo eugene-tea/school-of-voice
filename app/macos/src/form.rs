@@ -16,8 +16,8 @@ use objc2::runtime::{AnyObject, Sel};
 use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSColor, NSControl, NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSFont,
-    NSLineBreakMode, NSMenuItem, NSPopUpButton, NSProgressIndicator, NSProgressIndicatorStyle, NSSwitch, NSTextField,
-    NSView,
+    NSImage, NSImageView, NSLineBreakMode, NSMenuItem, NSPopUpButton, NSProgressIndicator, NSProgressIndicatorStyle, NSSwitch,
+    NSTextField, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 
@@ -189,12 +189,20 @@ pub struct Row {
     pub detail_color: Option<Retained<NSColor>>,
     /// Controls at the trailing edge, left to right.
     pub trailing: Vec<Retained<NSView>>,
+    /// A picture before the title: an app's icon in a list of apps.
+    pub icon: Option<Retained<NSImage>>,
 }
 
 impl Row {
     /// A row with a title and one trailing control.
     pub fn new(title: &str, control: Option<Retained<NSView>>) -> Self {
-        Self { title: title.into(), detail: None, detail_color: None, trailing: control.into_iter().collect() }
+        Self { title: title.into(), detail: None, detail_color: None, trailing: control.into_iter().collect(), icon: None }
+    }
+
+    /// With a picture before the title.
+    pub fn icon(mut self, icon: Retained<NSImage>) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     /// With grey text under the title.
@@ -206,6 +214,9 @@ impl Row {
 
 /// Window edge to the rows' text and controls.
 pub const MARGIN: f64 = 32.0;
+/// An app's icon in a list of apps, as System Settings sizes it, and the room after it.
+const ICON: f64 = 26.0;
+const ICON_GAP: f64 = 10.0;
 /// Space above and below a row's title block.
 const PAD_Y: f64 = 9.0;
 /// A row's least height: a one-line title with a switch.
@@ -345,7 +356,10 @@ impl Form {
     }
 
     /// Lays one row out in `content` at `top`; returns its height.
-    fn row(&self, content: &FlippedView, row: Row, top: f64, width: f64) -> f64 {
+    fn row(&self, content: &FlippedView, row: Row, top: f64, full: f64) -> f64 {
+        // The text and the controls keep their layout, moved over by the picture's room.
+        let indent = if row.icon.is_some() { ICON + ICON_GAP } else { 0.0 };
+        let width = full - indent;
         let trailing: Vec<(f64, f64)> = row
             .trailing
             .iter()
@@ -366,14 +380,28 @@ impl Form {
         let sizes =
             RowSizes { trailing, title_h: height_of(&title, text_w), detail_h: detail.as_ref().map(|(_, h)| *h) };
         let at = row_layout(width, top, &sizes);
-        title.setFrame(at.title.rect());
+        let moved = |mut rect: NSRect| {
+            rect.origin.x += indent;
+            rect
+        };
+        if let Some(icon) = &row.icon {
+            let picture = NSImageView::imageViewWithImage(icon, self.mtm);
+            picture.setFrame(NSRect::new(NSPoint::new(0.0, top + (at.height - ICON) / 2.0), NSSize::new(ICON, ICON)));
+            // The name beside it says which app: the picture is not a stop for VoiceOver.
+            picture.setAccessibilityElement(false);
+            if let Some(cell) = picture.cell() {
+                cell.setAccessibilityElement(false);
+            }
+            content.addSubview(&picture);
+        }
+        title.setFrame(moved(at.title.rect()));
         content.addSubview(&title);
         if let (Some((detail, _)), Some(frame)) = (detail, at.detail) {
-            detail.setFrame(frame.rect());
+            detail.setFrame(moved(frame.rect()));
             content.addSubview(&detail);
         }
         for (control, frame) in row.trailing.iter().zip(&at.trailing) {
-            control.setFrame(frame.rect());
+            control.setFrame(moved(frame.rect()));
             content.addSubview(control);
             describe_control(control, &row.title, row.detail.as_deref());
         }

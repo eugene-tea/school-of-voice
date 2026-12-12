@@ -174,6 +174,14 @@ An app no list names that has the microphone, with nothing recorded, is noted
 of day), so that the report can say that it was not recorded and offer the choice. A
 system daemon has no app to name and is not noted. The notes go with the retention.
 
+Settings lists the apps as System Settings lists them under Privacy (`apps.rs`): the apps
+found in the folders apps are kept in that have a role, the ones that were not recorded,
+and the ones a person made a choice for, each with a switch. Helpers without a place in
+the Dock are left out. The folders are read when the window is opened or comes to the
+front, never while nobody looks. A switch turned on for an app the lists do not know, or
+know as one for calls, asks what the person does in it: that decides between dictation and
+a meeting place.
+
 The lists can be read as names (`AppRules::places`): the apps a person is recorded in with
 dictation, the dictation tools, the meeting places, and the apps where nothing ever is
 recorded. Settings shows them, read and not set: nobody can agree to being recorded in

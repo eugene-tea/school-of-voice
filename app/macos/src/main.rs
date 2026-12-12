@@ -8,6 +8,7 @@ compile_error!("this is the macOS app; other systems get an app of their own on 
 
 mod about;
 mod app;
+mod apps;
 mod chart;
 mod cli;
 mod engines;
