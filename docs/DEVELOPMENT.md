@@ -66,7 +66,8 @@ cargo run -p school-of-voice -- mic
   need not install 1.9 GB of its own.
 - `SCHOOL_OF_VOICE_UV=<file>`: the uv binary, when it is not on the PATH or in a usual place.
 - `SCHOOL_OF_VOICE_MUTE=1`: everything is played and said at no volume.
-- `SCHOOL_OF_VOICE_NO_PROMPT=1`: the app does not ask for the microphone at launch.
+- `SCHOOL_OF_VOICE_NO_PROMPT=1`: the app does not ask for the microphone at launch, and
+  does not open its window with the setup.
 - `RUST_LOG=debug`: more in the log.
 
 ## Tests

@@ -216,6 +216,31 @@ impl App {
         self.status_item.update(self.mtm, &self.state, now_ms(), app_name, clock);
     }
 
+    /// Opens the window of the reports, or brings it forward.
+    fn open_report(&self) {
+        // A change made in the window goes to the capture service, the one writer of the
+        // settings.
+        let save = |change: Box<dyn FnOnce(&mut Settings) + Send>| {
+            with_app(|app| {
+                if let Some(capture) = &app.capture {
+                    capture.send(capture::Command::UpdateSettings(change));
+                }
+            });
+        };
+        crate::report_window::show(self.mtm, Box::new(save));
+    }
+
+    /// Whether the window is to open by itself at this start, with what is left to set up.
+    fn setup_is_due(&self) -> bool {
+        // A database that cannot be read counts as scored: the window never opens by
+        // itself on a guess.
+        let scored = Db::open(&self.paths.db()).map_or(true, |db| {
+            let kept = sov_core::history::languages(&db).map_or(true, |kept| !kept.is_empty());
+            kept || sov_core::report::latest_date(&db, self.settings.language).map_or(true, |date| date.is_some())
+        });
+        crate::report_model::opens_at_launch(self.state.mic_access, crate::engines::missing(&self.settings), scored)
+    }
+
     /// Shows the folder of the recordings in the Finder.
     fn show_recordings(&self) {
         if let Some(path) = self.paths.clips_dir().to_str() {
@@ -437,18 +462,7 @@ impl App {
             }
             MenuAction::AllowMicrophone => ask_for_microphone(),
             MenuAction::OpenMicrophoneSettings => mic_access::open_settings(),
-            MenuAction::OpenReport => {
-                // A change made in the window goes to the capture service, the one writer of
-                // the settings.
-                let save = |change: Box<dyn FnOnce(&mut Settings) + Send>| {
-                    with_app(|app| {
-                        if let Some(capture) = &app.capture {
-                            capture.send(capture::Command::UpdateSettings(change));
-                        }
-                    });
-                };
-                crate::report_window::show(self.mtm, Box::new(save));
-            }
+            MenuAction::OpenReport => self.open_report(),
             MenuAction::About => crate::about::show(self.mtm),
             MenuAction::OpenSettings => {
                 self.look();
@@ -803,7 +817,9 @@ pub fn run() -> ExitCode {
     };
     show_in_dock(mtm, this.settings.show_in_dock);
     this.refresh();
-    let ask = this.state.mic_access == MicAccess::NotAsked && std::env::var_os(NO_PROMPT).is_none();
+    let quiet = std::env::var_os(NO_PROMPT).is_some();
+    let ask = this.state.mic_access == MicAccess::NotAsked && !quiet;
+    let setup_is_due = !quiet && this.setup_is_due();
     APP.with(|slot| *slot.borrow_mut() = Some(this));
 
     status_item::set_action_handler(move |action| {
@@ -813,6 +829,13 @@ pub fn run() -> ExitCode {
     });
     if ask {
         ask_for_microphone();
+    }
+    if setup_is_due {
+        // Once the run loop is going: a window ordered front before it is not brought forward.
+        on_main(|app| {
+            tracing::info!("the setup is not done: the window opens with it");
+            app.open_report();
+        });
     }
     schedule_nightly(nightly_time());
     // Once, at the start: the days scored before there was a history join it, then the

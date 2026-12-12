@@ -287,6 +287,8 @@ what works and what does not yet.
 
 macOS asks once for the **microphone**. Without it there is nothing to record. The app asks
 at its first launch, so the question does not come up in the middle of your dictation.
+The window opens with what is left to set up (the microphone, the engines) each time the
+app starts, until both are in place. After that a start shows the menu bar item only.
 macOS may ask once more, for iCloud Drive, when you turn the copy of the history on.
 
 ## Building it

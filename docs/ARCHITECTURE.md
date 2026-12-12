@@ -557,7 +557,12 @@ the one to work on marked, how that sound is made, and the sentences it was said
   `nothing_scored_page`): the language, the microphone, the engines, opening at login and a first recording,
   each with its state and one control. While that page is shown the foot of the sidebar
   says nothing, since the page has the same words and buttons; what went wrong is still
-  said there.
+  said there. The window opens by itself at a start of the app while that setup is not
+  done (`report_model::opens_at_launch`: the microphone is not allowed or an engine is
+  missing, and nothing is scored): a menu bar item alone gives someone who has just
+  opened the app no sign of what is left. With both in place, or with anything scored,
+  a start shows the menu bar item only: the window then holds a person's words, and
+  only they open it.
 - **Model**, beside the word, is the Mac's voice (`AVSpeechSynthesizer`) in the language
   practised: the best voice of its variety (American English, Brazilian Portuguese) the
   person has downloaded, else the system's.
@@ -676,7 +681,8 @@ change (the sound goes to another output, a microphone is plugged in).
   `SMAppService`), and a person can turn it off in System Settings too. So it is no
   setting: the switch shows what macOS says when the window comes to the front, a click
   asks macOS, and the row says in red when macOS waits for approval or refuses. Started at
-  login the app shows what any launch shows: the menu bar item, and no window.
+  login the app shows what any launch shows: the menu bar item, and no window once the
+  setup is done.
 - **Where the sound goes** reaches the window while it is open: the capture service says so
   when it changes (`Event::Output`), on the same notice from Core Audio that it acts on
   itself. Which microphones there are is read when the window comes to the front.

@@ -1330,6 +1330,15 @@ pub fn sound_page(habit: &SoundHabit, language: Language) -> Page {
 /// is where what has to be in place is listed.
 pub const SETUP_IS_UNDER_TODAY: &str = " The setup is under Today.";
 
+/// Whether the window opens by itself when the app starts: while the app cannot do its
+/// work (the microphone is not allowed, or an engine is missing) and nothing is scored
+/// yet. A menu-bar app shows nothing at its start otherwise, so someone who has just
+/// opened it would have no sign of what is left to do. Once anything is scored the
+/// window holds a person's own words and is opened only by them.
+pub fn opens_at_launch(microphone: MicAccess, missing: Option<Missing>, scored: bool) -> bool {
+    !scored && (microphone != MicAccess::Allowed || missing.is_some())
+}
+
 /// The day's page before anything is scored in the language practised. Someone who chose
 /// another language a moment ago is told that what they had is kept. Someone with no report
 /// yet gets what has to be in place for one, each with whether it is and the control that
@@ -2012,6 +2021,21 @@ pub fn footer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_opens_by_itself_only_while_the_setup_is_not_done() {
+        // The first start: macOS has not asked about the microphone and nothing is installed.
+        assert!(opens_at_launch(MicAccess::NotAsked, Some(Missing::Engines), false));
+        // One of the two is enough to leave the app unable to work.
+        assert!(opens_at_launch(MicAccess::Denied, None, false));
+        assert!(opens_at_launch(MicAccess::Allowed, Some(Missing::Engines), false));
+        assert!(opens_at_launch(MicAccess::Allowed, Some(Missing::Scorer(ScorerKind::OpenPronounce)), false));
+        // Set up, with the first night still to come: the menu bar alone.
+        assert!(!opens_at_launch(MicAccess::Allowed, None, false));
+        // With anything scored the window shows a person's words, and stays shut whatever
+        // has gone missing since.
+        assert!(!opens_at_launch(MicAccess::Denied, Some(Missing::Engines), true));
+    }
     use sov_core::Scoring;
 
     const ENGLISH: Language = Language::English;
