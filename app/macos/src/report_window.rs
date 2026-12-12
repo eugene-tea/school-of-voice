@@ -756,6 +756,11 @@ fn page_now(state: &State) -> Page {
                 if page.empty.is_none() {
                     page.speech = speech_of(state, standing);
                     page.words = words_of(state, standing);
+                } else if state.report.is_none() && state.db.as_ref().is_some_and(|db| history::languages(db).is_ok_and(|kept| kept.is_empty())) {
+                    // Someone with no report yet who came here first: the way to one is a row down.
+                    if let Some(empty) = &mut page.empty {
+                        empty.text.push_str(report_model::SETUP_IS_UNDER_TODAY);
+                    }
                 }
                 page
             }

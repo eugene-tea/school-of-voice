@@ -1294,6 +1294,10 @@ pub fn sound_page(habit: &SoundHabit, language: Language) -> Page {
     }
 }
 
+/// Said on the Summary of someone who has no report yet in any language: the day's page
+/// is where what has to be in place is listed.
+pub const SETUP_IS_UNDER_TODAY: &str = " What has to be in place for your first report is listed under Today.";
+
 /// The day's page before anything is scored in the language practised. Someone who chose
 /// another language a moment ago is told that what they had is kept. Someone with no report
 /// yet gets what has to be in place for one, each with whether it is and the control that
