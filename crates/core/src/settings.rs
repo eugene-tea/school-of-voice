@@ -61,6 +61,10 @@ pub struct Settings {
     /// Whether the menu bar item's menu offers to pause. A pause going on can be ended there
     /// either way.
     pub pause_in_menu: bool,
+    /// Whether the app asks, when its window is opened, if a newer version is out: the one
+    /// connection it makes that no click of that moment asked for, and it says nothing of
+    /// the person. A newer version is never downloaded or installed without a click.
+    pub check_for_updates: bool,
     /// Whether a word's numbers outlive its week (`history.rs`). Off: only counts that name
     /// no word are kept, and what was kept before stays until it is cleared.
     pub keep_history: bool,
@@ -100,6 +104,7 @@ impl Default for Settings {
             speakers: Vec::new(),
             show_in_dock: false,
             pause_in_menu: true,
+            check_for_updates: true,
             keep_history: true,
             history_copy: false,
             text_size: 0,

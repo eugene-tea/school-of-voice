@@ -99,6 +99,9 @@ struct Views {
     page: Retained<NSStackView>,
     foot: Retained<NSTextField>,
     action: Retained<NSButton>,
+    /// A newer version: the line that says so, and its button.
+    update: Retained<NSTextField>,
+    update_action: Retained<NSButton>,
 }
 
 struct State {
@@ -583,6 +586,11 @@ define_class!(
             }
         }
 
+        #[unsafe(method(updateAction:))]
+        fn update_action(&self, _sender: Option<&AnyObject>) {
+            crate::updates::act();
+        }
+
         #[unsafe(method(footAction:))]
         fn foot_action(&self, _sender: Option<&AnyObject>) {
             match with_state(|state| foot(state).1).flatten() {
@@ -906,6 +914,20 @@ fn show_foot() {
         views.action.setAccessibilityLabel(Some(&ns(&title)));
         views.action.setAccessibilityHelp((!line.is_empty()).then(|| ns(&line)).as_deref());
     }
+    let (line, action) = crate::updates::line(&crate::updates::state());
+    views.update.setStringValue(&ns(&line));
+    views.update.setHidden(line.is_empty());
+    views.update_action.setHidden(action.is_none());
+    if let Some((title, _)) = action {
+        views.update_action.setTitle(&ns(title));
+        views.update_action.setAccessibilityLabel(Some(&ns(title)));
+        views.update_action.setAccessibilityHelp(Some(&ns(&line)));
+    }
+}
+
+/// What there is to say about a newer version changed: an open window says it.
+pub fn update_changed() {
+    show_foot();
 }
 
 /// Builds the list again from what the state holds.
@@ -1598,6 +1620,13 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     below.setSpacing(8.0);
     below.addArrangedSubview(&foot);
     below.addArrangedSubview(&action);
+    // A newer version, under what the app itself has going on.
+    let update = text(mtm, "", 11.0, true);
+    update.setSelectable(false);
+    let update_action = button(mtm, &controller, "Update", None, sel!(updateAction:), "Update");
+    raised(&update_action, false);
+    below.addArrangedSubview(&update);
+    below.addArrangedSubview(&update_action);
 
     // A table gives itself the height of its rows and of the room it keeps round them,
     // whenever it lays them out. Held to a height by a constraint it takes its own back at
@@ -1726,7 +1755,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     let (smallest, largest) = sov_core::settings::TEXT_SIZES;
     text_size.setEnabled_forSegment(settings.text_size > smallest, 0);
     text_size.setEnabled_forSegment(settings.text_size < largest, 1);
-    let views = Views { window: window.clone(), head, head_height, table, nav, text: text_size, search, page, foot, action };
+    let views = Views { window: window.clone(), head, head_height, table, nav, text: text_size, search, page, foot, action, update, update_action };
     let state = State {
         paths,
         db,

@@ -116,6 +116,8 @@ define_class!(
             // An engine in the middle of a clip is not left to finish it alone.
             crate::engines::end_runs();
             tracing::info!("quit");
+            // Last: a quit made for a newer version starts the helper that puts it in.
+            crate::updates::leaving();
         }
     }
 );
@@ -171,6 +173,12 @@ define_class!(
             crate::about::show(self.mtm());
         }
 
+        // SAFETY: action signature `- (void)name:(id)sender`.
+        #[unsafe(method(checkForUpdates:))]
+        fn check_for_updates(&self, _sender: Option<&objc2::runtime::AnyObject>) {
+            with_app(|app| app.on_action(MenuAction::CheckForUpdates));
+        }
+
         /// What the menus ask of the report window; the item's tag says which.
         // SAFETY: action signature `- (void)name:(id)sender`.
         #[unsafe(method(reportCommand:))]
@@ -216,8 +224,15 @@ impl App {
         self.status_item.update(self.mtm, &self.state, now_ms(), app_name, clock);
     }
 
-    /// Opens the window of the reports, or brings it forward.
+    /// Opens the window of the reports, or brings it forward, for a person who asked. The
+    /// one moment a newer version is asked after unasked: they are looking.
     fn open_report(&self) {
+        self.show_report();
+        crate::updates::window_opened(self.settings.check_for_updates);
+    }
+
+    /// Opens the window of the reports, or brings it forward.
+    fn show_report(&self) {
         // A change made in the window goes to the capture service, the one writer of the
         // settings.
         let save = |change: Box<dyn FnOnce(&mut Settings) + Send>| {
@@ -402,8 +417,11 @@ impl App {
                 // A run that started by itself waits while the person is being recorded.
                 // Not while a blocked app has the microphone: a browser tab can hold it
                 // all day, and the run would never be done.
-                crate::engines::set_speaking(matches!(status, capture::Status::Recording { .. } | capture::Status::Meeting { .. }));
+                let speaking = matches!(status, capture::Status::Recording { .. } | capture::Status::Meeting { .. });
+                crate::engines::set_speaking(speaking);
                 self.state.status = Some(status);
+                // A newer version that waited for the recording to end goes in now.
+                crate::updates::recording(speaking);
             }
             Event::ClipSaved { clip } => {
                 tracing::info!(id = clip.id, ms = clip.duration_ms, app = ?clip.bundle_id, "clip kept");
@@ -463,6 +481,10 @@ impl App {
             MenuAction::AllowMicrophone => ask_for_microphone(),
             MenuAction::OpenMicrophoneSettings => mic_access::open_settings(),
             MenuAction::OpenReport => self.open_report(),
+            MenuAction::CheckForUpdates => {
+                crate::updates::check_now();
+                self.open_report();
+            }
             MenuAction::About => crate::about::show(self.mtm),
             MenuAction::OpenSettings => {
                 self.look();
@@ -533,6 +555,7 @@ fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, target: &MainMe
         "School of Voice",
         &[
             ours("About School of Voice", sel!(about:), ""),
+            ours("Check for Updates…", sel!(checkForUpdates:), ""),
             NSMenuItem::separatorItem(mtm),
             ours("Settings…", sel!(openSettings:), ","),
             NSMenuItem::separatorItem(mtm),
@@ -741,7 +764,7 @@ fn lock(paths: &DataPaths) -> Option<File> {
         .truncate(false)
         .write(true)
         .mode(0o600)
-        .open(paths.root().join(".lock"))
+        .open(paths.root().join(crate::updates::LOCK_FILE))
         .ok()?;
     // SAFETY: a valid descriptor; the lock goes when the file closes.
     (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(file)
@@ -819,7 +842,11 @@ pub fn run() -> ExitCode {
     this.refresh();
     let quiet = std::env::var_os(NO_PROMPT).is_some();
     let ask = this.state.mic_access == MicAccess::NotAsked && !quiet;
+    // A copy that quit to be replaced from a click in its window: the person gets it back.
+    let reopen = crate::updates::launched();
     let setup_is_due = !quiet && this.setup_is_due();
+    // The app is up: the lock says so to a helper that put this version in.
+    crate::updates::say_running(&this._lock);
     APP.with(|slot| *slot.borrow_mut() = Some(this));
 
     status_item::set_action_handler(move |action| {
@@ -830,11 +857,16 @@ pub fn run() -> ExitCode {
     if ask {
         ask_for_microphone();
     }
-    if setup_is_due {
+    if setup_is_due || reopen {
         // Once the run loop is going: a window ordered front before it is not brought forward.
-        on_main(|app| {
-            tracing::info!("the setup is not done: the window opens with it");
-            app.open_report();
+        on_main(move |app| {
+            if reopen {
+                tracing::info!("opened again after an update: the window opens as it was left");
+            } else {
+                tracing::info!("the setup is not done: the window opens with it");
+            }
+            // Opened by the app: nothing is asked of GitHub for it.
+            app.show_report();
         });
     }
     schedule_nightly(nightly_time());

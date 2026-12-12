@@ -36,8 +36,14 @@ Apple silicon and macOS 14.2 or later.
 The transcriber and the scoring engine are a separate download of about 1.9 GB, started
 with **Install** in the app. That step needs [uv](https://docs.astral.sh/uv/) on the Mac.
 
-The app does not look for updates: it opens no network connection of its own. New versions
-are on the [releases page](https://github.com/eugene-tea/school-of-voice/releases).
+When you open the window, the app asks GitHub whether a newer version is out, at most once
+a day. The request says nothing about you or your Mac, and **Check for updates** in
+Settings turns it off. A newer version is said at the foot of the window's sidebar, with
+**Update**: one click downloads it from GitHub, checks that it is signed by the same
+developer and notarized by Apple, and puts it in place of the old one, which is put back if
+anything fails. Nothing is installed without that click, and never while you are being
+recorded. Every version is also on the
+[releases page](https://github.com/eugene-tea/school-of-voice/releases).
 
 ## The report
 
@@ -246,8 +252,8 @@ It has the colour of the items beside it in every state, light or dark by what i
 the menu bar.
 
 The menu says the same in words, and has **Pause for an Hour**, **Pause Until Tomorrow**,
-**Pause** (and **Resume** while paused), **Open School of Voice**, **Settings…**, **About
-School of Voice** and **Quit School of Voice**. If you never pause, **Show Pause in the
+**Pause** (and **Resume** while paused), **Open School of Voice**, **Settings…**, **Check
+for Updates…**, **About School of Voice** and **Quit School of Voice**. If you never pause, **Show Pause in the
 menu** in Settings takes the three pauses out; a pause going on can still be ended there.
 
 With **Show in the Dock** turned on in Settings the app is in the Dock as well: a click on

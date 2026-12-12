@@ -43,6 +43,8 @@ where it stands and how to report a barrier.
   Access reaches; the two controls inside the sidebar's rows (the day's chooser and Show
   20 Words) have the menu commands above.
 - **Voice Control.** A button is called by the words on it ("Click Practice").
+- **A newer version** is a line of text at the foot of the sidebar and a button, **Update**,
+  which VoiceOver reads with that line. Nothing comes up by itself.
 - **Light and dark.** Every colour is one of the system's, so each window follows the
   appearance of the Mac.
 - **Increase Contrast.** The system's greys darken. A chart's numbers are in the colour of text in

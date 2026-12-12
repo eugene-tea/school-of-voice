@@ -261,6 +261,14 @@ the first four real clips. None of it has been heard by a person yet.
       and **Install** with and without uv there.
 - [ ] `master` as the repository's default branch, with pull requests opened against it
       moved to `dev`, and contributing and security notes: the maintainer's call.
+- [ ] **The update, end to end.** Its rules are tested, and the crate's swap with made-up
+      disks; no copy of the app has yet replaced itself. To be run once with a build of
+      `--features update-test`, a local disk image of a higher version and a scratch data
+      folder (the check, the download's stand-in, the proof, the swap, the window back),
+      and again for real between the first two notarized releases.
+- [ ] `mac-app-updater` on GitHub, and the dependency by its address and tag: it is a
+      path beside this repository until then, which no one else's build has.
+- [ ] Stage Manager on the crate too, as a change of its own with its own update test.
 - [ ] The Homebrew cask, in the tap.
 - [ ] A background for the DMG's window that says what the app will ask for.
 

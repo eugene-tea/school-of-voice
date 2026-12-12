@@ -748,6 +748,10 @@ fn report_window(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWi
         _ => return Err("the report window takes a row of its list and, after it, what to search for".into()),
     };
     let row = row.map(|row| row.parse().map_err(|_| format!("not a row: {row}"))).transpose()?;
+    // For a picture of the line that says a newer version is out.
+    if let Some(version) = std::env::var("SCHOOL_OF_VOICE_UPDATE_SHOWN").ok().filter(|version| !version.is_empty()) {
+        crate::updates::pretend(&version);
+    }
     crate::report_window::prepared(mtm, row, query).ok_or_else(|| "the window could not be built".into())
 }
 

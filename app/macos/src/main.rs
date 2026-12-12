@@ -27,13 +27,17 @@ mod report_window;
 mod settings_window;
 mod sound;
 mod status_item;
+mod updates;
 
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    updates::init();
     match args.first().map(String::as_str) {
         None => app::run(),
+        // The copy that quit to be replaced started this one, to put the new version in.
+        Some(mac_app_updater::HELPER_FLAG) => updates::helper(&args[1..]),
         Some("--version" | "-V") => {
             println!("school-of-voice {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS

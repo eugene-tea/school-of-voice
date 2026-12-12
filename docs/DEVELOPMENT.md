@@ -68,6 +68,11 @@ cargo run -p school-of-voice -- mic
 - `SCHOOL_OF_VOICE_MUTE=1`: everything is played and said at no volume.
 - `SCHOOL_OF_VOICE_NO_PROMPT=1`: the app does not ask for the microphone at launch, and
   does not open its window with the setup.
+- `SCHOOL_OF_VOICE_UPDATE_SHOWN=<version>`: `window` and `voiceover report` show the line
+  that says this version is out, for a picture of it.
+- `SCHOOL_OF_VOICE_UPDATE_VERSION=<version>` and `SCHOOL_OF_VOICE_UPDATE_DMG=<file>`, read
+  only by a build with `--features update-test`: the check offers that version without
+  asking GitHub, and the install takes that disk image in place of the download.
 - `RUST_LOG=debug`: more in the log.
 
 ## Tests

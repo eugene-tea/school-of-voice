@@ -2001,15 +2001,12 @@ pub fn footer(
             (Some(problem), false, _) => (problem.to_owned(), install()),
             (Some(problem), true, _) => (problem.to_owned(), score()),
             (None, false, _) => (
+                // Reached only by someone whose engines went missing after their first
+                // report, or who chose an engine and did not install it: said in a line,
+                // since nothing new is scored until then. The sizes are in Settings.
                 match missing {
-                    Some(Missing::Scorer(kind)) => format!(
-                        "{} is chosen in Settings and is not installed. It takes about 2.3 GB and runs only on this \
-                         Mac.",
-                        kind.name()
-                    ),
-                    _ => "The transcriber and the scoring engine are not installed. They take about 1.9 GB and run \
-                          only on this Mac."
-                        .into(),
+                    Some(Missing::Scorer(kind)) => format!("{} is not installed, so nothing new is scored.", kind.name()),
+                    _ => "The engines are not installed, so nothing new is scored.".into(),
                 },
                 install(),
             ),
@@ -3127,10 +3124,10 @@ mod tests {
 
         // Nothing can be scored before what is missing is installed.
         let nothing = footer(&idle, Some(Missing::Engines), (12, false), None);
-        assert!(nothing.0.starts_with("The transcriber and the scoring engine are not installed."), "{}", nothing.0);
+        assert_eq!(nothing.0, "The engines are not installed, so nothing new is scored.");
         assert_eq!(nothing.1, button("Install", Install));
         let second = footer(&idle, Some(Missing::Scorer(ScorerKind::OpenPronounce)), (12, false), None);
-        assert!(second.0.starts_with("OpenPronounce is chosen in Settings and is not installed."), "{}", second.0);
+        assert_eq!(second.0, "OpenPronounce is not installed, so nothing new is scored.");
         assert_eq!(second.1, button("Install", Install));
 
         // What went wrong is said over the button that tries again.

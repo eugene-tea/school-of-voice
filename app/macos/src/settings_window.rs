@@ -151,6 +151,8 @@ pub struct SettingsValues {
     pub dock: bool,
     /// Whether the menu bar item's menu offers to pause.
     pub pauses: bool,
+    /// Whether opening the window asks if a newer version is out.
+    pub updates: bool,
     /// The apps on this Mac that the capture has a role for, or that were not recorded.
     pub apps: Vec<AppRow>,
     pub whisper_found: bool,
@@ -232,6 +234,7 @@ impl SettingsValues {
             login,
             dock: settings.show_in_dock,
             pauses: settings.pause_in_menu,
+            updates: settings.check_for_updates,
             history: settings.keep_history,
             copy: settings.history_copy,
             drive,
@@ -339,6 +342,8 @@ pub enum Change {
     Dock(bool),
     /// The menu offers to pause, or does not.
     Pauses(bool),
+    /// Opening the window asks whether a newer version is out, or does not.
+    Updates(bool),
     /// Show the folder of the recordings in the Finder. Changes no setting.
     ShowRecordings,
     History(bool),
@@ -365,6 +370,7 @@ impl Change {
             Change::Login(_) => "open at login",
             Change::Dock(_) => "dock",
             Change::Pauses(_) => "pauses in the menu",
+            Change::Updates(_) => "update checks",
             Change::ShowRecordings => "show recordings",
             Change::History(_) => "history",
             Change::Copy(_) => "history copy",
@@ -379,6 +385,7 @@ impl Change {
             Change::Looked | Change::Install | Change::ClearHistory | Change::ShowRecordings | Change::Login(_) => {}
             Change::Dock(on) => settings.show_in_dock = *on,
             Change::Pauses(on) => settings.pause_in_menu = *on,
+            Change::Updates(on) => settings.check_for_updates = *on,
             Change::History(on) => {
                 settings.keep_history = *on;
                 // No copy of a history that is not kept.
@@ -424,6 +431,7 @@ mod tag {
     pub const LOGIN: isize = 15;
     pub const LANGUAGE: isize = 16;
     pub const ADD_APP: isize = 17;
+    pub const UPDATES: isize = 18;
     /// The switch of the app in this row of the list is `APP` and its row.
     pub const APP: isize = 1000;
     /// The toolbar items: `PANE + n` for the nth pane.
@@ -658,6 +666,7 @@ struct Controls {
     login: Retained<NSSwitch>,
     dock: Retained<NSSwitch>,
     pauses: Retained<NSSwitch>,
+    updates: Retained<NSSwitch>,
     history: Retained<NSSwitch>,
     copy: Retained<NSSwitch>,
 }
@@ -799,6 +808,7 @@ fn change_for(open: &Open, tag: isize) -> Option<Change> {
         tag::LOGIN => Change::Login(form::is_on(&controls.login)),
         tag::DOCK => Change::Dock(form::is_on(&controls.dock)),
         tag::PAUSES => Change::Pauses(form::is_on(&controls.pauses)),
+        tag::UPDATES => Change::Updates(form::is_on(&controls.updates)),
         tag::RECORDINGS => Change::ShowRecordings,
         tag::HISTORY => Change::History(form::is_on(&controls.history)),
         tag::COPY => Change::Copy(form::is_on(&controls.copy)),
@@ -962,15 +972,19 @@ fn time_field(mtm: MainThreadMarker, at: (u32, u32), target: &ActionTarget) -> R
 }
 
 /// The General pane and its controls: the retention, the time, the engine, and the switches
-/// of opening at login, of the Dock and of the menu's pauses.
+/// of opening at login, of the Dock, of the menu's pauses and of the check for updates.
 type General = (
     Form,
     Retained<NSPopUpButton>,
     Retained<NSDatePicker>,
     Retained<NSPopUpButton>,
     Retained<NSPopUpButton>,
-    [Retained<NSSwitch>; 3],
+    [Retained<NSSwitch>; 4],
 );
+
+/// Under the switch of the check for updates: what is asked, when, and what is not sent.
+const UPDATES_DETAIL: &str = "Opening the window asks GitHub whether a newer version is out, at most once a day, and \
+                              sends nothing about you. A newer version is installed only when you click Update.";
 
 fn scorer_index(scorer: ScorerKind, language: Language) -> usize {
     engines_for(language).iter().position(|kind| *kind == scorer).unwrap_or(0)
@@ -1030,6 +1044,8 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     dock.setEnabled(values.running);
     let pauses = form::switch(mtm, values.pauses, target, tag::PAUSES);
     pauses.setEnabled(values.running);
+    let updates = form::switch(mtm, values.updates, target, tag::UPDATES);
+    updates.setEnabled(values.running);
     // macOS keeps this one, so it needs nothing of the capture service.
     let login = form::switch(mtm, values.login.is_on(), target, tag::LOGIN);
     let (detail, wrong) = login_detail(&values.login);
@@ -1045,9 +1061,10 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
             "The menu bar item offers to pause recording for an hour, until tomorrow, or until you resume. A \
              pause can be ended there either way.",
         ),
+        Row::new("Check for updates", Some(view(&updates))).detail(UPDATES_DETAIL),
     ]);
     form.footnote("Recordings stay on this Mac.", None);
-    (form, retention, nightly, language, scorer, [login, dock, pauses])
+    (form, retention, nightly, language, scorer, [login, dock, pauses, updates])
 }
 
 /// The Progress pane and its controls: the history and its copy.
@@ -1138,7 +1155,7 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
         let (view, height) = form.finish();
         PaneView { pane, view: view.into_super(), height }
     };
-    let (general_form, retention, nightly, language, scorer, [login, dock, pauses]) = general(mtm, values, target);
+    let (general_form, retention, nightly, language, scorer, [login, dock, pauses, updates]) = general(mtm, values, target);
     let (audio_form, microphone, meetings, headphones, now) = audio(mtm, values, target);
     let (progress_form, history, copy) = progress(mtm, values, target);
     let (apps_form, apps) = apps_pane(mtm, values, target);
@@ -1149,7 +1166,7 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
         pane(Pane::Progress, progress_form),
     ];
     let controls = Controls {
-        microphone, retention, nightly, language, scorer, meetings, headphones, now, login, dock, pauses, history, copy, apps,
+        microphone, retention, nightly, language, scorer, meetings, headphones, now, login, dock, pauses, updates, history, copy, apps,
     };
     (panes, controls)
 }
@@ -1312,6 +1329,7 @@ pub fn apply(values: SettingsValues) {
         form::set_switch(&controls.login, values.login.is_on());
         form::set_switch(&controls.dock, values.dock);
         form::set_switch(&controls.pauses, values.pauses);
+        form::set_switch(&controls.updates, values.updates);
         form::set_switch(&controls.history, values.history);
         form::set_switch(&controls.copy, values.copy);
         controls.copy.setEnabled(values.running && (values.copy || (values.history && values.drive != Drive::Off)));
@@ -1445,6 +1463,7 @@ mod tests {
             tag::COPY,
             tag::CLEAR,
             tag::PAUSES,
+            tag::UPDATES,
             tag::RECORDINGS,
             tag::LOGIN,
         ];

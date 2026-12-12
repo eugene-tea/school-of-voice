@@ -91,8 +91,15 @@ work.
 - **The menu bar item** is the ring of the app icon's θ, and shows by what is inside it
   whether the app is waiting, recording, paused, or kept from recording by a call. Its menu
   says the same in words, and has the pauses (which Settings can take out), **Open School
-  of Voice**, **Settings…** and **About School of Voice**. **Show in the Dock** adds a Dock
+  of Voice**, **Settings…**, **Check for Updates…** and **About School of Voice**. **Show in the Dock** adds a Dock
   icon and the app's menus.
+- **Updates.** When you open the window the app asks GitHub whether a newer version is
+  out, at most once a day and with nothing about you in the request; **Check for updates**
+  in Settings turns that off, and **Check for Updates…** in the menu asks at once. A newer
+  version is said at the foot of the window's sidebar with **Update**, which downloads it,
+  checks that it is signed by the same developer and notarized, and puts it in; the old
+  version is put back if anything fails. It is never installed without the click, and
+  waits for a recording to end.
 - **Settings**, a window of four panes: how long recordings are kept, when the day's
   speech is scored, in which language and by which engine, and whether the app opens at
   login; the microphone and meetings; the apps; the history and its copy.

@@ -23,7 +23,9 @@
   the disk. (That is the engines' own offline switch, not a block by the system.) The one
   thing that can leave is the history's copy, a file of words and numbers that the app
   writes into the person's iCloud Drive once they turn that on; the app makes no
-  connection for it.
+  connection for it. The one connection no click of the moment asked for is the check for
+  a newer version (`updates.rs`): a request to GitHub that names the app and its version
+  and nothing else, when the window is opened, at most once a day, unless turned off.
 - **Short retention.** Clips, transcripts, word scores, daily reports, practice attempts
   and the recordings of best tries are deleted after a week (`DEFAULT_RETENTION_DAYS`).
   A person can shorten that, or lengthen it to two or three weeks and no further
@@ -70,6 +72,7 @@ app/macos            the macOS app: AppKit through objc2, and the subcommands
   history_copy.rs      the history's copy in iCloud Drive
   mic_access.rs        asking for microphone access, and reading whether it was given
   login_item.rs        opening at login: asking macOS for it, and reading whether it is on
+  updates.rs           a newer version: when GitHub is asked, what the window says, the install
   cli.rs               the subcommands
 crates/core          the same on every OS
   capture.rs           the capture service: when to record, and recordings into clips
@@ -725,6 +728,43 @@ window into a PNG without showing it.
   its cell it reads the name set on the control, which is what an assistive app is given
   (compared with the system's own view of the running app, 12-09). `--dark` and `--light`
   on the picture subcommands draw a window in either appearance.
+
+## A newer version (`updates.rs`, the `mac-app-updater` crate)
+
+The asking, the download, the proof and the swap are a crate of their own, shared with
+Stage Manager, whose code it was: one GET of the repository's `releases/latest` with no
+cookie, no cache and a fixed language; the release's `School-of-Voice.dmg` from
+`github.com` and the host its downloads redirect to, and from nowhere else; the app on it
+held to the running app's own designated requirement (so the microphone's approval carries
+over), the same Developer ID team, Gatekeeper's word that it is notarized, and a newer
+version; then a helper, this same executable started with `--update-helper` as the app
+quits, that exchanges the two bundles, opens the new one and puts the old one back if the
+new one does not come up. The release signs the disk image as `<bundle ID>.dmg` and staples
+the app before the image is built (`scripts/release.sh`), which is what the proof reads.
+
+What is the app's own is when and where:
+
+- **GitHub is asked when the window is opened**, if the person has **Check for updates**
+  on, nothing is known yet and a day has passed since the last answer (`updates::asks`;
+  the time is in `.update-checked` in the data folder). A newer version found is not
+  taken as an answer for the day, so it is found again after a restart. The menu's
+  **Check for Updates…** opens the window and asks at once. There is no timer: someone
+  who never opens the window is told nothing, and nothing is asked for them.
+- **It is said at the foot of the sidebar** (`updates::line`), under what the app has
+  going on: the version, and **Update**, or **Download** in a copy that cannot replace
+  itself (one in a folder it may not write, or a build that is not the developer's). No
+  alert comes up.
+- **It goes in on the click, and not under a recording.** The download and the proof run
+  at once; a copy that is ready while the capture is recording waits for the status that
+  ends it. The app then quits its own way, and the new version opens the window again
+  (`.reopen-window`).
+- **The helper knows the new version runs** from the lock: the copy that holds it writes
+  its process and version into it once it is up (`updates::say_running`).
+- **When it did not go in**, the helper's note is the line at the next start.
+
+A build with the `update-test` feature takes a version to offer and a local disk image
+from the environment in place of GitHub, and a locally signed copy trusts its own
+signature (`docs/DEVELOPMENT.md`). A release is never built with it.
 
 ## The menu bar item (`status_item.rs`, `glyph.rs`)
 

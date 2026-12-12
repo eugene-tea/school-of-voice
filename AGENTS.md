@@ -29,10 +29,15 @@ Notes for anyone changing this code, people and coding agents alike.
 ## Rules
 
 - **Zero interference.** Nothing new may show, play or ask anything during the day, and
-  nothing may run while no dictation is going on. No polling while idle.
+  nothing may run while no dictation is going on. No polling while idle. A newer version
+  is said in the window a person opened, never in an alert, and never goes in while they
+  are being recorded.
 - **Fully local.** The app makes no network connection outside the downloads of engines and
-  models, which a person starts. No recording, transcript or sentence is ever written
-  outside the data folder. The one thing that may be is the history's copy
+  models, which a person starts, and the check for a newer version: one request to GitHub
+  that carries nothing of the person or the Mac, made when they open the window, at most
+  once a day, and not at all once they turn it off. A newer version is downloaded only on
+  their click. No recording, transcript or sentence is ever written outside the data
+  folder. The one thing that may be is the history's copy
   (`history.json`, numbers and words), into the person's own iCloud Drive, and only while
   they have turned it on.
 - **A week, three at most.** Anything derived from what someone said gets a row in the purge
