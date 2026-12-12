@@ -266,8 +266,6 @@ the first four real clips. None of it has been heard by a person yet.
       `--features update-test`, a local disk image of a higher version and a scratch data
       folder (the check, the download's stand-in, the proof, the swap, the window back),
       and again for real between the first two notarized releases.
-- [ ] `mac-app-updater` on GitHub, and the dependency by its address and tag: it is a
-      path beside this repository until then, which no one else's build has.
 - [ ] Stage Manager on the crate too, as a change of its own with its own update test.
 - [ ] The Homebrew cask, in the tap.
 - [ ] A background for the DMG's window that says what the app will ask for.
