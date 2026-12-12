@@ -439,6 +439,8 @@ pub struct Ready<'a> {
     /// The languages that have a history.
     pub kept: &'a [Language],
     pub microphone: MicAccess,
+    /// The scoring engine chosen in Settings.
+    pub scorer: ScorerKind,
     pub missing: Option<Missing>,
     pub work: &'a Work,
     /// Clips recorded and not scored yet.
@@ -1360,18 +1362,38 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             kind: StepKind::Engines,
             done: Some(true),
             title: "Engines".into(),
-            detail: "The transcriber and the scoring engine are on this Mac. Your speech is scored here and goes nowhere.".into(),
+            detail: format!(
+                "The transcriber and {} are on this Mac. Your speech is scored here and goes nowhere.",
+                ready.scorer.name()
+            ),
             button: None,
             busy: false,
         },
-        (_, Some(_)) => Step {
+        // The engine to start with is the one that comes with the transcriber. The other
+        // is a second download on top of it, so it is offered where it is chosen, in
+        // Settings, and not as a choice to make before anything has been heard.
+        (_, Some(Missing::Engines)) => Step {
             kind: StepKind::Engines,
             done: Some(false),
             title: "Engines".into(),
-            detail: "The transcriber and the scoring engine score your speech on this Mac. They are a download of \
-                     about 1.9 GB, once."
-                .into(),
-            button: Some("Install".into()),
+            detail: format!(
+                "The transcriber and {first}, the scoring engine to start with, score your speech on this Mac: a \
+                 download of about 1.9 GB, once. A second engine, {second}, can be added in Settings.",
+                first = ScorerKind::Pronunciada.name(),
+                second = ScorerKind::OpenPronounce.name()
+            ),
+            button: Some(format!("Install {}", ScorerKind::Pronunciada.name())),
+            busy: false,
+        },
+        (_, Some(Missing::Scorer(kind))) => Step {
+            kind: StepKind::Engines,
+            done: Some(false),
+            title: "Engines".into(),
+            detail: format!(
+                "{} is the scoring engine chosen in Settings and is not installed yet: a download of about 2.3 GB.",
+                kind.name()
+            ),
+            button: Some(format!("Install {}", kind.name())),
             busy: false,
         },
     };
@@ -2288,6 +2310,7 @@ mod tests {
             language: ENGLISH,
             kept: &[],
             microphone: MicAccess::NotAsked,
+            scorer: ScorerKind::Pronunciada,
             missing: Some(Missing::Engines),
             work: &idle,
             clips: 0,
@@ -2301,9 +2324,13 @@ mod tests {
         let state = |setup: &Setup| -> Vec<(Option<bool>, Option<String>)> { setup.steps.iter().map(|step| (step.done, step.button.clone())).collect() };
         assert_eq!(
             state(&setup),
-            [(None, None), (Some(false), Some("Allow…".into())), (Some(false), Some("Install".into())), (Some(false), None)],
+            [(None, None), (Some(false), Some("Allow…".into())), (Some(false), Some("Install Pronunciada".into())), (Some(false), None)],
             "a language is a choice, and the rest are still to do"
         );
+        // The engine to start with is named, and the other is pointed to, not put as a choice.
+        assert!(setup.steps[2].detail.contains("OpenPronounce, can be added in Settings"), "{}", setup.steps[2].detail);
+        let second = Ready { scorer: ScorerKind::OpenPronounce, missing: Some(Missing::Scorer(ScorerKind::OpenPronounce)), ..new };
+        assert_eq!(nothing_scored_page(&second).setup.unwrap().steps[2].button.as_deref(), Some("Install OpenPronounce"));
         assert!(setup.closing.starts_with("Each night at 02:00") && setup.closing.contains("Come back in the morning"), "{}", setup.closing);
 
         // Refused access is put right in System Settings; an install going on has no button.

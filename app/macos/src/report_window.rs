@@ -780,6 +780,7 @@ fn page_now(state: &State) -> Page {
                 language: state.settings.language,
                 kept: &kept,
                 microphone: crate::mic_access::status(),
+                scorer: state.settings.scorer,
                 missing: engines::missing(&state.settings),
                 work: &state.work,
                 clips: state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings)),
