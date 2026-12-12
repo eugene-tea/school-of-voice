@@ -17,7 +17,9 @@ where it stands and how to report a barrier.
   right and of how many times, whether that is up or down and from what, and whether it
   was practised. The row around the word opens the same page for a click; the light under
   the pointer and the mark at the row's end are its picture and are not read.
-  The chart of speech says its stretch, its average and its lowest and highest bar; its
+  The chart of speech says its stretch, its average and its lowest and highest bar. A
+  click on one of its bars opens the stretch inside it, which is a shortcut for the
+  pointer: the same is done with the choice of span and the two steps beside it. Its
   choice of Day, Week, Month and Year and the choice of order on the Bookmarks page are
   radio groups with names, and each word of that page is a button that says the word and
   how often it came out right. The result of a practice try is spoken when it arrives. In Settings a switch
@@ -80,7 +82,7 @@ where it stands and how to report a barrier.
   average, the lowest and the highest of speech, the first and the last of a word.
 - Some controls have no menu command and are reached with Full Keyboard Access or
   VoiceOver: You, Hear That Try, the best try, the microphone and the play button of a
-  sentence,
+  sentence (which is called Stop while its sentence plays),
   the button at the sidebar's foot that scores the clips that wait, and the choices over
   the chart of speech and on the Bookmarks page.
 - With the sound on speakers, what VoiceOver says during a practice try can end up in the

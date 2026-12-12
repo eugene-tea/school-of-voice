@@ -86,6 +86,20 @@ pub fn period(span: Span, anchor: NaiveDate, week_start: Weekday) -> (NaiveDate,
     }
 }
 
+/// The narrower stretch a bar of a chart of `span` is: a month of a year, the week a day of
+/// a month is in, a day of a week, each with a day in it. An hour of a day has nothing
+/// narrower, and a bar with nothing rated has nothing to show.
+pub fn inside(span: Span, bar: &Bar) -> Option<(Span, NaiveDate)> {
+    bar.score?;
+    let day = |text: &str| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok();
+    match span {
+        Span::Day => None,
+        Span::Week => Some((Span::Day, day(&bar.key)?)),
+        Span::Month => Some((Span::Week, day(&bar.key)?)),
+        Span::Year => Some((Span::Month, day(&format!("{}-01", bar.key))?)),
+    }
+}
+
 /// A day in the stretch `by` stretches after the one `anchor` is in (before it when
 /// negative), never later than `today`.
 pub fn step(span: Span, anchor: NaiveDate, by: i32, today: NaiveDate) -> NaiveDate {
@@ -304,6 +318,18 @@ pub fn trend(span: Span, anchor: NaiveDate, today: NaiveDate, days: &[DayPoint],
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bar_is_the_stretch_one_step_narrower() {
+        let bar = |key: &str, score| Bar { key: key.into(), score, words: 10 };
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).expect("a date");
+        assert_eq!(inside(Span::Year, &bar("2026-12", Some(0.8))), Some((Span::Month, day(2026, 12, 1))));
+        assert_eq!(inside(Span::Month, &bar("2026-12-09", Some(0.8))), Some((Span::Week, day(2026, 12, 9))));
+        assert_eq!(inside(Span::Week, &bar("2026-12-09", Some(0.8))), Some((Span::Day, day(2026, 12, 9))));
+        // An hour has nothing inside it, and a day nothing was rated on has nothing to show.
+        assert_eq!(inside(Span::Day, &bar("09", Some(0.8))), None);
+        assert_eq!(inside(Span::Week, &bar("2026-12-10", None)), None);
+    }
 
     fn date(text: &str) -> NaiveDate {
         NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()

@@ -33,6 +33,7 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
+    NSImage,
     NSControlTextEditingDelegate, NSLayoutAttribute, NSLayoutConstraint, NSPopUpButton, NSScrollView, NSSearchField,
     NSSearchToolbarItem, NSSegmentedControl, NSSplitViewController, NSSplitViewItem, NSStackView, NSTableColumn,
     NSTableRowView, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextField, NSToolbar, NSToolbarDelegate,
@@ -152,6 +153,9 @@ struct State {
     work: Work,
     problem: Option<String>,
     player: Player,
+    /// The button whose sound is playing, and whether its end is being looked for.
+    playing: Option<Playing>,
+    watching: bool,
     /// The practice of the page's word: the try on its way and the last one that came.
     practice: Practice<Recording>,
     /// The process of the engine chosen, once a try has started it.
@@ -480,12 +484,18 @@ define_class!(
         }
 
         #[unsafe(method(hearBest:))]
-        fn hear_best(&self, _sender: Option<&AnyObject>) {
+        fn hear_best(&self, sender: Option<&AnyObject>) {
+            let button = sender.and_then(|sender| sender.downcast_ref::<NSButton>());
             with_state(|state| {
+                if stopped_by(state, button) {
+                    return Some(());
+                }
                 let pcm = tries::read(&state.paths, state.best.as_ref()?).ok()?;
                 state.player.play(&pcm);
+                playing_from(state, button);
                 Some(())
             });
+            watch_playing();
         }
 
         #[unsafe(method(hearIt:))]
@@ -497,7 +507,11 @@ define_class!(
         #[unsafe(method(hearMine:))]
         fn hear_mine(&self, sender: Option<&AnyObject>) {
             let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
+            let button = sender.and_then(|sender| sender.downcast_ref::<NSButton>());
             with_state(|state| {
+                if stopped_by(state, button) {
+                    return Some(());
+                }
                 let sentence = state.page.sentences.get(usize::try_from(tag).unwrap_or(0))?;
                 let clip = state.db.as_ref()?.clip(sentence.clip_id).ok()??;
                 let pcm = audio::opus_ogg::read(&state.paths.resolve(&clip.path)).ok()?;
@@ -507,20 +521,28 @@ define_class!(
                     sound::cut(&pcm, sentence.start_ms, sentence.end_ms, 100)
                 };
                 state.player.play(heard);
+                playing_from(state, button);
                 Some(())
             });
+            watch_playing();
         }
 
         #[unsafe(method(hearTry:))]
-        fn hear_try(&self, _sender: Option<&AnyObject>) {
+        fn hear_try(&self, sender: Option<&AnyObject>) {
+            let button = sender.and_then(|sender| sender.downcast_ref::<NSButton>());
             with_state(|state| {
+                if stopped_by(state, button) {
+                    return;
+                }
                 let pcm = match state.practice.last() {
                     Some(Outcome::Scored(attempt)) => attempt.pcm.clone(),
                     Some(Outcome::Said(said)) => said.pcm.clone(),
                     _ => return,
                 };
                 state.player.play(&pcm);
+                playing_from(state, button);
             });
+            watch_playing();
         }
 
         /// The tag is the sentence to say again; -1 is the word alone.
@@ -596,6 +618,102 @@ impl Controller {
         // SAFETY: NSObject's init on a freshly allocated instance.
         unsafe { msg_send![super(this), init] }
     }
+}
+
+/// The button whose sound is playing. While it plays, the button is the way to stop it: a
+/// long sentence would otherwise have to be heard out.
+struct Playing {
+    button: Retained<NSButton>,
+    /// What the button showed and was called before it became a stop.
+    image: Option<Retained<NSImage>>,
+    label: Option<Retained<NSString>>,
+}
+
+/// How often the end of a sound is looked for, while a button shows a stop for it.
+const PLAYING_LOOK: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Whether the click on `button` was on the stop of the sound that button started: then
+/// the sound is stopped.
+fn stopped_by(state: &mut State, button: Option<&NSButton>) -> bool {
+    let same = matches!((&state.playing, button), (Some(playing), Some(button)) if std::ptr::eq(&*playing.button, button));
+    if same && state.player.is_busy() {
+        state.player.stop();
+        play_again(state);
+        true
+    } else {
+        false
+    }
+}
+
+/// `button` started a sound: until the sound ends, a button that is a symbol alone shows
+/// a stop and is called so. One with words on it keeps them, and stops its sound as well.
+fn playing_from(state: &mut State, button: Option<&NSButton>) {
+    play_again(state);
+    let Some(button) = button else { return };
+    let playing = Playing { button: objc2::Message::retain(button), image: button.image(), label: button.accessibilityLabel() };
+    if button.title().is_empty() {
+        if let Some(stop) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("stop.circle"), None) {
+            button.setImage(Some(&stop));
+        }
+        button.setAccessibilityLabel(Some(&ns("Stop")));
+    }
+    state.playing = Some(playing);
+}
+
+/// The button that showed a stop plays again.
+fn play_again(state: &mut State) {
+    if let Some(playing) = state.playing.take() {
+        playing.button.setImage(playing.image.as_deref());
+        playing.button.setAccessibilityLabel(playing.label.as_deref());
+    }
+}
+
+/// Looks for the end of the sound a button shows a stop for, only while one does.
+fn watch_playing() {
+    if with_state(|state| state.playing.is_some() && !std::mem::replace(&mut state.watching, true)) == Some(true) {
+        look_at_playing();
+    }
+}
+
+fn look_at_playing() {
+    let on = with_state(|state| {
+        let on = state.playing.is_some() && state.player.is_busy();
+        if !on {
+            play_again(state);
+            state.watching = false;
+        }
+        on
+    });
+    if on == Some(true) {
+        let when = dispatch2::DispatchTime::try_from(PLAYING_LOOK).unwrap_or(dispatch2::DispatchTime::NOW);
+        if DispatchQueue::main().after(when, look_at_playing).is_err() {
+            with_state(|state| {
+                play_again(state);
+                state.watching = false;
+            });
+        }
+    }
+}
+
+/// A bar of the chart of speech was clicked: the chart shows the stretch inside it, as if
+/// the span were chosen and the period stepped to.
+fn open_bar(slot: usize) {
+    // The chart that was clicked goes with the page that is built again.
+    after_the_click(move |mtm| {
+        let opened = with_state(|state| {
+            let (span, anchor) = state.page.speech.as_ref()?.opens.get(slot).copied().flatten()?;
+            state.settings.speech_span = span;
+            state.speech_anchor = anchor;
+            // The day is the one clicked, and not the newest that has a rating.
+            state.speech_settled = true;
+            state.words_shown = report_model::WORDS_STEP;
+            (state.save)(Box::new(move |settings| settings.speech_span = span));
+            Some(())
+        });
+        if opened.flatten().is_some() {
+            show_page(mtm);
+        }
+    });
 }
 
 /// Does `then` once the click in hand is done with. For a control in a row of the list
@@ -1751,6 +1869,8 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         work: Work::Idle,
         problem: None,
         player: Player::new(),
+        playing: None,
+        watching: false,
         practice: Practice::default(),
         engine: SharedEngine::default(),
     };

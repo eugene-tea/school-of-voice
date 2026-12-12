@@ -77,7 +77,8 @@ each day's speech, and a dot under the days you practised it.
 **Say it** is everything you can say of the word, one line under another: the word alone,
 then each sentence you said it in. A line begins with a microphone, which takes a try of
 it, and ends with what there is to hear: the best try of the word that is still kept, or
-the sentence as you said it. The result of a try opens under its own line.
+the sentence as you said it; while it plays, the same button stops it. The result of a try
+opens under its own line.
 
 - A try at **the word alone** is graded on the spot: a rating out of 100, clean, close or
   not yet, the sounds the try came out weak in, and how each of them is made. They need
@@ -111,7 +112,8 @@ their ratings). No recording and no sentence is part of it.
   the **week**, the **month** or the **year**, a bar for each day or month, coloured from
   red through yellow to green where a fluent voice is (about 90), with the average of the
   stretch above it. **Day** shows one day by the hour, to see whether the morning goes
-  better than the evening. The day's number is kept until you clear the history, so the
+  better than the evening. A click on a bar goes into it: a month of the year, the week of
+  a day of the month, a day of the week. The day's number is kept until you clear the history, so the
   chart goes back as far as you have used the app; the hours of a day go with its
   recordings.
 - **Your words**, for the same stretch as the chart: every word of your history that you

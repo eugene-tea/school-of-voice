@@ -65,7 +65,8 @@ work.
   and how each is made. A try at a sentence says how the word came out in it this time,
   against how it came out in your speech, and marks the other words that came out weak.
   A result opens under its own line, **Hear That Try** plays it back, and the best try of
-  the word still kept can be heard beside the word. Practice is never counted in your
+  the word still kept can be heard beside the word. A sentence that is playing is stopped
+  by the button that started it. Practice is never counted in your
   speech.
 - **Search** among the words scored and in what was written down of your speech, **back
   and forward** along the pages visited, and **smaller and larger text**.
@@ -74,7 +75,8 @@ work.
   number, lowest or highest first.
 - **The day's score.** Everything dictated on a day is rated as one number out of 100, on
   the scale of a practice try. **Summary** opens with it as a chart by the week, the month
-  or the year, its bars coloured from red to green, and by the hours of one day. The
+  or the year, its bars coloured from red to green, and by the hours of one day; a click on a bar
+  opens the stretch it stands for, a month of the year down to a day of the week. The
   number is kept for as long as the history is, so the chart shows whether your speech is
   getting better over months; the hours of a day go with its recordings.
 - **Progress over weeks.** A history of each word that gave trouble, was practised or is

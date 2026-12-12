@@ -522,6 +522,9 @@ pub struct Speech {
     pub later: bool,
     /// The stretch is the page's own (a day's page shows that day): nothing chooses another.
     pub fixed: bool,
+    /// For each bar, the narrower stretch a click on it opens: how much time, and a day in
+    /// it. None for a bar with nothing rated, and for the hours of a day.
+    pub opens: Vec<Option<(Span, NaiveDate)>>,
 }
 
 /// What a span is called on its button.
@@ -669,6 +672,7 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
         earlier: trend.earlier,
         later: trend.later,
         fixed: false,
+        opens: trend.bars.iter().map(|bar| trend::inside(trend.span, bar)).collect(),
     }
 }
 

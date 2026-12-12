@@ -15,8 +15,8 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityImageRole, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSFont,
-    NSFontAttributeName, NSForegroundColorAttributeName, NSView,
+    NSAccessibility, NSAccessibilityImageRole, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSCursor,
+    NSEvent, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSAttributedString, NSDictionary, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
@@ -113,12 +113,31 @@ pub fn plot(chart: &Chart, width: f64, height: f64) -> Plot {
     Plot { area, points, mark_y: chart.mark.map(y_of), bar: (slot * 0.6).clamp(2.0, widest) }
 }
 
+/// The slot of the plot that the point `x`, `y` of the view is in or over, of `slots`: the
+/// whole of a bar's column counts, from the top of the view to the foot of the plot, so a
+/// short bar is as easy to reach as a tall one.
+pub fn slot_at(plot: &Plot, slots: usize, x: f64, y: f64) -> Option<usize> {
+    let (left, top, width, height) = plot.area;
+    if slots == 0 || x < left || x >= left + width || y < 0.0 || y > top + height {
+        return None;
+    }
+    Some((((x - left) / width * slots as f64) as usize).min(slots - 1))
+}
+
+/// What a chart view holds: the chart, and what a click on a bar does.
+pub struct Held {
+    chart: Chart,
+    /// For each slot, whether a click on it does anything.
+    opens: Vec<bool>,
+    on_click: Option<Box<dyn Fn(usize)>>,
+}
+
 define_class!(
-    // SAFETY: NSView has no subclassing requirements; the ivar is plain Rust data.
+    // SAFETY: NSView has no subclassing requirements; the ivars are plain Rust data.
     #[unsafe(super = NSView)]
     #[thread_kind = MainThreadOnly]
     #[name = "SOVChartView"]
-    #[ivars = RefCell<Chart>]
+    #[ivars = RefCell<Held>]
     pub struct ChartView;
 
     // SAFETY: NSObjectProtocol has no safety requirements.
@@ -135,15 +154,71 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
             let size = self.bounds().size;
-            draw(&self.ivars().borrow(), size.width, size.height);
+            draw(&self.ivars().borrow().chart, size.width, size.height);
+        }
+
+        /// Taken, so that the click's end comes here too.
+        // SAFETY: signature matches NSResponder's `mouseDown:`.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            if self.slot_under(event).is_none() {
+                // SAFETY: the superclass's own handling of an event it was sent.
+                unsafe { msg_send![super(self), mouseDown: event] }
+            }
+        }
+
+        /// A click on a bar that opens something, let go over the same chart.
+        // SAFETY: signature matches NSResponder's `mouseUp:`.
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            let Some(slot) = self.slot_under(event) else { return };
+            if let Some(on_click) = &self.ivars().borrow().on_click {
+                on_click(slot);
+            }
+        }
+
+        /// The pointer says which bars can be clicked.
+        // SAFETY: signature matches NSView's `resetCursorRects`.
+        #[unsafe(method(resetCursorRects))]
+        fn reset_cursor_rects(&self) {
+            let size = self.bounds().size;
+            let held = self.ivars().borrow();
+            let plot = plot(&held.chart, size.width, size.height);
+            let (left, top, width, height) = plot.area;
+            let slot = width / held.opens.len().max(1) as f64;
+            for (index, opens) in held.opens.iter().enumerate() {
+                if *opens {
+                    let column = NSRect::new(NSPoint::new(left + slot * index as f64, 0.0), NSSize::new(slot, top + height));
+                    self.addCursorRect_cursor(column, &NSCursor::pointingHandCursor());
+                }
+            }
         }
     }
 );
 
 impl ChartView {
     pub fn new(mtm: MainThreadMarker, chart: Chart) -> Retained<Self> {
-        let spoken = NSString::from_str(&chart.spoken);
-        let this = Self::alloc(mtm).set_ivars(RefCell::new(chart));
+        Self::held(mtm, Held { chart, opens: Vec::new(), on_click: None })
+    }
+
+    /// A chart whose bars can be clicked: `opens` says which, and `on_click` gets the place
+    /// of the one clicked among the values.
+    pub fn clickable(mtm: MainThreadMarker, chart: Chart, opens: Vec<bool>, on_click: impl Fn(usize) + 'static) -> Retained<Self> {
+        Self::held(mtm, Held { chart, opens, on_click: Some(Box::new(on_click)) })
+    }
+
+    /// The slot under the pointer of `event`, when a click on it does something.
+    fn slot_under(&self, event: &NSEvent) -> Option<usize> {
+        let at = self.convertPoint_fromView(event.locationInWindow(), None);
+        let size = self.bounds().size;
+        let held = self.ivars().borrow();
+        let slot = slot_at(&plot(&held.chart, size.width, size.height), held.opens.len(), at.x, at.y)?;
+        held.opens.get(slot).copied().unwrap_or(false).then_some(slot)
+    }
+
+    fn held(mtm: MainThreadMarker, held: Held) -> Retained<Self> {
+        let spoken = NSString::from_str(&held.chart.spoken);
+        let this = Self::alloc(mtm).set_ivars(RefCell::new(held));
         // SAFETY: NSView's designated initializer on a freshly allocated instance.
         let this: Retained<Self> =
             unsafe { msg_send![super(this), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, TALL))] };
@@ -395,6 +470,22 @@ fn draw(chart: &Chart, width: f64, height: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_anywhere_in_a_bars_column_is_a_click_on_the_bar() {
+        let chart = Chart { values: vec![Some(0.5); 7], low: 0.0, high: 1.0, ..Chart::default() };
+        let plot = plot(&chart, 700.0, 200.0);
+        let (left, top, width, height) = plot.area;
+        let slot = width / 7.0;
+        assert_eq!(slot_at(&plot, 7, left + 1.0, top + height - 1.0), Some(0));
+        assert_eq!(slot_at(&plot, 7, left + slot * 2.5, 1.0), Some(2), "over a short bar too");
+        assert_eq!(slot_at(&plot, 7, left + width - 1.0, top + 5.0), Some(6));
+        // Beside the plot, and under it among the names of the days, is no bar.
+        assert_eq!(slot_at(&plot, 7, left - 1.0, top + 5.0), None);
+        assert_eq!(slot_at(&plot, 7, left + width, top + 5.0), None);
+        assert_eq!(slot_at(&plot, 7, left + 10.0, top + height + 1.0), None);
+        assert_eq!(slot_at(&plot, 0, left + 10.0, top + 5.0), None);
+    }
 
     fn ratings() -> Chart {
         Chart {

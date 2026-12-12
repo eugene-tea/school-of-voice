@@ -365,7 +365,14 @@ fn speech_part(column: &Column, speech: &Speech) {
         column.add_wide(&speech_controls(mtm, column.controller, speech), 10.0);
     }
     column.add(&speech_value(mtm, speech), 4.0);
-    let chart = ChartView::new(mtm, speech.chart.clone());
+    // A bar is the way into the stretch it stands for: a month of the year, the week of a
+    // day of the month, a day of the week.
+    let opens: Vec<bool> = speech.opens.iter().map(Option::is_some).collect();
+    let chart = if !speech.fixed && opens.contains(&true) {
+        ChartView::clickable(mtm, speech.chart.clone(), opens, super::open_bar)
+    } else {
+        ChartView::new(mtm, speech.chart.clone())
+    };
     chart.setTranslatesAutoresizingMaskIntoConstraints(false);
     activate(&[chart.heightAnchor().constraintEqualToConstant(speech.chart.height())]);
     column.add_wide(&chart, 8.0);

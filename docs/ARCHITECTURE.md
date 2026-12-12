@@ -624,7 +624,11 @@ the one to work on marked, how that sound is made, and the sentences it was said
   whatever the stretch (forty points under a fluent voice to 100), coloured by
   `ScorerKind::grade` from the system's red through orange and yellow to its green, with a
   dashed line at a fluent voice. The span is a setting; a day by the hour opens on the
-  newest day that has a rating, since today's speech is rated tonight. Then the words of the
+  newest day that has a rating, since today's speech is rated tonight. A bar with a rating
+  is the way into the stretch it stands for (`trend::inside`: a month of a year, the week
+  a day of a month is in, a day of a week); the whole of its column takes the click
+  (`chart::slot_at`), and the pointer is a hand over it. It does what the choice of span
+  and the steps to the period do, which is how the keyboard and VoiceOver get there. Then the words of the
   same stretch (`trend::words`, worded by `report_model::words_part`): every word of the
   history said in it, by the times it came out weak or by how far it moved, 20 and then
   20 more. A row is the word, a dot if it was practised in the stretch, an arrow

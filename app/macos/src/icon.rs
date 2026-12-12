@@ -3,8 +3,9 @@
 //!
 //! The θ is a mouth with the tongue between the teeth, which is how the sound is made and
 //! the first thing many learners of English work on. Its bar is five level bars: the mouth
-//! has a voice in it. The menu bar glyph is the same ring, with three. A yellow ribbon
-//! lies over the cover's top corner: the bookmark a person puts on a word.
+//! has a voice in it. The menu bar glyph is the same ring, with three. Nothing else is on
+//! the cover: one sound between its slashes fills it, and anything added at a corner has
+//! no second mark to balance it.
 //!
 //! Original artwork drawn in code, like the glyph: no font, no Apple image. It is made
 //! twice from the same measures. `icon-document DIR` writes it as an Icon Composer
@@ -41,16 +42,6 @@ pub const INNER: (f64, f64) = (95.0, 175.0);
 pub const BAR_WIDTH: f64 = 21.0;
 pub const BAR_PITCH: f64 = 34.0;
 pub const BAR_HEIGHTS: [f64; 5] = [50.0, 108.0, 140.0, 81.0, 45.0];
-/// The ribbon, from the cover's top edge: its left edge, its width, where its two tips end
-/// and where the notch between them is. A little over a fifth of the cover wide and a
-/// fifth of it long: broader, in a colour this far from the cover's, it draws the eye
-/// from the mark. It stands where the cover's top edge is straight: the shape the system
-/// cuts an icon to leaves the straight sooner than a round corner does (by 0.76 of the way
-/// across it has dropped half a hundredth of the side), and a ribbon further out looks bent.
-pub const RIBBON: (f64, f64, f64, f64) = (540.0, 180.0, 260.0, 218.0);
-/// How far from a tip, along each of its two sides, the ribbon's edge starts to turn: cut
-/// cloth has no points. The notch turns in half of it.
-pub const RIBBON_TURN: f64 = 14.0;
 
 /// The cover's colour, in the light and the dark appearance. The newest macOS is handed
 /// the colour alone and shades it itself, a little lighter towards the top, as it shades
@@ -61,8 +52,6 @@ const COVER_DARK: (u8, u8, u8) = (0x42, 0x12, 0x1C);
 /// How much lighter than its colour the cover's top is in the bitmap, which is about what
 /// the system makes of the colour.
 const COVER_LIFT: u8 = 0x13;
-/// The ribbon's colours from its top to its tips.
-const RIBBON_COLOURS: [(u8, u8, u8); 2] = [(0xFC, 0xD0, 0x62), (0xEC, 0xB4, 0x38)];
 /// How much of the slashes shows: they stand back behind the sound between them.
 const SLASH_ALPHA: f64 = 0.5;
 /// How much of the mark's white is left at its foot: it thins from its top down and lets
@@ -97,31 +86,6 @@ fn lifted(drop: f64, alpha: f64) {
     shadow.set();
 }
 
-/// A place in the drawing: across and down.
-type Place = (f64, f64);
-
-/// The ribbon's outline in the drawing's units, from its top left corner round by the
-/// right: the place it starts at, then each stretch as where it ends and, for a turn, the
-/// corner it bends towards.
-fn ribbon_outline(top: f64) -> (Place, Vec<(Option<Place>, Place)>) {
-    let (left, width, tips, notch) = RIBBON;
-    let (right, middle) = (left + width, left + width / 2.0);
-    // Along the slant from a tip to the notch, a step of one unit.
-    let slant = ((width / 2.0).powi(2) + (tips - notch).powi(2)).sqrt();
-    let (along, up) = (width / 2.0 / slant, (tips - notch) / slant);
-    let (turn, half) = (RIBBON_TURN, RIBBON_TURN / 2.0);
-    let steps = vec![
-        (None, (right, top)),
-        (None, (right, tips - turn)),
-        (Some((right, tips)), (right - along * turn, tips - up * turn)),
-        (None, (middle + along * half, notch + up * half)),
-        (Some((middle, notch)), (middle - along * half, notch + up * half)),
-        (None, (left + along * turn, tips - up * turn)),
-        (Some((left, tips)), (left, tips - turn)),
-    ];
-    ((left, top), steps)
-}
-
 /// The icon as an Icon Composer document: `icon.json` and the layers it names, front to
 /// back. Each layer is a flat shape on the system's canvas, which is the cover alone (the
 /// system cuts its round corners and adds its shadow), so the measures above are stretched
@@ -132,26 +96,9 @@ pub fn document() -> Vec<(&'static str, String)> {
     let y = |at: f64| (at - cover_y) * CANVAS / cover_h;
     let wide = |length: f64| length * CANVAS / cover_w;
     let tall = |length: f64| length * CANVAS / cover_h;
-    let hex = |(red, green, blue): (u8, u8, u8)| format!("#{red:02x}{green:02x}{blue:02x}");
     let svg = |body: String| {
         format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{CANVAS}\" height=\"{CANVAS}\" viewBox=\"0 0 {CANVAS} {CANVAS}\">\n{body}</svg>\n")
     };
-
-    let (start, steps) = ribbon_outline(cover_y);
-    let mut outline = format!("M{:.2} {:.2}", x(start.0), y(start.1));
-    for (corner, end) in steps {
-        outline.push_str(&match corner {
-            Some(corner) => format!(" Q{:.2} {:.2} {:.2} {:.2}", x(corner.0), y(corner.1), x(end.0), y(end.1)),
-            None => format!(" L{:.2} {:.2}", x(end.0), y(end.1)),
-        });
-    }
-    let ribbon = format!(
-        "<defs><linearGradient id=\"down\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"{}\"/>\
-         <stop offset=\"1\" stop-color=\"{}\"/></linearGradient></defs>\n\
-         <path d=\"{outline} Z\" fill=\"url(#down)\"/>\n",
-        hex(RIBBON_COLOURS[0]),
-        hex(RIBBON_COLOURS[1]),
-    );
 
     let (cx, cy) = MARK;
     let oval = |(half_w, half_h): (f64, f64)| {
@@ -205,16 +152,14 @@ pub fn document() -> Vec<(&'static str, String)> {
     };
     let json = format!(
         "{{\n  \"fill-specializations\": [\n    {{ \"value\": {} }},\n    {{ \"appearance\": \"dark\", \"value\": {} }}\n  ],\n  \
-         \"groups\": [\n{},\n{},\n{}\n  ],\n  \"supported-platforms\": {{ \"squares\": [\"macOS\"] }}\n}}\n",
+         \"groups\": [\n{},\n{}\n  ],\n  \"supported-platforms\": {{ \"squares\": [\"macOS\"] }}\n}}\n",
         shaded(COVER_COLOUR),
         shaded(COVER_DARK),
-        group("ribbon", 1.0, 0.5),
         group("mark", 1.0, 0.5),
         group("slashes", SLASH_ALPHA, 0.0),
     );
     vec![
         ("icon.json", json),
-        ("Assets/ribbon.svg", svg(ribbon)),
         ("Assets/mark.svg", svg(mark)),
         ("Assets/slashes.svg", svg(slashes)),
     ]
@@ -267,33 +212,6 @@ fn draw(side: f64) {
     rim.setLineWidth(6.0 * scale);
     white(0.18).set();
     rim.stroke();
-
-    // The ribbon, over the cover from its top edge.
-    let (start, steps) = ribbon_outline(cover_y);
-    let ribbon = NSBezierPath::bezierPath();
-    ribbon.moveToPoint(point(start.0, start.1));
-    let mut from = start;
-    for (corner, end) in steps {
-        match corner {
-            // A curve of two control points that is the one bent towards the corner.
-            Some(corner) => {
-                let towards = |side: (f64, f64)| point(side.0 + (corner.0 - side.0) * 2.0 / 3.0, side.1 + (corner.1 - side.1) * 2.0 / 3.0);
-                ribbon.curveToPoint_controlPoint1_controlPoint2(point(end.0, end.1), towards(from), towards(end));
-            }
-            None => ribbon.lineToPoint(point(end.0, end.1)),
-        }
-        from = end;
-    }
-    ribbon.closePath();
-    // Inside the cover: its round corner cuts the ribbon's own.
-    NSGraphicsContext::saveGraphicsState_class();
-    cover().addClip();
-    lifted(12.0 * scale, 0.35);
-    // The shadow needs a fill of one colour under the one that runs down.
-    colour(RIBBON_COLOURS[1]).set();
-    ribbon.fill();
-    fill_down(&ribbon, &colour(RIBBON_COLOURS[0]), &colour(RIBBON_COLOURS[1]));
-    NSGraphicsContext::restoreGraphicsState_class();
 
     // The θ: one oval cut out of another.
     let (cx, cy) = MARK;
@@ -377,27 +295,13 @@ mod tests {
     }
 
     #[test]
-    fn the_mark_is_in_the_middle_of_the_cover_and_the_ribbon_is_clear_of_it() {
+    fn the_mark_is_in_the_middle_of_the_cover() {
         let (x, y, width, height) = COVER;
         assert_eq!(MARK.0, x + width / 2.0);
         assert_eq!(MARK.1, y + height / 2.0);
         assert_eq!(MARK.1 - SLASH_SPAN.0, SLASH_SPAN.1 - MARK.1, "the slashes are as far over the middle as under it");
         let reach = SLASH.0 + SLASH_WIDTH / 2.0;
         assert!(MARK.0 - reach > x && MARK.0 + reach < x + width);
-
-        // The ribbon ends above the top of the slash beside it, and is off the round corner.
-        let (left, ribbon_width, tips, notch) = RIBBON;
-        assert!(tips < SLASH_SPAN.0 - SLASH_WIDTH / 2.0 - 12.0, "room between the ribbon and the slash");
-        assert!(notch > y && notch < tips);
-        assert!(left + ribbon_width <= x + width - COVER_RADIUS, "the round corner does not cut it");
-        assert!((left + ribbon_width - x) / width <= 0.765, "nor does the system's shape, which curves sooner");
-        assert!(tips < MARK.1 - OUTER.1 - 40.0, "above the θ, not over it");
-        assert!((0.2..0.25).contains(&(ribbon_width / width)) && ((tips - y) / height - 0.2).abs() < 0.02);
-        // Its turns leave some of each straight side, and the outline closes on itself.
-        assert!(RIBBON_TURN * 3.0 < ribbon_width / 2.0 && RIBBON_TURN * 3.0 < tips - y);
-        let (start, steps) = ribbon_outline(y);
-        assert_eq!(steps.last().map(|(_, end)| end.0), Some(start.0));
-        assert_eq!(steps.iter().filter(|(corner, _)| corner.is_some()).count(), 3, "two tips and the notch");
     }
 
     #[test]
@@ -409,9 +313,9 @@ mod tests {
             assert!(json.contains(&format!("\"image-name\": \"{layer}\"")), "{layer} is named");
             assert!(contents.starts_with("<svg ") && contents.ends_with("</svg>\n"));
         }
-        // On the system's canvas the cover is the whole square: the ribbon hangs from its
-        // top edge and the mark is in its middle.
-        assert!(document[1].1.contains(" 0.00 L") && document[2].1.contains(&format!(" {:.2} a", CANVAS / 2.0)));
+        // On the system's canvas the cover is the whole square, and the mark is in its middle.
+        assert!(document[1].1.contains(&format!(" {:.2} a", CANVAS / 2.0)));
+        assert_eq!(document.len(), 3, "the cover's colour, the mark and the slashes: nothing else");
 
         // What `make icon` compiled is this drawing, not an older one.
         let kept = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/AppIcon.icon");

@@ -1,4 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-<defs><linearGradient id="down" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fcd062"/><stop offset="1" stop-color="#ecb438"/></linearGradient></defs>
-<path d="M546.80 0.00 L770.49 0.00 L770.49 181.44 Q770.49 198.83 754.72 191.48 L666.52 150.32 Q658.64 146.64 650.76 150.32 L562.56 191.48 Q546.80 198.83 546.80 181.44 Z" fill="url(#down)"/>
-</svg>
