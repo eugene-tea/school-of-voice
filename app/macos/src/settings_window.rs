@@ -547,16 +547,21 @@ pub fn places_details(places: &Places) -> [String; 3] {
     let listed = |names: &[String]| names.join(", ");
     [
         format!(
-            "While you dictate in {}. Also what you dictate into one of them with {}.",
+            "Whenever one of these has the microphone: {}. And whatever you dictate with {}, in any app but the ones \
+             below.",
             listed(&places.dictation),
             listed(&places.tools)
         ),
         format!(
-            "Your own voice in {}, while the sound is on headphones and Record my side of meetings is on. Dictation \
-             typed into one of them is not kept.",
+            "Your own voice in {}, while the sound is on headphones and Record my side of meetings is on. Otherwise \
+             nothing in them is recorded.",
             listed(&places.meetings)
         ),
-        format!("{}, and every app that is not named here.", sentence_start(&listed(&places.never))),
+        format!(
+            "{}. And any other app that opens the microphone itself: it is on none of these lists, so nothing is \
+             recorded while it does.",
+            sentence_start(&listed(&places.never))
+        ),
     ]
 }
 
@@ -1230,11 +1235,12 @@ mod tests {
     #[test]
     fn the_audio_pane_says_where_a_person_is_recorded_and_where_never() {
         let [dictation, meeting, never] = places_details(&values().places);
-        assert!(dictation.starts_with("While you dictate in Visual Studio Code, ") && dictation.contains("Claude."), "{dictation}");
-        assert!(dictation.ends_with("with macOS Dictation, Superwhisper, Wispr Flow, MacWhisper, VoiceInk."), "{dictation}");
+        assert!(dictation.starts_with("Whenever one of these has the microphone: Visual Studio Code, ") && dictation.contains("Claude."), "{dictation}");
+        // A dictation tool is recorded in whatever app is in front, not in the listed ones alone.
+        assert!(dictation.ends_with("with macOS Dictation, Superwhisper, Wispr Flow, MacWhisper, VoiceInk, in any app but the ones below."), "{dictation}");
         assert!(meeting.starts_with("Your own voice in Zoom, Microsoft Teams, Slack, Webex, Safari, "), "{meeting}");
         assert!(meeting.contains("on headphones") && !meeting.contains("FaceTime"), "{meeting}");
-        assert_eq!(never, "FaceTime, phone calls, Discord, Skype, WhatsApp, Telegram, Signal, Loom, and every app that is not named here.");
+        assert!(never.starts_with("FaceTime, phone calls, Discord, Skype, WhatsApp, Telegram, Signal, Loom. And any other app that opens"), "{never}");
         assert_eq!(sentence_start("phone calls, Skype"), "Phone calls, Skype");
     }
 

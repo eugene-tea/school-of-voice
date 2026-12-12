@@ -630,6 +630,14 @@ mod tests {
             assert!(!places.never.iter().any(|name| name == place), "{place}");
         }
 
+        // What Settings says of them holds: a dictation tool is recorded in an app no list
+        // names, and an app no list names that opens the microphone itself is not.
+        let rules = AppRules::default();
+        let dictated = rules.evaluate(&[app(1, "com.superduper.superwhisper")], Some("com.apple.Notes"), Meetings::Off);
+        assert!(matches!(dictated, Verdict::Record { app: Some(ref front), .. } if front == "com.apple.Notes"), "{dictated:?}");
+        let unknown = rules.evaluate(&[app(1, "com.example.NewEditor")], Some("com.example.NewEditor"), Meetings::Headphones);
+        assert_eq!(unknown, Verdict::NotAllowed);
+
         // What a person put into the rules by hand is shown as they wrote it.
         let own = AppRules { block: vec!["com.example.Calls".into()], meetings: vec![], ..AppRules::default() };
         assert_eq!(own.places().never, ["com.example.Calls"]);
