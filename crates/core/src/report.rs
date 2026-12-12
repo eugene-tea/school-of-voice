@@ -191,12 +191,13 @@ fn is_weak(row: &WordRow) -> bool {
 /// it, the engine knew it, it is a word of content (not a number, a grammar word or a
 /// contraction of one), and the person has not asked for it to be left out.
 fn counts(row: &WordRow, language: Language, settings: &Settings) -> bool {
-    !row.omitted
-        && row.in_dictionary
-        && row.heard.is_some_and(|heard| heard >= MIN_HEARD)
-        && !row.phones.is_empty()
-        && language.is_content(&row.word)
-        && !settings.ignores(&row.word)
+    is_evidence(row) && language.is_content(&row.word) && !settings.ignores(&row.word)
+}
+
+/// Whether a scored word was surely this word, said: not left out by the engine, known to
+/// it, with its sounds, and heard by the transcriber as this word and no other.
+fn is_evidence(row: &WordRow) -> bool {
+    !row.omitted && row.in_dictionary && row.heard.is_some_and(|heard| heard >= MIN_HEARD) && !row.phones.is_empty()
 }
 
 /// The first day of the evidence for a report of `date`.
@@ -333,11 +334,14 @@ fn focus_word(
     })
 }
 
-/// A word looked up, whether or not it is in a day's list: every time it is still kept,
-/// as the report would show it. `None`: it was not said, or is not scored by this engine.
+/// A word looked up, whether or not it is in a day's list: every time it is still kept and
+/// was surely this word, as the report and the history count it (a time the transcriber
+/// was not sure of is in neither, so the page of a word and its days agree). A word of
+/// grammar or one the person leaves out is still found when it is looked up. `None`: it
+/// was not said, or is not scored by this engine.
 pub fn find_word(db: &Db, word: &str, settings: &Settings) -> Result<Option<FocusWord>> {
     let rows = db.scored_words_of(settings.scoring(), word)?;
-    let said: Vec<&WordRow> = rows.iter().filter(|row| !row.omitted && !row.phones.is_empty()).collect();
+    let said: Vec<&WordRow> = rows.iter().filter(|row| is_evidence(row)).collect();
     if said.is_empty() {
         return Ok(None);
     }
@@ -834,6 +838,21 @@ mod tests {
         let own = load(&db, &date, &other).unwrap();
         assert_eq!((own.engine, own.words), (ScorerKind::OpenPronounce, 1));
         assert_eq!(dates(&db, Language::English).unwrap(), std::slice::from_ref(&date));
+    }
+
+    /// The page of a word and its days in the history count the same times: one the
+    /// transcriber was not sure of may be another word, and is in neither.
+    #[test]
+    fn a_word_looked_up_is_counted_as_its_history_counts_it() {
+        let (mut db, date, clip) = scored([0.2, 0.9]);
+        let unsure = crate::db::NewWordScore { heard: Some(0.3), ..think_scored(2, 0.1) };
+        db.save_word_scores(clip, FIRST, &[think_scored(0, 0.2), think_scored(1, 0.9), unsure], 0.0, 0).unwrap();
+
+        let found = find_word(&db, "think", &Settings::default()).unwrap().expect("found");
+        assert_eq!((found.said, found.weak), (2, 1));
+        let rows = db.scored_words(FIRST, &window_start(&date), &date).unwrap();
+        let day = tally(&rows, &date, Language::English, &Settings::default());
+        assert_eq!(day.words, [("think".to_owned(), 2, 1)]);
     }
 
     #[test]

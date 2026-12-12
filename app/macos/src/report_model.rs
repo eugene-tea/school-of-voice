@@ -1676,7 +1676,12 @@ fn history_section(word: &WordStanding, today: &str, week_said: bool) -> Section
     let text = parts.join(" ");
     let chart = word_chart(word, today);
     let note = chart.as_ref().map(|chart| {
-        let mut note = "A bar is how often the word came out right in a day's speech, out of 100.".to_owned();
+        let mut note = if chart.written.is_empty() {
+            "A bar is how often the word came out right in a day's speech, out of 100.".to_owned()
+        } else {
+            "A bar is how often the word came out right in a day's speech; over it, the times out of the times you said it."
+                .to_owned()
+        };
         if chart.marks.contains(&true) {
             note.push_str(" A dot under a day: you practised the word that day.");
         }
@@ -1704,6 +1709,16 @@ fn word_chart(word: &WordStanding, today: &str) -> Option<Chart> {
     if right.iter().all(Option::is_none) && !practised.contains(&true) {
         return None;
     }
+    // A share alone hides how much it rests on: none of seven and one of one both stand
+    // at an end of the scale. So where there is room the counts are written.
+    let counts: Vec<Option<String>> = if dates.len() <= crate::chart::WRITTEN {
+        dates
+            .iter()
+            .map(|date| on(date).filter(|day| day.said > 0).map(|day| format!("{} of {}", day.said - day.weak.min(day.said), day.said)))
+            .collect()
+    } else {
+        Vec::new()
+    };
     // A name under every day of a week or less; under a longer stretch, under today and
     // each day a whole number of weeks before it.
     let last = dates.len() - 1;
@@ -1725,6 +1740,7 @@ fn word_chart(word: &WordStanding, today: &str) -> Option<Chart> {
         ),
         values: right,
         marks: practised,
+        written: counts,
         ..Chart::default()
     })
 }
@@ -2627,6 +2643,8 @@ mod tests {
         let chart = section.chart.unwrap();
         assert_eq!(chart.values, [Some(1.0 / 3.0), None, None, Some(1.0)]);
         assert_eq!(chart.marks, [false, true, true, false]);
+        // Over each bar, the times it came out right of the times it was said.
+        assert_eq!(chart.written, [Some("1 of 3".to_owned()), None, None, Some("2 of 2".to_owned())]);
         assert_eq!((chart.low, chart.high, chart.mark), (0.0, 1.0, None), "no level to reach: practice has no number here");
         let names: Vec<&str> = chart.ticks.iter().map(|(_, name)| name.as_str()).collect();
         assert_eq!(names, ["8 Dec", "9 Dec", "10 Dec", "11 Dec"]);
@@ -2636,7 +2654,10 @@ mod tests {
         );
         assert_eq!(
             section.note.as_deref(),
-            Some("A bar is how often the word came out right in a day's speech, out of 100. A dot under a day: you practised the word that day.")
+            Some(
+                "A bar is how often the word came out right in a day's speech; over it, the times out of the times you said \
+                 it. A dot under a day: you practised the word that day."
+            )
         );
 
         // Practised and never said: a dot and no bar.
@@ -2650,7 +2671,11 @@ mod tests {
         assert_eq!(thorough.text, "It came out right 1 of the 4 times it was counted in your speech.");
         let chart = thorough.chart.as_ref().unwrap();
         assert_eq!((&chart.values, &chart.marks), (&vec![Some(0.25), None], &vec![false, false]));
-        assert_eq!(thorough.note.as_deref(), Some("A bar is how often the word came out right in a day's speech, out of 100."));
+        assert_eq!(chart.written, [Some("1 of 4".to_owned()), None]);
+        assert_eq!(
+            thorough.note.as_deref(),
+            Some("A bar is how often the word came out right in a day's speech; over it, the times out of the times you said it.")
+        );
     }
 
     #[test]

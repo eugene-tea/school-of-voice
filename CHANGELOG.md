@@ -85,8 +85,9 @@ work.
   from how often it came out right in the stretch before to how often in this one, and a
   dot if you practised it. A click anywhere on a word's row opens its page, and Back
   returns to the list where you left it. A word's page opens with a chart of the last 30 days: a bar for
-  how often the word came out right in each day's speech, and a dot under the days you
-  practised it. Speech is the measure throughout; practice is rated where you make a try
+  how often the word came out right in each day's speech, with the count over each bar
+  while there are few enough ("0 of 7", "1 of 1"), and a dot under the days you practised
+  it. Speech is the measure throughout; practice is rated where you make a try
   and is not counted, as a goal or otherwise. The history can be
   turned off and cleared, and a copy can be kept in your own iCloud Drive if you turn that
   on.

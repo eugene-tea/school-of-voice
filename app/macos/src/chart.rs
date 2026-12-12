@@ -26,7 +26,7 @@ use objc2_foundation::{
 pub const HEIGHT: f64 = 150.0;
 pub const TALL: f64 = 210.0;
 /// Up to this many bars each have their value written over them.
-const WRITTEN: usize = 12;
+pub const WRITTEN: usize = 12;
 /// Room for the scale's numbers at the left, and for the newest value at the right.
 const LEFT: f64 = 30.0;
 const RIGHT: f64 = 34.0;
@@ -61,6 +61,9 @@ pub struct Chart {
     /// Names under some of the slots, by their place among the values ("Mon" under the
     /// first of a week). A chart of few bars has each value written over its bar.
     pub ticks: Vec<(usize, String)>,
+    /// What is written over each bar in place of its value, where the value alone would
+    /// mislead ("0 of 7" over a bar of nothing). Empty: the values are written.
+    pub written: Vec<Option<String>>,
     /// Colours each bar by its value: red at the first of these and below, green at the
     /// second and above, through orange and yellow between. Without it, the accent colour.
     pub graded: Option<(f64, f64)>,
@@ -458,9 +461,10 @@ fn draw(chart: &Chart, width: f64, height: f64) {
         name.drawAtPoint(NSPoint::new(middle - name.size().width / 2.0, names_at));
     }
     if chart.values.len() <= WRITTEN {
-        for ((middle, top), value) in plot.points.iter().zip(&chart.values) {
+        for (slot, ((middle, top), value)) in plot.points.iter().zip(&chart.values).enumerate() {
             let (Some(top), Some(value)) = (*top, *value) else { continue };
-            let text = label(&written(value), &NSColor::labelColor());
+            let over = chart.written.get(slot).cloned().flatten().unwrap_or_else(|| written(value));
+            let text = label(&over, &NSColor::labelColor());
             let size = text.size();
             text.drawAtPoint(NSPoint::new(middle - size.width / 2.0, (top - size.height - 2.0).max(0.0)));
         }
