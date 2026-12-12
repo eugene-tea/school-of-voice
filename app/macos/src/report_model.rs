@@ -1433,8 +1433,10 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
             kind: StepKind::Recording,
             done: Some(false),
             title: "Your first recording".into(),
-            detail: "Dictate as you usually do, in a code editor, a terminal or Claude. School of Voice records \
-                     alongside, and its menu bar icon shows a dot while it does."
+            // Meetings are recorded from the first day, so the first day says so.
+            detail: "Dictate as you usually do, in a code editor, a terminal or Claude, or talk in a meeting with \
+                     headphones on. School of Voice records your own voice alongside, and its menu bar icon shows a \
+                     dot while it does. Settings can leave meetings out."
                 .into(),
             button: None,
             busy: false,

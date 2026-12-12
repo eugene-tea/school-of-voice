@@ -6,7 +6,7 @@
 
 School of Voice is a menu bar app for people who talk to their Mac: dictation in a code
 editor, in a terminal, to Claude. During the day it keeps a recording of what you dictate
-and, if you ask for it, of your own side of meetings. At night it scores how the words were
+and of your own side of meetings. At night it scores how the words were
 pronounced. In the morning there is a short report: the words worth practising and the
 sounds that keep coming back. Practice is optional, and it is not what is counted: the
 measure is your real speech. For each word the app keeps, day by day, how often it came out
@@ -202,10 +202,10 @@ verdict and shows in the rating.
   one of them, or anything while one is in front and the microphone is held by a process
   the app cannot name. Browsers count as call apps, since a meeting in a browser looks
   like any other tab.
-- **Your own side of meetings, if you ask for it.** **Record my side of meetings** in
-  Settings is off until you turn it on. With it on, a meeting in a browser, Zoom, Teams,
-  Webex or Slack is recorded from your microphone, and only while the sound is on
-  headphones. On speakers the microphone would hear the others, so nothing is recorded and
+- **Your own side of meetings.** Meetings are where most people speak most, so **Record
+  my side of meetings** is on from the first day, the window says so before the first
+  report, and Settings turns it off. A meeting in a browser, Zoom, Teams, Webex or Slack
+  is recorded from your microphone, and only while the sound is on headphones. On speakers the microphone would hear the others, so nothing is recorded and
   the menu says why. The Mac knows its own headphone jack and Bluetooth headsets; for
   anything else (a USB headset) Settings has **Treat “…” as headphones**. Private calls
   (FaceTime, the phone, WhatsApp, Signal and the like) are never recorded, whatever is

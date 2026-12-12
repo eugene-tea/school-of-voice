@@ -1336,7 +1336,7 @@ mod tests {
         let outside = Outside { login: Login::On, ..Outside::default() };
         let values = SettingsValues::new(&settings, true, Vec::new(), Some(&display), outside);
         assert!(values.login.is_on());
-        assert_eq!((values.nightly_at, values.retention_days, values.meetings), ((3, 30), 5, false));
+        assert_eq!((values.nightly_at, values.retention_days, values.meetings), ((3, 30), 5, true));
         assert_eq!((values.scorer, values.missing), (ScorerKind::Pronunciada, None));
         assert_eq!(values.output, Some(Output { name: "Display".into(), headphones: true }));
         assert_eq!(SettingsValues::new(&settings, true, Vec::new(), None, Outside::default()).output, None);

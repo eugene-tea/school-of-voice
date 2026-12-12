@@ -17,7 +17,7 @@ work.
   word. The app never opens the microphone by itself, except for a practice try.
 - **Never the other side of a call.** Nothing is recorded while a call app or a browser has
   the microphone, and dictation typed into one is not kept. Looking at a chat during a
-  meeting does not end the meeting's recording. **Record my side of meetings** (off until turned on)
+  meeting does not end the meeting's recording. **Record my side of meetings** (on unless turned off)
   records your own microphone in a meeting in a browser, Zoom, Teams, Webex or Slack, and
   only while the sound is on headphones. Private calls (FaceTime, WhatsApp, Signal and the
   like) are never recorded.

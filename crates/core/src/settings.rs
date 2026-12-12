@@ -44,7 +44,11 @@ pub struct Settings {
     /// How many words the report puts forward for a day.
     pub report_words: u32,
     /// Whether a person's own side of meetings is recorded, in the places the rules name
-    /// and only while the sound is on headphones. Off until asked for.
+    /// and only while the sound is on headphones. On from the first day: meetings are where
+    /// most people speak most, and the setup before the first report says that they are
+    /// recorded. Absent from stored settings it reads as off: a person who has settings and
+    /// never chose this is not switched on by a newer build.
+    #[serde(default)]
     pub record_meetings: bool,
     /// Outputs the person said are headphones, by ID, where the system cannot tell (a USB
     /// headset looks like USB loudspeakers).
@@ -91,7 +95,7 @@ impl Default for Settings {
             whisper_model: "large-v3-turbo".into(),
             scorer: ScorerKind::default(),
             report_words: 10,
-            record_meetings: false,
+            record_meetings: true,
             headphones: Vec::new(),
             speakers: Vec::new(),
             show_in_dock: false,
@@ -249,15 +253,18 @@ mod tests {
     }
 
     #[test]
-    fn meetings_are_off_until_asked_for_and_then_need_headphones() {
+    fn meetings_are_recorded_from_the_first_day_on_headphones_only_and_can_be_turned_off() {
         let (airpods, display) = (output("airpods", true), output("display", false));
+        // The call case: on from the first day, and still never where the others would be heard.
         let settings = Settings::default();
-        assert_eq!(settings.meetings(Some(&airpods)), Meetings::Off);
-
-        let settings = Settings { record_meetings: true, ..Settings::default() };
+        assert!(settings.record_meetings);
         assert_eq!(settings.meetings(Some(&airpods)), Meetings::Headphones);
         assert_eq!(settings.meetings(Some(&display)), Meetings::Speakers);
         assert_eq!(settings.meetings(None), Meetings::Speakers, "no output known is not headphones");
+
+        let off = Settings { record_meetings: false, ..Settings::default() };
+        assert_eq!(off.meetings(Some(&airpods)), Meetings::Off);
+        assert!(!serde_json::from_str::<Settings>(&serde_json::to_string(&off).unwrap()).unwrap().record_meetings, "off stays off");
     }
 
     #[test]
@@ -352,7 +359,7 @@ mod tests {
     fn settings_stored_before_meetings_existed_still_load() {
         let stored = r#"{"nightly_at":"03:00","rules":{"allow":["a"],"dictation":[],"block":["com.apple.Safari*"]}}"#;
         let settings: Settings = serde_json::from_str(stored).unwrap();
-        assert!(!settings.record_meetings);
+        assert!(!settings.record_meetings, "a person who never chose it is not switched on by a newer build");
         assert_eq!(settings.nightly_at, "03:00");
         assert_eq!(settings.rules.allow, ["a"]);
         // The places for meetings come with the defaults, and the stored block still holds.

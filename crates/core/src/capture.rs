@@ -624,11 +624,20 @@ mod tests {
         engine: Engine,
     }
 
+    /// A person who has left meetings out in Settings: what is asked of dictation alone.
     fn rig() -> Rig {
+        rig_of(Some(Settings { record_meetings: false, ..Settings::default() }))
+    }
+
+    /// A rig with `settings` stored, or with none: a person on their first day.
+    fn rig_of(settings: Option<Settings>) -> Rig {
         let dir = tempfile::tempdir().unwrap();
         let paths = DataPaths::new(dir.path());
         paths.ensure().unwrap();
         let db = Db::open(&paths.db()).unwrap();
+        if let Some(settings) = settings {
+            db.save_settings(&settings).unwrap();
+        }
         let mic = Arc::new(Mic::default());
         let front = Arc::new(Front(Mutex::new(Some(VSCODE.into()))));
         let events = Arc::new(Mutex::new(Vec::new()));
@@ -869,6 +878,34 @@ mod tests {
             (on(holder("com.apple.FaceTime"), true), Status::Blocked { by: "com.apple.FaceTime".into() }),
         ] {
             let mut rig = asked_for_meetings();
+            rig.engine.set_holders(moment, T0);
+            rig.hear(&[(true, 2_000)], T0 + 2_000);
+            assert_eq!(rig.statuses().last(), Some(&status));
+            assert_eq!(rig.mic.opened.load(Ordering::SeqCst), 0, "{status:?}: the microphone is never opened");
+            assert_eq!(rig.rows(), 0);
+        }
+    }
+
+    #[test]
+    fn on_the_first_day_a_meeting_is_recorded_on_headphones_and_never_on_speakers() {
+        // Nothing chosen yet. On headphones the person's own side is recorded.
+        let mut rig = rig_of(None);
+        *rig.front.0.lock().unwrap() = Some(SAFARI.into());
+        rig.engine.set_holders(on(holder(SAFARI), true), T0);
+        rig.hear(&[(false, 300), (true, 1_500), (false, 300)], T0 + 2_100);
+        assert_eq!(rig.statuses().last(), Some(&Status::Meeting { app: SAFARI.into() }));
+        rig.engine.set_holders(nobody(), T0 + 2_100);
+        assert_eq!(rig.saved().len(), 1);
+
+        // On speakers, with no output known, and in a private call on headphones: the
+        // others would be heard, or the call is nobody's to record. The microphone stays shut.
+        for (moment, status) in [
+            (on(holder(SAFARI), false), Status::Speakers { by: SAFARI.into() }),
+            (holder(SAFARI), Status::Speakers { by: SAFARI.into() }),
+            (on(holder("com.apple.FaceTime"), true), Status::Blocked { by: "com.apple.FaceTime".into() }),
+        ] {
+            let mut rig = rig_of(None);
+            *rig.front.0.lock().unwrap() = Some(SAFARI.into());
             rig.engine.set_holders(moment, T0);
             rig.hear(&[(true, 2_000)], T0 + 2_000);
             assert_eq!(rig.statuses().last(), Some(&status));

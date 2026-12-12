@@ -161,11 +161,14 @@ A holder nothing could be found out about counts as the app in front. Every othe
 neither starts nor stops anything: a level meter, or a voice assistant listening for its
 name, must not keep dictation from being recorded.
 
-The verdict takes one more fact, in three states. **Off:** the person has not asked for
-meetings, and a meeting place is a call like any other. **Headphones:** asked for, and the
+The verdict takes one more fact, in three states. Meetings are recorded from the first day
+(most people speak most in them, and the setup before the first report says so) until the
+person turns that off in Settings; settings stored without the choice read as off, so a
+newer build switches nobody on. **Off:** the person has turned meetings off, and a meeting
+place is a call like any other. **Headphones:** meetings are on, and the
 sound is on headphones; a meeting place stops nothing, and as a holder it starts a
 recording of its own kind (the menu calls it a meeting, the clip carries the place's
-bundle ID). **Speakers:** asked for, and the sound is on speakers or nowhere known; a
+bundle ID). **Speakers:** meetings are on, and the sound is on speakers or nowhere known; a
 meeting place stops everything, and the verdict says that this is why, so the menu can. An
 app for private calls is on no meetings list: it stops everything in all three states, a
 meeting beside it included. Dictation that ends while a meeting goes on ends its clip
