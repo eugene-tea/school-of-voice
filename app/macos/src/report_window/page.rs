@@ -4,11 +4,12 @@
 //! here.
 
 use objc2::rc::Retained;
-use objc2::{AnyThread, sel};
+use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSColor, NSControlSize, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
     NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
-    NSLineBreakMode, NSSegmentedControl, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
+    NSLineBreakMode, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation,
+    NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSInteger, NSMutableAttributedString, NSRange};
 use sov_core::paths::local_time;
@@ -17,17 +18,21 @@ use sov_core::{UnixMillis, history};
 
 use crate::chart::{self, ChartView};
 use crate::practice::Outcome;
-use crate::report_model::{self, Glossary, Page, Section, Sentence, Speech, Spot, WordRow, WordsPart};
+use crate::report_model::{self, Empty, Glossary, Page, Section, Sentence, Setup, Speech, Spot, StepKind, WordRow, WordsPart};
 
 use super::Controller;
 use super::row::{OpenRow, Plate};
 use super::parts::{
     SCALE, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, play_button, prose, raised,
-    quiet_button, row_of, rule, said_line, sentence_line, serif, sounds_line, text,
+    quiet_button, row_of, rule, said_line, sentence_line, serif, sounds_line, target, text,
 };
 
 /// The room kept between the page's column and the edges of the page.
 pub(super) const MARGIN: f64 = 30.0;
+/// How wide the sentence of an empty place runs: three lines at most, as a caption.
+const EMPTY_WIDTH: f64 = 400.0;
+/// How wide the lines of the first report's setup are, each with a control at its end.
+const SETUP_WIDTH: f64 = 460.0;
 
 /// The page's text is no wider than this: a longer line is hard to read back from. The
 /// window is no wider than the widest sidebar and this column, so that it cannot be pulled
@@ -107,6 +112,11 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
     SCALE.set(shown.scale);
     let column = Column { mtm, stack, controller };
     let page = &shown.page;
+    if let Some(empty) = &page.empty {
+        empty_part(mtm, stack, controller, empty, page.setup.as_ref());
+        SCALE.set(1.0);
+        return;
+    }
     title_line(&column, page, shown.marked);
     column.add(&text(mtm, &page.summary, 13.0, true), 18.0);
     if let Some(speech) = &page.speech {
@@ -134,6 +144,134 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
         sentences_part(&column, &page.sentences);
     }
     SCALE.set(1.0);
+}
+
+/// A place with nothing in it yet: a symbol, what is missing and a sentence about it, in
+/// the middle of the page and alone on it, as the Mac's own apps show an empty place.
+fn empty_part(mtm: MainThreadMarker, stack: &NSStackView, controller: &Controller, empty: &Empty, setup: Option<&Setup>) {
+    let block = NSStackView::new(mtm);
+    block.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    block.setAlignment(NSLayoutAttribute::CenterX);
+    block.setSpacing(6.0);
+    if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(empty.symbol), None) {
+        let symbol = NSImageView::imageViewWithImage(&image, mtm);
+        // SAFETY: a constant of AppKit.
+        symbol.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(44.0, unsafe { NSFontWeightRegular })));
+        symbol.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
+        // The words under it say everything: the picture is not a stop for VoiceOver.
+        hide_from_voiceover(&symbol);
+        block.addArrangedSubview(&symbol);
+        block.setCustomSpacing_afterView(14.0, &symbol);
+    }
+    let title = text(mtm, &empty.title, 20.0, false);
+    // SAFETY: a constant of AppKit.
+    title.setFont(Some(&NSFont::systemFontOfSize_weight(20.0 * SCALE.get(), unsafe { NSFontWeightBold })));
+    let words = text(mtm, &empty.text, 13.0, true);
+    for label in [&title, &words] {
+        label.setAlignment(NSTextAlignment::Center);
+        block.addArrangedSubview(label);
+    }
+    if let Some(setup) = setup {
+        block.setCustomSpacing_afterView(22.0, &words);
+        let steps = setup_steps(mtm, controller, setup);
+        block.addArrangedSubview(&steps);
+        block.setCustomSpacing_afterView(18.0, &steps);
+        let closing = text(mtm, &setup.closing, 13.0, true);
+        closing.setAlignment(NSTextAlignment::Center);
+        block.addArrangedSubview(&closing);
+        activate(&[
+            steps.widthAnchor().constraintEqualToConstant(SETUP_WIDTH * SCALE.get()),
+            closing.widthAnchor().constraintLessThanOrEqualToConstant(EMPTY_WIDTH * SCALE.get()),
+        ]);
+    }
+
+    let holder = NSView::new(mtm);
+    block.setTranslatesAutoresizingMaskIntoConstraints(false);
+    holder.addSubview(&block);
+    stack.addArrangedSubview(&holder);
+    let insets = stack.edgeInsets();
+    // As tall as what shows of the page, so that its middle is the page's.
+    // SAFETY: getters on views of this window, on the main thread.
+    let clip = unsafe { stack.superview().and_then(|document| document.superview()) };
+    let tall = match clip {
+        Some(clip) => holder.heightAnchor().constraintEqualToAnchor_constant(&clip.heightAnchor(), -(insets.top + insets.bottom)),
+        None => holder.heightAnchor().constraintEqualToConstant(360.0),
+    };
+    tall.setPriority(750.0);
+    activate(&[
+        tall,
+        holder.widthAnchor().constraintEqualToAnchor_constant(&stack.widthAnchor(), -(insets.left + insets.right)),
+        holder.heightAnchor().constraintGreaterThanOrEqualToAnchor(&block.heightAnchor()),
+        block.centerXAnchor().constraintEqualToAnchor(&holder.centerXAnchor()),
+        block.centerYAnchor().constraintEqualToAnchor(&holder.centerYAnchor()),
+        block.widthAnchor().constraintLessThanOrEqualToAnchor(&holder.widthAnchor()),
+        words.widthAnchor().constraintLessThanOrEqualToConstant(EMPTY_WIDTH * SCALE.get()),
+    ]);
+}
+
+/// What has to be in place for a first report, a line for each: whether it is, what it is,
+/// and at its end the one control that puts it right. A line that is done has a tick in a
+/// filled circle and one to do an empty circle, so the two are told apart without colour.
+fn setup_steps(mtm: MainThreadMarker, controller: &Controller, setup: &Setup) -> Retained<NSStackView> {
+    let lines = NSStackView::new(mtm);
+    lines.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    lines.setAlignment(NSLayoutAttribute::Leading);
+    lines.setSpacing(14.0);
+    for (at, step) in setup.steps.iter().enumerate() {
+        let (symbol, tint, state) = match step.done {
+            Some(true) => ("checkmark.circle.fill", NSColor::systemGreenColor(), "done"),
+            Some(false) => ("circle", NSColor::tertiaryLabelColor(), "to do"),
+            None => ("globe", NSColor::secondaryLabelColor(), "your choice"),
+        };
+        let title = text(mtm, &step.title, 13.0, false);
+        // SAFETY: a constant of AppKit.
+        title.setFont(Some(&NSFont::systemFontOfSize_weight(13.0 * SCALE.get(), unsafe { NSFontWeightSemibold })));
+        // VoiceOver reads the state with the name: the mark beside it is a picture.
+        title.setAccessibilityLabel(Some(&ns(&format!("{}, {state}", step.title))));
+        let detail = text(mtm, &step.detail, 12.0, true);
+        let words = column_of(mtm, &[(&title, 2.0), (&detail, 0.0)]);
+        let mut parts: Vec<Retained<NSView>> = Vec::new();
+        if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(symbol), None) {
+            let mark = NSImageView::imageViewWithImage(&image, mtm);
+            // SAFETY: a constant of AppKit.
+            mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(17.0, unsafe { NSFontWeightRegular })));
+            mark.setContentTintColor(Some(&tint));
+            hide_from_voiceover(&mark);
+            mark.setContentHuggingPriority_forOrientation(900.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+            parts.push(Retained::into_super(Retained::into_super(mark)));
+        }
+        words.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+        parts.push(Retained::into_super(words));
+        if step.kind == StepKind::Language {
+            let popup = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), objc2_foundation::NSRect::ZERO, false);
+            for language in sov_core::Language::ALL {
+                popup.addItemWithTitle(&ns(language.name()));
+            }
+            popup.selectItemAtIndex(sov_core::Language::ALL.iter().position(|each| *each == setup.language).unwrap_or(0) as isize);
+            // SAFETY: the controller implements the selector and outlives the control.
+            unsafe {
+                popup.setTarget(target(controller));
+                popup.setAction(Some(sel!(chooseLanguage:)));
+            }
+            popup.setAccessibilityLabel(Some(&ns("Language you practise")));
+            popup.setContentHuggingPriority_forOrientation(900.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+            parts.push(Retained::into_super(Retained::into_super(Retained::into_super(popup))));
+        } else if let Some(name) = &step.button {
+            let press = button(mtm, controller, name, None, sel!(setupAction:), &format!("{}: {name}", step.title));
+            press.setTag(at as isize);
+            raised(&press, step.done == Some(false));
+            press.setContentHuggingPriority_forOrientation(900.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+            parts.push(Retained::into_super(Retained::into_super(press)));
+        } else if step.busy {
+            let spinner = crate::form::spinner(mtm);
+            parts.push(Retained::into_super(spinner));
+        }
+        let views: Vec<&NSView> = parts.iter().map(|view| &**view).collect();
+        let line = row_of(mtm, &views, 12.0, NSLayoutAttribute::Top);
+        lines.addArrangedSubview(&line);
+        activate(&[line.widthAnchor().constraintEqualToAnchor(&lines.widthAnchor())]);
+    }
+    lines
 }
 
 /// The headword with its sounds beside it, on one line of writing; after them what there

@@ -51,13 +51,14 @@ use sov_core::paths::{local_date, local_time};
 use sov_core::report::{self, Report};
 use sov_core::tries::{self, BestTry};
 use sov_core::trend::{self, Span};
-use sov_core::{DataPaths, Db, Scoring, Settings, UnixMillis, audio, now_ms, search};
+use sov_core::{DataPaths, Db, Language, Scoring, Settings, UnixMillis, audio, now_ms, search};
 use sov_platform_macos::data_dir;
 
 use crate::engines;
 use crate::names::app_name;
 use crate::practice::{self, Outcome, Recording, SharedEngine};
-use crate::report_model::{self, Engines, FootAction, Lists, Page, Place, Practice, Row, Speech, Spot, Target, Trail, Work};
+use crate::mic_access::MicAccess;
+use crate::report_model::{self, Engines, FootAction, Lists, Page, Place, Practice, Row, Speech, Spot, StepKind, Target, Trail, Work};
 use crate::sound::{self, Player};
 
 use list::{HEAD, QuietRow, RELOADING, choose, first_row, is_heading, is_place, line, list_table, reload_list, row_view, select};
@@ -532,6 +533,41 @@ define_class!(
             practise(self.mtm(), usize::try_from(tag).map_or(Spot::Word, Spot::Sentence));
         }
 
+        /// A button of the first report's setup: the tag is its step.
+        #[unsafe(method(setupAction:))]
+        fn setup_action(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
+            let step = with_state(|state| state.page.setup.as_ref()?.steps.get(usize::try_from(tag).ok()?).map(|step| step.kind)).flatten();
+            match step {
+                Some(StepKind::Microphone) if crate::mic_access::status() == MicAccess::NotAsked => {
+                    crate::mic_access::request(|granted| {
+                        tracing::info!(granted, "microphone access answered");
+                        crate::app::microphone_answered();
+                    });
+                }
+                Some(StepKind::Microphone) => crate::mic_access::open_settings(),
+                Some(StepKind::Engines) => install(),
+                Some(StepKind::Recording) => score_now(),
+                Some(StepKind::Language) | None => {}
+            }
+        }
+
+        /// The language chosen in the first report's setup.
+        #[unsafe(method(chooseLanguage:))]
+        fn choose_language(&self, sender: Option<&AnyObject>) {
+            let chosen = sender.and_then(|sender| sender.downcast_ref::<NSPopUpButton>()).map(|popup| popup.indexOfSelectedItem());
+            let Some(language) = chosen.and_then(|at| Language::ALL.get(usize::try_from(at).ok()?).copied()) else { return };
+            let scoring = with_state(|state| {
+                (state.save)(Box::new(move |settings| settings.language = language));
+                Scoring::new(language, state.settings.scorer)
+            });
+            if let Some(scoring) = scoring.filter(|by| by.scorer.scores(by.language)) {
+                set_scoring(self.mtm(), scoring);
+            } else if scoring.is_some() {
+                set_scoring(self.mtm(), Scoring::new(language, ScorerKind::default()));
+            }
+        }
+
         #[unsafe(method(footAction:))]
         fn foot_action(&self, _sender: Option<&AnyObject>) {
             match with_state(|state| foot(state).1).flatten() {
@@ -700,6 +736,8 @@ fn show_page(mtm: MainThreadMarker) {
     let Some((views, controller)) = views() else { return };
     let Some(shown) = with_state(page_shown) else { return };
     lay_out(mtm, &views.page, &controller, &shown);
+    // The foot of the list says less beside a page that says it all.
+    show_foot();
 }
 
 /// The page of the place chosen, read from what is kept.
@@ -715,8 +753,10 @@ fn page_now(state: &State) -> Page {
             Some(standing) => {
                 let kept = standing.scoring.scorer;
                 let mut page = report_model::summary_page(standing, kept, scorer, state.settings.keep_history);
-                page.speech = speech_of(state, standing);
-                page.words = words_of(state, standing);
+                if page.empty.is_none() {
+                    page.speech = speech_of(state, standing);
+                    page.words = words_of(state, standing);
+                }
                 page
             }
             None => Page::default(),
@@ -734,7 +774,18 @@ fn page_now(state: &State) -> Page {
         (Some(report), Some(Row::Sound(index)), _) => report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language)).unwrap_or_default(),
         (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
         (Some(report), _, _) => report_model::overview(report, &local_date(now_ms()), scorer),
-        (None, _, _) => report_model::empty_page(),
+        (None, _, _) => {
+            let kept = state.db.as_ref().and_then(|db| history::languages(db).ok()).unwrap_or_default();
+            report_model::nothing_scored_page(&report_model::Ready {
+                language: state.settings.language,
+                kept: &kept,
+                microphone: crate::mic_access::status(),
+                missing: engines::missing(&state.settings),
+                work: &state.work,
+                clips: state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings)),
+                nightly_at: &state.settings.nightly_at,
+            })
+        }
     }
 }
 
@@ -763,6 +814,12 @@ fn page_shown(state: &mut State) -> Shown {
 
 /// The line at the foot of the list and its button, from what waits and what goes on.
 fn foot(state: &State) -> (String, Option<(String, FootAction)>) {
+    // The first report's setup says what is missing and has the buttons for it: the same
+    // words and the same button beside it would be said twice. What went wrong is said
+    // here alone, so it stays.
+    if state.page.setup.is_some() && state.problem.is_none() {
+        return (String::new(), None);
+    }
     let waiting = state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings));
     let today = state.db.as_ref().is_some_and(|db| engines::waiting_is_of(db, &state.settings, &local_date(now_ms())));
     report_model::footer(&state.work, engines::missing(&state.settings), (waiting, today), state.problem.as_deref())
@@ -786,8 +843,7 @@ fn show_foot() {
 
 /// Builds the list again from what the state holds.
 fn rebuild_rows(state: &mut State) {
-    let summary = state.standing.as_ref().is_some_and(|standing| !standing.days.is_empty());
-    state.rows = report_model::rows(state.report.as_ref(), summary, &state.lists, state.settings.report_words as usize);
+    state.rows = report_model::rows(state.report.as_ref(), &state.lists, state.settings.report_words as usize);
 }
 
 /// Where the window is: the day, what is searched for, and the place chosen.
@@ -1219,7 +1275,7 @@ fn work<T: Send + 'static>(
     if free != Some(true) {
         return;
     }
-    show_foot();
+    show_work();
     let spawned = std::thread::Builder::new().name("report-work".into()).spawn(move || {
         let result = job();
         DispatchQueue::main().exec_async(move || {
@@ -1227,20 +1283,30 @@ fn work<T: Send + 'static>(
             if let Some(mtm) = MainThreadMarker::new() {
                 after(mtm, result);
             }
-            show_foot();
+            show_work();
         });
     });
     if spawned.is_err() {
         with_state(|state| state.work = Work::Idle);
-        show_foot();
+        show_work();
     }
 }
 
 fn progress(update: impl FnOnce(&mut Work) + Send + 'static) {
     DispatchQueue::main().exec_async(move || {
         with_state(|state| update(&mut state.work));
-        show_foot();
+        show_work();
     });
+}
+
+/// Brings what the window says of the work going on up to date: the foot of the list, and
+/// the page too when it is the first report's setup, whose lines say the same.
+fn show_work() {
+    let setup = with_state(|state| state.page.setup.is_some()) == Some(true);
+    match MainThreadMarker::new().filter(|_| setup) {
+        Some(mtm) => show_page(mtm),
+        None => show_foot(),
+    }
 }
 
 /// Has the clips that wait transcribed and scored now, as the night would.
@@ -1340,7 +1406,13 @@ pub fn reload(mtm: MainThreadMarker) {
 /// Something was installed, or is being installed, from elsewhere: the foot of an open
 /// window says what is still needed.
 pub fn engines_changed() {
-    show_foot();
+    show_work();
+}
+
+/// A clip was kept: a person on the first report's setup sees their first recording
+/// ticked, and the foot of the list counts one more to score.
+pub fn clip_kept() {
+    show_work();
 }
 
 /// Opens the window, or brings it forward.

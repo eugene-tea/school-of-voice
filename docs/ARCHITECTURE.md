@@ -507,6 +507,13 @@ beside it, a person's own sentences in italics), the plain face for labels, a ha
 under each label, and a column no wider than reads well. A word's page has its sounds with
 the one to work on marked, how that sound is made, and the sentences it was said in.
 
+- **A place with nothing in it** (`report_model::Empty`) is a symbol, a title and a
+  sentence in the middle of the page, alone. The day's page of someone with no report in
+  any language adds what has to be in place for one (`report_model::Setup`, from
+  `nothing_scored_page`): the language, the microphone, the engines and a first recording,
+  each with its state and one control. While that page is shown the foot of the sidebar
+  says nothing, since the page has the same words and buttons; what went wrong is still
+  said there.
 - **Model**, beside the word, is the Mac's voice (`AVSpeechSynthesizer`) in the language
   practised: the best voice of its variety (American English, Brazilian Portuguese) the
   person has downloaded, else the system's.

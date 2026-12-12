@@ -534,6 +534,14 @@ pub fn note_practice(db: &Db, date: &str, by: Scoring, word: &str) -> Result<()>
     Ok(())
 }
 
+/// The languages that have a history, in the order of the list: what a person has, in
+/// whichever language they practise now.
+pub fn languages(db: &Db) -> Result<Vec<Language>> {
+    let mut stmt = db.conn().prepare("SELECT language FROM day_totals UNION SELECT language FROM word_days")?;
+    let kept: Vec<String> = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(Language::ALL.into_iter().filter(|language| kept.iter().any(|code| code == language.id())).collect())
+}
+
 /// Forgets the history: every word's days, the days' counts and the averages by sound.
 /// Gives how many rows went. The bookmarks stay: a person put each one there, and takes
 /// each one off.
@@ -929,8 +937,11 @@ mod tests {
         assert_eq!(all_word_days(&other), all_word_days(&db));
         assert_eq!(bookmarks(&other, Language::German).unwrap(), ["sprechen"]);
 
+        assert_eq!(languages(&db).unwrap(), [Language::English, Language::German]);
+
         // Clearing takes every language's.
         clear(&mut db).unwrap();
+        assert!(languages(&db).unwrap().is_empty());
         assert!(all_word_days(&db).is_empty() && all_day_totals(&db).is_empty());
     }
 

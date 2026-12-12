@@ -380,6 +380,7 @@ impl App {
             Event::ClipSaved { clip } => {
                 tracing::info!(id = clip.id, ms = clip.duration_ms, app = ?clip.bundle_id, "clip kept");
                 self.state.problem = None;
+                crate::report_window::clip_kept();
             }
             Event::ClipDiscarded { reason, recorded_ms } => {
                 tracing::info!(?reason, ms = recorded_ms, "recording not kept");
@@ -652,10 +653,17 @@ fn microphones() -> Vec<Microphone> {
 fn ask_for_microphone() {
     mic_access::request(|granted| {
         tracing::info!(granted, "microphone access answered");
-        on_main(|app| {
-            app.state.mic_access = mic_access::status();
-            app.refresh();
-        });
+        microphone_answered();
+    });
+}
+
+/// macOS has the person's answer about the microphone: the menu and an open report say what
+/// it is. From any thread.
+pub fn microphone_answered() {
+    on_main(|app| {
+        app.state.mic_access = mic_access::status();
+        app.refresh();
+        crate::report_window::reload(app.mtm);
     });
 }
 

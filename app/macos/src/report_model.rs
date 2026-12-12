@@ -14,6 +14,7 @@ use sov_core::trend::{self, Span, Trend, WordRank};
 
 use crate::chart::Chart;
 use crate::engines::Missing;
+use crate::mic_access::MicAccess;
 use crate::practice::{Asked, Attempt, Grade, Line, LineTry, Outcome, Verdict};
 
 /// One line of the list on the left.
@@ -120,7 +121,7 @@ pub struct Lists {
 /// (the anchors, each a page of its own), the first `limit` words of the day, the ones
 /// weak most often first, with the button that lengthens or shortens the list, then the
 /// sounds. Empty with nothing to show at all.
-pub fn rows(report: Option<&Report>, summary: bool, lists: &Lists, limit: usize) -> Vec<Row> {
+pub fn rows(report: Option<&Report>, lists: &Lists, limit: usize) -> Vec<Row> {
     let mut rows = Vec::new();
     if let Some(found) = &lists.found {
         if !found.words.is_empty() {
@@ -133,15 +134,9 @@ pub fn rows(report: Option<&Report>, summary: bool, lists: &Lists, limit: usize)
         }
         return rows;
     }
-    if summary {
-        rows.push(Row::Summary);
-    }
-    if report.is_some() {
-        rows.push(Row::Day);
-    }
-    if summary || report.is_some() || !lists.bookmarks.is_empty() {
-        rows.push(Row::Bookmarks);
-    }
+    // The three places are there from the first day, each saying what it will hold: a
+    // list with nothing in it reads as a window that failed to load.
+    rows.extend([Row::Summary, Row::Day, Row::Bookmarks]);
     if let Some(report) = report {
         if !report.focus.is_empty() {
             rows.push(Row::WordsHeading);
@@ -197,7 +192,7 @@ pub fn row_title(report: Option<&Report>, lists: &Lists, today: &str, limit: usi
     let sound = |index: usize| report.and_then(|report| report.sounds.get(index)).map(|sound| sound_name(report.map_or(Language::English, |report| report.language), &sound.ipa));
     match row {
         Row::Summary => "Summary".into(),
-        Row::Day => report.map(|report| day_title(&report.date, today)).unwrap_or_default(),
+        Row::Day => report.map_or_else(|| "Today".to_owned(), |report| day_title(&report.date, today)),
         Row::WordsHeading => "Weak most often".into(),
         Row::More => more_title(limit),
         Row::SoundsHeading => "Sounds".into(),
@@ -364,6 +359,10 @@ pub fn day_title(date: &str, today: &str) -> String {
 /// The page on the right.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Page {
+    /// A place with nothing in it yet: this is shown in the middle of the page, alone.
+    pub empty: Option<Empty>,
+    /// Under that, for someone who has no report yet: what has to be in place for one.
+    pub setup: Option<Setup>,
     pub title: String,
     /// The word's sounds between slashes, and where in that text (in UTF-16 units, as
     /// AppKit counts) the sound to work on is.
@@ -388,6 +387,70 @@ pub struct Page {
     pub sections: Vec<Section>,
     /// Where the word was said on the day, each with a play button.
     pub sentences: Vec<Sentence>,
+}
+
+/// What a place with nothing in it says, as the Mac's own apps say it: a symbol, what is
+/// missing, and a sentence on when it comes or what to do.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Empty {
+    /// The name of a system symbol.
+    pub symbol: &'static str,
+    pub title: String,
+    pub text: String,
+}
+
+/// What has to be in place before there is a first report, each with whether it is: a
+/// person who comes back the next morning to an empty window has no way to tell which of
+/// them was missing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Setup {
+    /// The language practised, which the first step chooses.
+    pub language: Language,
+    pub steps: Vec<Step>,
+    /// When the report comes.
+    pub closing: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepKind {
+    Language,
+    Microphone,
+    Engines,
+    Recording,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    pub kind: StepKind,
+    /// A choice has no state of done; a thing to do has.
+    pub done: Option<bool>,
+    pub title: String,
+    pub detail: String,
+    /// The one thing to press, where there is one.
+    pub button: Option<String>,
+    /// Being done now: a spinner stands in for the button.
+    pub busy: bool,
+}
+
+/// What the app knows of whether a first report can come.
+#[derive(Debug, Clone, Copy)]
+pub struct Ready<'a> {
+    pub language: Language,
+    /// The languages that have a history.
+    pub kept: &'a [Language],
+    pub microphone: MicAccess,
+    pub missing: Option<Missing>,
+    pub work: &'a Work,
+    /// Clips recorded and not scored yet.
+    pub clips: i64,
+    /// When the nightly run starts, as the settings have it.
+    pub nightly_at: &'a str,
+}
+
+impl Empty {
+    fn page(title: &str, symbol: &'static str, heading: impl Into<String>, text: impl Into<String>) -> Page {
+        Page { title: title.to_owned(), empty: Some(Empty { symbol, title: heading.into(), text: text.into() }), ..Page::default() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -618,8 +681,7 @@ pub fn order_name(order: WordOrder) -> &'static str {
 pub fn bookmarks_page(marked: &[Marked], order: WordOrder) -> Page {
     let mut page = Page { title: "Bookmarks".into(), ..Page::default() };
     if marked.is_empty() {
-        page.summary = "No word is bookmarked yet. The bookmark beside a word's name puts the word here.".into();
-        return page;
+        return Empty::page("Bookmarks", "bookmark", "No Bookmarks", "The bookmark beside a word's name puts the word here, to keep an eye on.");
     }
     page.summary = format!(
         "{}. The number beside a word is how often it came out right in your speech, out of 100.",
@@ -1091,6 +1153,8 @@ pub fn word_page(
         .filter_map(|occurrence| sentence(&word.word, occurrence, &transcript, &name_of, &clock))
         .collect();
     Page {
+        empty: None,
+        setup: None,
         title: word.word.clone(),
         sounds: Some(sounds_text(&word.phones, &marked)),
         summary: word_summary(word, language),
@@ -1207,6 +1271,8 @@ pub fn sound_page(habit: &SoundHabit, language: Language) -> Page {
         ));
     }
     Page {
+        empty: None,
+        setup: None,
         title: sound_name(language, &habit.ipa),
         sounds: known.map(|sound| (format!("/{}/", sound.ipa), Vec::new())),
         summary: format!(
@@ -1226,15 +1292,141 @@ pub fn sound_page(habit: &SoundHabit, language: Language) -> Page {
     }
 }
 
-/// When there is nothing to report at all.
-pub fn empty_page() -> Page {
-    Page {
-        title: "Nothing to show yet".into(),
-        summary: "School of Voice records your dictation during the day and scores it at night. The words worth \
-                  working on appear here the morning after."
-            .into(),
-        ..Page::default()
+/// The day's page before anything is scored in the language practised. Someone who chose
+/// another language a moment ago is told that what they had is kept. Someone with no report
+/// yet gets what has to be in place for one, each with whether it is and the control that
+/// puts it right, and when to come back.
+pub fn nothing_scored_page(ready: &Ready) -> Page {
+    let language = ready.language;
+    let kept: Vec<&str> = ready.kept.iter().filter(|other| **other != language).map(|other| other.name()).collect();
+    if !kept.is_empty() {
+        return Empty::page(
+            "Today",
+            "waveform",
+            format!("No {} Scored Yet", language.name()),
+            format!(
+                "What you dictate in {} is scored at night, and its words appear here the morning after. Your {} \
+                 history is kept: choose the language in Settings to see it.",
+                language.name(),
+                kept.join(" and ")
+            ),
+        );
     }
+
+    let installed = ready.missing.is_none();
+    let idle = *ready.work == Work::Idle;
+    let microphone = match ready.microphone {
+        MicAccess::Allowed => Step {
+            kind: StepKind::Microphone,
+            done: Some(true),
+            title: "Microphone".into(),
+            detail: "School of Voice may use the microphone. It listens on the Mac's own input unless you choose \
+                     another in Settings."
+                .into(),
+            button: None,
+            busy: false,
+        },
+        MicAccess::NotAsked => Step {
+            kind: StepKind::Microphone,
+            done: Some(false),
+            title: "Microphone".into(),
+            detail: "macOS has not asked yet whether School of Voice may use the microphone. Without it nothing is \
+                     recorded."
+                .into(),
+            button: Some("Allow…".into()),
+            busy: false,
+        },
+        MicAccess::Denied => Step {
+            kind: StepKind::Microphone,
+            done: Some(false),
+            title: "Microphone".into(),
+            detail: "The microphone is turned off for School of Voice, so nothing is recorded. System Settings turns \
+                     it on, under Privacy & Security."
+                .into(),
+            button: Some("Open System Settings".into()),
+            busy: false,
+        },
+    };
+    let engines = match (ready.work, ready.missing) {
+        (Work::Installing(step), _) => Step {
+            kind: StepKind::Engines,
+            done: Some(false),
+            title: "Engines".into(),
+            detail: format!("Installing: {step}…"),
+            button: None,
+            busy: true,
+        },
+        (_, None) => Step {
+            kind: StepKind::Engines,
+            done: Some(true),
+            title: "Engines".into(),
+            detail: "The transcriber and the scoring engine are on this Mac. Your speech is scored here and goes nowhere.".into(),
+            button: None,
+            busy: false,
+        },
+        (_, Some(_)) => Step {
+            kind: StepKind::Engines,
+            done: Some(false),
+            title: "Engines".into(),
+            detail: "The transcriber and the scoring engine score your speech on this Mac. They are a download of \
+                     about 1.9 GB, once."
+                .into(),
+            button: Some("Install".into()),
+            busy: false,
+        },
+    };
+    let recording = match ready.clips {
+        0 => Step {
+            kind: StepKind::Recording,
+            done: Some(false),
+            title: "Your first recording".into(),
+            detail: "Dictate as you usually do, in a code editor, a terminal or Claude. School of Voice records \
+                     alongside, and its menu bar icon shows a dot while it does."
+                .into(),
+            button: None,
+            busy: false,
+        },
+        clips => Step {
+            kind: StepKind::Recording,
+            done: Some(true),
+            title: "Your first recording".into(),
+            detail: format!("{} recorded and waiting to be scored.", count(clips as usize, "clip", "clips")),
+            button: (installed && idle).then(|| "Score Now".to_owned()),
+            busy: matches!(ready.work, Work::Scoring(_)),
+        },
+    };
+    let steps = vec![
+        Step {
+            kind: StepKind::Language,
+            done: None,
+            title: "Language".into(),
+            detail: "The language you practise. Speech in any other language is left out, so choose the one you \
+                     dictate in."
+                .into(),
+            button: None,
+            busy: false,
+        },
+        microphone,
+        engines,
+        recording,
+    ];
+    let mut page = Empty::page(
+        "Today",
+        "waveform",
+        "Before Your First Report",
+        "School of Voice records your dictation during the day and scores it at night. Four things make sure \
+         there is something to see tomorrow.",
+    );
+    page.setup = Some(Setup {
+        language,
+        steps,
+        closing: format!(
+            "Each night at {}, or when the Mac next wakes, the day's speech is scored. Come back in the morning: the \
+             words worth working on will be here.",
+            ready.nightly_at
+        ),
+    });
+    page
 }
 
 /// The verdict on a practice try, in words: the engine, the score out of 100, the grade,
@@ -1392,12 +1584,16 @@ fn spoken(name: &str, dates: &[&str], values: &[Option<f64>]) -> String {
 pub fn summary_page(standing: &Standing, scorer: ScorerKind, chosen: ScorerKind, keeping: bool) -> Page {
     let mut page = Page { title: "Summary".into(), ..Page::default() };
     let Some(first) = standing.days.first() else {
-        page.summary = format!(
-            "Nothing is kept of your {} yet. Practise a word, or wait for tonight's run: the numbers start with the \
-             first of either.",
-            standing.scoring.language.name()
+        return Empty::page(
+            "Summary",
+            "chart.bar",
+            "No History Yet",
+            format!(
+                "Nothing is kept of your {} yet. Practise a word, or wait for tonight's run: the numbers start with \
+                 the first of either.",
+                standing.scoring.language.name()
+            ),
         );
-        return page;
     };
     page.summary = format!("Scored by {}. Kept since {}.", scorer.name(), long_day(&first.date));
     if !keeping {
@@ -1569,14 +1765,15 @@ pub fn found_sentence_page(
 
 /// When a search finds nothing.
 pub fn nothing_found_page(query: &str, days: u32) -> Page {
-    Page {
-        title: "Nothing found".into(),
-        summary: format!(
-            "“{query}” is not among the words scored or in what was written down of your speech. What is kept goes back {}.",
+    Empty::page(
+        "Nothing found",
+        "magnifyingglass",
+        format!("No Results for “{query}”"),
+        format!(
+            "It is not among the words scored or in what was written down of your speech. What is kept goes back {}.",
             if days == 1 { "one day".to_owned() } else { format!("{days} days") }
         ),
-        ..Page::default()
-    }
+    )
 }
 
 /// The page of a word nothing is kept of but its history: it is not in the day's list, and
@@ -1847,10 +2044,10 @@ mod tests {
         );
         use Row::*;
         let (day, none) = (Some(&report), Lists::default());
-        assert_eq!(rows(day, false, &none, 10), [Day, Bookmarks, WordsHeading, Word(0), Word(1), Word(2), SoundsHeading, Sound(0)]);
+        assert_eq!(rows(day, &none, 10), [Summary, Day, Bookmarks, WordsHeading, Word(0), Word(1), Word(2), SoundsHeading, Sound(0)]);
         // No more words than asked for, and no heading for a level that has none of them.
-        assert_eq!(rows(day, false, &none, 2), [Day, Bookmarks, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
-        assert_eq!(first_choice(&rows(day, false, &none, 10)), 3);
+        assert_eq!(rows(day, &none, 2), [Summary, Day, Bookmarks, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
+        assert_eq!(first_choice(&rows(day, &none, 10)), 4);
 
         let title = |row| row_title(day, &none, "2026-12-08", 10, row);
         assert_eq!(title(Day), "Yesterday", "the day's row is named after its day");
@@ -1859,9 +2056,8 @@ mod tests {
         assert_eq!(title(Sound(0)), "th as in think");
 
         let quiet = self::report(vec![], vec![]);
-        assert_eq!(rows(Some(&quiet), false, &none, 10), [Day, Bookmarks]);
-        assert_eq!(first_choice(&rows(Some(&quiet), false, &none, 10)), 0);
-        assert!(self::rows(None, false, &Lists::default(), 10).is_empty(), "nothing at all: no list");
+        assert_eq!(rows(Some(&quiet), &none, 10), [Summary, Day, Bookmarks]);
+        assert_eq!(first_choice(&rows(Some(&quiet), &none, 10)), 1);
     }
 
     #[test]
@@ -1907,16 +2103,16 @@ mod tests {
         let words: Vec<FocusWord> = (0..12).map(|index| focus(&format!("word{index}"), 4, Trouble::Whole)).collect();
         let long = report(words, vec![]);
         use Row::*;
-        let short = rows(Some(&long), false, &Lists::default(), 10);
-        // The day, the bookmarks, the level's heading, ten words and the button.
-        assert_eq!(short.len(), 2 + 1 + 10 + 1);
+        let short = rows(Some(&long), &Lists::default(), 10);
+        // The three places, the level's heading, ten words and the button.
+        assert_eq!(short.len(), 3 + 1 + 10 + 1);
         assert_eq!(short.last(), Some(&More));
-        assert_eq!(rows(Some(&long), false, &Lists::default(), 20).len(), 2 + 1 + 12 + 1);
+        assert_eq!(rows(Some(&long), &Lists::default(), 20).len(), 3 + 1 + 12 + 1);
         assert_eq!((more_title(10), more_title(20)), ("Show 20 Words".to_owned(), "Show 10 Words".to_owned()));
         assert_eq!((other_length(10), other_length(20)), (20, 10), "which is what the button then does");
         // A day with no more words than the short list has nothing to lengthen.
         let day = report(vec![focus("think", 1, th())], vec![]);
-        assert!(!rows(Some(&day), false, &Lists::default(), 10).contains(&More));
+        assert!(!rows(Some(&day), &Lists::default(), 10).contains(&More));
     }
 
     #[test]
@@ -1944,7 +2140,7 @@ mod tests {
     fn a_place_is_found_again_by_what_it_holds() {
         let day = report(vec![focus("think", 1, th()), focus("method", 1, th())], vec![habit()]);
         let lists = lists(&["method", "thorough"]);
-        let rows = rows(Some(&day), true, &lists, 10);
+        let rows = rows(Some(&day), &lists, 10);
         use Row::*;
         assert_eq!(rows, [Summary, Day, Bookmarks, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
         let target = |row| target_of(Some(&day), &lists, row);
@@ -1980,17 +2176,18 @@ mod tests {
         let lists = Lists { found: Some(found), ..lists(&["method"]) };
         let day = report(vec![focus("think", 1, th())], vec![habit()]);
         use Row::*;
-        let rows = rows(Some(&day), true, &lists, 10);
+        let rows = rows(Some(&day), &lists, 10);
         assert_eq!(rows, [FoundWordsHeading, FoundWord(0), FoundSentencesHeading, FoundSentence(0)]);
         assert_eq!(first_choice(&rows), 1);
         assert_eq!(row_title(Some(&day), &lists, "", 10, FoundSentence(0)), "I think the method works.");
         assert_eq!(target_of(Some(&day), &lists, FoundSentence(0)), Some(Target::FoundSentence(7, 1)));
 
         let nothing = Lists { found: Some(Found::default()), ..Lists::default() };
-        assert!(self::rows(Some(&day), true, &nothing, 10).is_empty());
-        let page = nothing_found_page("xyz", 7);
-        assert!(page.summary.starts_with("“xyz” is not among") && page.summary.ends_with("goes back 7 days."), "{}", page.summary);
-        assert!(nothing_found_page("xyz", 1).summary.ends_with("goes back one day."));
+        assert!(self::rows(Some(&day), &nothing, 10).is_empty());
+        let said = nothing_found_page("xyz", 7).empty.unwrap();
+        assert_eq!((said.symbol, said.title.as_str()), ("magnifyingglass", "No Results for “xyz”"));
+        assert!(said.text.ends_with("goes back 7 days."), "{}", said.text);
+        assert!(nothing_found_page("xyz", 1).empty.unwrap().text.ends_with("goes back one day."));
     }
 
     #[test]
@@ -2077,13 +2274,64 @@ mod tests {
     }
 
     #[test]
-    fn a_history_without_a_scored_day_has_the_summary_and_the_bookmarks() {
+    fn the_three_places_are_listed_from_the_first_day_and_each_says_what_it_will_hold() {
         use Row::*;
-        let rows = rows(None, true, &Lists::default(), 10);
-        assert_eq!(rows, [Summary, Bookmarks]);
-        assert_eq!(first_choice(&rows), 0);
+        // With nothing at all the list is not empty: an empty one reads as a window that failed.
+        let rows = rows(None, &Lists::default(), 10);
+        assert_eq!(rows, [Summary, Day, Bookmarks]);
+        assert_eq!(first_choice(&rows), 1, "the day");
+        assert_eq!(row_title(None, &Lists::default(), "2026-12-12", 10, Day), "Today");
+
+        // A person who has just installed the app: what has to be in place, and whether it is.
+        let idle = Work::Idle;
+        let new = Ready {
+            language: ENGLISH,
+            kept: &[],
+            microphone: MicAccess::NotAsked,
+            missing: Some(Missing::Engines),
+            work: &idle,
+            clips: 0,
+            nightly_at: "02:00",
+        };
+        let page = nothing_scored_page(&new);
+        assert_eq!(page.empty.as_ref().unwrap().title, "Before Your First Report");
+        let setup = page.setup.unwrap();
+        let kinds: Vec<StepKind> = setup.steps.iter().map(|step| step.kind).collect();
+        assert_eq!(kinds, [StepKind::Language, StepKind::Microphone, StepKind::Engines, StepKind::Recording]);
+        let state = |setup: &Setup| -> Vec<(Option<bool>, Option<String>)> { setup.steps.iter().map(|step| (step.done, step.button.clone())).collect() };
+        assert_eq!(
+            state(&setup),
+            [(None, None), (Some(false), Some("Allow…".into())), (Some(false), Some("Install".into())), (Some(false), None)],
+            "a language is a choice, and the rest are still to do"
+        );
+        assert!(setup.closing.starts_with("Each night at 02:00") && setup.closing.contains("Come back in the morning"), "{}", setup.closing);
+
+        // Refused access is put right in System Settings; an install going on has no button.
+        let installing = Work::Installing("the models".into());
+        let refused = nothing_scored_page(&Ready { microphone: MicAccess::Denied, work: &installing, ..new }).setup.unwrap();
+        assert_eq!(refused.steps[1].button.as_deref(), Some("Open System Settings"));
+        assert_eq!((refused.steps[2].busy, refused.steps[2].button.as_deref(), refused.steps[2].detail.as_str()), (true, None, "Installing: the models…"));
+
+        // Everything in place and something said: it can be scored now, without the night.
+        let ready = Ready { microphone: MicAccess::Allowed, missing: None, clips: 3, ..new };
+        let done = nothing_scored_page(&ready).setup.unwrap();
+        assert_eq!(state(&done), [(None, None), (Some(true), None), (Some(true), None), (Some(true), Some("Score Now".into()))]);
+        assert_eq!(done.steps[3].detail, "3 clips recorded and waiting to be scored.");
+        // Clips with no engines yet wait for the install, and say so by having no button.
+        let waiting = nothing_scored_page(&Ready { clips: 1, ..new }).setup.unwrap();
+        assert_eq!((waiting.steps[3].done, waiting.steps[3].button.as_deref()), (Some(true), None));
+
+        // One who chose another language is told that what they had is kept, and is not set up again.
+        let switched = nothing_scored_page(&Ready { language: Language::Russian, kept: &[ENGLISH, Language::Russian], ..ready });
+        assert!(switched.setup.is_none());
+        let said = switched.empty.unwrap();
+        assert_eq!(said.title, "No Russian Scored Yet");
+        assert!(said.text.contains("Your English history is kept"), "{}", said.text);
+        let two = nothing_scored_page(&Ready { language: Language::Russian, kept: &[ENGLISH, Language::German], ..ready }).empty.unwrap();
+        assert!(two.text.contains("Your English and German history is kept"), "{}", two.text);
+
         let day = report(vec![focus("thorough", 1, th())], vec![habit()]);
-        let rows = self::rows(Some(&day), true, &Lists::default(), 10);
+        let rows = self::rows(Some(&day), &Lists::default(), 10);
         assert_eq!(rows, [Summary, Day, Bookmarks, WordsHeading, Word(0), SoundsHeading, Sound(0)]);
         assert_eq!(first_choice(&rows), 4, "the day's first word");
         let title = |row| row_title(Some(&day), &Lists::default(), "", 10, row);
@@ -2099,8 +2347,10 @@ mod tests {
 
         let nothing = history::standing(Scoring::default(), &[], &[], "2026-12-11");
         let page = summary_page(&nothing, ScorerKind::Pronunciada, ScorerKind::Pronunciada, true);
-        assert!(page.summary.starts_with("Nothing is kept of your English yet."), "{}", page.summary);
-        assert!(page.words.is_none() && page.sections.is_empty());
+        let said = page.empty.as_ref().unwrap();
+        assert_eq!((said.symbol, said.title.as_str()), ("chart.bar", "No History Yet"));
+        assert!(said.text.starts_with("Nothing is kept of your English yet."), "{}", said.text);
+        assert!(page.words.is_none() && page.sections.is_empty() && page.summary.is_empty());
 
         let off = summary_page(&standing(&weeks()), ScorerKind::Pronunciada, ScorerKind::Pronunciada, false);
         assert!(off.summary.ends_with("turned off in Settings, so no word is followed from here on."), "{}", off.summary);
@@ -2270,7 +2520,9 @@ mod tests {
         assert_eq!(words, ["report", "right", "42", "morning", "Never"]);
 
         let none = bookmarks_page(&[], WordOrder::Alphabet);
-        assert!(none.glossary.is_none() && none.summary.starts_with("No word is bookmarked yet."));
+        let said = none.empty.as_ref().unwrap();
+        assert_eq!((said.symbol, said.title.as_str(), none.title.as_str()), ("bookmark", "No Bookmarks", "Bookmarks"));
+        assert!(none.glossary.is_none() && said.text.starts_with("The bookmark beside a word's name"));
     }
 
     #[test]
