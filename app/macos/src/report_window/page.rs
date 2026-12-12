@@ -18,7 +18,7 @@ use sov_core::{UnixMillis, history};
 
 use crate::chart::{self, ChartView};
 use crate::practice::Outcome;
-use crate::report_model::{self, Empty, Glossary, Page, Section, Sentence, Setup, Speech, Spot, StepKind, WordRow, WordsPart};
+use crate::report_model::{self, Empty, Glossary, Page, Section, Sentence, Setup, Speech, Spot, StepKind, Unrecorded, WordRow, WordsPart};
 
 use super::Controller;
 use super::row::{OpenRow, Plate};
@@ -137,13 +137,50 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
     if page.practice.is_some() {
         say_part(&column, shown);
     }
-    for section in &page.sections {
+    // The evidence is the page's last word: what only a day has comes before it.
+    let (last, before) = match page.sections.split_last() {
+        Some((last, before)) if !page.unrecorded.is_empty() => (Some(last), before),
+        _ => (None, page.sections.as_slice()),
+    };
+    for section in before {
         section_part(&column, section);
+    }
+    if !page.unrecorded.is_empty() {
+        unrecorded_part(&column, &page.unrecorded);
+    }
+    if let Some(last) = last {
+        section_part(&column, last);
     }
     if page.practice.is_none() && !page.sentences.is_empty() {
         sentences_part(&column, &page.sentences);
     }
     SCALE.set(1.0);
+}
+
+/// The apps that had the microphone and were not recorded, a line each with the choice:
+/// record it from now on (which asks what the person does in it) or never.
+fn unrecorded_part(column: &Column, apps: &[Unrecorded]) {
+    let (mtm, controller) = (column.mtm, column.controller);
+    column.part("Had the microphone, not recorded");
+    let why = "An app that is on no list is not recorded: it may be a call. If you dictated in one of these, say so, and \
+               it is recorded from now on.";
+    column.add(&text(mtm, why, 12.0, true), 10.0);
+    for (at, app) in apps.iter().enumerate() {
+        let name = text(mtm, &app.name, 13.0, false);
+        let times = text(mtm, &app.detail(), 12.0, true);
+        let filler = NSView::new(mtm);
+        filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+        let record = button(mtm, controller, "Record…", None, sel!(appChoice:), &format!("Record in {}", app.name));
+        record.setTag(2 * at as isize);
+        let never = button(mtm, controller, "Never", None, sel!(appChoice:), &format!("Never record in {}", app.name));
+        never.setTag(2 * at as isize + 1);
+        for press in [&record, &never] {
+            raised(press, false);
+        }
+        let parts: [&NSView; 5] = [&name, &times, &filler, &record, &never];
+        column.add_wide(&row_of(mtm, &parts, 10.0, NSLayoutAttribute::FirstBaseline), 8.0);
+    }
+    column.space(18.0);
 }
 
 /// A place with nothing in it yet: a symbol, what is missing and a sentence about it, in
@@ -329,7 +366,9 @@ fn title_line(column: &Column, page: &Page, marked: Option<bool>) {
 fn speech_part(column: &Column, speech: &Speech) {
     let mtm = column.mtm;
     column.part("Your speech");
-    column.add_wide(&speech_controls(mtm, column.controller, speech), 10.0);
+    if !speech.fixed {
+        column.add_wide(&speech_controls(mtm, column.controller, speech), 10.0);
+    }
     column.add(&speech_value(mtm, speech), 4.0);
     let chart = ChartView::new(mtm, speech.chart.clone());
     chart.setTranslatesAutoresizingMaskIntoConstraints(false);

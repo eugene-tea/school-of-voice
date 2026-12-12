@@ -536,6 +536,12 @@ beside it, a person's own sentences in italics), the plain face for labels, a ha
 under each label, and a column no wider than reads well. A word's page has its sounds with
 the one to work on marked, how that sound is made, and the sentences it was said in.
 
+- **A day's page** is the Summary's layout for one day (`report_window::day_page`): the
+  same chart of speech, by the hour and with nothing to choose another stretch, and the
+  same rows of words (`trend::words`, a day held against the seven days before it). A
+  word is listed one way wherever it is listed. Under the words come the apps the day's
+  speech came from (`Db::sources`) and the apps that had the microphone and were not
+  recorded, with the choice.
 - **A place with nothing in it** (`report_model::Empty`) is a symbol, a title and a
   sentence in the middle of the page, alone. The day's page of someone with no report in
   any language adds what has to be in place for one (`report_model::Setup`, from

@@ -867,7 +867,7 @@ fn toggle_app(mtm: MainThreadMarker, row: &AppRow, index: usize) {
 
 /// Asks what a person does in an app, which decides how it is recorded. `calls`: the app
 /// is one for calls, and can only be recorded as a meeting place.
-fn ask_role(mtm: MainThreadMarker, name: &str, calls: bool) -> Option<Role> {
+pub fn ask_role(mtm: MainThreadMarker, name: &str, calls: bool) -> Option<Role> {
     let (message, text, answers) = role_question(name, calls);
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(&message));

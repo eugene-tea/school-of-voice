@@ -48,6 +48,7 @@ use sov_core::engine::ScorerKind;
 use sov_core::history::{self, Standing};
 use sov_core::nightly::Progress;
 use sov_core::paths::{local_date, local_time};
+use sov_core::policy::Role;
 use sov_core::report::{self, Report};
 use sov_core::tries::{self, BestTry};
 use sov_core::trend::{self, Span};
@@ -533,6 +534,19 @@ define_class!(
             practise(self.mtm(), usize::try_from(tag).map_or(Spot::Word, Spot::Sentence));
         }
 
+        /// A button beside an app that was not recorded: the tag is twice its row, and one
+        /// more for Never.
+        #[unsafe(method(appChoice:))]
+        fn app_choice(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
+            let Ok(tag) = usize::try_from(tag) else { return };
+            let Some(app) = with_state(|state| state.page.unrecorded.get(tag / 2).cloned()).flatten() else { return };
+            let role = if tag % 2 == 1 { Some(Role::Never) } else { crate::settings_window::ask_role(self.mtm(), &app.name, false) };
+            if let Some(role) = role {
+                crate::app::choose_app(app.bundle_id, role);
+            }
+        }
+
         /// A button of the first report's setup: the tag is its step.
         #[unsafe(method(setupAction:))]
         fn setup_action(&self, sender: Option<&AnyObject>) {
@@ -680,9 +694,13 @@ fn find(state: &mut State) {
 
 /// The chart of speech for the stretch the window is on.
 fn speech_of(state: &State, standing: &Standing) -> Option<Speech> {
+    speech_for(state, standing, state.settings.speech_span, state.speech_anchor)
+}
+
+/// The chart of speech for the stretch of `span` that `anchor` is in.
+fn speech_for(state: &State, standing: &Standing, span: Span, anchor: chrono::NaiveDate) -> Option<Speech> {
     let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
-    let span = state.settings.speech_span;
-    let anchor = state.speech_anchor.min(today);
+    let anchor = anchor.min(today);
     let hours = match (span, &state.db) {
         (Span::Day, Some(db)) => history::hours(db, standing.scoring, &anchor.format("%Y-%m-%d").to_string()).unwrap_or_default(),
         _ => Vec::new(),
@@ -698,9 +716,13 @@ fn words_of(state: &State, standing: &Standing) -> Option<report_model::WordsPar
     if standing.words.is_empty() {
         return None;
     }
+    words_for(state, standing, state.settings.speech_span, state.speech_anchor)
+}
+
+/// The words of the stretch of `span` that `anchor` is in, against the stretch before.
+fn words_for(state: &State, standing: &Standing, span: Span, anchor: chrono::NaiveDate) -> Option<report_model::WordsPart> {
     let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
-    let span = state.settings.speech_span;
-    let anchor = state.speech_anchor.min(today);
+    let anchor = anchor.min(today);
     let words = trend::words(span, anchor, today, &standing.words, &standing.days, week_start(), state.settings.words_rank);
     Some(report_model::words_part(&words, span, state.words_shown))
 }
@@ -779,7 +801,7 @@ fn page_now(state: &State) -> Page {
         }
         (Some(report), Some(Row::Sound(index)), _) => report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language)).unwrap_or_default(),
         (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
-        (Some(report), _, _) => report_model::overview(report, &local_date(now_ms()), scorer),
+        (Some(report), _, _) => day_page(state, report),
         (None, _, _) => {
             let kept = state.db.as_ref().and_then(|db| history::languages(db).ok()).unwrap_or_default();
             report_model::nothing_scored_page(&report_model::Ready {
@@ -795,6 +817,46 @@ fn page_now(state: &State) -> Page {
             })
         }
     }
+}
+
+/// A day's page, laid out as the Summary lays out a stretch: the day's rating with its
+/// chart by the hour, its words against the seven days before, then what only a day has:
+/// the apps its speech came from, and the apps that had the microphone and were not
+/// recorded.
+fn day_page(state: &State, report: &Report) -> Page {
+    let mut page = report_model::overview(report, &local_date(now_ms()), state.settings.scorer);
+    let by = state.settings.scoring().by(report.engine);
+    let standing = state.standing.iter().chain(&state.elsewhere).find(|standing| standing.scoring == by);
+    if let (Some(standing), Ok(date)) = (standing, chrono::NaiveDate::parse_from_str(&report.date, "%Y-%m-%d")) {
+        page.speech = speech_for(state, standing, Span::Day, date).map(|speech| Speech { fixed: true, ..speech });
+        if !standing.words.is_empty() {
+            page.words = words_for(state, standing, Span::Day, date);
+        }
+    }
+    let Some(db) = &state.db else { return page };
+    let rules = &state.settings.rules;
+    let sources: Vec<(String, bool, u32, i64)> = db
+        .sources(report.language, &report.date)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, clips, ms)| match id {
+            Some(id) => (app_name(&id), rules.is_meeting_place(&id), clips, ms),
+            None => ("Another app".to_owned(), false, clips, ms),
+        })
+        .collect();
+    // Before the evidence, which is the page's last word.
+    if let Some(section) = report_model::sources_section(&sources) {
+        let at = page.sections.len().saturating_sub(1);
+        page.sections.insert(at, section);
+    }
+    page.unrecorded = db
+        .unrecorded(&report.date, &report.date)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(id, _)| rules.role(id).is_none())
+        .map(|(id, times)| report_model::Unrecorded { name: app_name(&id), bundle_id: id, times })
+        .collect();
+    page
 }
 
 /// Makes the place chosen the page shown, and gives what it is laid out from.
@@ -860,6 +922,7 @@ fn place_now(state: &State) -> Option<Place> {
     let target = match (&state.opened, row) {
         (Some(word), Row::Bookmarks) => Target::Marked(word.clone()),
         (Some(word), Row::Summary) => Target::Listed(word.clone()),
+        (Some(word), Row::Day) => Target::OfDay(word.clone()),
         _ => report_model::target_of(state.report.as_ref(), &state.lists, row)?,
     };
     Some(Place { date: state.report.as_ref().map(|report| report.date.clone()), query: state.query.clone(), target })
@@ -962,7 +1025,7 @@ fn go(mtm: MainThreadMarker, place: Place) {
     let found = with_state(|state| {
         let row = report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &place.target)?;
         let opened = match &place.target {
-            Target::Marked(word) | Target::Listed(word) => Some(word.clone()),
+            Target::Marked(word) | Target::Listed(word) | Target::OfDay(word) => Some(word.clone()),
             _ => None,
         };
         if row != state.selected || opened != state.opened {
@@ -1390,6 +1453,7 @@ pub fn set_scoring(mtm: MainThreadMarker, by: Scoring) {
 /// history itself was (it was cleared): an open report is read again.
 pub fn settings_changed(mtm: MainThreadMarker, settings: &Settings) {
     with_state(|state| {
+        state.settings.rules = settings.rules.clone();
         state.settings.keep_history = settings.keep_history;
         state.settings.history_copy = settings.history_copy;
         state.settings.retention_days = settings.retention_days;

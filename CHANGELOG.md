@@ -44,6 +44,11 @@ work.
   wait, without waiting for the night. The window opens on the day's page. A word's page marks the sound to work on and has,
   beside the word, what there is to hear of it: **Model** is the Mac's voice, **You** the
   word out of your own clip.
+- **A day's page** is laid out as the Summary is, for one day: the day's score with its
+  chart by the hour, then the words you said, each on the Summary's own row, held against
+  the seven days before. Under them it says which apps the day's speech came from, and
+  which apps had the microphone and were not recorded, each with **Record…** and
+  **Never**.
 - **Before the first report**, the window says what has to be in place for one, a line
   each with whether it is and the control that puts it right: the language you practise,
   the microphone, the engines, opening at login, and a first recording, which can be

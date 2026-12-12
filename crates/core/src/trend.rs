@@ -170,8 +170,9 @@ pub struct Words {
     pub before_accepted: u32,
 }
 
-/// The words said in the stretch `anchor` is in, against the stretch before it. `words`
-/// and `days` are the history's ([`crate::history::Standing`]).
+/// The words said in the stretch `anchor` is in, against the stretch before it. A day is
+/// held against the seven days before it: one day is too few words to compare with one
+/// other day. `words` and `days` are the history's ([`crate::history::Standing`]).
 pub fn words(
     span: Span,
     anchor: NaiveDate,
@@ -183,7 +184,10 @@ pub fn words(
 ) -> Words {
     let write = |day: NaiveDate| day.format("%Y-%m-%d").to_string();
     let (start, end) = period(span, anchor, week_start);
-    let (earlier_start, earlier_end) = period(span, step(span, start, -1, today), week_start);
+    let (earlier_start, earlier_end) = match span {
+        Span::Day => (start - chrono::Duration::days(7), start - chrono::Duration::days(1)),
+        _ => period(span, step(span, start, -1, today), week_start),
+    };
     let (first, last) = (write(start), write(end));
     let (earlier_first, earlier_last) = (write(earlier_start), write(earlier_end));
 
@@ -438,10 +442,10 @@ mod tests {
 
         assert_eq!(names(&week(WordRank::Changed)), ["kind", "like", "settings"], "the furthest moved first, either way");
 
-        // A day against the day before, and a stretch nothing was said in.
+        // A day against the seven days before it, and a stretch nothing was said in.
         let day = words(Span::Day, date("2026-12-09"), date("2026-12-10"), &history, &spoken, Weekday::Mon, WordRank::Weakest);
         assert_eq!(names(&day), ["settings", "like"]);
-        assert_eq!(day.words[1].before(), None, "nothing was said the day before");
+        assert!(day.words[1].before().is_some(), "held against the seven days before, where it was said, and not the one day, where it was not");
         let empty = words(Span::Week, date("2026-11-18"), date("2026-12-10"), &history, &spoken, Weekday::Mon, WordRank::Weakest);
         assert!(empty.words.is_empty() && empty.counted == 0);
     }

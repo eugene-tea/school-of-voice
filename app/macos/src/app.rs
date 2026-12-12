@@ -346,7 +346,7 @@ impl App {
                     self.state.pauses = *on;
                     self.refresh();
                 }
-                Change::History(_) | Change::RetentionDays(_) => {
+                Change::History(_) | Change::RetentionDays(_) | Change::App(..) => {
                     crate::report_window::settings_changed(self.mtm, &self.settings);
                 }
                 Change::Copy(true) => {
@@ -659,6 +659,12 @@ fn ask_for_microphone() {
         tracing::info!(granted, "microphone access answered");
         microphone_answered();
     });
+}
+
+/// What an app is to the capture from now on, chosen on a day's page beside an app that
+/// was not recorded: kept as a choice made in Settings is.
+pub fn choose_app(bundle_id: String, role: sov_core::policy::Role) {
+    on_main(move |app| app.on_settings_change(Change::App(bundle_id, role)));
 }
 
 /// Has macOS open the app at login, asked for from the first report's setup: the Settings

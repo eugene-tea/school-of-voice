@@ -226,7 +226,7 @@ pub fn row_word(report: Option<&Report>, lists: &Lists, row: Row) -> Option<Stri
 /// or the one opened from the list of words that the Summary and the bookmarks each have,
 /// which stays under their row.
 pub fn page_word(report: Option<&Report>, lists: &Lists, row: Row, opened: Option<&str>) -> Option<String> {
-    row_word(report, lists, row).or_else(|| opened.filter(|_| matches!(row, Row::Summary | Row::Bookmarks)).map(str::to_owned))
+    row_word(report, lists, row).or_else(|| opened.filter(|_| matches!(row, Row::Summary | Row::Day | Row::Bookmarks)).map(str::to_owned))
 }
 
 /// A place the window can show and come back to.
@@ -242,6 +242,8 @@ pub enum Target {
     Marked(String),
     /// A word opened from the Summary's list of words: the list stays on the Summary.
     Listed(String),
+    /// A word opened from a day's list of words: the list stays on the day.
+    OfDay(String),
     FoundWord(String),
     /// A sentence, by its clip and its place in it.
     FoundSentence(i64, usize),
@@ -271,6 +273,7 @@ pub fn row_of(report: Option<&Report>, lists: &Lists, rows: &[Row], target: &Tar
     match target {
         Target::Marked(_) => return rows.iter().position(|row| *row == Row::Bookmarks),
         Target::Listed(_) => return rows.iter().position(|row| *row == Row::Summary),
+        Target::OfDay(_) => return rows.iter().position(|row| *row == Row::Day),
         _ => {}
     }
     let exact = rows.iter().position(|row| target_of(report, lists, *row).as_ref() == Some(target));
@@ -367,6 +370,9 @@ pub struct Page {
     pub empty: Option<Empty>,
     /// Under that, for someone who has no report yet: what has to be in place for one.
     pub setup: Option<Setup>,
+    /// The apps that had the microphone on the page's day and were not recorded, each with
+    /// the choice to record it from now on or never.
+    pub unrecorded: Vec<Unrecorded>,
     pub title: String,
     /// The word's sounds between slashes, and where in that text (in UTF-16 units, as
     /// AppKit counts) the sound to work on is.
@@ -456,6 +462,43 @@ pub struct Ready<'a> {
     pub nightly_at: &'a str,
 }
 
+/// An app that had the microphone and was not recorded: no list names it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unrecorded {
+    pub bundle_id: String,
+    pub name: String,
+    pub times: u32,
+}
+
+impl Unrecorded {
+    /// What its row says after its name.
+    pub fn detail(&self) -> String {
+        if self.times == 1 { "once".to_owned() } else { format!("{} times", self.times) }
+    }
+}
+
+/// Where a day's speech came from, as lines to read: each app with its clips and minutes,
+/// a meeting place said to be one. `sources` are an app's name, whether it is a meeting
+/// place, its clips and their length together.
+pub fn sources_section(sources: &[(String, bool, u32, i64)]) -> Option<Section> {
+    if sources.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = sources
+        .iter()
+        .map(|(name, meeting, clips, ms)| {
+            let minutes = (*ms as f64 / 60_000.0).round().max(1.0) as i64;
+            format!(
+                "{name}{}: {}, {}",
+                if *meeting { ", in meetings" } else { "" },
+                count(*clips as usize, "clip", "clips"),
+                count(minutes as usize, "minute", "minutes")
+            )
+        })
+        .collect();
+    Some(section("Where it came from", lines.join("\n")))
+}
+
 impl Empty {
     fn page(title: &str, symbol: &'static str, heading: impl Into<String>, text: impl Into<String>) -> Page {
         Page { title: title.to_owned(), empty: Some(Empty { symbol, title: heading.into(), text: text.into() }), ..Page::default() }
@@ -492,6 +535,8 @@ pub struct Speech {
     /// Whether there is an earlier stretch to go to, and a later one.
     pub earlier: bool,
     pub later: bool,
+    /// The stretch is the page's own (a day's page shows that day): nothing chooses another.
+    pub fixed: bool,
 }
 
 /// What a span is called on its button.
@@ -639,6 +684,7 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
         period,
         earlier: trend.earlier,
         later: trend.later,
+        fixed: false,
     }
 }
 
@@ -773,12 +819,14 @@ pub fn words_part(words: &trend::Words, span: Span, shown: usize) -> WordsPart {
         Span::Month => "month",
         Span::Year => "year",
     };
+    // A day is held against the seven days before it (`trend::words`).
+    let earlier = if span == Span::Day { "seven days before".to_owned() } else { format!("{unit} before") };
     let share = |accepted: u32, counted: u32| (f64::from(accepted) * 100.0 / f64::from(counted)).round() as i64;
     let detail = match (words.counted, words.before_counted) {
         (0, _) => format!("No speech of this {unit} is scored yet."),
         (counted, 0) => format!("{} of every 100 words came out right in the {unit}.", share(words.accepted, counted)),
         (counted, before) => format!(
-            "{} of every 100 words came out right in the {unit}, {} in the {unit} before.",
+            "{} of every 100 words came out right in the {unit}, {} in the {earlier}.",
             share(words.accepted, counted),
             share(words.before_accepted, before)
         ),
@@ -790,10 +838,10 @@ pub fn words_part(words: &trend::Words, span: Span, shown: usize) -> WordsPart {
         .map(|word| {
             let (now, before) = (word.right(), word.before());
             let moved = match before {
-                Some(before) if hundred(now) > hundred(before) => format!(", up from {} in the {unit} before", hundred(before)),
-                Some(before) if hundred(now) < hundred(before) => format!(", down from {} in the {unit} before", hundred(before)),
-                Some(_) => format!(", as in the {unit} before"),
-                None if word.before_said == 0 => format!(", not said in the {unit} before"),
+                Some(before) if hundred(now) > hundred(before) => format!(", up from {} in the {earlier}", hundred(before)),
+                Some(before) if hundred(now) < hundred(before) => format!(", down from {} in the {earlier}", hundred(before)),
+                Some(_) => format!(", as in the {earlier}"),
+                None if word.before_said == 0 => format!(", not said in the {earlier}"),
                 None => ", said too little to compare".to_owned(),
             };
             WordRow {
@@ -819,7 +867,7 @@ pub fn words_part(words: &trend::Words, span: Span, shown: usize) -> WordsPart {
         rows,
         more: words.words.len().saturating_sub(shown),
         note: format!(
-            "An arrow goes from how often a word came out right in the {unit} before to how often in the {unit}, out \
+            "An arrow goes from how often a word came out right in the {earlier} to how often in the {unit}, out \
              of 100. A ring: too little was said, in the {unit} or before it, to compare. A dot after a word: you practised it in the \
              {unit}."
         ),
@@ -1164,6 +1212,7 @@ pub fn word_page(
     Page {
         empty: None,
         setup: None,
+        unrecorded: Vec::new(),
         title: word.word.clone(),
         sounds: Some(sounds_text(&word.phones, &marked)),
         summary: word_summary(word, language),
@@ -1282,6 +1331,7 @@ pub fn sound_page(habit: &SoundHabit, language: Language) -> Page {
     Page {
         empty: None,
         setup: None,
+        unrecorded: Vec::new(),
         title: sound_name(language, &habit.ipa),
         sounds: known.map(|sound| (format!("/{}/", sound.ipa), Vec::new())),
         summary: format!(
@@ -2085,7 +2135,7 @@ mod tests {
             assert_eq!(page_word(None, &none, row, Some("kind")).as_deref(), Some("kind"), "{row:?}");
             assert_eq!(page_word(None, &none, row, None), None, "{row:?}: nothing opened, the row's own page");
         }
-        assert_eq!(page_word(None, &none, Row::Day, Some("kind")), None, "the day's page opens no word");
+        assert_eq!(page_word(None, &none, Row::Day, Some("kind")).as_deref(), Some("kind"), "nor does one opened from the day's words leave the day");
     }
 
     fn lists(bookmarks: &[&str]) -> Lists {
@@ -2454,13 +2504,13 @@ mod tests {
             before_accepted: 3310,
         };
         let part = words_part(&words, Span::Day, 2);
-        assert_eq!(part.detail, "87 of every 100 words came out right in the day, 81 in the day before.");
+        assert_eq!(part.detail, "87 of every 100 words came out right in the day, 81 in the seven days before.");
         assert_eq!((part.rows.len(), part.more), (2, 1), "as many as asked for, and how many are left");
         let kind = &part.rows[0];
         assert_eq!((kind.value.as_str(), kind.practised), ("67%", true));
         assert_eq!(kind.before.map(hundred), Some(54));
-        assert_eq!(kind.spoken, "kind: right 6 of 9 times, 67 of 100, up from 54 in the day before; practised in the day");
-        assert_eq!(part.rows[1].spoken, "like: right 16 of 21 times, 76 of 100, down from 85 in the day before");
+        assert_eq!(kind.spoken, "kind: right 6 of 9 times, 67 of 100, up from 54 in the seven days before; practised in the day");
+        assert_eq!(part.rows[1].spoken, "like: right 16 of 21 times, 76 of 100, down from 85 in the seven days before");
         assert!(part.note.contains("A dot after a word: you practised it in the day."));
 
         let all = words_part(&words, Span::Week, 20);
@@ -2490,6 +2540,8 @@ mod tests {
         let lists = Lists::default();
         assert_eq!(row_of(None, &lists, &rows, &Target::Listed("kind".into())), Some(0));
         assert_eq!(row_of(None, &lists, &rows, &Target::Marked("kind".into())), Some(2));
+        assert_eq!(row_of(None, &lists, &rows, &Target::OfDay("kind".into())), Some(1), "one opened from a day's words is under the day");
+        assert_eq!(page_word(None, &lists, Row::Day, Some("kind")).as_deref(), Some("kind"));
     }
 
     fn day(text: &str) -> NaiveDate {

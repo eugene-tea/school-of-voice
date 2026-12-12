@@ -650,6 +650,19 @@ impl Db {
             .optional()?)
     }
 
+    /// Where a day's scored speech in a language came from: each app with its clips and how
+    /// long they are together, the longest first. An app is its bundle ID, or none where
+    /// the capture could name none.
+    pub fn sources(&self, language: Language, date: &str) -> Result<Vec<(Option<String>, u32, i64)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT bundle_id, COUNT(*), SUM(duration_ms) FROM clips
+              WHERE local_date = ?1 AND language = ?2 AND status = 'scored'
+              GROUP BY bundle_id ORDER BY SUM(duration_ms) DESC, bundle_id",
+        )?;
+        let rows = stmt.query_map([date, language.id()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Notes that the app `bundle_id` had the microphone on `date` and nothing was recorded.
     pub fn note_unrecorded(&self, date: &str, bundle_id: &str) -> Result<()> {
         self.conn.execute(
@@ -992,6 +1005,10 @@ mod tests {
         // Scoring again replaces, it does not add.
         db.save_word_scores(id, FIRST, &[word(0, "think", 0.8)], 0.0, 0).unwrap();
         assert_eq!(db.scored_words(FIRST, &date, &date).unwrap().len(), 1);
+
+        // The day's speech is said to have come from the clip's app.
+        assert_eq!(db.sources(Language::English, &date).unwrap(), [(Some("com.microsoft.VSCode".to_owned()), 1, 3_000)]);
+        assert!(db.sources(Language::German, &date).unwrap().is_empty());
 
         // A clip that went meanwhile is said to be gone, and nothing of it is kept.
         db.conn().execute("DELETE FROM clips WHERE id = ?1", [id]).unwrap();
