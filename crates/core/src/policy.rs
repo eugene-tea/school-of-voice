@@ -108,6 +108,7 @@ const DEFAULT_ALLOW: &[&str] = &[
     "com.vscodium",
     "com.todesktop.230313mzl4w4u92", // Cursor
     "com.exafunction.windsurf",
+    "com.google.antigravity",
     "dev.zed.Zed*",
     "com.jetbrains.*",
     "com.apple.dt.Xcode",
@@ -186,6 +187,7 @@ const NAMES: &[(&str, &str)] = &[
     ("com.vscodium", "VSCodium"),
     ("com.todesktop.230313mzl4w4u92", "Cursor"),
     ("com.exafunction.windsurf", "Windsurf"),
+    ("com.google.antigravity", "Antigravity"),
     ("dev.zed.Zed*", "Zed"),
     ("com.jetbrains.*", "JetBrains IDEs"),
     ("com.apple.dt.Xcode", "Xcode"),
@@ -494,6 +496,18 @@ mod tests {
             AppRules::default().evaluate(&holders, Some(VSCODE), Meetings::Off),
             Verdict::Record { app: Some(VSCODE.into()), trigger: VSCODE.into() }
         );
+    }
+
+    #[test]
+    fn antigravity_is_an_editor_and_a_call_beside_it_is_still_not_recorded() {
+        const ANTIGRAVITY: &str = "com.google.antigravity";
+        let rules = AppRules::default();
+        assert_eq!(
+            rules.evaluate(&[app(10, ANTIGRAVITY)], Some(ANTIGRAVITY), Meetings::Off),
+            Verdict::Record { app: Some(ANTIGRAVITY.into()), trigger: ANTIGRAVITY.into() }
+        );
+        assert_eq!(rules.evaluate(&[app(10, ANTIGRAVITY), app(20, ZOOM)], Some(ANTIGRAVITY), Meetings::Off), Verdict::Blocked { by: ZOOM.into() });
+        assert_eq!(name_of(ANTIGRAVITY), Some("Antigravity"));
     }
 
     #[test]
