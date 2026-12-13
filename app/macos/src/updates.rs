@@ -20,6 +20,8 @@ use std::time::Duration;
 use mac_app_updater::install::{Refusal, Rejection};
 use mac_app_updater::release::{self, Outcome, Release};
 use mac_app_updater::updater::{self, Cause, Failure, Left, Note, PrepareError, Prepared};
+#[cfg(test)]
+use mac_app_updater::updater::Refused;
 use mac_app_updater::{App, Running, check};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSWorkspace};
@@ -131,11 +133,11 @@ fn failure_words(cause: &Cause) -> (&'static str, bool) {
     match cause {
         Cause::Download => ("The new version could not be downloaded", true),
         Cause::DiskImage => ("The disk image that was downloaded could not be opened", true),
-        Cause::Rejected(Rejection::NotNotarized(_)) => ("What was downloaded is not notarized by Apple, so it was not installed", false),
-        Cause::Rejected(Rejection::NoVersion | Rejection::PreRelease(_) | Rejection::NotNewer(_)) => {
+        Cause::Rejected { why: Rejection::NotNotarized(_), .. } => ("What was downloaded is not notarized by Apple, so it was not installed", false),
+        Cause::Rejected { why: Rejection::NoVersion | Rejection::PreRelease(_) | Rejection::NotNewer(_), .. } => {
             ("What was downloaded is not a newer version than the one you have", false)
         }
-        Cause::Rejected(Rejection::Signature(_) | Rejection::BundleId(_) | Rejection::NotDeveloperId | Rejection::Team(_)) => {
+        Cause::Rejected { why: Rejection::Signature(_) | Rejection::BundleId(_) | Rejection::NotDeveloperId | Rejection::Team(_), .. } => {
             ("What was downloaded is not signed by the developer of School of Voice, so it was not installed", false)
         }
         Cause::Local => ("The new version could not be put beside the one installed", true),
@@ -566,7 +568,7 @@ mod tests {
         assert!(spec.warning);
         // What was refused is not offered again by hand: the page has the same file.
         for refused in [Rejection::Team(None), Rejection::NotNotarized(None), Rejection::NotNewer("0.0.1".into())] {
-            let (spec, by_hand) = failed_spec("9.9.0", &Cause::Rejected(refused));
+            let (spec, by_hand) = failed_spec("9.9.0", &Cause::Rejected { what: Refused::App, why: refused });
             assert_eq!((spec.buttons.as_slice(), spec.cancel, by_hand), (["OK".to_owned()].as_slice(), Some(0), false));
             assert!(spec.text.starts_with("What was downloaded is not ") && !spec.text.contains("GitHub"), "{}", spec.text);
         }
