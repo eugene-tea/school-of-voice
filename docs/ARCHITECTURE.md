@@ -770,7 +770,14 @@ What is the app's own is when and where:
   (`.reopen-window`).
 - **The helper knows the new version runs** from the lock: the copy that holds it writes
   its process and version into it once it is up (`updates::say_running`).
-- **When it did not go in**, the helper's note is the line at the next start.
+- **When it did not go in**, the helper's note is said in a sheet the next time the
+  window opens.
+- **Every sentence is this app's.** The crate words nothing for a person: it says why a
+  copy cannot replace itself, what failed while a version was made ready and how the
+  helper left things as values, each with a detail for the log, and `updates.rs` has the
+  words for each (`refusal_words`, `failure_words`, `note_words`), so they can be said in
+  another language. What was downloaded and refused (another developer's, not notarized,
+  not newer) is not offered again as a download by hand: the page has the same file.
 
 A build with the `update-test` feature takes a version to offer and a local disk image
 from the environment in place of GitHub, and a locally signed copy trusts its own

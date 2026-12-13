@@ -17,9 +17,9 @@ use std::cell::RefCell;
 use std::io::Write as _;
 use std::time::Duration;
 
-use mac_app_updater::install::Refusal;
+use mac_app_updater::install::{Refusal, Rejection};
 use mac_app_updater::release::{self, Outcome, Release};
-use mac_app_updater::updater::{self, PrepareError, Prepared};
+use mac_app_updater::updater::{self, Cause, Failure, Left, Note, PrepareError, Prepared};
 use mac_app_updater::{App, Running, check};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSWorkspace};
@@ -86,12 +86,17 @@ const INSTALL_SENTENCE: &str = "School of Voice quits, and opens again as the ne
 /// The alert that offers `release`: Install and Relaunch when this copy can replace itself
 /// (`install` is `Ok`), else Download with the reason. Later answers Escape.
 pub fn offer_spec(release: &Release, install: Result<(), &Refusal>) -> AlertSpec {
-    let why = install.err().map(Refusal::sentence);
-    let (title, text) = release::available_text(release, &release::current(), why.as_deref().map_or(Ok(INSTALL_SENTENCE), Err));
+    let more = install.err().map_or_else(|| INSTALL_SENTENCE.to_owned(), refusal_words);
+    let mut text = format!("School of Voice {} is available — you have {}. {more}", release.version, release::current());
+    let notes = release::notes_summary(&release.notes);
+    if !notes.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(&notes);
+    }
     let first = if install.is_ok() { "Install and Relaunch" } else { "Download" };
     AlertSpec {
         key: KEY,
-        title,
+        title: "A new version of School of Voice is available".into(),
         text,
         buttons: vec![first.into(), "Later".into(), "Skip This Version".into()],
         cancel: Some(1),
@@ -101,14 +106,81 @@ pub fn offer_spec(release: &Release, install: Result<(), &Refusal>) -> AlertSpec
     }
 }
 
+/// Why this copy cannot put a newer version in by itself, and what to do then. The update
+/// crate says which case it is; every sentence about an update is this file's.
+fn refusal_words(refusal: &Refusal) -> String {
+    match refusal {
+        Refusal::NotABundle | Refusal::NotDeveloperId | Refusal::NoOwnSignature(_) => {
+            "This copy can’t install updates itself; download the new version instead.".into()
+        }
+        Refusal::Translocated | Refusal::OnDiskImage => {
+            "Move School of Voice to your Applications folder so it can update itself; for now, download the new version.".into()
+        }
+        Refusal::NotWritable(folder) => format!(
+            "School of Voice can’t replace itself in {} (no permission there), so the new version’s disk image opens instead: \
+             drag School of Voice to Applications.",
+            folder.display()
+        ),
+    }
+}
+
+/// What failed while a newer version was made ready, and whether the download from GitHub
+/// by hand is worth offering: not when what came was refused, since the page has the same
+/// file.
+fn failure_words(cause: &Cause) -> (&'static str, bool) {
+    match cause {
+        Cause::Download => ("The new version could not be downloaded", true),
+        Cause::DiskImage => ("The disk image that was downloaded could not be opened", true),
+        Cause::Rejected(Rejection::NotNotarized(_)) => ("What was downloaded is not notarized by Apple, so it was not installed", false),
+        Cause::Rejected(Rejection::NoVersion | Rejection::PreRelease(_) | Rejection::NotNewer(_)) => {
+            ("What was downloaded is not a newer version than the one you have", false)
+        }
+        Cause::Rejected(Rejection::Signature(_) | Rejection::BundleId(_) | Rejection::NotDeveloperId | Rejection::Team(_)) => {
+            ("What was downloaded is not signed by the developer of School of Voice, so it was not installed", false)
+        }
+        Cause::Local => ("The new version could not be put beside the one installed", true),
+    }
+}
+
+/// What the helper left when a version did not go in, or not cleanly.
+fn note_words(note: &Note) -> String {
+    let version = &note.version;
+    let at = |place: &std::path::Path| place.display().to_string();
+    match &note.left {
+        Left::DidNotQuit { current } => {
+            format!("School of Voice {version} could not be installed, because the app did not quit in time. You still have {current}.")
+        }
+        Left::PutBack { current } => {
+            format!("School of Voice {version} could not be installed, and the version you had was put back: you still have {current}.")
+        }
+        Left::NotAnswering { old } => format!(
+            "School of Voice {version} did not answer after it was installed and would not quit, so it was left in place. The \
+             previous version is kept at {}. If something is wrong, quit it and download it again from GitHub.",
+            at(old)
+        ),
+        Left::Unsure { old } => format!(
+            "School of Voice {version} may not have installed cleanly. The previous version is kept at {}. If something is \
+             wrong, download it again from GitHub.",
+            at(old)
+        ),
+        Left::Stranded { old, target } => format!(
+            "School of Voice {version} could not be installed, and the previous version could not be put back: it is at {}. \
+             Move it to {}, or download School of Voice again from GitHub.",
+            at(old),
+            at(target)
+        ),
+        // Written by the helper of a version that still worded its own notes.
+        Left::Earlier(words) => words.clone(),
+    }
+}
+
 fn told(title: String, text: String, warning: bool) -> AlertSpec {
     AlertSpec { key: KEY, title, text, buttons: vec!["OK".into()], cancel: Some(0), warning, destructive: None, activate: true }
 }
 
 /// The answer to a person who asked, when nothing is newer.
 pub fn newest_spec() -> AlertSpec {
-    let (title, text) = release::up_to_date_text(&release::current());
-    told(title, text, false)
+    told("You’re up to date".into(), format!("School of Voice {} is the newest version available.", release::current()), false)
 }
 
 /// The answer to a person who asked, when GitHub gave none.
@@ -120,38 +192,37 @@ pub fn no_answer_spec() -> AlertSpec {
     )
 }
 
-/// The alert when a download or its proof failed: Download or OK, and never Skip This
-/// Version, since what failed may be the network and must not silence the release.
-pub fn failed_spec(version: &str, why: &str) -> AlertSpec {
-    let mut why = why.trim().trim_end_matches('.').to_owned();
-    if let Some(first) = why.get(..1) {
-        why = first.to_uppercase() + &why[1..];
+/// The alert when a download or its proof failed: Download where that can help, and never
+/// Skip This Version, since what failed may be the network and must not silence the
+/// release. Whether the first button is Download is said beside the alert.
+pub fn failed_spec(version: &str, cause: &Cause) -> (AlertSpec, bool) {
+    let (why, by_hand) = failure_words(cause);
+    let mut text = format!("{why}. Nothing was changed: you still have School of Voice {}.", release::current());
+    if by_hand {
+        text.push_str(" You can download the new version from GitHub instead.");
     }
-    AlertSpec {
+    let spec = AlertSpec {
         key: KEY,
         title: format!("School of Voice {version} couldn’t be installed"),
-        text: format!(
-            "{why}. Nothing was changed: you still have School of Voice {}. You can download the new version from \
-             GitHub instead.",
-            release::current()
-        ),
-        buttons: vec!["Download".into(), "OK".into()],
-        cancel: Some(1),
+        text,
+        buttons: if by_hand { vec!["Download".into(), "OK".into()] } else { vec!["OK".into()] },
+        cancel: Some(if by_hand { 1 } else { 0 }),
         warning: true,
         destructive: None,
         activate: true,
-    }
+    };
+    (spec, by_hand)
 }
 
 /// The alert when the version was proven and this copy may not put it in: its disk image
 /// is open in the Finder.
 pub fn by_hand_spec(version: &str, refusal: &Refusal) -> AlertSpec {
-    told(format!("Install School of Voice {version} from the disk image"), refusal.sentence(), false)
+    told(format!("Install School of Voice {version} from the disk image"), refusal_words(refusal), false)
 }
 
 /// What the helper left when a version did not go in.
-pub fn note_spec(note: String) -> AlertSpec {
-    told("The update wasn’t installed".into(), note, true)
+pub fn note_spec(note: &Note) -> AlertSpec {
+    told("The update wasn’t installed".into(), note_words(note), true)
 }
 
 /// Whether the window's opening asks GitHub: the person has it on, nothing is under way,
@@ -179,7 +250,7 @@ struct Run {
     asked: bool,
     recording: bool,
     /// What the helper left, until a window is there to say it in.
-    note: Option<String>,
+    note: Option<Note>,
 }
 
 thread_local! {
@@ -249,7 +320,7 @@ pub fn say_running(mut lock: &std::fs::File) {
 pub fn launched() -> bool {
     updater::clean_stale_work(false, |found| tracing::debug!(?found, "looked for what an earlier update left"));
     if let Some(note) = updater::take_note() {
-        tracing::warn!("an update did not go in: {note}");
+        tracing::warn!(version = %note.version, left = ?note.left, detail = %note.detail, "an update did not go in");
         with(|run| run.note = Some(note));
     }
     std::fs::remove_file(data_dir().join(REOPEN_FILE)).is_ok()
@@ -259,7 +330,7 @@ pub fn launched() -> bool {
 /// the helper left is said now. A person's opening asks GitHub when that is due ([`asks`]).
 pub fn window_opened(asked: bool, enabled: bool) {
     if let Some(note) = with(|run| run.note.take()) {
-        present(note_spec(note), |_| {});
+        present(note_spec(&note), |_| {});
         return;
     }
     let ask = asked
@@ -384,10 +455,12 @@ fn install_release(release: Release) {
             updater::open_disk_image(&disk_image);
             present(by_hand_spec(&version, &refusal), |_| {});
         }
-        Err(PrepareError::Failed(why)) => {
+        Err(PrepareError::Failed(Failure { cause, detail })) => {
             set(Update::Quiet);
-            present(failed_spec(&version, &why), move |button| {
-                if button == 0 {
+            tracing::warn!(?cause, %detail, "the newer version was not made ready");
+            let (spec, by_hand) = failed_spec(&version, &cause);
+            present(spec, move |button| {
+                if by_hand && button == 0 {
                     open(&page);
                 }
             });
@@ -445,7 +518,7 @@ pub fn example(which: &str) -> Option<AlertSpec> {
         "download" => offer_spec(&release, Err(&Refusal::NotDeveloperId)),
         "newest" => newest_spec(),
         "unreachable" => no_answer_spec(),
-        "failed" => failed_spec("9.9.0", "GitHub answered HTTP 503"),
+        "failed" => failed_spec("9.9.0", &Cause::Download).0,
         _ => return None,
     })
 }
@@ -479,19 +552,41 @@ mod tests {
         // A copy that cannot replace itself says why and offers the download.
         let other = offer_spec(&release(), Err(&Refusal::NotDeveloperId));
         assert_eq!(other.buttons[0], "Download");
-        assert!(other.text.contains("can't install updates itself"), "{}", other.text);
+        assert!(other.text.contains("can’t install updates itself"), "{}", other.text);
     }
 
     #[test]
     fn a_failure_is_a_sentence_and_never_offers_to_skip() {
         init();
-        let spec = failed_spec("9.9.0", "the disk image is too large.");
+        let (spec, by_hand) = failed_spec("9.9.0", &Cause::Download);
         assert_eq!(spec.title, "School of Voice 9.9.0 couldn’t be installed");
-        assert!(spec.text.starts_with("The disk image is too large. Nothing was changed"), "{}", spec.text);
-        assert_eq!(spec.buttons, ["Download", "OK"]);
+        assert!(spec.text.starts_with("The new version could not be downloaded. Nothing was changed"), "{}", spec.text);
+        assert!(spec.text.ends_with("from GitHub instead."), "{}", spec.text);
+        assert_eq!((spec.buttons.as_slice(), spec.cancel, by_hand), (["Download".to_owned(), "OK".to_owned()].as_slice(), Some(1), true));
         assert!(spec.warning);
+        // What was refused is not offered again by hand: the page has the same file.
+        for refused in [Rejection::Team(None), Rejection::NotNotarized(None), Rejection::NotNewer("0.0.1".into())] {
+            let (spec, by_hand) = failed_spec("9.9.0", &Cause::Rejected(refused));
+            assert_eq!((spec.buttons.as_slice(), spec.cancel, by_hand), (["OK".to_owned()].as_slice(), Some(0), false));
+            assert!(spec.text.starts_with("What was downloaded is not ") && !spec.text.contains("GitHub"), "{}", spec.text);
+        }
         assert_eq!(newest_spec().buttons, ["OK"]);
         assert_eq!(no_answer_spec().buttons, ["OK"]);
+    }
+
+    #[test]
+    fn what_the_helper_left_is_said_in_this_apps_words() {
+        let old = std::path::PathBuf::from("/Applications/.School of Voice update/School of Voice.app");
+        let note = |left| Note { version: "9.9.0".into(), left, detail: "the new version did not start".into() };
+        let back = note_spec(&note(Left::PutBack { current: "0.0.1".into() }));
+        assert_eq!(back.title, "The update wasn’t installed");
+        assert!(back.text.ends_with("you still have 0.0.1.") && !back.text.contains("did not start"), "the detail is the log's: {}", back.text);
+        let kept = note_spec(&note(Left::Unsure { old: old.clone() })).text;
+        assert!(kept.contains("kept at /Applications/.School of Voice update/School of Voice.app"), "{kept}");
+        let stranded = note_spec(&note(Left::Stranded { old, target: "/Applications/School of Voice.app".into() })).text;
+        assert!(stranded.contains("Move it to /Applications/School of Voice.app"), "{stranded}");
+        // An earlier version's helper said it itself.
+        assert_eq!(note_spec(&note(Left::Earlier("It did not go in.".into()))).text, "It did not go in.");
     }
 
     #[test]

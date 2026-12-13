@@ -81,9 +81,11 @@ Notes for anyone changing this code, people and coding agents alike.
   without a name; [.github/ACCESSIBILITY.md](.github/ACCESSIBILITY.md) says what works and
   is kept true.
 - **Standard look:** standard controls, system fonts and dynamic system colours only, laid
-  out as the Mac's own apps lay them out (the Dictionary, Mail's sidebar). What is the
-  person's own speech (a word, a sound, a sentence) is set in the system's serif face;
-  everything of the app's own is in the system's plain face.
+  out as the Mac's own apps lay them out (the Dictionary, Mail's sidebar). A page of the
+  report is set as a dictionary sets an entry: what is read on it is in the system's serif
+  face (the page's title, a word, a sound, a sentence, how a sound is made, what a try
+  came to), and its labels, controls, numbers and notes are in the system's plain face, as
+  is every other window.
 - **Comments say why, not what,** and never what things used to be.
 - **CHANGELOG** gets a line under Unreleased for every change a user would notice, in plain
   words.
