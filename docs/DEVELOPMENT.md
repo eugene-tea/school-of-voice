@@ -36,6 +36,7 @@ cargo run -p school-of-voice -- mic
 | | |
 |---|---|
 | `mic` | Who has the microphone now and on every change, the app in front, where the sound goes, and whether that moment would be recorded and why. Records nothing, needs no permission. |
+| `sound [SECONDS]` | Which apps have sound going out, watched for `SECONDS` (30): each change, then how much of the time each had a stream open. A stream that carries silence counts. Records nothing, needs no permission. |
 | `capture` | Runs the capture service in the terminal and prints what it does. Records under the terminal's microphone permission. |
 | `clips [N]` | The newest clips: ID, start, length, status, app, file. |
 | `export ID FILE` | A clip as a WAV file. |

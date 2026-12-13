@@ -31,6 +31,8 @@ School of Voice
 Looking at what it does:
   school-of-voice mic                who has the microphone now, and on every change;
                                      says for each moment whether it would be recorded
+  school-of-voice sound [SECONDS]    which apps have sound going out, for SECONDS (30): each
+                                     change, then how much of the time each had a stream open
   school-of-voice capture            run the capture service here, printing what it does
   school-of-voice clips [N]          the newest N clips (20)
   school-of-voice export ID FILE     write clip ID as a WAV file
@@ -95,6 +97,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
     crate::log::to_stderr();
     let outcome = match command {
         "mic" => mic(),
+        "sound" => sound(args),
         "capture" => capture(),
         "clips" => clips(args),
         "export" => export(args),
@@ -147,6 +150,56 @@ fn existing_db() -> Result<(DataPaths, Db), String> {
 
 fn settings() -> Settings {
     existing_db().ok().and_then(|(_, db)| db.load_settings().ok()).unwrap_or_default()
+}
+
+/// Watches which apps have sound going out, for `SECONDS` (30): each change as it comes,
+/// then for each app how much of the time it had a stream open. It answers whether "an
+/// app is playing" can stand for "the speakers are making sound": it cannot where an app
+/// keeps its stream open while silent.
+fn sound(args: &[String]) -> Outcome {
+    let seconds: u64 = match args {
+        [] => 30,
+        [seconds] => seconds.parse().map_err(|_| "usage: school-of-voice sound [SECONDS]".to_owned())?,
+        _ => return Err("usage: school-of-voice sound [SECONDS]".into()),
+    };
+    let name = |holder: &sov_platform::MicHolder| {
+        holder.app_bundle_id.clone().or_else(|| holder.process_bundle_id.clone()).or_else(|| holder.executable.clone()).unwrap_or_else(|| format!("pid {}", holder.pid))
+    };
+    let output = sov_platform_macos::sound_output();
+    println!(
+        "the sound goes to {}",
+        output.as_ref().map_or("no output".to_owned(), |output| format!("{} ({})", output.name, if output.headphones { "headphones" } else { "not known to be headphones" }))
+    );
+    let mut seen: Vec<(String, u64)> = Vec::new();
+    let (mut samples, mut device_on) = (0u64, 0u64);
+    let mut last: Option<(Vec<String>, bool)> = None;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    while std::time::Instant::now() < until {
+        let (playing, running) = sov_platform_macos::playing();
+        let mut names: Vec<String> = playing.iter().map(name).collect();
+        names.sort();
+        names.dedup();
+        samples += 1;
+        device_on += u64::from(running);
+        for each in &names {
+            match seen.iter_mut().find(|(known, _)| known == each) {
+                Some((_, count)) => *count += 1,
+                None => seen.push((each.clone(), 1)),
+            }
+        }
+        if last.as_ref() != Some(&(names.clone(), running)) {
+            let who = if names.is_empty() { "nobody".to_owned() } else { names.join(", ") };
+            println!("{}  output {}; a stream open: {who}", clock(now_ms()), if running { "running" } else { "stopped" });
+            last = Some((names, running));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    println!("over {seconds} s: the output ran {} of 100 of the time", device_on * 100 / samples.max(1));
+    seen.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    for (app, count) in seen {
+        println!("  {app}: a stream open {} of 100 of the time", count * 100 / samples.max(1));
+    }
+    Ok(())
 }
 
 fn mic() -> Outcome {

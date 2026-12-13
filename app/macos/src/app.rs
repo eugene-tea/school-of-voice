@@ -419,6 +419,19 @@ impl App {
                 // Not while a blocked app has the microphone: a browser tab can hold it
                 // all day, and the run would never be done.
                 let speaking = matches!(status, capture::Status::Recording { .. } | capture::Status::Meeting { .. });
+                // Which apps have sound going out as a recording starts and as it ends, and
+                // whether it goes to speakers: what a rule that leaves out speech heard
+                // over the speakers would rest on, so the log is to show how often a
+                // recording meets an open stream (PLAN.md). One look each time, no watch.
+                let was_speaking = matches!(self.state.status, Some(capture::Status::Recording { .. } | capture::Status::Meeting { .. }));
+                if speaking != was_speaking {
+                    let (playing, running) = sov_platform_macos::playing();
+                    let mut apps: Vec<String> = playing.iter().filter_map(|each| each.app_bundle_id.clone().or_else(|| each.process_bundle_id.clone())).collect();
+                    apps.sort();
+                    apps.dedup();
+                    let speakers = sov_platform_macos::sound_output().is_some_and(|output| !self.settings.is_headphones(&output));
+                    tracing::info!(at = if speaking { "start" } else { "end" }, ?apps, running, speakers, "sound going out beside a recording");
+                }
                 crate::engines::set_speaking(speaking);
                 self.state.status = Some(status);
                 // A newer version that waited for the recording to end goes in now.

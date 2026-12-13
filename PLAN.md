@@ -159,6 +159,18 @@ the first four real clips. None of it has been heard by a person yet.
       and a common one. Two ways in: the system's echo canceller on our own stream, or
       keeping only the stretches where one voice is far above the rest. Either has to be
       shown to leave nobody else in a clip before it is allowed to record.
+- [ ] **Speech heard over the speakers.** An agent or an assistant that talks back, on
+      speakers, is in the microphone and is scored as the person's own. The way chosen:
+      leave out what is heard while another app has sound going out and the sound is on
+      speakers (skipping, not the echo canceller, which reshapes the voice that is scored).
+      What it rests on is `kAudioProcessPropertyIsRunningOutput`, which needs no
+      permission and says that a stream is open, not that it carries sound: five seconds
+      of silence played read as playing, and with nothing playing no app had a stream open
+      (`school-of-voice sound`). Not known yet: how often an app keeps a stream open while
+      silent beside real dictation, which would lose speech without a word. The log has a
+      line at each recording's start and end (`sound going out beside a recording`) to
+      show it; to be read after some days of use, then built or dropped, and the line
+      taken out either way.
 - [ ] **Sound over Bluetooth is taken for a headset.** A Bluetooth loudspeaker has to be
       turned off by hand in Settings. The system knows the kind of each Bluetooth device,
       and asking it needs the Bluetooth permission.

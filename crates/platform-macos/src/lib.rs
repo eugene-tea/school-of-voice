@@ -12,4 +12,4 @@ mod process;
 
 pub use files::{data_dir, exclude_from_backup, history_copy_dir, log_dir};
 pub use frontmost::MacFrontmost;
-pub use mic::{MacMicActivity, sound_output};
+pub use mic::{MacMicActivity, playing, sound_output};

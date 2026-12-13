@@ -29,7 +29,8 @@ use objc2_core_audio::{
     kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice,
     kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyElementMain, kAudioObjectPropertyName,
     kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
-    kAudioProcessPropertyBundleID, kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyPID,
+    kAudioProcessPropertyBundleID, kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput,
+    kAudioProcessPropertyPID,
 };
 use objc2_core_foundation::{CFRetained, CFString};
 use sov_platform::{MicActivity, MicHolder, MicSink, MicSnapshot, PlatformError, Result, SoundOutput, Subscription};
@@ -180,6 +181,29 @@ pub fn sound_output() -> Option<SoundOutput> {
         ),
         id,
     })
+}
+
+/// The processes with sound going out right now, as the audio system says it of each
+/// (`kAudioProcessPropertyIsRunningOutput`), and whether the output the system's sound
+/// goes to is running at all. A process counts for as long as it keeps a stream open: the
+/// audio system does not say whether the stream carries sound or silence. This process
+/// and every other process of this program are left out. Needs no permission.
+pub fn playing() -> (Vec<MicHolder>, bool) {
+    let me = std::process::id() as i32;
+    let own = own_program();
+    let mut playing: Vec<MicHolder> = read_list(SYSTEM, kAudioHardwarePropertyProcessObjectList)
+        .into_iter()
+        .filter(|&object| read::<u32>(object, kAudioProcessPropertyIsRunningOutput).is_some_and(|on| on != 0))
+        .filter_map(|object| {
+            let pid = read::<i32>(object, kAudioProcessPropertyPID)?;
+            (pid != me).then(|| process::describe(pid, read_string(object, kAudioProcessPropertyBundleID)))
+        })
+        .filter(|holder| !is_own(holder, own.as_deref()))
+        .collect();
+    playing.sort_by_key(|holder| holder.pid);
+    let device = read::<AudioObjectID>(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice).filter(|&id| id != 0);
+    let running = device.and_then(|device| read::<u32>(device, kAudioDevicePropertyDeviceIsRunningSomewhere)).is_some_and(|on| on != 0);
+    (playing, running)
 }
 
 fn snapshot() -> MicSnapshot {
