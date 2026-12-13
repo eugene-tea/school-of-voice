@@ -48,7 +48,9 @@ where it stands and how to report a barrier.
   VoiceOver reads its title and text, Return answers its first button and Escape is
   **Later**. What Settings asks (what you do in an app, whether to clear the history) and
   the choice of an app to add are sheets on its window in the same way, and Escape is
-  **Cancel**.
+  **Cancel**. An alert with **OK** alone closes on Return and on Escape. **Clear**, which
+  takes the history away, is not answered by Return: it takes a click, or with Full
+  Keyboard Access Tab to it and Space.
 - **A sound's page** lists your words with the sound as buttons, each of which opens the
   word's page.
 - **Light and dark.** Every colour is one of the system's, so each window follows the

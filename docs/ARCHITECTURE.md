@@ -767,7 +767,11 @@ What is the app's own is when and where:
   who never opens the window is told nothing, and nothing is asked for them.
 - **It is said in a sheet on the window** (`alert.rs`, Stage Manager's: the standard
   `NSAlert` begun as a sheet, which runs no modal loop, so the capture service goes on
-  reporting while it waits; with the window gone meanwhile it stands by itself). The
+  reporting while it waits; with the window gone meanwhile it stands by itself). One
+  rule gives each button its keys (`alert::keys`): the first answers Return and the
+  cancel button Escape; a button that takes something away is never Return's; an alert's
+  only button answers both, with Return as its own key and Escape through a monitor of
+  the keys typed in the app's windows, since AppKit gives a button one key. The
   offer has **Install and Relaunch** (**Download** in a copy that cannot replace itself:
   one in a folder it may not write, or a build that is not the developer's), **Later**,
   which is also Escape and the window closing, and **Skip This Version**

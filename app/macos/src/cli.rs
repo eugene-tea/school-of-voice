@@ -76,9 +76,12 @@ Looking closer:
                                      (general, audio, apps, progress)
   school-of-voice about FILE [--dark|--light]
                                      draw the About panel into FILE (PNG)
-  school-of-voice alert FILE update|download|newest|unreachable|failed|role|clear [--dark|--light]
+  school-of-voice alert FILE update|download|newest|unreachable|failed|refused|role|clear [--dark|--light]
                                      draw an alert into FILE (PNG): one about updates, or
                                      one of the two questions Settings asks
+  school-of-voice alert-keys update|download|newest|unreachable|failed|refused|role|clear
+                                     the button Return and Escape each answer in that alert;
+                                     fails when a key answers another than it should
   school-of-voice voiceover report [ROW [QUERY]] | settings [PANE] | about
                                      what a window hands to VoiceOver: each thing it stops on,
                                      with its kind, its name and what it holds; a control
@@ -117,6 +120,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "settings" => settings_window(args),
         "about" => about(args),
         "alert" => alert(args),
+        "alert-keys" => alert_keys(args),
         "voiceover" => voiceover(args),
         "paths" => {
             println!("data  {}", data_dir().display());
@@ -862,21 +866,49 @@ fn about_panel(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWind
     crate::about::prepared(mtm).ok_or_else(|| "the panel could not be built".into())
 }
 
-/// An alert about updates, built and not shown.
-fn alert_window(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWindow>, String> {
+/// What one of the alerts says and offers, with a made-up newer version.
+fn alert_spec(args: &[String]) -> Result<crate::alert::AlertSpec, String> {
     let [which] = args else { return Err(ALERTS.into()) };
-    let spec = match which.as_str() {
+    Ok(match which.as_str() {
         "role" => crate::settings_window::role_spec("role", "ChatGPT", false).0,
         "clear" => crate::settings_window::clear_spec(false),
         which => crate::updates::example(which).ok_or(ALERTS)?,
-    };
-    Ok(crate::alert::prepared(mtm, spec))
+    })
 }
 
-const ALERTS: &str = "which alert: update, download, newest, unreachable, failed, role or clear";
+/// An alert, built and not shown.
+fn alert_window(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWindow>, String> {
+    Ok(crate::alert::prepared(mtm, alert_spec(args)?))
+}
+
+/// The button each of Return and Escape answers in an alert, tried on the alert as AppKit
+/// builds it. Fails when a key answers another button than the rule gives it
+/// (`alert::keys`), or none where the rule gives it one.
+fn alert_keys(args: &[String]) -> Outcome {
+    let spec = alert_spec(args)?;
+    let mtm = main_thread()?;
+    let mut wrong = Vec::new();
+    for (name, escape) in [("Return", false), ("Escape", true)] {
+        let button = crate::alert::typed(mtm, spec.clone(), escape);
+        println!("{name}  {}", button.map_or("nothing", |i| spec.buttons[i].as_str()));
+        let count = spec.buttons.len();
+        let meant = (0..count).find(|&i| match crate::alert::keys(count, spec.cancel, spec.destructive, i) {
+            crate::alert::Keys::Both => true,
+            crate::alert::Keys::Return => !escape,
+            crate::alert::Keys::Escape => escape,
+            crate::alert::Keys::Neither => false,
+        });
+        if button != meant {
+            wrong.push(name);
+        }
+    }
+    if wrong.is_empty() { Ok(()) } else { Err(format!("{} does not answer the button it should", wrong.join(" and "))) }
+}
+
+const ALERTS: &str = "which alert: update, download, newest, unreachable, failed, refused, role or clear";
 
 fn alert(args: &[String]) -> Outcome {
-    draw(args, "alert FILE update|download|newest|unreachable|failed|role|clear [--dark|--light]", alert_window)
+    draw(args, "alert FILE update|download|newest|unreachable|failed|refused|role|clear [--dark|--light]", alert_window)
 }
 
 fn about(args: &[String]) -> Outcome {

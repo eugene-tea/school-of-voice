@@ -9,8 +9,11 @@
 //! hold the main run loop's default mode, and with it what the capture service reports).
 //! [`place`] chooses: a sheet only while the window is on screen and carries no other sheet
 //! of ours (two never stack: the second shows free-standing). A sheet whose window closes
-//! ends with its cancel answer. In a free-standing alert the first button is the default
-//! (Return) and the cancel button answers Escape.
+//! ends with its cancel answer.
+//!
+//! [`keys`] says which button answers Return and which Escape. An alert's only button
+//! answers both: AppKit gives a button one key, and Escape set on it would take Return
+//! from it, so it keeps Return and a key monitor clicks it on Escape.
 
 use std::cell::RefCell;
 use std::ptr::NonNull;
@@ -19,9 +22,12 @@ use std::rc::Rc;
 use block2::RcBlock;
 use objc2::Message;
 use objc2::rc::Retained;
-use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2_app_kit::{NSAlert, NSAlertStyle, NSApplication, NSModalResponse, NSWindow, NSWindowWillCloseNotification};
-use objc2_foundation::{MainThreadMarker, NSNotification, NSNotificationCenter, NSOperationQueue, NSString};
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2_app_kit::{
+    NSAlert, NSAlertStyle, NSApplication, NSButton, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSModalResponse,
+    NSWindow, NSWindowWillCloseNotification,
+};
+use objc2_foundation::{MainThreadMarker, NSNotification, NSNotificationCenter, NSOperationQueue, NSPoint, NSString};
 
 use crate::form::{self, ActionTarget};
 
@@ -31,6 +37,55 @@ const ENDED_REPLACED: NSModalResponse = -1000; // NSModalResponseStop
 const ENDED_WINDOW_CLOSED: NSModalResponse = -1001; // NSModalResponseAbort
 /// `NSAlertFirstButtonReturn`: button `i` ends a sheet with this plus `i`.
 const FIRST_BUTTON: NSModalResponse = 1000;
+
+/// The Escape key's code on every keyboard layout.
+const ESCAPE_KEY: u16 = 53;
+
+/// The keys that answer a button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keys {
+    Return,
+    Escape,
+    /// An alert's only button: there is nothing else for either key to mean.
+    Both,
+    Neither,
+}
+
+/// The keys that answer button `i` of `count`, `cancel` being the one that leaves things
+/// as they are and `destructive` the one that takes something away for good. An only
+/// button answers both. Of several, the cancel button answers Escape and the first,
+/// unless it is that one, Return; the destructive one answers neither, as on the Mac
+/// nothing is taken away by a Return typed too soon (AppKit drops the key from it).
+pub fn keys(count: usize, cancel: Option<usize>, destructive: Option<usize>, i: usize) -> Keys {
+    if i >= count {
+        Keys::Neither
+    } else if count == 1 {
+        Keys::Both
+    } else if cancel == Some(i) {
+        Keys::Escape
+    } else if i == 0 && destructive != Some(0) {
+        Keys::Return
+    } else {
+        Keys::Neither
+    }
+}
+
+/// The key equivalent a button answering `keys` is given (`None`: AppKit's own stays). An
+/// only button's is Return, which also draws it as the default; its Escape is the key
+/// monitor's ([`watch_escape`]).
+fn key_equivalent(keys: Keys) -> Option<&'static str> {
+    match keys {
+        Keys::Return | Keys::Both => Some("\r"),
+        Keys::Escape => Some("\u{1b}"),
+        Keys::Neither => None,
+    }
+}
+
+/// A key down that is Escape as a person types it to answer an alert: without ⌘, ⌃ or ⌥
+/// (⇧ and Caps Lock do not change it).
+fn plain_escape(code: u16, flags: NSEventModifierFlags) -> bool {
+    code == ESCAPE_KEY && !flags.intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Control | NSEventModifierFlags::Option)
+}
 
 /// Where an alert shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +130,8 @@ impl Drop for Sheet {
 struct Shown {
     id: u64,
     alert: Retained<NSAlert>,
+    /// Its only button, which Escape typed in its window clicks.
+    escape: Option<Retained<NSButton>>,
     /// The free-standing alert's button target (a sheet's buttons keep the alert's own).
     _target: Option<Retained<ActionTarget>>,
     key: &'static str,
@@ -88,6 +145,8 @@ thread_local! {
     /// (an alert that shows the next under the same key) is still running that button's
     /// action, whose target must outlive it.
     static CLOSED: RefCell<Vec<Shown>> = const { RefCell::new(Vec::new()) };
+    /// The key monitor, there from the first alert with an only button.
+    static MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
 }
 
 /// What an alert says and offers.
@@ -110,21 +169,30 @@ pub struct AlertSpec {
     pub activate: bool,
 }
 
-/// The alert with its texts and buttons (the one under the same key closed), and its number.
-fn make(mtm: MainThreadMarker, spec: &AlertSpec) -> (Retained<NSAlert>, u64) {
+/// The alert with its texts and buttons (the one under the same key closed), its only
+/// button when Escape is to click it, and its number.
+fn make(mtm: MainThreadMarker, spec: &AlertSpec) -> (Retained<NSAlert>, Option<Retained<NSButton>>, u64) {
     close(spec.key);
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(&spec.title));
     alert.setInformativeText(&NSString::from_str(&spec.text));
     alert.setAlertStyle(if spec.warning { NSAlertStyle::Warning } else { NSAlertStyle::Informational });
+    let mut escape = None;
     for (i, title) in spec.buttons.iter().enumerate() {
         let b = alert.addButtonWithTitle(&NSString::from_str(title));
-        if spec.cancel == Some(i) {
-            b.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+        let keys = keys(spec.buttons.len(), spec.cancel, spec.destructive, i);
+        if let Some(key) = key_equivalent(keys) {
+            b.setKeyEquivalent(&NSString::from_str(key));
+        }
+        if keys == Keys::Both {
+            escape = Some(b.clone());
         }
         if spec.destructive == Some(i) {
             b.setHasDestructiveAction(true);
         }
+    }
+    if escape.is_some() {
+        watch_escape(mtm);
     }
     // Never brought back by macOS's reopen at login.
     alert.window().setRestorable(false);
@@ -133,12 +201,50 @@ fn make(mtm: MainThreadMarker, spec: &AlertSpec) -> (Retained<NSAlert>, u64) {
         n.set(id + 1);
         id
     });
-    (alert, id)
+    (alert, escape, id)
+}
+
+/// Has Escape answer an alert's only button from here on: one monitor of the keys typed in
+/// this app's own windows, which does nothing until one is typed.
+fn watch_escape(mtm: MainThreadMarker) {
+    if MONITOR.with(|m| m.borrow().is_some()) {
+        return;
+    }
+    let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: AppKit hands the handler a live event for the length of the call.
+        let e = unsafe { event.as_ref() };
+        let spent = e.window(mtm).is_some_and(|window| escape_answered(&window, e.keyCode(), e.modifierFlags()));
+        if spent { std::ptr::null_mut() } else { event.as_ptr() }
+    });
+    // SAFETY: the handler returns the event it was given or nil, as the API asks, and runs
+    // on the main thread, where the alert list lives.
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &handler) };
+    if monitor.is_none() {
+        tracing::warn!("alert: no key monitor; Escape does not answer an alert's only button");
+    }
+    MONITOR.with(|m| *m.borrow_mut() = monitor);
+}
+
+/// Clicks the only button of the alert that `window` is, when the key typed in it is a
+/// plain Escape; true when it did (the key is then spent).
+pub fn escape_answered(window: &NSWindow, code: u16, flags: NSEventModifierFlags) -> bool {
+    if !plain_escape(code, flags) {
+        return false;
+    }
+    // Out of the list's borrow before the click: its action may close or show alerts.
+    let Some(button) = SHOWN.with(|s| s.borrow().iter().find(|a| std::ptr::eq(&*a.alert.window(), window)).and_then(|a| a.escape.clone()))
+    else {
+        return false;
+    };
+    tracing::debug!("alert: Escape answers its only button");
+    // SAFETY: a live button of a shown alert; no sender, as a key equivalent's click has.
+    unsafe { button.performClick(None) };
+    true
 }
 
 /// Builds the free-standing alert and its laid-out window, without showing it.
 fn build(mtm: MainThreadMarker, spec: AlertSpec, on_button: impl Fn(usize) + 'static) -> Retained<NSWindow> {
-    let (alert, id) = make(mtm, &spec);
+    let (alert, escape, id) = make(mtm, &spec);
     let target = ActionTarget::new(mtm, move |tag| {
         // The window goes now; the alert and this target after the click is handled.
         if let Some(w) = SHOWN.with(|s| s.borrow().iter().find(|a| a.id == id).map(|a| a.alert.window())) {
@@ -152,13 +258,48 @@ fn build(mtm: MainThreadMarker, spec: AlertSpec, on_button: impl Fn(usize) + 'st
     }
     alert.layout();
     let window = alert.window();
-    SHOWN.with(|s| s.borrow_mut().push(Shown { id, alert, _target: Some(target), key: spec.key, sheet: None }));
+    SHOWN.with(|s| s.borrow_mut().push(Shown { id, alert, escape, _target: Some(target), key: spec.key, sheet: None }));
     window
 }
 
 /// The alert as a window laid out and not shown: for a picture of it.
 pub fn prepared(mtm: MainThreadMarker, spec: AlertSpec) -> Retained<NSWindow> {
     build(mtm, spec, |_| {})
+}
+
+/// The button of `spec`'s alert that answers Return (`escape` false) or Escape, found by
+/// giving the key to the alert as built and not shown: first to the key monitor's rule, as
+/// a typed key goes, then to the buttons' own keys. It is how `alert-keys` proves [`keys`]
+/// against what AppKit does with it.
+pub fn typed(mtm: MainThreadMarker, spec: AlertSpec, escape: bool) -> Option<usize> {
+    let key = spec.key;
+    let clicked = Rc::new(std::cell::Cell::new(None));
+    let window = build(mtm, spec, {
+        let clicked = clicked.clone();
+        move |i| clicked.set(Some(i))
+    });
+    let (code, characters) = if escape { (ESCAPE_KEY, "\u{1b}") } else { (36, "\r") };
+    let characters = NSString::from_str(characters);
+    let none = NSEventModifierFlags::empty();
+    let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        NSEventType::KeyDown,
+        NSPoint::new(0.0, 0.0),
+        none,
+        0.0,
+        window.windowNumber(),
+        None,
+        &characters,
+        &characters,
+        false,
+        code,
+    );
+    if let Some(event) = event
+        && !escape_answered(&window, code, none)
+    {
+        window.performKeyEquivalent(&event);
+    }
+    close(key);
+    clicked.get()
 }
 
 /// Shows an alert in front of every app; `on_button` gets the index of the button clicked.
@@ -200,7 +341,7 @@ fn has_sheet(window: &NSWindow) -> bool {
 /// when `parent` closes under it. Callers choose with [`place`]: never on a window that
 /// carries another sheet of ours.
 fn show_sheet(mtm: MainThreadMarker, spec: AlertSpec, parent: &NSWindow, on_button: impl Fn(usize) + 'static) {
-    let (alert, id) = make(mtm, &spec);
+    let (alert, escape, id) = make(mtm, &spec);
     let cancel = spec.cancel;
     let on_button = Rc::new(on_button);
     // The alert stays alive as long as AppKit keeps the handler (until the sheet is gone).
@@ -241,7 +382,7 @@ fn show_sheet(mtm: MainThreadMarker, spec: AlertSpec, parent: &NSWindow, on_butt
         )
     };
     SHOWN.with(|s| {
-        s.borrow_mut().push(Shown { id, alert: alert.clone(), _target: None, key: spec.key, sheet: Some(Sheet { parent: parent.retain(), observer }) })
+        s.borrow_mut().push(Shown { id, alert: alert.clone(), escape, _target: None, key: spec.key, sheet: Some(Sheet { parent: parent.retain(), observer }) })
     });
     if spec.activate {
         bring_to_front(mtm, parent);
@@ -301,6 +442,45 @@ mod tests {
         assert_eq!(place(true, false, false), Place::Free, "the window closed before the answer came");
         assert_eq!(place(true, true, true), Place::Free, "a sheet of ours waits there: never two stacked");
         assert_eq!(place(false, true, true), Place::Free);
+    }
+
+    #[test]
+    fn an_only_button_answers_return_and_escape() {
+        assert_eq!(keys(1, Some(0), None, 0), Keys::Both, "OK, named as the cancel answer too");
+        assert_eq!(keys(1, None, None, 0), Keys::Both);
+        assert_eq!(keys(1, None, Some(0), 0), Keys::Both);
+        assert_eq!(key_equivalent(Keys::Both), Some("\r"), "Return is its key, so it is drawn as the default; Escape set on it would take Return away");
+    }
+
+    #[test]
+    fn of_several_buttons_the_first_answers_return_and_the_cancel_button_escape() {
+        let of = |count, cancel, destructive| (0..count).map(|i| keys(count, cancel, destructive, i)).collect::<Vec<_>>();
+        assert_eq!(of(3, Some(1), None), [Keys::Return, Keys::Escape, Keys::Neither], "Install, Later, Skip This Version");
+        assert_eq!(of(2, Some(1), None), [Keys::Return, Keys::Escape], "Download, OK");
+        assert_eq!(of(2, None, None), [Keys::Return, Keys::Neither]);
+        assert_eq!(of(2, Some(0), None), [Keys::Escape, Keys::Neither], "the first button is the cancel one: nothing is done on Return");
+        assert_eq!(keys(2, Some(1), None, 2), Keys::Neither, "no such button");
+        assert_eq!(key_equivalent(Keys::Return), Some("\r"));
+        assert_eq!(key_equivalent(Keys::Escape), Some("\u{1b}"));
+        assert_eq!(key_equivalent(Keys::Neither), None);
+    }
+
+    #[test]
+    fn a_button_that_takes_something_away_is_never_answered_by_return() {
+        let of = |count, cancel, destructive| (0..count).map(|i| keys(count, cancel, destructive, i)).collect::<Vec<_>>();
+        assert_eq!(of(2, Some(1), Some(0)), [Keys::Neither, Keys::Escape], "Clear, Cancel: the history goes only on a click");
+        assert_eq!(of(3, Some(2), Some(1)), [Keys::Return, Keys::Neither, Keys::Escape]);
+    }
+
+    #[test]
+    fn escape_counts_only_as_typed_plain() {
+        let none = NSEventModifierFlags::empty();
+        assert!(plain_escape(ESCAPE_KEY, none));
+        assert!(plain_escape(ESCAPE_KEY, NSEventModifierFlags::Shift | NSEventModifierFlags::CapsLock));
+        assert!(!plain_escape(ESCAPE_KEY, NSEventModifierFlags::Command));
+        assert!(!plain_escape(ESCAPE_KEY, NSEventModifierFlags::Option));
+        assert!(!plain_escape(ESCAPE_KEY, NSEventModifierFlags::Control));
+        assert!(!plain_escape(36, none), "Return");
     }
 
     #[test]

@@ -19,9 +19,7 @@ use std::time::Duration;
 
 use mac_app_updater::install::{Refusal, Rejection};
 use mac_app_updater::release::{self, Outcome, Release};
-use mac_app_updater::updater::{self, Cause, Failure, Left, Note, PrepareError, Prepared};
-#[cfg(test)]
-use mac_app_updater::updater::Refused;
+use mac_app_updater::updater::{self, Cause, Failure, Left, Note, PrepareError, Prepared, Refused};
 use mac_app_updater::{App, Running, check};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSWorkspace};
@@ -521,6 +519,7 @@ pub fn example(which: &str) -> Option<AlertSpec> {
         "newest" => newest_spec(),
         "unreachable" => no_answer_spec(),
         "failed" => failed_spec("9.9.0", &Cause::Download).0,
+        "refused" => failed_spec("9.9.0", &Cause::Rejected { what: Refused::DiskImage, why: Rejection::NotNotarized(None) }).0,
         _ => return None,
     })
 }
