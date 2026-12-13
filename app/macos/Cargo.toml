@@ -34,7 +34,7 @@ block2 = "0.6"
 dispatch2 = "0.3"
 libc = "0.2"
 # The check for a newer version and its install, shared with Stage Manager.
-mac-app-updater = { path = "../../../mac-app-updater" }
+mac-app-updater = "0.2"
 
 [features]
 # A build for trying an update without GitHub (`docs/DEVELOPMENT.md`). Never in a release.
