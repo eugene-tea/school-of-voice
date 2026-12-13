@@ -160,9 +160,16 @@ Four lists of bundle IDs (a pattern ending in `*` matches by prefix):
 4. **meetings** (the meeting apps and the browsers, all of them blocked): the places where
    the block can give way to a person's own side of a meeting.
 
-A holder nothing could be found out about counts as the app in front. Every other holder
-neither starts nor stops anything: a level meter, or a voice assistant listening for its
-name, must not keep dictation from being recorded.
+A holder nothing could be found out about counts as the app in front. An app no list names
+and no choice was made for is recorded while it is in front and has the microphone itself:
+it is being talked to, as an editor is, and passing it over would lose a person's speech
+without a word. Behind the others it is not: an app that keeps the microphone open there
+(a noise canceller, a meter) would have the room recorded all day. A call app the lists
+know has stopped everything before that. What this leaves open is a call app the lists do
+not know, used in front with the sound on speakers; the lists are the guard against it,
+and its switch in Settings. Every other holder neither starts nor stops anything: a level
+meter, or a voice assistant listening for its name, must not keep dictation from being
+recorded.
 
 Each app has one role (`policy::Role`): dictation, a dictation tool, a meeting place, or
 never. The lists the app comes with give the roles, and what a person chose for an app
@@ -172,7 +179,7 @@ app, the one that records less holds. An app chosen as a place where the person 
 others is a meeting place, recorded on headphones only: no choice can have other people
 recorded on speakers.
 
-An app no list names that has the microphone, with nothing recorded, is noted
+An app no list names that has the microphone behind the others, with nothing recorded, is noted
 (`unrecorded_apps`: its bundle ID, the day, how many times; nothing it heard and no time
 of day), so that the report can say that it was not recorded and offer the choice. A
 system daemon has no app to name and is not noted. The notes go with the retention.

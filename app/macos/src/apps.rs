@@ -35,19 +35,27 @@ pub struct AppRow {
     pub role: Option<Role>,
     /// How many times in the last week it had the microphone and nothing was recorded.
     pub unrecorded: u32,
+    /// A clip of the last week was recorded in it. For an app no list names that is a
+    /// recording made because it was in front, and what puts it on the list.
+    pub recorded: bool,
 }
 
 impl AppRow {
-    /// Whether anything is recorded while this app has the microphone.
+    /// Whether anything is recorded while this app has the microphone: by its role, or,
+    /// for an app no list names, because it is recorded while it is in front and was.
     pub fn is_on(&self) -> bool {
-        matches!(self.role, Some(Role::Dictation | Role::Tool | Role::Meeting))
+        match self.role {
+            Some(role) => matches!(role, Role::Dictation | Role::Tool | Role::Meeting),
+            None => self.recorded,
+        }
     }
 }
 
-/// The rows of the list: every app found that has a role or was not recorded, and every
-/// app a person made a choice for, by name.
-pub fn rows(rules: &AppRules, installed: &[Installed], unrecorded: &[(String, u32)]) -> Vec<AppRow> {
+/// The rows of the list: every app found that has a role, was recorded or was not, and
+/// every app a person made a choice for, by name.
+pub fn rows(rules: &AppRules, installed: &[Installed], unrecorded: &[(String, u32)], recorded: &[String]) -> Vec<AppRow> {
     let times = |id: &str| unrecorded.iter().filter(|(each, _)| each.eq_ignore_ascii_case(id)).map(|(_, times)| *times).sum();
+    let was_recorded = |id: &str| recorded.iter().any(|each| each.eq_ignore_ascii_case(id));
     let mut rows: Vec<AppRow> = Vec::new();
     for app in installed {
         let row = AppRow {
@@ -56,10 +64,11 @@ pub fn rows(rules: &AppRules, installed: &[Installed], unrecorded: &[(String, u3
             path: Some(app.path.clone()),
             role: rules.role(&app.bundle_id),
             unrecorded: times(&app.bundle_id),
+            recorded: was_recorded(&app.bundle_id),
         };
         // An app kept in two folders is one app.
         let known = rows.iter().any(|each| each.bundle_id.eq_ignore_ascii_case(&row.bundle_id));
-        if !known && (row.role.is_some() || row.unrecorded > 0) {
+        if !known && (row.role.is_some() || row.unrecorded > 0 || row.recorded) {
             rows.push(row);
         }
     }
@@ -67,24 +76,28 @@ pub fn rows(rules: &AppRules, installed: &[Installed], unrecorded: &[(String, u3
     for (id, role) in rules.choices.iter().filter(|(id, _)| !id.ends_with('*')) {
         if !rows.iter().any(|each| each.bundle_id.eq_ignore_ascii_case(id)) {
             let name = sov_core::policy::name_of(id).unwrap_or(id).to_owned();
-            rows.push(AppRow { bundle_id: id.clone(), name, path: None, role: Some(*role), unrecorded: times(id) });
+            rows.push(AppRow { bundle_id: id.clone(), name, path: None, role: Some(*role), unrecorded: times(id), recorded: was_recorded(id) });
         }
     }
-    // An app that was not recorded and is not found (run from a disk image, say) is named
-    // by what the system called it, so that the person still hears of it.
-    for (id, times) in unrecorded {
+    // An app no list names that had the microphone and is not found (run from a disk
+    // image, say) is named by what the system called it, so that the person still hears
+    // of it.
+    let met = unrecorded.iter().map(|(id, _)| id).chain(recorded);
+    for id in met {
         if !rows.iter().any(|each| each.bundle_id.eq_ignore_ascii_case(id)) && rules.role(id).is_none() {
-            rows.push(AppRow { bundle_id: id.clone(), name: id.clone(), path: None, role: None, unrecorded: *times });
+            rows.push(AppRow { bundle_id: id.clone(), name: id.clone(), path: None, role: None, unrecorded: times(id), recorded: was_recorded(id) });
         }
     }
     rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.bundle_id.cmp(&b.bundle_id)));
     rows
 }
 
-/// What a look found: the apps, and the ones not recorded in the last week with how often.
+/// What a look found: the apps, the ones not recorded in the last week with how often,
+/// and the ones recorded in it.
 struct Seen {
     installed: Vec<Installed>,
     unrecorded: Vec<(String, u32)>,
+    recorded: Vec<String>,
 }
 
 thread_local! {
@@ -94,17 +107,17 @@ thread_local! {
 /// Looks again at which apps are on this Mac and which were not recorded: when Settings is
 /// opened or comes to the front, never while nobody is looking.
 pub fn refresh() {
-    let unrecorded = unrecorded();
+    let (unrecorded, recorded) = met();
     let mut installed = scan();
-    // An app that was not recorded may be kept anywhere: the system knows where.
-    for (id, _) in &unrecorded {
+    // An app that had the microphone may be kept anywhere: the system knows where.
+    for id in unrecorded.iter().map(|(id, _)| id).chain(&recorded) {
         if !installed.iter().any(|app| app.bundle_id.eq_ignore_ascii_case(id))
             && let Some(app) = found(id)
         {
             installed.push(app);
         }
     }
-    SEEN.with(|seen| *seen.borrow_mut() = Some(Seen { installed, unrecorded }));
+    SEEN.with(|seen| *seen.borrow_mut() = Some(Seen { installed, unrecorded, recorded }));
 }
 
 /// The list for `rules`, from what the last look found.
@@ -112,15 +125,18 @@ pub fn listed(rules: &AppRules) -> Vec<AppRow> {
     if SEEN.with(|seen| seen.borrow().is_none()) {
         refresh();
     }
-    SEEN.with(|seen| seen.borrow().as_ref().map(|seen| rows(rules, &seen.installed, &seen.unrecorded)).unwrap_or_default())
+    SEEN.with(|seen| {
+        seen.borrow().as_ref().map(|seen| rows(rules, &seen.installed, &seen.unrecorded, &seen.recorded)).unwrap_or_default()
+    })
 }
 
-/// The apps that had the microphone and were not recorded in the last week, from the
-/// database, read and closed.
-fn unrecorded() -> Vec<(String, u32)> {
+/// The apps that had the microphone in the last week: the ones not recorded, with how
+/// often, and the ones recorded. From the database, read and closed.
+fn met() -> (Vec<(String, u32)>, Vec<String>) {
     let now = now_ms();
     let (from, to) = (local_date(now - 6 * 86_400_000), local_date(now));
-    Db::open(&DataPaths::new(data_dir()).db()).and_then(|db| db.unrecorded(&from, &to)).unwrap_or_default()
+    let Ok(db) = Db::open(&DataPaths::new(data_dir()).db()) else { return Default::default() };
+    (db.unrecorded(&from, &to).unwrap_or_default(), db.recorded_apps(&from, &to).unwrap_or_default())
 }
 
 /// The app at `path`, if it is one with a bundle ID.
@@ -211,7 +227,7 @@ mod tests {
             app("com.microsoft.VSCode", "Visual Studio Code"),
         ];
         let mut rules = AppRules::default();
-        let rows = self::rows(&rules, &installed, &[("com.openai.chat".into(), 3)]);
+        let rows = self::rows(&rules, &installed, &[("com.openai.chat".into(), 3)], &[]);
         let shown: Vec<(&str, Option<Role>, u32, bool)> =
             rows.iter().map(|row| (row.name.as_str(), row.role, row.unrecorded, row.is_on())).collect();
         // By name; an app nobody has is not listed, nor one with no role that was never seen.
@@ -228,10 +244,23 @@ mod tests {
         // A choice shows at once, and one for an app that is not found stays in sight.
         rules.choose("com.openai.chat", Role::Dictation);
         rules.choose("com.example.Gone", Role::Never);
-        let rows = self::rows(&rules, &installed, &[("com.openai.chat".into(), 3)]);
+        let rows = self::rows(&rules, &installed, &[("com.openai.chat".into(), 3)], &[]);
         assert_eq!((rows[0].name.as_str(), rows[0].role, rows[0].is_on()), ("ChatGPT", Some(Role::Dictation), true));
         assert_eq!((rows[1].name.as_str(), rows[1].path.as_deref(), rows[1].role), ("com.example.Gone", None, Some(Role::Never)));
-        let unseen = self::rows(&AppRules::default(), &[], &[("com.example.Portable".into(), 2)]);
+        let unseen = self::rows(&AppRules::default(), &[], &[("com.example.Portable".into(), 2)], &[]);
         assert_eq!((unseen[0].name.as_str(), unseen[0].role, unseen[0].unrecorded), ("com.example.Portable", None, 2));
+
+        // A new app that was recorded in front is listed turned on, so that it can be turned
+        // off; a clip of an app the lists know changes nothing about its row.
+        let recorded = ["com.example.NewChat".to_owned(), "com.microsoft.VSCode".to_owned()];
+        let met = self::rows(&AppRules::default(), &[], &[("com.example.Portable".into(), 2)], &recorded);
+        let new = met.iter().find(|row| row.bundle_id == "com.example.NewChat").expect("listed");
+        assert_eq!((new.role, new.recorded, new.is_on()), (None, true, true));
+        assert!(!met.iter().find(|row| row.bundle_id == "com.example.Portable").unwrap().is_on());
+        assert!(!met.iter().any(|row| row.bundle_id == "com.microsoft.VSCode"), "not on this Mac, and no new app");
+        let mut off = AppRules::default();
+        off.choose("com.example.NewChat", Role::Never);
+        let chosen = self::rows(&off, &[], &[], &recorded);
+        assert_eq!((chosen[0].role, chosen[0].is_on()), (Some(Role::Never), false), "what the person chose is what counts");
     }
 }

@@ -941,11 +941,12 @@ mod tests {
     }
 
     #[test]
-    fn an_app_no_list_names_is_not_recorded_and_is_noted_by_name_once_each_time() {
+    fn an_app_no_list_names_is_recorded_in_front_and_behind_the_others_is_noted_by_name_once_each_time() {
         let mut rig = rig();
         let day = crate::paths::local_date(T0);
         let unrecorded = |rig: &Rig| Db::open(&rig.paths.db()).unwrap().unrecorded(&day, &day).unwrap();
-        *rig.front.0.lock().unwrap() = Some("com.example.NewEditor".into());
+        // Behind another app it may be anything that listens: nothing of it is heard.
+        *rig.front.0.lock().unwrap() = Some("com.apple.Notes".into());
 
         rig.engine.set_holders(holder("com.example.NewEditor"), T0);
         rig.hear(&[(true, 2_000)], T0 + 2_000);
@@ -964,13 +965,26 @@ mod tests {
         rig.engine.set_holders(nobody(), T0 + 9_000);
         assert_eq!(unrecorded(&rig).len(), 1);
 
-        // Chosen for dictation, it is recorded and no longer noted.
+        // Chosen for dictation, it is recorded wherever it is and no longer noted.
         rig.engine.command(Command::UpdateSettings(Box::new(|s| s.rules.choose("com.example.NewEditor", crate::policy::Role::Dictation))), T0 + 9_000);
         rig.engine.set_holders(holder("com.example.NewEditor"), T0 + 10_000);
         rig.hear(&[(false, 300), (true, 1_500), (false, 300)], T0 + 12_100);
         rig.engine.set_holders(nobody(), T0 + 12_100);
         assert_eq!(rig.saved().len(), 1);
         assert_eq!(unrecorded(&rig), [("com.example.NewEditor".to_owned(), 2)]);
+
+        // Another new app, in front with the microphone: it is being talked to, so it is
+        // recorded with no choice made, and there is nothing to note.
+        *rig.front.0.lock().unwrap() = Some("com.example.NewChat".into());
+        rig.engine.set_holders(holder("com.example.NewChat"), T0 + 20_000);
+        assert_eq!(rig.statuses().last(), Some(&Status::Recording { app: Some("com.example.NewChat".into()) }));
+        rig.hear(&[(false, 300), (true, 1_500), (false, 300)], T0 + 22_100);
+        rig.engine.set_holders(nobody(), T0 + 22_100);
+        assert_eq!(rig.saved().len(), 2);
+        assert_eq!(unrecorded(&rig).len(), 1, "the new app in front is not among the ones passed over");
+        // Its clip names it, which is how Settings comes to list it.
+        let recorded = Db::open(&rig.paths.db()).unwrap().recorded_apps(&day, &day).unwrap();
+        assert_eq!(recorded, ["com.example.NewChat", "com.example.NewEditor"]);
     }
 
     #[test]

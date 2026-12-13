@@ -205,10 +205,13 @@ verdict and shows in the rating.
 - **Only while another app is using the microphone.** School of Voice never opens the
   microphone by itself. It records alongside a dictation tool and stops when the tool does.
   The one exception is the Practice button, which you press.
-- **Only for apps on its list:** code editors, terminals, Claude, and dictation that types
-  into any app (the system's, and tools like it).
+- **For apps on its list:** code editors, terminals, Claude, and dictation that types
+  into any app (the system's, and tools like it). **An app it does not know** is recorded
+  while it is in front and has the microphone, since that is you talking to it; it then
+  appears in Settings turned on, and can be turned off there. An app that holds the
+  microphone in the background is not recorded.
 - **Never the other side of a call.** While FaceTime, Zoom, Teams, Slack, Discord or
-  another call app has the microphone, nothing is recorded. Nor is dictation typed into
+  another call app it knows has the microphone, nothing is recorded. Nor is dictation typed into
   one of them, or anything while one is in front and the microphone is held by a process
   the app cannot name. Browsers count as call apps, since a meeting in a browser looks
   like any other tab.

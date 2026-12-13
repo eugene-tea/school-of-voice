@@ -579,6 +579,7 @@ pub fn app_detail(row: &AppRow, meetings: bool) -> String {
         (Some(Role::Meeting), _) if meetings => "Meetings, headphones only".to_owned(),
         (Some(Role::Meeting), _) => "Meetings, while they are turned on under Audio".to_owned(),
         (Some(Role::Never), _) => "Never recorded".to_owned(),
+        (None, _) if row.recorded => "Dictation, while it is in front".to_owned(),
         (None, 1) => "Not recorded. Had the microphone once this week".to_owned(),
         (None, times) => format!("Not recorded. Had the microphone {times} times this week"),
     }
@@ -617,7 +618,7 @@ fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarg
     add.setEnabled(values.running);
     foot.group(vec![
         Row::new("Another app", Some(view(&add)))
-            .detail("An app that is not listed is not recorded: it may be a call."),
+            .detail("An app that is not listed is recorded only while it is in front."),
     ]);
     foot.footnote(
         "Dictation tools and the dictation of macOS are recorded in any app but one that is never recorded.",
@@ -1492,7 +1493,7 @@ mod tests {
 
     #[test]
     fn an_apps_row_says_how_it_is_recorded_and_its_question_decides_headphones() {
-        let row = |role, unrecorded| AppRow { bundle_id: "com.example.App".into(), name: "App".into(), path: None, role, unrecorded };
+        let row = |role, unrecorded| AppRow { bundle_id: "com.example.App".into(), name: "App".into(), path: None, role, unrecorded, recorded: false };
         assert_eq!(app_detail(&row(Some(Role::Dictation), 0), true), "Dictation");
         assert_eq!(app_detail(&row(Some(Role::Meeting), 0), true), "Meetings, headphones only");
         assert!(app_detail(&row(Some(Role::Meeting), 0), false).ends_with("while they are turned on under Audio"));
@@ -1500,6 +1501,9 @@ mod tests {
         assert_eq!(app_detail(&row(None, 1), true), "Not recorded. Had the microphone once this week");
         assert_eq!(app_detail(&row(None, 3), true), "Not recorded. Had the microphone 3 times this week");
         assert!(row(Some(Role::Tool), 0).is_on() && !row(None, 3).is_on() && !row(Some(Role::Never), 0).is_on());
+        // A new app that was recorded in front says so and is on, whatever it missed behind the others.
+        let new = AppRow { recorded: true, ..row(None, 2) };
+        assert_eq!((app_detail(&new, true).as_str(), new.is_on()), ("Dictation, while it is in front", true));
 
         // The call case: an app for calls can only become a meeting place, and an app nobody
         // knows becomes one when the person talks with others in it. Neither answer records

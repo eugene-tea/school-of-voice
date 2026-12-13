@@ -15,7 +15,7 @@ work.
   Silence is cut, a recording with no speech in it is not kept, and a clip stays on the Mac
   as an Opus file. A long recording is cut into clips at a pause, not in the middle of a
   word. The app never opens the microphone by itself, except for a practice try.
-- **Never the other side of a call.** Nothing is recorded while a call app or a browser has
+- **Never the other side of a call.** Nothing is recorded while a call app it knows or a browser has
   the microphone, and dictation typed into one is not kept. Looking at a chat during a
   meeting does not end the meeting's recording. **Record my side of meetings** (on unless turned off)
   records your own microphone in a meeting in a browser, Zoom, Teams, Webex or Slack, and
@@ -112,8 +112,10 @@ work.
   login; the microphone and meetings; the apps; the history and its copy.
 - **The apps you are recorded in**, listed as System Settings lists apps under Privacy:
   the ones on this Mac, each with its icon, a line on how it is recorded (while it has the
-  microphone, as your side of meetings on headphones, or never) and a switch. An app that
-  had the microphone and was not recorded is listed too, with how often. Turning on an app
+  microphone, as your side of meetings on headphones, or never) and a switch. An app the
+  list does not know is recorded while it is in front and has the microphone, and is then
+  listed turned on, to be turned off there; one that had the microphone behind other apps
+  is not recorded, and is listed with how often. Turning on an app
   the list does not know asks whether you dictate in it or talk with other people, and in
   the second case only your own voice is recorded, on headphones. **Add App…** takes any
   app on the Mac, and stays in sight under the list however long that is. What Settings

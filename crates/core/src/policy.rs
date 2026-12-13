@@ -365,6 +365,12 @@ impl AppRules {
         self.role(id) == Some(Role::Meeting)
     }
 
+    /// Whether `holder` is the app `front`, and one no list names and no choice was made
+    /// for: a new app a person is talking to.
+    fn is_new_in_front(&self, holder: &MicHolder, front: &str) -> bool {
+        holder.app_bundle_id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(front)) && holder.ids().all(|id| self.role(id).is_none())
+    }
+
     /// The verdict on one moment: `holders` have the microphone open, `frontmost` is the app
     /// in front, `meetings` says whether a meeting may be recorded now.
     ///
@@ -381,7 +387,12 @@ impl AppRules {
     /// 3. So does a dictation holder, and the words are for the app in front.
     /// 4. So does a meeting place, while a meeting may be recorded.
     /// 5. A holder nothing could be found out about counts as the app in front.
-    /// 6. Every other holder neither starts nor stops anything: a level meter or a voice
+    /// 6. An app no list names that is in front and has the microphone itself is being
+    ///    talked to, and is recorded as an editor is: a person is not to find out days
+    ///    later that a new app was passed over. Only in front: an app that keeps the
+    ///    microphone open behind the others (a noise canceller, a meter) would have the
+    ///    room recorded all day. A call app the lists know has stopped everything by then.
+    /// 7. Every other holder neither starts nor stops anything: a level meter or a voice
     ///    assistant listening for its name must not keep dictation from being recorded.
     pub fn evaluate(&self, holders: &[MicHolder], frontmost: Option<&str>, meetings: Meetings) -> Verdict {
         if holders.is_empty() {
@@ -431,6 +442,11 @@ impl AppRules {
                 app: Some(front.to_string()),
                 trigger: holder.label(),
             };
+        }
+        if let Some(front) = frontmost
+            && let Some(holder) = holders.iter().find(|holder| self.is_new_in_front(holder, front))
+        {
+            return Verdict::Record { app: Some(front.to_string()), trigger: holder.label() };
         }
         Verdict::NotAllowed
     }
@@ -508,6 +524,34 @@ mod tests {
         );
         assert_eq!(rules.evaluate(&[app(10, ANTIGRAVITY), app(20, ZOOM)], Some(ANTIGRAVITY), Meetings::Off), Verdict::Blocked { by: ZOOM.into() });
         assert_eq!(name_of(ANTIGRAVITY), Some("Antigravity"));
+    }
+
+    #[test]
+    fn a_new_app_is_recorded_in_front_and_never_behind_the_others_or_beside_a_call() {
+        const NEW: &str = "com.example.NewEditor";
+        let rules = AppRules::default();
+        let recorded = Verdict::Record { app: Some(NEW.into()), trigger: NEW.into() };
+        // In front with the microphone, by itself or through a helper of its own.
+        assert_eq!(rules.evaluate(&[app(1, NEW)], Some(NEW), Meetings::Off), recorded);
+        let through_helper = rules.evaluate(&[helper(1, NEW, "com.example.NewEditor.helper")], Some(NEW), Meetings::Off);
+        assert!(matches!(through_helper, Verdict::Record { app: Some(ref app), .. } if app == NEW), "{through_helper:?}");
+        // Behind another app, or with nothing in front, it is the one that listens all day.
+        assert_eq!(rules.evaluate(&[app(1, NEW)], Some("com.apple.Notes"), Meetings::Off), Verdict::NotAllowed);
+        assert_eq!(rules.evaluate(&[app(1, NEW)], None, Meetings::Off), Verdict::NotAllowed);
+        // The call case: a call app with the microphone stops it, as it stops an editor.
+        assert_eq!(rules.evaluate(&[app(1, NEW), app(20, ZOOM)], Some(NEW), Meetings::Off), Verdict::Blocked { by: ZOOM.into() });
+        assert_eq!(
+            rules.evaluate(&[app(1, NEW), app(21, "com.apple.FaceTime")], Some(NEW), Meetings::Headphones),
+            Verdict::Blocked { by: "com.apple.FaceTime".into() }
+        );
+        // A person who turned it off is not recorded in it, and one who said they talk with
+        // others in it is recorded on headphones alone.
+        let mut off = AppRules::default();
+        off.choose(NEW, Role::Never);
+        assert_eq!(off.evaluate(&[app(1, NEW)], Some(NEW), Meetings::Off), Verdict::Blocked { by: NEW.into() });
+        let mut talks = AppRules::default();
+        talks.choose(NEW, Role::Meeting);
+        assert_eq!(talks.evaluate(&[app(1, NEW)], Some(NEW), Meetings::Speakers), Verdict::Speakers { by: NEW.into() });
     }
 
     #[test]
@@ -788,7 +832,7 @@ mod tests {
         let rules = AppRules::default();
         let dictated = rules.evaluate(&[app(1, "com.superduper.superwhisper")], Some("com.apple.Notes"), Meetings::Off);
         assert!(matches!(dictated, Verdict::Record { app: Some(ref front), .. } if front == "com.apple.Notes"), "{dictated:?}");
-        let unknown = rules.evaluate(&[app(1, "com.example.NewEditor")], Some("com.example.NewEditor"), Meetings::Headphones);
+        let unknown = rules.evaluate(&[app(1, "com.example.NewEditor")], Some("com.apple.Notes"), Meetings::Headphones);
         assert_eq!(unknown, Verdict::NotAllowed);
 
         // What a person put into the rules by hand is shown as they wrote it.
