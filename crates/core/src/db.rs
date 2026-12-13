@@ -663,16 +663,6 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The apps a person was recorded in on the days `from..=to`, by the clips still kept:
-    /// each app once. Settings lists a new app among them, so that it can be turned off.
-    pub fn recorded_apps(&self, from: &str, to: &str) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT DISTINCT bundle_id FROM clips WHERE local_date BETWEEN ?1 AND ?2 AND bundle_id IS NOT NULL ORDER BY bundle_id",
-        )?;
-        let rows = stmt.query_map([from, to], |row| row.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
     /// Notes that the app `bundle_id` had the microphone on `date` and nothing was recorded.
     pub fn note_unrecorded(&self, date: &str, bundle_id: &str) -> Result<()> {
         self.conn.execute(

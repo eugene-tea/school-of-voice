@@ -823,7 +823,7 @@ fn settings_pane(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWi
         .collect();
     let settings = settings();
     let missing = crate::engines::missing(&settings);
-    let apps = crate::apps::listed(&settings.rules);
+    let apps = crate::apps::listed(&settings.rules, &settings.met_apps);
     let whisper_found = crate::engines::found_whisper(&settings).is_some();
     let outside = Outside { missing, drive: crate::history_copy::drive(), apps, whisper_found, ..Outside::default() };
     let values = SettingsValues::new(&settings, true, microphones, sound_output().as_ref(), outside);

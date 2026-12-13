@@ -982,9 +982,8 @@ mod tests {
         rig.engine.set_holders(nobody(), T0 + 22_100);
         assert_eq!(rig.saved().len(), 2);
         assert_eq!(unrecorded(&rig).len(), 1, "the new app in front is not among the ones passed over");
-        // Its clip names it, which is how Settings comes to list it.
-        let recorded = Db::open(&rig.paths.db()).unwrap().recorded_apps(&day, &day).unwrap();
-        assert_eq!(recorded, ["com.example.NewChat", "com.example.NewEditor"]);
+        // Its clip names it, which is how the app comes to remember it for Settings.
+        assert_eq!(rig.saved().last().and_then(|clip| clip.bundle_id.clone()).as_deref(), Some("com.example.NewChat"));
     }
 
     #[test]

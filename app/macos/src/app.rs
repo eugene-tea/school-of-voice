@@ -284,7 +284,7 @@ impl App {
                 install: self.install.clone(),
                 drive: self.drive.clone(),
                 login: self.login.clone(),
-                apps: crate::apps::listed(&self.settings.rules),
+                apps: crate::apps::listed(&self.settings.rules, &self.settings.met_apps),
                 whisper_found: crate::engines::found_whisper(&self.settings).is_some(),
             },
         )
@@ -439,6 +439,16 @@ impl App {
             }
             Event::ClipSaved { clip } => {
                 tracing::info!(id = clip.id, ms = clip.duration_ms, app = ?clip.bundle_id, "clip kept");
+                // A new app the person was just recorded in is remembered, so that Settings
+                // lists it from now on.
+                if let Some(id) = clip.bundle_id.clone()
+                    && self.settings.meet(&id)
+                {
+                    self.change_settings(move |settings| {
+                        settings.meet(&id);
+                    });
+                    settings_window::apply(self.settings_values());
+                }
                 self.state.problem = None;
                 crate::report_window::clip_kept();
             }

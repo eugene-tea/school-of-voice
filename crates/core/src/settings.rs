@@ -59,6 +59,11 @@ pub struct Settings {
     /// Whether the menu bar item's menu offers to pause. A pause going on can be ended there
     /// either way.
     pub pause_in_menu: bool,
+    /// The apps no list names that a person was recorded in while they were in front
+    /// (`policy.rs`), by bundle ID, so that Settings goes on listing each one, turned on,
+    /// to be turned off. Like the choices it is how the app is set up, and says nothing of
+    /// when or what was said: it does not go with the recordings.
+    pub met_apps: Vec<String>,
     /// Whether the app asks, when its window is opened, if a newer version is out: the one
     /// connection it makes that no click of that moment asked for, and it says nothing of
     /// the person. A newer version is never downloaded or installed without a click.
@@ -101,6 +106,7 @@ impl Default for Settings {
             speakers: Vec::new(),
             show_in_dock: false,
             pause_in_menu: true,
+            met_apps: Vec::new(),
             check_for_updates: true,
             keep_history: true,
             history_copy: false,
@@ -129,6 +135,16 @@ where
 impl Settings {
     /// The same settings with every value inside its range. Retention is never longer than
     /// [`MAX_RETENTION_DAYS`], whatever the stored value says.
+    /// Remembers that a person was recorded in `bundle_id`, if it is an app no list names
+    /// and no choice was made for. Says whether that was news.
+    pub fn meet(&mut self, bundle_id: &str) -> bool {
+        let known = self.rules.role(bundle_id).is_some() || self.met_apps.iter().any(|each| each.eq_ignore_ascii_case(bundle_id));
+        if !known {
+            self.met_apps.push(bundle_id.to_owned());
+        }
+        !known
+    }
+
     pub fn sanitized(mut self) -> Self {
         self.retention_days = self.retention_days.clamp(1, MAX_RETENTION_DAYS);
         self.min_speech_ms = self.min_speech_ms.clamp(100, 5_000);
@@ -247,6 +263,21 @@ mod tests {
         assert_eq!(settings.retention_days, 1);
         let settings = Settings { retention_days: 3, ..Settings::default() }.sanitized();
         assert_eq!(settings.retention_days, 3);
+    }
+
+    #[test]
+    fn a_new_app_a_person_was_recorded_in_is_remembered_once_and_an_app_with_a_role_is_not() {
+        let mut settings = Settings::default();
+        assert!(settings.meet("com.example.NewChat"));
+        assert!(!settings.meet("com.example.newchat"), "the same app, however it is spelled");
+        assert!(!settings.meet("com.microsoft.VSCode"), "the lists know it");
+        settings.rules.choose("com.example.Mine", crate::policy::Role::Never);
+        assert!(!settings.meet("com.example.Mine"), "the person chose for it");
+        assert_eq!(settings.met_apps, ["com.example.NewChat"]);
+        // It is stored with the settings, and settings stored before it was there have none.
+        let stored = serde_json::to_string(&settings).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&stored).unwrap().met_apps, ["com.example.NewChat"]);
+        assert!(serde_json::from_str::<Settings>("{}").unwrap().met_apps.is_empty());
     }
 
     fn output(id: &str, headphones: bool) -> SoundOutput {

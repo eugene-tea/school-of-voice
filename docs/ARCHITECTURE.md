@@ -179,6 +179,11 @@ app, the one that records less holds. An app chosen as a place where the person 
 others is a meeting place, recorded on headphones only: no choice can have other people
 recorded on speakers.
 
+A new app a person was recorded in this way is remembered in the settings
+(`Settings::met_apps`, its bundle ID and nothing else), so that Settings lists it, turned
+on, for as long as it is set up so: it is how the app is set up, like a choice, and does
+not go with the recordings.
+
 An app no list names that has the microphone behind the others, with nothing recorded, is noted
 (`unrecorded_apps`: its bundle ID, the day, how many times; nothing it heard and no time
 of day), so that the report can say that it was not recorded and offer the choice. A
