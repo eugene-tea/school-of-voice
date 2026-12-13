@@ -39,7 +39,8 @@ where it stands and how to report a barrier.
   | ⌘0 | The report window |
   | ⌘, | Settings |
 
-  The arrow keys move through the sidebar, from its three fixed rows into the list under
+  The arrow keys move through the sidebar, from its three fixed rows (Summary, Bookmarks,
+  the day) into the list under
   them and back. The windows are built of the system's own controls, which Full Keyboard
   Access reaches; the control inside the sidebar's rows (the day's chooser) has the menu
   commands above.

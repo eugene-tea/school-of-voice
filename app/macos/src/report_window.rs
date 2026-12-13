@@ -485,6 +485,14 @@ define_class!(
             show_page(self.mtm());
         }
 
+        /// The day before the one a day's page shows (the first segment), or the day after.
+        #[unsafe(method(dayStep:))]
+        fn day_step(&self, sender: Option<&AnyObject>) {
+            let later = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).is_some_and(|step| step.selectedSegment() == 1);
+            // The control that asked is on the page that is built again.
+            after_the_click(move |mtm| other_day(mtm, if later { -1 } else { 1 }));
+        }
+
         #[unsafe(method(hearBest:))]
         fn hear_best(&self, sender: Option<&AnyObject>) {
             let button = sender.and_then(|sender| sender.downcast_ref::<NSButton>());
@@ -900,6 +908,7 @@ fn page_now(state: &State) -> Page {
                 if page.empty.is_none() {
                     page.speech = speech_of(state, standing);
                     page.words = words_of(state, standing);
+                    page.sources = summary_sources(state, standing);
                 } else if state.report.is_none() && state.db.as_ref().is_some_and(|db| history::languages(db).is_ok_and(|kept| kept.is_empty())) {
                     // Someone with no report yet who came here first: the way to one is a row down.
                     if let Some(empty) = &mut page.empty {
@@ -943,31 +952,26 @@ fn page_now(state: &State) -> Page {
 }
 
 /// A day's page, laid out as the Summary lays out a stretch: the day's rating with its
-/// chart by the hour, its words against the seven days before, then what only a day has:
-/// the apps its speech came from, and the apps that had the microphone and were not
-/// recorded.
+/// chart by the hour and the way to the day before and after, the words its report puts
+/// forward (the list beside the page, whole), the apps its speech came from, and what only
+/// a day has: the apps that had the microphone and were not recorded.
 fn day_page(state: &State, report: &Report) -> Page {
     let mut page = report_model::overview(report, &local_date(now_ms()), state.settings.scorer);
     let by = state.settings.scoring().by(report.engine);
     let standing = state.standing.iter().chain(&state.elsewhere).find(|standing| standing.scoring == by);
     if let (Some(standing), Ok(date)) = (standing, chrono::NaiveDate::parse_from_str(&report.date, "%Y-%m-%d")) {
-        page.speech = speech_for(state, standing, Span::Day, date).map(|speech| Speech { fixed: true, ..speech });
-        if !standing.words.is_empty() {
-            page.words = words_for(state, standing, Span::Day, date);
-        }
+        // The days are the newest first: the one before is the next in the list.
+        let (earlier, later) = (state.day_chosen + 1 < state.dates.len(), state.day_chosen > 0);
+        page.speech = speech_for(state, standing, Span::Day, date).map(|speech| Speech { fixed: true, earlier, later, ..speech });
+    }
+    if report.overall().is_some() {
+        let (words, days) = standing.map_or((&[][..], &[][..]), |standing| (&standing.words[..], &standing.days[..]));
+        let words = trend::day_words(report, words, days, state.settings.words_rank);
+        page.words = Some(report_model::day_words_part(&words, state.words_shown));
     }
     let Some(db) = &state.db else { return page };
     let rules = &state.settings.rules;
-    let sources: Vec<(String, bool, u32, i64)> = db
-        .sources(report.language, &report.date)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(id, clips, ms)| match id {
-            Some(id) => (app_name(&id), rules.is_meeting_place(&id), clips, ms),
-            None => ("Another app".to_owned(), false, clips, ms),
-        })
-        .collect();
-    page.sections.extend(report_model::sources_section(&sources));
+    page.sources = sources_of(state, db, report.language, &report.date, &report.date, None);
     page.unrecorded = db
         .unrecorded(&report.date, &report.date)
         .unwrap_or_default()
@@ -976,6 +980,36 @@ fn day_page(state: &State, report: &Report) -> Page {
         .map(|(id, times)| report_model::Unrecorded { name: app_name(&id), bundle_id: id, times })
         .collect();
     page
+}
+
+/// The apps the scored speech of the days `from..=to` came from, with `note` under them.
+fn sources_of(state: &State, db: &Db, language: Language, from: &str, to: &str, note: Option<String>) -> Option<report_model::Sources> {
+    let rules = &state.settings.rules;
+    let apps: Vec<(Option<String>, String, bool, u32, i64)> = db
+        .sources(language, from, to)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, clips, ms)| match id {
+            Some(id) => (Some(id.clone()), app_name(&id), rules.is_meeting_place(&id), clips, ms),
+            None => (None, "Another app".to_owned(), false, clips, ms),
+        })
+        .collect();
+    report_model::sources(&apps, note)
+}
+
+/// The apps the speech of the stretch the Summary is on came from, as far back as the
+/// clips go: which app a person spoke in is not kept longer than they are, and a stretch
+/// that has speech from before says from when its apps are.
+fn summary_sources(state: &State, standing: &Standing) -> Option<report_model::Sources> {
+    let db = state.db.as_ref()?;
+    let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
+    let (first, last) = trend::period(state.settings.speech_span, state.speech_anchor.min(today), week_start());
+    let write = |day: chrono::NaiveDate| day.format("%Y-%m-%d").to_string();
+    let (from, to) = (write(first), write(last));
+    let language = standing.scoring.language;
+    let kept_from = db.sources_from(language, &from, &to).ok().flatten()?;
+    let speech_before = standing.days.iter().any(|day| day.date >= from && day.date < kept_from && day.spoken.is_some());
+    sources_of(state, db, language, &from, &to, report_model::sources_note(&kept_from, speech_before))
 }
 
 /// Makes the place chosen the page shown, and gives what it is laid out from.
@@ -1660,7 +1694,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
 
     // The list, in the sidebar's own style, as two tables of one list: the anchors, which
     // stay where they are, and under them what the day brought, which scrolls.
-    let head = list_table(mtm, &controller, "Summary, the day and bookmarks");
+    let head = list_table(mtm, &controller, "Summary, bookmarks and the day");
     head.setTag(HEAD);
     head.setBackgroundColor(&NSColor::clearColor());
     // A table outside a scroll view draws a ring round itself while it has the keyboard,

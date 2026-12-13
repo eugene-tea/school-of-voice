@@ -208,6 +208,14 @@ pub fn icon(path: &str) -> Retained<NSImage> {
     NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path))
 }
 
+/// The icon of the app `bundle_id` names, when it is on this Mac.
+pub fn icon_of(bundle_id: &str) -> Option<Retained<NSImage>> {
+    let workspace = NSWorkspace::sharedWorkspace();
+    let url = workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle_id))?;
+    let path = url.path()?;
+    Some(workspace.iconForFile(&path))
+}
+
 /// What stands in a list of apps for one that is not on this Mac: an empty outline, in
 /// the grey of what is not there.
 pub fn no_icon() -> Option<Retained<NSImage>> {

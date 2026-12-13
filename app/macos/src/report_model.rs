@@ -23,7 +23,8 @@ use crate::practice::{Asked, Attempt, Grade, Line, LineTry, Outcome, Verdict};
 pub enum Row {
     /// Where the person stands over the weeks: the page the window is anchored on.
     Summary,
-    /// The day as a whole. The row holds the chooser of the day.
+    /// The day as a whole: the last of the anchors, right over the words and the sounds,
+    /// which are that day's. The row holds the chooser of the day.
     Day,
     /// "Weak most often": not selectable.
     WordsHeading,
@@ -33,7 +34,7 @@ pub enum Row {
     SoundsHeading,
     /// A sound that is a habit, by its place in the report's list.
     Sound(usize),
-    /// The bookmarked words, as a page of their own: the third row that is always there.
+    /// The bookmarked words, as a page of their own: always there, under the Summary.
     Bookmarks,
     /// What a search found: "Words", a word, "Said", a sentence.
     FoundWordsHeading,
@@ -108,9 +109,11 @@ pub struct Lists {
     pub found: Option<Found>,
 }
 
-/// The list. With a search on, what it found. Else: the summary, the day and the bookmarks
-/// (the anchors, each a page of its own), the words the day's report puts forward, the
-/// ones weak most often first, then the sounds. Empty with nothing to show at all.
+/// The list. With a search on, what it found. Else: the summary, the bookmarks and the day
+/// (the anchors, each a page of its own), and under the day what is the day's: the words
+/// its report puts forward, the ones weak most often first, then the sounds. The day is
+/// the last anchor so that it heads them; with the bookmarks between, the words read as
+/// the bookmarks'. Empty with nothing to show at all.
 pub fn rows(report: Option<&Report>, lists: &Lists) -> Vec<Row> {
     let mut rows = Vec::new();
     if let Some(found) = &lists.found {
@@ -126,7 +129,7 @@ pub fn rows(report: Option<&Report>, lists: &Lists) -> Vec<Row> {
     }
     // The three places are there from the first day, each saying what it will hold: a
     // list with nothing in it reads as a window that failed to load.
-    rows.extend([Row::Summary, Row::Day, Row::Bookmarks]);
+    rows.extend([Row::Summary, Row::Bookmarks, Row::Day]);
     if let Some(report) = report {
         if !report.focus.is_empty() {
             rows.push(Row::WordsHeading);
@@ -375,6 +378,8 @@ pub struct Page {
     pub history: Option<Section>,
     /// Headed sections of text, in order.
     pub sections: Vec<Section>,
+    /// The apps the speech of the page's day or stretch came from.
+    pub sources: Option<Sources>,
     /// Where the word was said on the day, each with a play button.
     pub sentences: Vec<Sentence>,
 }
@@ -462,26 +467,69 @@ impl Unrecorded {
     }
 }
 
-/// Where a day's speech came from, as lines to read: each app with its clips and minutes,
-/// a meeting place said to be one. `sources` are an app's name, whether it is a meeting
-/// place, its clips and their length together.
-pub fn sources_section(sources: &[(String, bool, u32, i64)]) -> Option<Section> {
-    if sources.is_empty() {
+/// Where a stretch's speech came from: the apps, the one spoken in longest first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sources {
+    pub rows: Vec<Source>,
+    /// Under them, small, where the stretch is longer than what the rows are of.
+    pub note: Option<String>,
+}
+
+/// One app a stretch's speech came from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Source {
+    /// The app, for its icon. None where the capture could name none.
+    pub bundle_id: Option<String>,
+    pub name: String,
+    /// It is a place of meetings: what was recorded in it is the person's side of calls.
+    pub meeting: bool,
+    /// How long the person spoke in it: "12 min", "1 h 5 min".
+    pub time: String,
+    /// "5 clips"
+    pub clips: String,
+    /// The whole row in words, for VoiceOver.
+    pub spoken: String,
+}
+
+/// How long someone spoke, as a table says it: whole minutes, at least one.
+fn spoken_time(ms: i64) -> String {
+    let minutes = (ms as f64 / 60_000.0).round().max(1.0) as i64;
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
+/// Where a stretch's speech came from. `apps` are an app's bundle ID, its name, whether
+/// it is a meeting place, its clips and their length together, the longest first.
+pub fn sources(apps: &[(Option<String>, String, bool, u32, i64)], note: Option<String>) -> Option<Sources> {
+    if apps.is_empty() {
         return None;
     }
-    let lines: Vec<String> = sources
+    let rows = apps
         .iter()
-        .map(|(name, meeting, clips, ms)| {
-            let minutes = (*ms as f64 / 60_000.0).round().max(1.0) as i64;
-            format!(
-                "{name}{}: {}, {}",
-                if *meeting { ", in meetings" } else { "" },
-                count(*clips as usize, "clip", "clips"),
-                count(minutes as usize, "minute", "minutes")
-            )
+        .map(|(bundle_id, name, meeting, clips, ms)| {
+            let minutes = (*ms as f64 / 60_000.0).round().max(1.0) as usize;
+            let clips = count(*clips as usize, "clip", "clips");
+            Source {
+                bundle_id: bundle_id.clone(),
+                name: name.clone(),
+                meeting: *meeting,
+                time: spoken_time(*ms),
+                spoken: format!("{name}{}: {} in {clips}", if *meeting { ", in meetings" } else { "" }, count(minutes, "minute", "minutes")),
+                clips,
+            }
         })
         .collect();
-    Some(section("Where it came from", lines.join("\n")))
+    Some(Sources { rows, note })
+}
+
+/// What is said under the apps of a stretch that reaches back further than the clips
+/// do: `kept_from` is the first day the apps are of, `speech_before` whether the stretch
+/// has speech before that day. Which app someone spoke in goes with the recordings.
+pub fn sources_note(kept_from: &str, speech_before: bool) -> Option<String> {
+    speech_before.then(|| format!("From {} on. Which app you spoke in is kept only as long as the recordings are.", long_day(kept_from)))
 }
 
 impl Empty {
@@ -522,7 +570,9 @@ pub struct Speech {
     /// Whether there is an earlier stretch to go to, and a later one.
     pub earlier: bool,
     pub later: bool,
-    /// The stretch is the page's own (a day's page shows that day): nothing chooses another.
+    /// The stretch is a day's page's own day: there is no choice of how much time, a bar
+    /// opens nothing, and the arrows go to the day before and the day after among the days
+    /// that have a page.
     pub fixed: bool,
     /// For each bar, the narrower stretch a click on it opens: how much time, and a day in
     /// it. None for a bar with nothing rated, and for the hours of a day.
@@ -811,17 +861,54 @@ pub fn words_part(words: &trend::Words, span: Span, shown: usize) -> WordsPart {
     };
     // A day is held against the seven days before it (`trend::words`).
     let earlier = if span == Span::Day { "seven days before".to_owned() } else { format!("{unit} before") };
+    WordsPart {
+        rank: words.rank,
+        detail: words_detail(words, unit, &earlier).unwrap_or_else(|| format!("No speech of this {unit} is scored yet.")),
+        rows: word_rows(words, shown, "", &earlier, unit),
+        more: words.words.len().saturating_sub(shown),
+        note: format!("Arrow: from the {earlier} to the {unit}. Ring: too little said to compare. Dot: practised."),
+    }
+}
+
+/// The words of a day's page (`trend::day_words`): the ones that came out weak on the
+/// day, each counted over the week up to it, as the list beside the page counts them.
+pub fn day_words_part(words: &trend::Words, shown: usize) -> WordsPart {
+    let of = "Listed are the words that came out weak on it, each counted over the week up to the day.";
+    let detail = match (words_detail(words, "day", "seven days before"), words.words.is_empty()) {
+        (Some(day), false) => format!("{day} {of}"),
+        (Some(day), true) => day,
+        (None, false) => of.replace(" on it,", " on the day,"),
+        (None, true) => "No speech of this day is scored yet.".to_owned(),
+    };
+    WordsPart {
+        rank: words.rank,
+        detail,
+        rows: word_rows(words, shown, " in the week up to the day", "week before", "week"),
+        more: words.words.len().saturating_sub(shown),
+        note: "Arrow: from the week before to the week up to the day. Ring: too little said to compare. Dot: practised.".to_owned(),
+    }
+}
+
+/// A stretch as a whole, in a sentence: "87 of every 100 words came out right in the week,
+/// 81 in the week before." None while nothing of it is scored.
+fn words_detail(words: &trend::Words, unit: &str, earlier: &str) -> Option<String> {
     let share = |accepted: u32, counted: u32| (f64::from(accepted) * 100.0 / f64::from(counted)).round() as i64;
-    let detail = match (words.counted, words.before_counted) {
-        (0, _) => format!("No speech of this {unit} is scored yet."),
-        (counted, 0) => format!("{} of every 100 words came out right in the {unit}.", share(words.accepted, counted)),
-        (counted, before) => format!(
+    match (words.counted, words.before_counted) {
+        (0, _) => None,
+        (counted, 0) => Some(format!("{} of every 100 words came out right in the {unit}.", share(words.accepted, counted))),
+        (counted, before) => Some(format!(
             "{} of every 100 words came out right in the {unit}, {} in the {earlier}.",
             share(words.accepted, counted),
             share(words.before_accepted, before)
-        ),
-    };
-    let rows = words
+        )),
+    }
+}
+
+/// The first `shown` words as rows. `counted_in` says after the count where it was made,
+/// when that is not the stretch the list is headed with; `earlier` is what a word is held
+/// against, and `practised_in` the stretch a practice mark is of.
+fn word_rows(words: &trend::Words, shown: usize, counted_in: &str, earlier: &str, practised_in: &str) -> Vec<WordRow> {
+    words
         .words
         .iter()
         .take(shown)
@@ -841,25 +928,16 @@ pub fn words_part(words: &trend::Words, span: Span, shown: usize) -> WordsPart {
                 value: format!("{}%", hundred(now)),
                 practised: word.practised,
                 spoken: format!(
-                    "{}: right {} of {}, {} of 100{moved}{}",
+                    "{}: right {} of {}{counted_in}, {} of 100{moved}{}",
                     word.word,
                     word.said - word.weak.min(word.said),
                     count(word.said as usize, "time", "times"),
                     hundred(now),
-                    if word.practised { format!("; practised in the {unit}") } else { String::new() }
+                    if word.practised { format!("; practised in the {practised_in}") } else { String::new() }
                 ),
             }
         })
-        .collect();
-    WordsPart {
-        rank: words.rank,
-        detail,
-        rows,
-        more: words.words.len().saturating_sub(shown),
-        note: format!(
-            "Arrow: from the {earlier} to the {unit}. Ring: too little said to compare. Dot: practised."
-        ),
-    }
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1185,6 +1263,7 @@ pub fn word_page(
         words: None,
         history: None,
         sections: vec![advice(word, language)],
+        sources: None,
         sentences,
     }
 }
@@ -1308,6 +1387,7 @@ pub fn sound_page(habit: &SoundHabit, language: Language) -> Page {
         words: None,
         history: None,
         sections,
+        sources: None,
         sentences: Vec::new(),
     }
 }
@@ -2155,8 +2235,8 @@ mod tests {
         );
         use Row::*;
         let (day, none) = (Some(&report), Lists::default());
-        assert_eq!(rows(day, &none), [Summary, Day, Bookmarks, WordsHeading, Word(0), Word(1), Word(2), SoundsHeading, Sound(0)]);
-        assert_eq!(first_choice(&rows(day, &none)), 1, "the day, not its first word");
+        assert_eq!(rows(day, &none), [Summary, Bookmarks, Day, WordsHeading, Word(0), Word(1), Word(2), SoundsHeading, Sound(0)]);
+        assert_eq!(first_choice(&rows(day, &none)), 2, "the day, not its first word");
 
         let title = |row| row_title(day, &none, "2026-12-08", row);
         assert_eq!(title(Day), "Yesterday", "the day's row is named after its day");
@@ -2165,18 +2245,18 @@ mod tests {
         assert_eq!(title(Sound(0)), "th as in think");
 
         let quiet = self::report(vec![], vec![]);
-        assert_eq!(rows(Some(&quiet), &none), [Summary, Day, Bookmarks]);
-        assert_eq!(first_choice(&rows(Some(&quiet), &none)), 1);
+        assert_eq!(rows(Some(&quiet), &none), [Summary, Bookmarks, Day]);
+        assert_eq!(first_choice(&rows(Some(&quiet), &none)), 2);
     }
 
     #[test]
     fn a_row_is_an_anchor_a_heading_a_button_or_something_of_the_persons_own() {
         use Row::*;
         // The anchors have symbols, are places, and lead the list; a search has none.
-        for row in [Summary, Day, Bookmarks] {
+        for row in [Summary, Bookmarks, Day] {
             assert!(row.is_anchor() && row.symbol().is_some() && row.is_place() && !row.is_heading() && !row.is_content(), "{row:?}");
         }
-        assert_eq!(anchors(&[Summary, Day, Bookmarks, WordsHeading, Word(0)]), 3);
+        assert_eq!(anchors(&[Summary, Bookmarks, Day, WordsHeading, Word(0)]), 3);
         assert_eq!(anchors(&[Bookmarks, SoundsHeading, Sound(0)]), 1);
         assert_eq!(anchors(&[FoundWordsHeading, FoundWord(0)]), 0);
         // What is the person's own is set in the page's face, and is a place.
@@ -2192,7 +2272,7 @@ mod tests {
     #[test]
     fn the_arrow_keys_cross_between_the_anchors_and_the_first_place_under_them() {
         use Row::*;
-        let list = [Summary, Day, Bookmarks, WordsHeading, Word(0), Word(1)];
+        let list = [Summary, Bookmarks, Day, WordsHeading, Word(0), Word(1)];
         assert_eq!(crossing(&list, 2, true), Some(4), "down from the last anchor, past the heading");
         assert_eq!(crossing(&list, 4, false), Some(2), "and up again");
         // Every other key stays in the table it was pressed in.
@@ -2241,15 +2321,15 @@ mod tests {
         let lists = lists(&["method", "thorough"]);
         let rows = rows(Some(&day), &lists);
         use Row::*;
-        assert_eq!(rows, [Summary, Day, Bookmarks, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
+        assert_eq!(rows, [Summary, Bookmarks, Day, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
         let target = |row| target_of(Some(&day), &lists, row);
         assert_eq!(target(Word(1)), Some(Target::Word("method".into())));
         assert_eq!(target(Bookmarks), Some(Target::Bookmarks));
         assert_eq!(target(Sound(0)), Some(Target::Sound("θ".into())));
         assert_eq!(target(WordsHeading), None);
         let find = |target: Target| row_of(Some(&day), &lists, &rows, &target);
-        assert_eq!(find(Target::Bookmarks), Some(2));
-        assert_eq!(find(Target::Marked("method".into())), Some(2), "a word opened from the bookmarks is under them, though the day lists it too");
+        assert_eq!(find(Target::Bookmarks), Some(1));
+        assert_eq!(find(Target::Marked("method".into())), Some(1), "a word opened from the bookmarks is under them, though the day lists it too");
         assert_eq!(find(Target::FoundWord("method".into())), Some(5), "a word a search found, when the search is over: in the day's list");
         assert_eq!(find(Target::Summary), Some(0));
         assert_eq!(find(Target::Word("gone".into())), None);
@@ -2384,8 +2464,8 @@ mod tests {
         use Row::*;
         // With nothing at all the list is not empty: an empty one reads as a window that failed.
         let rows = rows(None, &Lists::default());
-        assert_eq!(rows, [Summary, Day, Bookmarks]);
-        assert_eq!(first_choice(&rows), 1, "the day");
+        assert_eq!(rows, [Summary, Bookmarks, Day]);
+        assert_eq!(first_choice(&rows), 2, "the day");
         assert_eq!(row_title(None, &Lists::default(), "2026-12-12", Day), "Today");
 
         // A person who has just installed the app: what has to be in place, and whether it is.
@@ -2470,8 +2550,8 @@ mod tests {
 
         let day = report(vec![focus("thorough", 1, th())], vec![habit()]);
         let rows = self::rows(Some(&day), &Lists::default());
-        assert_eq!(rows, [Summary, Day, Bookmarks, WordsHeading, Word(0), SoundsHeading, Sound(0)]);
-        assert_eq!(first_choice(&rows), 1, "the day");
+        assert_eq!(rows, [Summary, Bookmarks, Day, WordsHeading, Word(0), SoundsHeading, Sound(0)]);
+        assert_eq!(first_choice(&rows), 2, "the day");
         let title = |row| row_title(Some(&day), &Lists::default(), "", row);
         assert_eq!((title(Summary), title(Bookmarks)), ("Summary".to_owned(), "Bookmarks".to_owned()));
     }
@@ -2541,6 +2621,68 @@ mod tests {
     }
 
     #[test]
+    fn a_days_words_say_that_they_are_counted_over_the_week_up_to_it() {
+        let listed = |word: &str, said, weak, before_said, before_weak, practised| trend::WordTrend {
+            word: word.into(),
+            said,
+            weak,
+            before_said,
+            before_weak,
+            practised,
+        };
+        let words = trend::Words {
+            rank: WordRank::Weakest,
+            words: vec![listed("kind", 9, 3, 10, 6, true), listed("settings", 4, 3, 0, 0, false)],
+            counted: 100,
+            accepted: 94,
+            before_counted: 700,
+            before_accepted: 630,
+        };
+        let part = day_words_part(&words, 1);
+        assert_eq!(
+            part.detail,
+            "94 of every 100 words came out right in the day, 90 in the seven days before. Listed are the words that came out weak on it, each counted over the week up to the day."
+        );
+        assert_eq!((part.rows.len(), part.more), (1, 1));
+        let kind = &part.rows[0];
+        // The number the list beside the page has for the same word.
+        let beside = word_speech(&FocusWord { said: 9, weak: 3, ..focus("kind", 1, th()) }, true);
+        assert_eq!((kind.value.as_str(), beside.value.as_str()), ("67%", "67%"));
+        assert_eq!(kind.spoken, "kind: right 6 of 9 times in the week up to the day, 67 of 100, up from 40 in the week before; practised in the week");
+        assert_eq!(part.note, "Arrow: from the week before to the week up to the day. Ring: too little said to compare. Dot: practised.");
+
+        // No history of the day's counts (it is kept by another engine, or not yet): the words still say what they are.
+        let alone = day_words_part(&trend::Words { counted: 0, accepted: 0, ..words.clone() }, 20);
+        assert_eq!(alone.detail, "Listed are the words that came out weak on the day, each counted over the week up to the day.");
+        let quiet = day_words_part(&trend::Words { words: Vec::new(), ..words }, 20);
+        assert_eq!(quiet.detail, "94 of every 100 words came out right in the day, 90 in the seven days before.");
+    }
+
+    #[test]
+    fn the_apps_a_stretch_came_from_are_rows_with_their_time_and_clips() {
+        let apps = [
+            (Some("us.zoom.xos".to_owned()), "Zoom".to_owned(), true, 2, 3_900_000),
+            (Some("com.anthropic.claudefordesktop".to_owned()), "Claude".to_owned(), false, 5, 725_000),
+            (None, "Another app".to_owned(), false, 1, 4_000),
+        ];
+        let shown = sources(&apps, None).expect("apps");
+        let row = |at: usize| (shown.rows[at].name.as_str(), shown.rows[at].time.as_str(), shown.rows[at].clips.as_str());
+        assert_eq!(row(0), ("Zoom", "1 h 5 min", "2 clips"));
+        assert_eq!(row(1), ("Claude", "12 min", "5 clips"));
+        assert_eq!(row(2), ("Another app", "1 min", "1 clip"), "never less than a minute");
+        assert_eq!(shown.rows[0].spoken, "Zoom, in meetings: 65 minutes in 2 clips");
+        assert_eq!(shown.rows[2].spoken, "Another app: 1 minute in 1 clip");
+        assert_eq!(spoken_time(7_200_000), "2 h");
+        assert_eq!(sources(&[], None), None);
+
+        assert_eq!(sources_note("2026-12-07", false), None, "the apps are of the whole stretch");
+        assert_eq!(
+            sources_note("2026-12-07", true).as_deref(),
+            Some("From Monday, 7 December on. Which app you spoke in is kept only as long as the recordings are.")
+        );
+    }
+
+    #[test]
     fn a_word_of_the_day_carries_how_it_came_out_and_whether_it_was_practised() {
         let word = FocusWord { said: 7, weak: 5, ..focus("think", 1, th()) };
         let shown = word_speech(&word, true);
@@ -2552,11 +2694,11 @@ mod tests {
     #[test]
     fn a_word_opened_from_the_summary_is_under_the_summary() {
         use Row::*;
-        let rows = [Summary, Day, Bookmarks];
+        let rows = [Summary, Bookmarks, Day];
         let lists = Lists::default();
         assert_eq!(row_of(None, &lists, &rows, &Target::Listed("kind".into())), Some(0));
-        assert_eq!(row_of(None, &lists, &rows, &Target::Marked("kind".into())), Some(2));
-        assert_eq!(row_of(None, &lists, &rows, &Target::OfDay("kind".into())), Some(1), "one opened from a day's words is under the day");
+        assert_eq!(row_of(None, &lists, &rows, &Target::Marked("kind".into())), Some(1));
+        assert_eq!(row_of(None, &lists, &rows, &Target::OfDay("kind".into())), Some(2), "one opened from a day's words is under the day");
         assert_eq!(page_word(None, &lists, Row::Day, Some("kind")).as_deref(), Some("kind"));
     }
 

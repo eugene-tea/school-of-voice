@@ -10,11 +10,16 @@
 //! history that was said in it, how often it came out right, and how often in the stretch
 //! before. Speech is the measure; that a word was practised is noted beside it and counts
 //! for nothing, since a word said well for the microphone is not yet a word said well.
+//!
+//! A day's own page lists other words ([`day_words`]): the ones its report puts forward,
+//! in the report's order and by the report's week of evidence, so that the page and any
+//! list of the day's words beside it are one list.
 
 use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
 use serde::{Deserialize, Serialize};
 
 use crate::history::{DayPoint, HourPoint, WordStanding};
+use crate::report::{self, Report};
 
 /// How much time a chart of speech holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
@@ -231,28 +236,81 @@ pub fn words(
         .collect();
     match rank {
         WordRank::Weakest => listed.sort_by(|a, b| b.weak.cmp(&a.weak).then(a.said.cmp(&b.said)).then(a.word.cmp(&b.word))),
-        WordRank::Changed => listed.sort_by(|a, b| {
-            let moved = |word: &WordTrend| word.change().map(f64::abs);
-            // A word with nothing to compare comes after every word that has.
-            match (moved(a), moved(b)) {
-                (Some(a), Some(b)) => b.total_cmp(&a),
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (None, None) => std::cmp::Ordering::Equal,
-            }
-            .then(b.weak.cmp(&a.weak))
-            .then(a.word.cmp(&b.word))
-        }),
+        WordRank::Changed => listed.sort_by(most_changed),
     }
 
-    let spoken = |from: &str, to: &str| {
-        days.iter()
-            .filter(|day| day.date.as_str() >= from && day.date.as_str() <= to)
-            .filter_map(|day| day.spoken)
-            .fold((0, 0), |(counted, accepted), (words, right)| (counted + words, accepted + right))
+    let (counted, accepted) = spoken(days, &first, &last);
+    let (before_counted, before_accepted) = spoken(days, &earlier_first, &earlier_last);
+    Words { rank, words: listed, counted, accepted, before_counted, before_accepted }
+}
+
+/// The order of [`WordRank::Changed`]: the word that moved furthest first, and a word with
+/// nothing to compare after every word that has.
+fn most_changed(a: &WordTrend, b: &WordTrend) -> std::cmp::Ordering {
+    let moved = |word: &WordTrend| word.change().map(f64::abs);
+    match (moved(a), moved(b)) {
+        (Some(a), Some(b)) => b.total_cmp(&a),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+    .then(b.weak.cmp(&a.weak))
+    .then(a.word.cmp(&b.word))
+}
+
+/// All the speech of the days `from..=to`, the words no list has among it: the words that
+/// counted, and how many of them a listener would accept.
+fn spoken(days: &[DayPoint], from: &str, to: &str) -> (u32, u32) {
+    days.iter()
+        .filter(|day| day.date.as_str() >= from && day.date.as_str() <= to)
+        .filter_map(|day| day.spoken)
+        .fold((0, 0), |(counted, accepted), (words, right)| (counted + words, accepted + right))
+}
+
+/// The words of a day's page: the ones `report` puts forward, which came out weak on its
+/// day. Each is counted as the report counts it, over the week of evidence up to the day,
+/// against the week before that, which the history has (`words`; a word it does not
+/// follow has nothing to compare). Weakest first is the report's own order, kept as it is:
+/// one day is too little to rank a word by, and a second order beside the report's would
+/// be another list of the same words. The stretch as a whole is the day against the seven
+/// days before it, as in [`words`].
+pub fn day_words(report: &Report, words: &[WordStanding], days: &[DayPoint], rank: WordRank) -> Words {
+    let write = |day: NaiveDate| day.format("%Y-%m-%d").to_string();
+    let parse = |date: &str| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok();
+    let first = report::window_start(&report.date);
+    // The week before the week of evidence.
+    let earlier = parse(&first).map(|start| (write(start - chrono::Duration::days(7)), write(start - chrono::Duration::days(1))));
+    let mut listed: Vec<WordTrend> = report
+        .focus
+        .iter()
+        .map(|focus| {
+            let mut trend = WordTrend {
+                word: focus.word.clone(),
+                said: focus.said,
+                weak: focus.weak,
+                before_said: 0,
+                before_weak: 0,
+                practised: false,
+            };
+            for day in words.iter().filter(|kept| kept.word == focus.word).flat_map(|kept| &kept.days) {
+                if day.date >= first && day.date <= report.date {
+                    trend.practised |= day.tries > 0;
+                } else if earlier.as_ref().is_some_and(|(from, to)| day.date >= *from && day.date <= *to) {
+                    trend.before_said += day.said;
+                    trend.before_weak += day.weak;
+                }
+            }
+            trend
+        })
+        .collect();
+    if rank == WordRank::Changed {
+        listed.sort_by(most_changed);
+    }
+    let (counted, accepted) = spoken(days, &report.date, &report.date);
+    let (before_counted, before_accepted) = match parse(&report.date) {
+        Some(day) => spoken(days, &write(day - chrono::Duration::days(7)), &write(day - chrono::Duration::days(1))),
+        None => (0, 0),
     };
-    let (counted, accepted) = spoken(&first, &last);
-    let (before_counted, before_accepted) = spoken(&earlier_first, &earlier_last);
     Words { rank, words: listed, counted, accepted, before_counted, before_accepted }
 }
 

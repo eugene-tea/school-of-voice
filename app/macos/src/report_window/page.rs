@@ -7,18 +7,18 @@ use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSColor, NSControlSize, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
-    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
+    NSFontWeightRegular, NSFontWeightSemibold, NSGridCellPlacement, NSGridView, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
     NSLineBreakMode, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation,
     NSView,
 };
-use objc2_foundation::{MainThreadMarker, NSInteger, NSMutableAttributedString, NSRange};
+use objc2_foundation::{MainThreadMarker, NSArray, NSInteger, NSMutableAttributedString, NSRange};
 use sov_core::paths::local_time;
 use sov_core::trend::{Span, WordRank};
 use sov_core::{UnixMillis, history};
 
 use crate::chart::{self, ChartView};
 use crate::practice::Outcome;
-use crate::report_model::{self, Empty, Glossary, Page, Section, Sentence, Setup, Speech, Spot, StepKind, Unrecorded, WordRow, WordsPart};
+use crate::report_model::{self, Empty, Glossary, Page, Section, Sentence, Setup, Sources, Speech, Spot, StepKind, Unrecorded, WordRow, WordsPart};
 
 use super::Controller;
 use super::row::{OpenRow, Plate};
@@ -143,6 +143,9 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
         section_part(&column, section, listed);
         listed += section.words.len();
     }
+    if let Some(sources) = &page.sources {
+        sources_part(&column, sources);
+    }
     if !page.unrecorded.is_empty() {
         unrecorded_part(&column, &page.unrecorded);
     }
@@ -150,6 +153,60 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
         sentences_part(&column, &page.sentences);
     }
     SCALE.set(1.0);
+}
+
+/// The apps the speech came from, as a table: each with its icon, its name, how long the
+/// person spoke in it and in how many clips, the columns in line. A row is read as one.
+fn sources_part(column: &Column, sources: &Sources) {
+    let mtm = column.mtm;
+    column.part("Where it came from");
+    let grid = NSGridView::new(mtm);
+    grid.setRowSpacing(8.0);
+    grid.setColumnSpacing(18.0);
+    for source in &sources.rows {
+        let icon = source.bundle_id.as_deref().and_then(crate::apps::icon_of).or_else(crate::apps::no_icon);
+        let icon = match icon {
+            Some(image) => NSImageView::imageViewWithImage(&image, mtm),
+            None => NSImageView::new(mtm),
+        };
+        let side = 20.0 * SCALE.get();
+        activate(&[icon.widthAnchor().constraintEqualToConstant(side), icon.heightAnchor().constraintEqualToConstant(side)]);
+        hide_from_voiceover(&icon);
+        // One line each: a cell of a table is not a paragraph to wrap.
+        let cell = |words: &str, size: f64, secondary: bool| {
+            let label = NSTextField::labelWithString(&ns(words), mtm);
+            label.setFont(Some(&NSFont::systemFontOfSize(size * SCALE.get())));
+            if secondary {
+                label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            }
+            label
+        };
+        let name = cell(&source.name, 13.0, false);
+        name.setAccessibilityLabel(Some(&ns(&source.spoken)));
+        let kind = cell(if source.meeting { "Meetings" } else { "" }, 12.0, true);
+        let time = cell(&source.time, 13.0, false);
+        // SAFETY: a constant of AppKit.
+        time.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(13.0 * SCALE.get(), unsafe { NSFontWeightRegular })));
+        let clips = cell(&source.clips, 12.0, true);
+        for said_with_the_name in [&kind, &time, &clips] {
+            hide_from_voiceover(said_with_the_name);
+        }
+        let named = row_of(mtm, &[&**name as &NSView, &**kind as &NSView], 8.0, NSLayoutAttribute::FirstBaseline);
+        let cells: [&NSView; 4] = [&icon, &named, &time, &clips];
+        let row = grid.addRowWithViews(&NSArray::from_slice(&cells));
+        row.setYPlacement(NSGridCellPlacement::Center);
+    }
+    // How long is a column of numbers: they end on one line.
+    grid.columnAtIndex(2).setXPlacement(NSGridCellPlacement::Trailing);
+    grid.columnAtIndex(0).setTrailingPadding(-8.0);
+    // As wide as what it holds, from the page's leading edge: a short table, and not four
+    // columns spread over the page.
+    grid.setContentHuggingPriority_forOrientation(900.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+    column.add(&grid, 10.0);
+    if let Some(note) = &sources.note {
+        column.add(&text(mtm, note, 11.0, true), 10.0);
+    }
+    column.space(18.0);
 }
 
 /// The apps that had the microphone and were not recorded, a line each with the choice:
@@ -364,9 +421,7 @@ fn title_line(column: &Column, page: &Page, marked: Option<bool>) {
 fn speech_part(column: &Column, speech: &Speech) {
     let mtm = column.mtm;
     column.part("Your speech");
-    if !speech.fixed {
-        column.add_wide(&speech_controls(mtm, column.controller, speech), 10.0);
-    }
+    column.add_wide(&speech_controls(mtm, column.controller, speech), 10.0);
     column.add(&speech_value(mtm, speech), 4.0);
     // A bar is the way into the stretch it stands for: a month of the year, the week of a
     // day of the month, a day of the week.
@@ -383,18 +438,16 @@ fn speech_part(column: &Column, speech: &Speech) {
 }
 
 /// Over the chart of speech: how much time it holds, and the stretch shown with the way to
-/// the one before and the one after.
+/// the one before and the one after. A day's page has no choice of how much time, and its
+/// arrows go from day to day among the days that have a page.
 fn speech_controls(mtm: MainThreadMarker, controller: &Controller, speech: &Speech) -> Retained<NSStackView> {
-    let names: Vec<&str> = Span::ALL.iter().map(|span| report_model::span_name(*span)).collect();
-    let chosen = Span::ALL.iter().position(|span| *span == speech.span).unwrap_or(0);
-    let spans = choice(mtm, controller, &names, chosen, sel!(spanChanged:), "How much time the chart holds");
     let whole = report_model::span_name(speech.span).to_lowercase();
     let steps = pair(
         mtm,
         controller,
         ["chevron.left", "chevron.right"],
         [&format!("The {whole} before"), &format!("The {whole} after")],
-        sel!(periodStep:),
+        if speech.fixed { sel!(dayStep:) } else { sel!(periodStep:) },
     );
     steps.setEnabled_forSegment(speech.earlier, 0);
     steps.setEnabled_forSegment(speech.later, 1);
@@ -402,6 +455,12 @@ fn speech_controls(mtm: MainThreadMarker, controller: &Controller, speech: &Spee
     // SAFETY: a constant of AppKit.
     period.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold })));
     period.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    if speech.fixed {
+        return row_of(mtm, &[&**steps as &NSView, &**period as &NSView], 12.0, NSLayoutAttribute::CenterY);
+    }
+    let names: Vec<&str> = Span::ALL.iter().map(|span| report_model::span_name(*span)).collect();
+    let chosen = Span::ALL.iter().position(|span| *span == speech.span).unwrap_or(0);
+    let spans = choice(mtm, controller, &names, chosen, sel!(spanChanged:), "How much time the chart holds");
     row_of(mtm, &[&**spans as &NSView, &**steps as &NSView, &**period as &NSView], 12.0, NSLayoutAttribute::CenterY)
 }
 

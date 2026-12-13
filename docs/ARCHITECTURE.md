@@ -508,7 +508,8 @@ In the manner of the Dictionary app: a sidebar, a page beside it, and a toolbar 
 and forward before the title and, at the trailing edge, the size of the text and a search.
 
 - **The sidebar** starts with three anchors, each with a symbol and in the system's face:
-  the summary, the day, named by its date, and the bookmarks. They stay in sight while
+  the summary, the bookmarks and the day, named by its date and last, so that it heads
+  the words and sounds under it, which are that day's. They stay in sight while
   the rest scrolls: the list is one (`rows`), shown in two tables, the anchors' and the
   one in the scroll view, with one selection between them and the arrow keys crossing
   from one to the other. The anchors' table is left to size itself, as the one in the
@@ -561,11 +562,19 @@ under each label, and a column no wider than reads well. A word's page has its s
 the one to work on marked, how that sound is made, and the sentences it was said in.
 
 - **A day's page** is the Summary's layout for one day (`report_window::day_page`): the
-  same chart of speech, by the hour and with nothing to choose another stretch, and the
-  same rows of words (`trend::words`, a day held against the seven days before it). A
-  word is listed one way wherever it is listed. Under the words come the apps the day's
-  speech came from (`Db::sources`) and the apps that had the microphone and were not
-  recorded, with the choice.
+  same chart of speech, by the hour, with no choice of how much time and with arrows
+  that go to the day before and after among the days that have a page (the chooser in
+  the sidebar, the menu's Earlier Day and these arrows move one day, `State::day_chosen`).
+  Its rows of words are the report's (`trend::day_words`): the words that came out weak
+  on the day, in the report's order and counted over the report's week of evidence, held
+  against the week before. The sidebar lists the first twenty of the same list, so a
+  word has one place and one number on a day, wherever it is listed; a second ranking
+  by the day alone stood beside the sidebar's once and read as a mistake. Under the
+  words come the apps the speech came from (`Db::sources`, a table of icon, name, time
+  and clips) and the apps that had the microphone and were not recorded, with the
+  choice. The Summary has the apps of its stretch too, read from the clips: which app a
+  person spoke in is no part of the history, so a stretch longer than the recordings
+  says from which day its apps are (`report_model::sources_note`).
 - **A place with nothing in it** (`report_model::Empty`) is a symbol, a title and a
   sentence in the middle of the page, alone. The day's page of someone with no report in
   any language adds what has to be in place for one (`report_model::Setup`, from

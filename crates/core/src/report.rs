@@ -588,6 +588,56 @@ mod tests {
     }
 
     #[test]
+    fn a_days_page_lists_the_reports_words_in_its_order_by_the_week_of_evidence() {
+        use crate::trend::{WordRank, day_words};
+        let before = |days: i64| (chrono::NaiveDate::parse_from_str(TODAY, "%Y-%m-%d").unwrap() - chrono::Duration::days(days)).format("%Y-%m-%d").to_string();
+        let weak = |date: &str, word: &str| said(date, word, &[("w", 0.9), ("ɛ", 0.2)]);
+        let mut rows = Vec::new();
+        // Weak once on the day and three times earlier in the week: the week puts it first.
+        rows.push(weak(TODAY, "weather"));
+        rows.extend((0..3).map(|_| weak(&before(3), "weather")));
+        rows.extend((0..4).map(|_| fine(&before(2), "weather")));
+        // Weak twice on the day and never before: the day alone would put it first.
+        rows.extend((0..2).map(|_| weak(TODAY, "little")));
+        // Weak in the week and right on the day: not a word of the day's report.
+        rows.push(weak(&before(1), "figure"));
+        rows.push(fine(TODAY, "figure"));
+        let report = build(&rows, TODAY, &[]);
+        let names = |words: &[crate::trend::WordTrend]| words.iter().map(|word| word.word.clone()).collect::<Vec<_>>();
+        let focus: Vec<String> = report.focus.iter().map(|word| word.word.clone()).collect();
+        assert_eq!(focus, ["weather", "little"]);
+
+        let day = |date: String, word: &str, said: u32, weak: u32, tries: u32| crate::history::WordDay {
+            date,
+            scoring: FIRST,
+            word: word.into(),
+            said,
+            weak,
+            tries,
+            rating_sum: 0.0,
+            best: None,
+            last: None,
+        };
+        // The history: the week before the week of evidence, and a try inside it.
+        let kept = [day(before(9), "weather", 6, 3, 0), day(before(7), "weather", 2, 0, 0), day(before(1), "little", 0, 0, 2), day(before(20), "little", 9, 9, 0)];
+        let standing = crate::history::standing(FIRST, &kept, &[], TODAY);
+
+        let listed = day_words(&report, &standing.words, &standing.days, WordRank::Weakest);
+        assert_eq!(names(&listed.words), focus, "the report's own order: the list beside the page is the same list");
+        let weather = &listed.words[0];
+        assert_eq!((weather.said, weather.weak), (word(&report, "weather").said, word(&report, "weather").weak), "counted as the report counts it");
+        assert_eq!((weather.said, weather.weak, weather.before_said, weather.before_weak, weather.practised), (8, 4, 8, 3, false));
+        let little = &listed.words[1];
+        assert_eq!((little.said, little.weak, little.before_said, little.practised), (2, 2, 0, true), "three weeks ago is not the week before");
+
+        let changed = day_words(&report, &standing.words, &standing.days, WordRank::Changed);
+        assert_eq!(names(&changed.words), ["weather", "little"], "the one that can be compared first");
+        // With no history kept the words are the report's all the same, with nothing to compare.
+        let alone = day_words(&report, &[], &[], WordRank::Weakest);
+        assert_eq!((names(&alone.words), alone.words[0].before_said, alone.counted), (focus, 0, 0));
+    }
+
+    #[test]
     fn words_are_listed_by_how_often_they_came_out_weak_and_each_has_its_level() {
         let mut rows = Vec::new();
         // Weak every one of four times: a habit of the word's own.

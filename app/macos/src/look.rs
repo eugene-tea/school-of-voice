@@ -23,6 +23,28 @@ impl Appearance {
     }
 }
 
+/// Takes `--height N` out of a subcommand's arguments: how tall the window is drawn, in
+/// points, to have a long page whole in one picture.
+pub fn take_height(args: &mut Vec<String>) -> Result<Option<f64>, String> {
+    let Some(found) = args.iter().position(|arg| arg == "--height") else { return Ok(None) };
+    args.remove(found);
+    if found >= args.len() {
+        return Err("--height takes a number of points".into());
+    }
+    let height = args.remove(found);
+    match height.parse::<f64>() {
+        Ok(points) if (200.0..=6000.0).contains(&points) => Ok(Some(points)),
+        _ => Err(format!("not a height of 200 to 6000 points: {height}")),
+    }
+}
+
+/// Makes `window` as tall as `height`, keeping its width.
+pub fn stretch(window: &NSWindow, height: f64) {
+    let mut frame = window.frame();
+    frame.size.height = height;
+    window.setFrame_display(frame, false);
+}
+
 /// Has `window` drawn in `appearance` whatever the Mac is set to.
 pub fn dress(window: &NSWindow, appearance: Option<Appearance>) {
     use objc2_app_kit::NSAppearanceCustomization;
@@ -236,5 +258,12 @@ mod tests {
         assert_eq!(Appearance::take(&mut args), Some(Appearance::Dark));
         assert_eq!(args, ["file.png", "2"]);
         assert_eq!(Appearance::take(&mut args), None);
+
+        let mut args: Vec<String> = ["out.png", "--height", "1400", "2"].map(String::from).to_vec();
+        assert_eq!(take_height(&mut args), Ok(Some(1400.0)));
+        assert_eq!(args, ["out.png", "2"]);
+        assert_eq!(take_height(&mut args), Ok(None));
+        assert!(take_height(&mut vec!["--height".to_owned()]).is_err());
+        assert!(take_height(&mut vec!["--height".to_owned(), "tall".to_owned()]).is_err());
     }
 }

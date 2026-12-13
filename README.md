@@ -51,11 +51,19 @@ while you are being recorded waits for the recording to end. Every version is al
 of the Dictionary app: a sidebar of words, and a word's page beside it set like a dictionary entry.
 
 The sidebar starts with three rows that stay in sight while the list under them scrolls:
-**Summary** (where you stand over the weeks), the day (Today, Yesterday, or its date) and
-**Bookmarks**. The chevrons on the day's row choose another day. Under them are the day's
+**Summary** (where you stand over the weeks), **Bookmarks** and the day (Today, Yesterday,
+or its date). The chevrons on the day's row choose another day, as the arrows on the
+day's page do. Under the day is what is that day's: its
 words, the twenty weak most often, and the sounds that are habits. Beside each word is how often it came out right in the week up
 to that day, and a dot after it if you practised it in that week. While clips wait to be scored, a button at the foot of
 the sidebar scores them now (**Score Today's 12 Clips**), without waiting for the night.
+
+The day's page shows the day as the Summary shows a week: its score by the hour, with
+arrows to the day before and the day after, then the words that came out weak on it (the
+sidebar's list, whole, in the same order and with the same numbers), and the apps you spoke
+in, each with how long and in how many clips. The Summary lists the apps of its week, month
+or year too, as far back as the recordings are kept: which app you spoke in is not kept
+longer than they are.
 
 The toolbar has **back and forward** along the pages you visited, **smaller and larger
 text**, and **search**: type a word or a phrase to find it among the words scored and in

@@ -650,17 +650,28 @@ impl Db {
             .optional()?)
     }
 
-    /// Where a day's scored speech in a language came from: each app with its clips and how
-    /// long they are together, the longest first. An app is its bundle ID, or none where
-    /// the capture could name none.
-    pub fn sources(&self, language: Language, date: &str) -> Result<Vec<(Option<String>, u32, i64)>> {
+    /// Where the scored speech of the days `from..=to` in a language came from: each app
+    /// with its clips and how long they are together, the longest first. An app is its
+    /// bundle ID, or none where the capture could name none. It is read from the clips, so
+    /// it reaches back only as far as they are kept ([`Db::sources_from`]): which app a
+    /// person spoke in is never kept longer.
+    pub fn sources(&self, language: Language, from: &str, to: &str) -> Result<Vec<(Option<String>, u32, i64)>> {
         let mut stmt = self.conn.prepare(
             "SELECT bundle_id, COUNT(*), SUM(duration_ms) FROM clips
-              WHERE local_date = ?1 AND language = ?2 AND status = 'scored'
+              WHERE local_date BETWEEN ?1 AND ?2 AND language = ?3 AND status = 'scored'
               GROUP BY bundle_id ORDER BY SUM(duration_ms) DESC, bundle_id",
         )?;
-        let rows = stmt.query_map([date, language.id()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let rows = stmt.query_map([from, to, language.id()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The first of the days `from..=to` that [`Db::sources`] has a clip of, if any.
+    pub fn sources_from(&self, language: Language, from: &str, to: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row(
+            "SELECT MIN(local_date) FROM clips WHERE local_date BETWEEN ?1 AND ?2 AND language = ?3 AND status = 'scored'",
+            [from, to, language.id()],
+            |row| row.get(0),
+        )?)
     }
 
     /// Notes that the app `bundle_id` had the microphone on `date` and nothing was recorded.
@@ -1007,8 +1018,14 @@ mod tests {
         assert_eq!(db.scored_words(FIRST, &date, &date).unwrap().len(), 1);
 
         // The day's speech is said to have come from the clip's app.
-        assert_eq!(db.sources(Language::English, &date).unwrap(), [(Some("com.microsoft.VSCode".to_owned()), 1, 3_000)]);
-        assert!(db.sources(Language::German, &date).unwrap().is_empty());
+        assert_eq!(db.sources(Language::English, &date, &date).unwrap(), [(Some("com.microsoft.VSCode".to_owned()), 1, 3_000)]);
+        assert!(db.sources(Language::German, &date, &date).unwrap().is_empty());
+        // A stretch of days: what is kept of it, and from which day.
+        assert_eq!(db.sources(Language::English, "2000-01-01", "2999-12-31").unwrap().len(), 1);
+        assert_eq!(db.sources_from(Language::English, "2000-01-01", "2999-12-31").unwrap(), Some(date.clone()));
+        assert_eq!(db.sources_from(Language::German, "2000-01-01", "2999-12-31").unwrap(), None, "another language's clips stay out");
+        assert_eq!(db.sources_from(Language::English, "2000-01-01", "2000-01-31").unwrap(), None);
+        assert!(db.sources(Language::English, "2000-01-01", "2000-01-31").unwrap().is_empty());
 
         // A clip that went meanwhile is said to be gone, and nothing of it is kept.
         db.conn().execute("DELETE FROM clips WHERE id = ?1", [id]).unwrap();

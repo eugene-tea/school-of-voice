@@ -68,9 +68,9 @@ Looking closer:
   school-of-voice glyph DIR          draw the menu bar glyph's four forms into DIR, large
   school-of-voice icon DIR           draw the app icon into DIR, in the sizes of an icon set
   school-of-voice icon-document DIR  write the app icon into DIR as an Icon Composer document
-  school-of-voice window FILE [ROW [QUERY]] [--dark|--light]
+  school-of-voice window FILE [ROW [QUERY]] [--dark|--light] [--height N]
                                      draw the report window into FILE (PNG), on ROW of its list,
-                                     with QUERY searched for
+                                     with QUERY searched for; N points tall, for a long page
   school-of-voice settings FILE [PANE] [--dark|--light]
                                      draw the Settings window into FILE (PNG), on PANE
                                      (general, audio, apps, progress)
@@ -842,8 +842,12 @@ fn main_thread() -> Result<MainThreadMarker, String> {
 fn draw(args: &[String], usage: &str, window: impl FnOnce(MainThreadMarker, &[String]) -> Result<Retained<NSWindow>, String>) -> Outcome {
     let mut args = args.to_vec();
     let appearance = Appearance::take(&mut args);
+    let height = crate::look::take_height(&mut args)?;
     let Some((file, rest)) = args.split_first() else { return Err(format!("usage: school-of-voice {usage}")) };
     let window = window(main_thread()?, rest)?;
+    if let Some(height) = height {
+        crate::look::stretch(&window, height);
+    }
     crate::look::dress(&window, appearance);
     let png = crate::look::png(&window).ok_or("the window could not be drawn")?;
     std::fs::write(file, png).map_err(text)?;
@@ -852,7 +856,7 @@ fn draw(args: &[String], usage: &str, window: impl FnOnce(MainThreadMarker, &[St
 }
 
 fn window(args: &[String]) -> Outcome {
-    draw(args, "window FILE [ROW [QUERY]] [--dark|--light]", report_window)
+    draw(args, "window FILE [ROW [QUERY]] [--dark|--light] [--height N]", report_window)
 }
 
 fn settings_window(args: &[String]) -> Outcome {

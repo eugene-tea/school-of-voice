@@ -40,17 +40,20 @@ work.
   that language's own scale. English has both engines and plain names for its sounds; the
   other languages are scored by Pronunciada, and their sounds are shown by their symbols.
 - **The report**, a window in the manner of the Dictionary app. Its sidebar has three rows
-  that stay in sight (**Summary**, the day and **Bookmarks**) over a list that scrolls: the
-  day's weak words, the ones weak most often first, each with how often it came out right
+  that stay in sight (**Summary**, **Bookmarks** and the day) over a list that scrolls,
+  which is that day's: the day's weak words, the ones weak most often first, each with how often it came out right
   that week and a dot if you practised it, then the sounds that are habits. A button at its foot scores the clips that
   wait, without waiting for the night. The window opens on the day's page. A word's page marks the sound to work on and has,
   beside the word, what there is to hear of it: **Model** is the Mac's voice, **You** the
   word out of your own clip.
 - **A day's page** is laid out as the Summary is, for one day: the day's score with its
-  chart by the hour, then the words you said, each on the Summary's own row, held against
-  the seven days before. Under them it says which apps the day's speech came from, and
-  which apps had the microphone and were not recorded, each with **Record…** and
-  **Never**.
+  chart by the hour, and arrows to the day before and the day after. Then the words that
+  came out weak on it, each on the Summary's own row: the same words in the same order
+  as in the sidebar, with the same number, counted over the week up to the day. Under
+  them are the apps the day's speech came from, each with its icon, how long you spoke
+  in it and in how many clips; the Summary has the same for its week, month or year, as
+  far back as the recordings are kept. Last, the apps that had the microphone and were
+  not recorded, each with **Record…** and **Never**.
 - **Before the first report**, the window says what has to be in place for one, a line
   each with whether it is and the control that puts it right: the language you practise,
   the microphone, the engines, opening at login, and a first recording, which can be
