@@ -37,7 +37,9 @@ pub fn dress(window: &NSWindow, appearance: Option<Appearance>) {
 
 /// The window as a PNG: its title bar and toolbar with the content in them. Off screen there
 /// is nothing behind a sidebar for its material to work on, so a chosen row is drawn as a
-/// black bar; on screen it is the system's grey.
+/// black bar; on screen it is the system's grey. A glass button (`parts::raised`) has no
+/// material off screen either: it is drawn as its bare words, without its edge or tint. A
+/// picture is for layout and words; how a button looks is judged on the screen.
 pub fn png(window: &NSWindow) -> Option<Vec<u8>> {
     let content = window.contentView()?;
     // SAFETY: the content view is in a window, whose frame view is its superview.

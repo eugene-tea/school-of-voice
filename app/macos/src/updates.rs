@@ -96,12 +96,13 @@ pub fn offer_spec(release: &Release, install: Result<(), &Refusal>) -> AlertSpec
         buttons: vec![first.into(), "Later".into(), "Skip This Version".into()],
         cancel: Some(1),
         warning: false,
+        destructive: None,
         activate: true,
     }
 }
 
 fn told(title: String, text: String, warning: bool) -> AlertSpec {
-    AlertSpec { key: KEY, title, text, buttons: vec!["OK".into()], cancel: Some(0), warning, activate: true }
+    AlertSpec { key: KEY, title, text, buttons: vec!["OK".into()], cancel: Some(0), warning, destructive: None, activate: true }
 }
 
 /// The answer to a person who asked, when nothing is newer.
@@ -137,6 +138,7 @@ pub fn failed_spec(version: &str, why: &str) -> AlertSpec {
         buttons: vec!["Download".into(), "OK".into()],
         cancel: Some(1),
         warning: true,
+        destructive: None,
         activate: true,
     }
 }

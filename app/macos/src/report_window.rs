@@ -102,6 +102,8 @@ struct Views {
     action: Retained<NSButton>,
     /// What goes on about a newer version: its download, its wait for a recording to end.
     update: Retained<NSTextField>,
+    /// The hairline over the foot: the list ends at it, where it would look cut off.
+    foot_line: Retained<NSBox>,
 }
 
 struct State {
@@ -407,7 +409,7 @@ define_class!(
                 let word = match (&state.page.glossary, &state.page.words) {
                     (Some(glossary), _) => glossary.words().nth(at)?.word.clone(),
                     (None, Some(words)) => words.rows.get(at)?.word.clone(),
-                    (None, None) => return None,
+                    (None, None) => state.page.sections.iter().flat_map(|section| section.words.iter()).nth(at)?.clone(),
                 };
                 state.opened = Some(word);
                 state.player.stop();
@@ -559,10 +561,15 @@ define_class!(
             let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
             let Ok(tag) = usize::try_from(tag) else { return };
             let Some(app) = with_state(|state| state.page.unrecorded.get(tag / 2).cloned()).flatten() else { return };
-            let role = if tag % 2 == 1 { Some(Role::Never) } else { crate::settings_window::ask_role(self.mtm(), &app.name, false) };
-            if let Some(role) = role {
-                crate::app::choose_app(app.bundle_id, role);
+            if tag % 2 == 1 {
+                return crate::app::choose_app(app.bundle_id, Role::Never);
             }
+            let id = app.bundle_id;
+            crate::settings_window::ask_role(self.mtm(), window().as_deref(), "role-report", &app.name, false, move |role| {
+                if let Some(role) = role {
+                    crate::app::choose_app(id.clone(), role);
+                }
+            });
         }
 
         /// A button of the first report's setup: the tag is its step.
@@ -911,7 +918,8 @@ fn page_now(state: &State) -> Page {
         (_, Some(Row::FoundSentence(index)), _) => {
             let found = state.lists.found.as_ref().and_then(|found| found.sentences.get(index));
             let transcript = found.and_then(|found| state.db.as_ref()?.transcript(found.clip_id).ok().flatten());
-            found.map(|found| report_model::found_sentence_page(found, transcript.as_ref(), app_name, day_clock)).unwrap_or_default()
+            let query = state.lists.found.as_ref().map_or("", |found| found.query.as_str());
+            found.map(|found| report_model::found_sentence_page(found, query, transcript.as_ref(), app_name, day_clock)).unwrap_or_default()
         }
         (Some(report), Some(Row::Sound(index)), _) => report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language)).unwrap_or_default(),
         (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
@@ -1023,6 +1031,7 @@ fn show_foot() {
     let line = crate::updates::line(&crate::updates::state());
     views.update.setStringValue(&ns(&line));
     views.update.setHidden(line.is_empty());
+    views.foot_line.setHidden(views.foot.isHidden() && views.action.isHidden() && views.update.isHidden());
 }
 
 /// What goes on about a newer version changed: an open window says it.
@@ -1713,6 +1722,9 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     let update = text(mtm, "", 11.0, true);
     update.setSelectable(false);
     below.addArrangedSubview(&update);
+    let foot_line = NSBox::new(mtm);
+    foot_line.setBoxType(NSBoxType::Separator);
+    foot_line.setHidden(true);
 
     // A table gives itself the height of its rows and of the room it keeps round them,
     // whenever it lays them out. Held to a height by a constraint it takes its own back at
@@ -1728,7 +1740,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     anchors.addSubview(&head);
 
     let sidebar = NSView::new(mtm);
-    for view in [&**anchors as &NSView, &**list as &NSView, &**below as &NSView] {
+    for view in [&**anchors as &NSView, &**list as &NSView, &**foot_line as &NSView, &**below as &NSView] {
         view.setTranslatesAutoresizingMaskIntoConstraints(false);
         sidebar.addSubview(view);
     }
@@ -1742,7 +1754,11 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         list.topAnchor().constraintEqualToAnchor_constant(&anchors.bottomAnchor(), 8.0),
         list.leadingAnchor().constraintEqualToAnchor(&sidebar.leadingAnchor()),
         list.trailingAnchor().constraintEqualToAnchor(&sidebar.trailingAnchor()),
-        list.bottomAnchor().constraintEqualToAnchor_constant(&below.topAnchor(), -8.0),
+        list.bottomAnchor().constraintEqualToAnchor(&foot_line.topAnchor()),
+        foot_line.leadingAnchor().constraintEqualToAnchor_constant(&sidebar.leadingAnchor(), 16.0),
+        foot_line.trailingAnchor().constraintEqualToAnchor_constant(&sidebar.trailingAnchor(), -16.0),
+        foot_line.heightAnchor().constraintEqualToConstant(1.0),
+        below.topAnchor().constraintEqualToAnchor_constant(&foot_line.bottomAnchor(), 10.0),
         below.leadingAnchor().constraintEqualToAnchor_constant(&sidebar.leadingAnchor(), 16.0),
         below.trailingAnchor().constraintLessThanOrEqualToAnchor_constant(&sidebar.trailingAnchor(), -16.0),
         below.bottomAnchor().constraintEqualToAnchor_constant(&sidebar.bottomAnchor(), -14.0),
@@ -1826,7 +1842,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     // No wider than the widest sidebar and the page's column: beyond that there is nothing
     // to show but white. For the same reason it does not take the whole screen.
     let widest = SIDEBAR_WIDEST + COLUMN + 2.0 * MARGIN;
-    window.setContentSize(NSSize::new(960.0, 640.0));
+    window.setContentSize(NSSize::new(960.0, 720.0));
     window.setContentMinSize(NSSize::new(680.0, 420.0));
     window.setContentMaxSize(NSSize::new(widest, 10_000.0));
     window.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenNone);
@@ -1841,7 +1857,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     let (smallest, largest) = sov_core::settings::TEXT_SIZES;
     text_size.setEnabled_forSegment(settings.text_size > smallest, 0);
     text_size.setEnabled_forSegment(settings.text_size < largest, 1);
-    let views = Views { window: window.clone(), head, head_height, table, nav, text: text_size, search, page, foot, action, update };
+    let views = Views { window: window.clone(), head, head_height, table, nav, text: text_size, search, page, foot, action, update, foot_line };
     let state = State {
         paths,
         db,

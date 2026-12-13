@@ -325,7 +325,9 @@ pub(super) fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &L
         activate(&[chooser.widthAnchor().constraintEqualToConstant(24.0)]);
         Some(Retained::into_super(Retained::into_super(Retained::into_super(chooser))))
     } else if shown.marked {
-        symbol("bookmark.fill", Some("bookmarked")).map(|mark| {
+        symbol("bookmark.fill", None).map(|mark| {
+            // The row's words say it: one stop for VoiceOver, as for the dot of practice.
+            hide_from_voiceover(&mark);
             mark.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
             mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithScale(objc2_app_kit::NSImageSymbolScale::Small)));
             Retained::into_super(Retained::into_super(mark))
@@ -347,8 +349,14 @@ pub(super) fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &L
     };
     let mut edge = cell.trailingAnchor();
     let mut gap = -2.0;
+    if shown.marked {
+        let word = shown.speech.as_ref().map_or(&shown.title, |speech| &speech.spoken);
+        label.setAccessibilityLabel(Some(&ns(&format!("{word}, bookmarked"))));
+    }
     if let Some(speech) = &shown.speech {
-        label.setAccessibilityLabel(Some(&ns(&speech.spoken)));
+        if !shown.marked {
+            label.setAccessibilityLabel(Some(&ns(&speech.spoken)));
+        }
         let number = small(&speech.value, 11.0);
         constraints.extend([
             number.trailingAnchor().constraintEqualToAnchor_constant(&edge, gap),

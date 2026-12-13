@@ -32,7 +32,6 @@ where it stands and how to report a barrier.
   | ⌘F | Search |
   | ⌘[ and ⌘] | Back and forward |
   | ⌥⌘[ and ⌥⌘] | The earlier day and the later day |
-  | ⌘L | The longer list of the day's words, or the shorter |
   | ⌘E | Hear It |
   | ⌘R | Practice, and Stop |
   | ⌘D | Add or remove the bookmark |
@@ -47,7 +46,11 @@ where it stands and how to report a barrier.
 - **Voice Control.** A button is called by the words on it ("Click Practice").
 - **A newer version** is offered in the system's own alert, as a sheet on the window:
   VoiceOver reads its title and text, Return answers its first button and Escape is
-  **Later**.
+  **Later**. What Settings asks (what you do in an app, whether to clear the history) and
+  the choice of an app to add are sheets on its window in the same way, and Escape is
+  **Cancel**.
+- **A sound's page** lists your words with the sound as buttons, each of which opens the
+  word's page.
 - **Light and dark.** Every colour is one of the system's, so each window follows the
   appearance of the Mac.
 - **Increase Contrast.** The system's greys darken. A chart's numbers are in the colour of text in

@@ -22,13 +22,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSBackingStoreType, NSColor, NSDatePicker, NSDatePickerElementFlags,
-    NSDatePickerStyle, NSImage, NSModalResponseOK, NSOpenPanel, NSPopUpButton, NSScrollView, NSSwitch, NSTextField, NSToolbar,
+    NSApplication, NSBox, NSBoxType, NSBackingStoreType, NSColor, NSDatePicker, NSDatePickerElementFlags,
+    NSDatePickerStyle, NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSPopUpButton, NSScreen, NSScrollView, NSSwitch, NSTextField, NSToolbar,
     NSToolbarDelegate,
     NSToolbarDisplayMode, NSToolbarItem, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
 };
@@ -39,6 +40,7 @@ use objc2_foundation::{
 use sov_core::engine::ScorerKind;
 use sov_core::policy::Role;
 
+use crate::alert::AlertSpec;
 use crate::apps::AppRow;
 use sov_core::{Language, Scoring};
 use sov_core::settings::parse_clock;
@@ -495,8 +497,7 @@ pub fn copy_detail(drive: &Drive) -> (String, bool) {
 pub fn login_detail(login: &Login) -> (String, bool) {
     match login {
         Login::Off | Login::On => (
-            "macOS starts School of Voice when you log in, with no window, so that dictation is recorded \
-             without opening it first. It is listed in System Settings under Login Items."
+            "Starts with no window when you log in, so that dictation is recorded without opening it first."
                 .into(),
             false,
         ),
@@ -509,9 +510,8 @@ pub fn login_detail(login: &Login) -> (String, bool) {
 }
 
 /// What the row of the language says under its title.
-pub const LANGUAGE_DETAIL: &str = "The language you practise. Speech in any other language is recognised as such and left \
-     out: it is not written down or scored. Each language keeps its own history, and choosing another one \
-     loses nothing.";
+pub const LANGUAGE_DETAIL: &str =
+    "Speech in any other language is left out: it is not written down or scored. Each language keeps its own history.";
 
 /// The engines that score `language`, as the row of the scoring engine offers them.
 fn engines_for(language: Language) -> Vec<ScorerKind> {
@@ -531,13 +531,10 @@ fn scorer_words(scorer: ScorerKind) -> &'static str {
     match scorer {
         ScorerKind::OpenPronounce => {
             "Names the sound it heard in place of one it would not accept, and is strict about the ends of words. \
-             Each engine keeps its own scores: the clips still kept are scored by the one chosen at the next run, \
-             or with the Score button in the report."
+             Each engine keeps its own scores."
         }
         ScorerKind::Pronunciada => {
-            "Comes with the transcriber. Judges whether a listener would take each word and sound. Each engine \
-             keeps its own scores: the clips still kept are scored by the one chosen at the next run, or with \
-             the Score button in the report."
+            "Judges whether a listener would take each word and sound. Each engine keeps its own scores."
         }
     }
 }
@@ -589,7 +586,10 @@ pub fn app_detail(row: &AppRow, meetings: bool) -> String {
 
 /// The pane of the apps: the ones on this Mac that the capture knows or met, each with its
 /// switch, as System Settings lists apps under Privacy.
-fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> (Form, Vec<Retained<NSSwitch>>) {
+///
+/// The list is one form and what adds to it another: a long list scrolls, and the button
+/// that adds an app stays in sight under it.
+fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> (Form, Form, Vec<Retained<NSSwitch>>) {
     let mut form = Form::new(mtm, WIDTH);
     let mut switches = Vec::new();
     let mut rows = Vec::new();
@@ -599,9 +599,11 @@ fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarg
     for (index, app) in values.apps.iter().enumerate() {
         let switch = form::switch(mtm, app.is_on(), target, tag::APP + index as isize);
         switch.setEnabled(values.running);
+        // An app that is no longer on this Mac keeps its place in the column of pictures.
+        let icon = app.path.as_deref().map(crate::apps::icon).or_else(crate::apps::no_icon);
         let mut row = Row::new(&app.name, Some(view(&switch))).detail(app_detail(app, values.meetings));
-        if let Some(path) = &app.path {
-            row = row.icon(crate::apps::icon(path));
+        if let Some(icon) = icon {
+            row = row.icon(icon);
         }
         rows.push(row);
         switches.push(switch);
@@ -610,17 +612,18 @@ fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarg
         rows.push(Row::new("No app that School of Voice knows is on this Mac", None));
     }
     form.group(rows);
+    let mut foot = Form::under(mtm, WIDTH);
     let add = form::button(mtm, "Add App…", target, tag::ADD_APP);
     add.setEnabled(values.running);
-    form.group(vec![
+    foot.group(vec![
         Row::new("Another app", Some(view(&add)))
             .detail("An app that is not listed is not recorded: it may be a call."),
     ]);
-    form.footnote(
+    foot.footnote(
         "Dictation tools and the dictation of macOS are recorded in any app but one that is never recorded.",
         None,
     );
-    (form, switches)
+    (form, foot, switches)
 }
 
 const HEADPHONES_DETAIL: &str = "The sound goes there now. Turn this on for something worn on the ears that macOS \
@@ -823,7 +826,7 @@ fn clicked(tag: isize) {
         DispatchQueue::main().exec_async(move || select(pane, true));
         return;
     }
-    // After the click, outside every borrow: the questions run the event loop.
+    // After the click, outside every borrow: an answer changes what is shown.
     if tag == tag::ADD_APP {
         DispatchQueue::main().exec_async(|| {
             if let Some(mtm) = MainThreadMarker::new() {
@@ -843,10 +846,10 @@ fn clicked(tag: isize) {
     }
     let change = OPEN.with(|open| open.borrow().as_ref().and_then(|open| change_for(open, tag)));
     match change {
-        // After the click, outside every borrow: the question runs the event loop.
+        // After the click, outside every borrow: the answer changes what is shown.
         Some(Change::ClearHistory) => DispatchQueue::main().exec_async(|| {
-            if MainThreadMarker::new().is_some_and(confirm_clear) {
-                deliver(Change::ClearHistory);
+            if let Some(mtm) = MainThreadMarker::new() {
+                confirm_clear(mtm);
             }
         }),
         Some(change) => deliver(change),
@@ -854,44 +857,53 @@ fn clicked(tag: isize) {
     }
 }
 
-/// Asks before the history goes: it cannot be brought back.
 /// What the app's switch was turned to. Off is never. On is what the lists say of the app,
 /// where they have it recorded; for an app they do not know, or know as one for calls, the
 /// person says what they do in it, since that decides whether other people would be heard.
 fn toggle_app(mtm: MainThreadMarker, row: &AppRow, index: usize) {
-    let role = if row.is_on() {
-        Some(Role::Never)
-    } else {
-        match sov_core::policy::AppRules::own_role(&row.bundle_id) {
-            Some(Role::Never) => ask_role(mtm, &row.name, true),
-            Some(own) => Some(own),
-            None => ask_role(mtm, &row.name, false),
-        }
-    };
-    match role {
-        Some(role) => deliver(Change::App(row.bundle_id.clone(), role)),
+    let (id, was_on) = (row.bundle_id.clone(), row.is_on());
+    let settle = move |role: Option<Role>| match role {
+        Some(role) => deliver(Change::App(id.clone(), role)),
         // Nothing was chosen: the switch goes back to where it was.
         None => OPEN.with(|open| {
             if let Some(switch) = open.borrow().as_ref().and_then(|open| open.controls.apps.get(index).cloned()) {
-                form::set_switch(&switch, row.is_on());
+                form::set_switch(&switch, was_on);
             }
         }),
+    };
+    if was_on {
+        return settle(Some(Role::Never));
+    }
+    match sov_core::policy::AppRules::own_role(&row.bundle_id) {
+        Some(Role::Never) => ask_role(mtm, window().as_deref(), ROLE_KEY, &row.name, true, settle),
+        Some(own) => settle(Some(own)),
+        None => ask_role(mtm, window().as_deref(), ROLE_KEY, &row.name, false, settle),
     }
 }
 
-/// Asks what a person does in an app, which decides how it is recorded. `calls`: the app
-/// is one for calls, and can only be recorded as a meeting place.
-pub fn ask_role(mtm: MainThreadMarker, name: &str, calls: bool) -> Option<Role> {
-    let (message, text, answers) = role_question(name, calls);
-    let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str(&message));
-    alert.setInformativeText(&NSString::from_str(&text));
-    for (title, _) in &answers {
-        alert.addButtonWithTitle(&NSString::from_str(title));
-    }
-    alert.addButtonWithTitle(&NSString::from_str("Cancel"));
-    let pressed = usize::try_from(alert.runModal() - NSAlertFirstButtonReturn).ok()?;
-    answers.get(pressed).map(|(_, role)| *role)
+/// The Settings window, while it is open: what its questions are sheets on.
+fn window() -> Option<Retained<NSWindow>> {
+    OPEN.with(|open| open.borrow().as_ref().map(|open| open.window.clone()))
+}
+
+/// The key of this window's question about an app (`alert.rs`: one alert under a key).
+const ROLE_KEY: &str = "role";
+
+/// Asks what a person does in an app, which decides how it is recorded, in a sheet on
+/// `window`; `then` gets the answer, none for Cancel. `calls`: the app is one for calls,
+/// and can only be recorded as a meeting place.
+pub fn ask_role(mtm: MainThreadMarker, window: Option<&NSWindow>, key: &'static str, name: &str, calls: bool, then: impl Fn(Option<Role>) + 'static) {
+    let (spec, roles) = role_spec(key, name, calls);
+    crate::alert::present(mtm, spec, window, move |button| then(roles.get(button).copied()));
+}
+
+/// That question as an alert, and the role each of its buttons before Cancel stands for.
+pub fn role_spec(key: &'static str, name: &str, calls: bool) -> (AlertSpec, Vec<Role>) {
+    let (title, text, answers) = role_question(name, calls);
+    let mut buttons: Vec<String> = answers.iter().map(|(title, _)| (*title).to_owned()).collect();
+    buttons.push("Cancel".into());
+    let spec = AlertSpec { key, title, text, cancel: Some(buttons.len() - 1), buttons, warning: false, destructive: None, activate: true };
+    (spec, answers.into_iter().map(|(_, role)| role).collect())
 }
 
 /// The words of that question, and the role each answer stands for.
@@ -912,8 +924,10 @@ fn role_question(name: &str, calls: bool) -> (String, String, Vec<(&'static str,
     }
 }
 
-/// Has a person pick an app from the Mac to be recorded in, and asks what they do in it.
+/// Has a person pick an app from the Mac to be recorded in, in a sheet on the window, and
+/// then asks what they do in it.
 fn add_app(mtm: MainThreadMarker) {
+    let Some(window) = window() else { return };
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setCanChooseFiles(true);
     panel.setCanChooseDirectories(false);
@@ -921,33 +935,58 @@ fn add_app(mtm: MainThreadMarker) {
     panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str("/Applications"))));
     panel.setPrompt(Some(&NSString::from_str("Add")));
     panel.setMessage(Some(&NSString::from_str("Choose an app to be recorded in.")));
-    if panel.runModal() != NSModalResponseOK {
-        return;
-    }
-    let chosen = panel.URL().and_then(|url| url.path()).and_then(|path| crate::apps::at(std::path::Path::new(&path.to_string())));
-    let Some(app) = chosen else { return };
-    let calls = sov_core::policy::AppRules::own_role(&app.bundle_id) == Some(Role::Never);
-    if let Some(role) = ask_role(mtm, &app.name, calls) {
-        deliver(Change::App(app.bundle_id, role));
-    }
+    // AppKit keeps the handler, and with it the panel, until the sheet is gone.
+    let shown = panel.clone();
+    let chosen = RcBlock::new(move |answer: NSModalResponse| {
+        if answer != NSModalResponseOK {
+            return;
+        }
+        let app = shown.URL().and_then(|url| url.path()).and_then(|path| crate::apps::at(std::path::Path::new(&path.to_string())));
+        let Some(app) = app else { return };
+        // The question is the window's next sheet: asked once the panel has left it.
+        DispatchQueue::main().exec_async(move || {
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            let calls = sov_core::policy::AppRules::own_role(&app.bundle_id) == Some(Role::Never);
+            let id = app.bundle_id.clone();
+            ask_role(mtm, self::window().as_deref(), ROLE_KEY, &app.name, calls, move |role| {
+                if let Some(role) = role {
+                    deliver(Change::App(id.clone(), role));
+                }
+            });
+        });
+    });
+    panel.beginSheetModalForWindow_completionHandler(&window, &chosen);
 }
 
-fn confirm_clear(mtm: MainThreadMarker) -> bool {
+/// Asks before the history goes, in a sheet on the window: it cannot be brought back.
+fn confirm_clear(mtm: MainThreadMarker) {
     let copy = OPEN.with(|open| open.borrow().as_ref().is_some_and(|open| open.shown.copy));
-    let alert = NSAlert::new(mtm);
-    alert.setAlertStyle(NSAlertStyle::Warning);
-    alert.setMessageText(&NSString::from_str("Clear the history?"));
-    alert.setInformativeText(&NSString::from_str(if copy {
+    crate::alert::present(mtm, clear_spec(copy), window().as_deref(), |button| {
+        if button == 0 {
+            deliver(Change::ClearHistory);
+        }
+    });
+}
+
+/// That question as an alert. `copy`: a copy of the history is kept in iCloud Drive.
+pub fn clear_spec(copy: bool) -> AlertSpec {
+    let text = if copy {
         "Every word's days, the days' counts and the averages by sound are removed from this Mac, and the copy \
          from iCloud Drive. Another Mac that keeps a copy will bring its own back. This cannot be undone."
     } else {
         "Every word's days, the days' counts and the averages by sound are removed from this Mac. This cannot be \
          undone."
-    }));
-    let clear = alert.addButtonWithTitle(&NSString::from_str("Clear"));
-    clear.setHasDestructiveAction(true);
-    alert.addButtonWithTitle(&NSString::from_str("Cancel"));
-    alert.runModal() == NSAlertFirstButtonReturn
+    };
+    AlertSpec {
+        key: "clear-history",
+        title: "Clear the history?".into(),
+        text: text.into(),
+        buttons: vec!["Clear".into(), "Cancel".into()],
+        cancel: Some(1),
+        warning: true,
+        destructive: Some(0),
+        activate: true,
+    }
 }
 
 /// The first row of each pane while nothing can be changed.
@@ -983,8 +1022,8 @@ type General = (
 );
 
 /// Under the switch of the check for updates: what is asked, when, and what is not sent.
-const UPDATES_DETAIL: &str = "Opening the window asks GitHub whether a newer version is out, at most once a day, and \
-                              sends nothing about you. A newer version is installed only when you click Update.";
+const UPDATES_DETAIL: &str = "Asks GitHub when you open the window, at most once a day, and sends nothing about you. \
+                              Nothing is installed until you choose to.";
 
 fn scorer_index(scorer: ScorerKind, language: Language) -> usize {
     engines_for(language).iter().position(|kind| *kind == scorer).unwrap_or(0)
@@ -1013,9 +1052,8 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     }
     rows.extend([
         Row::new("Keep recordings for", Some(view(&retention))).detail(
-            "Clips, what was said in them, how each word scored and the recordings of your best tries are removed \
-             after this. A week unless you choose otherwise; three weeks is the longest. A shorter time takes \
-             effect within six hours.",
+            "Clips, what was said in them and how each word scored are removed after this. A shorter time \
+             takes effect within six hours.",
         ),
         // Showing a folder needs nothing of the capture service.
         Row::new("Recordings on this Mac", Some(view(&form::button(mtm, "Show in Finder", target, tag::RECORDINGS))))
@@ -1058,8 +1096,7 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
         Row::new("Show in the Dock", Some(view(&dock)))
             .detail("A click on the Dock icon opens the window. The menu bar item stays either way."),
         Row::new("Show Pause in the menu", Some(view(&pauses))).detail(
-            "The menu bar item offers to pause recording for an hour, until tomorrow, or until you resume. A \
-             pause can be ended there either way.",
+            "The menu bar item offers to pause recording for an hour, until tomorrow, or until you resume.",
         ),
         Row::new("Check for updates", Some(view(&updates))).detail(UPDATES_DETAIL),
     ]);
@@ -1158,11 +1195,11 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
     let (general_form, retention, nightly, language, scorer, [login, dock, pauses, updates]) = general(mtm, values, target);
     let (audio_form, microphone, meetings, headphones, now) = audio(mtm, values, target);
     let (progress_form, history, copy) = progress(mtm, values, target);
-    let (apps_form, apps) = apps_pane(mtm, values, target);
+    let (apps_form, apps_foot, apps) = apps_pane(mtm, values, target);
     let panes = vec![
-        pane(Pane::General, general_form),
+        scrolling(mtm, Pane::General, general_form, None, on_screen(mtm)),
         pane(Pane::Audio, audio_form),
-        scrolling(mtm, Pane::Apps, apps_form),
+        scrolling(mtm, Pane::Apps, apps_form, Some(apps_foot), TALLEST),
         pane(Pane::Progress, progress_form),
     ];
     let controls = Controls {
@@ -1171,22 +1208,66 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
     (panes, controls)
 }
 
-/// The tallest a pane is: a longer one scrolls, as a list of apps does in System Settings.
+/// The tallest a list is: a longer one scrolls, as a list of apps does in System Settings.
 const TALLEST: f64 = 560.0;
 
-/// A pane whose form scrolls when it is longer than [`TALLEST`].
-fn scrolling(mtm: MainThreadMarker, pane: Pane, form: Form) -> PaneView {
+/// The room between a list that scrolls and what stays under it.
+const UNDER_LIST: f64 = 12.0;
+
+/// The tallest a pane can be and still be whole on the screen, under the window's title
+/// and toolbar: a small display scrolls a pane that a large one shows whole.
+fn on_screen(mtm: MainThreadMarker) -> f64 {
+    const BARS: f64 = 110.0;
+    NSScreen::mainScreen(mtm).map_or(TALLEST, |screen| (screen.visibleFrame().size.height - BARS).max(TALLEST))
+}
+
+/// A pane of `form` with `foot` under it. Where the two are taller than `tallest` the
+/// form scrolls, and the foot stays in sight under a hairline.
+fn scrolling(mtm: MainThreadMarker, pane: Pane, form: Form, foot: Option<Form>, tallest: f64) -> PaneView {
     let (view, height) = form.finish();
-    if height <= TALLEST {
-        return PaneView { pane, view: view.into_super(), height };
+    let foot = foot.map(Form::finish);
+    let foot_height = foot.as_ref().map_or(0.0, |(_, height)| *height);
+    let (list, under) = scroll_split(height, foot_height, tallest);
+    let whole = form::FlippedView::new(mtm, NSSize::new(WIDTH, under + foot_height));
+    if list < height {
+        let scroll = NSScrollView::new(mtm);
+        scroll.setHasVerticalScroller(true);
+        scroll.setAutohidesScrollers(true);
+        scroll.setDrawsBackground(false);
+        scroll.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, list)));
+        scroll.setDocumentView(Some(&view));
+        whole.addSubview(&scroll);
+        if foot.is_some() {
+            let line = NSBox::new(mtm);
+            line.setBoxType(NSBoxType::Separator);
+            line.setFrame(NSRect::new(NSPoint::new(0.0, list), NSSize::new(WIDTH, 1.0)));
+            whole.addSubview(&line);
+        }
+    } else {
+        whole.addSubview(&view);
     }
-    let scroll = NSScrollView::new(mtm);
-    scroll.setHasVerticalScroller(true);
-    scroll.setAutohidesScrollers(true);
-    scroll.setDrawsBackground(false);
-    scroll.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, TALLEST)));
-    scroll.setDocumentView(Some(&view));
-    PaneView { pane, view: Retained::into_super(scroll), height: TALLEST }
+    if let Some((foot, _)) = &foot {
+        foot.setFrameOrigin(NSPoint::new(0.0, under));
+        whole.addSubview(foot);
+    }
+    PaneView { pane, view: whole.into_super(), height: under + foot_height }
+}
+
+/// How a form `height` tall and a foot `foot` tall share a pane no taller than `tallest`:
+/// how tall the form's part is (less than the form when it scrolls), and where the foot
+/// starts. A form that fits has the foot as its next group.
+fn scroll_split(height: f64, foot: f64, tallest: f64) -> (f64, f64) {
+    if foot == 0.0 {
+        let list = height.min(tallest);
+        return (list, list);
+    }
+    let joined = height - form::BOTTOM + form::GROUP_GAP;
+    if joined + foot <= tallest {
+        (height, joined)
+    } else {
+        let list = tallest - foot - UNDER_LIST;
+        (list, list + UNDER_LIST)
+    }
 }
 
 /// Opens the window (or brings it to the front) with `values`; each change a person makes
@@ -1592,6 +1673,31 @@ mod tests {
         assert_eq!(values.output, Some(Output { name: "Display".into(), headphones: true }));
         assert_eq!(SettingsValues::new(&settings, true, Vec::new(), None, Outside::default()).output, None);
         assert_eq!((values.dock, values.pauses, values.history, values.copy), (false, true, true, false));
+    }
+
+    #[test]
+    fn a_long_list_scrolls_and_what_adds_to_it_stays_under_it() {
+        // Alone, a form is as tall as it is, up to the tallest.
+        assert_eq!(scroll_split(300.0, 0.0, 560.0), (300.0, 300.0));
+        assert_eq!(scroll_split(900.0, 0.0, 560.0), (560.0, 560.0));
+        // A foot that fits is the form's next group: the form's room at the bottom is the gap between groups.
+        assert_eq!(scroll_split(300.0, 100.0, 560.0), (300.0, 300.0 - form::BOTTOM + form::GROUP_GAP));
+        // One that does not fit keeps its place at the bottom, and the form scrolls in what is left.
+        let (list, under) = scroll_split(900.0, 100.0, 560.0);
+        assert_eq!((list, under, under + 100.0), (448.0, 460.0, 560.0));
+    }
+
+    #[test]
+    fn the_questions_of_settings_are_alerts_with_a_way_out() {
+        let (spec, roles) = role_spec("role", "ChatGPT", false);
+        assert_eq!(spec.buttons, ["I Dictate in It", "I Talk with Others", "Cancel"]);
+        assert_eq!((spec.cancel, roles), (Some(2), vec![Role::Dictation, Role::Meeting]));
+        let (spec, roles) = role_spec("role", "FaceTime", true);
+        assert_eq!((spec.buttons.len(), spec.cancel, roles), (2, Some(1), vec![Role::Meeting]));
+        // Clearing is marked as what cannot be undone, and Escape leaves the history alone.
+        let clear = clear_spec(false);
+        assert_eq!((clear.destructive, clear.cancel, clear.warning), (Some(0), Some(1), true));
+        assert!(clear_spec(true).text.contains("iCloud Drive") && !clear.text.contains("iCloud Drive"));
     }
 
     #[test]

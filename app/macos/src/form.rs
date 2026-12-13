@@ -222,9 +222,9 @@ const PAD_Y: f64 = 9.0;
 /// A row's least height: a one-line title with a switch.
 const ROW_MIN: f64 = 40.0;
 /// Space after a group.
-const GROUP_GAP: f64 = 14.0;
+pub const GROUP_GAP: f64 = 14.0;
 /// Space under the last thing; a group's own gap gives way to it.
-const BOTTOM: f64 = 20.0;
+pub const BOTTOM: f64 = 20.0;
 /// Space between trailing controls, and between the text and the first of them.
 const GAP: f64 = 8.0;
 /// The narrowest text column.
@@ -313,6 +313,11 @@ impl Form {
     /// An empty form `width` wide.
     pub fn new(mtm: MainThreadMarker, width: f64) -> Self {
         Self { mtm, width, view: FlippedView::new(mtm, NSSize::new(width, 10.0)), y: 20.0, trailing_gap: 0.0 }
+    }
+
+    /// An empty form that goes right under another view, with no room of its own on top.
+    pub fn under(mtm: MainThreadMarker, width: f64) -> Self {
+        Self { y: 0.0, ..Self::new(mtm, width) }
     }
 
     /// The content width inside the margins.

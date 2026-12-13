@@ -101,6 +101,8 @@ pub struct AlertSpec {
     pub buttons: Vec<String>,
     /// The button Escape answers, if any.
     pub cancel: Option<usize>,
+    /// The button that takes something away for good, if any: macOS marks it.
+    pub destructive: Option<usize>,
     /// A warning (caution icon) instead of an informational alert.
     pub warning: bool,
     /// Activate the app (the person asked); false shows it above other windows without
@@ -119,6 +121,9 @@ fn make(mtm: MainThreadMarker, spec: &AlertSpec) -> (Retained<NSAlert>, u64) {
         let b = alert.addButtonWithTitle(&NSString::from_str(title));
         if spec.cancel == Some(i) {
             b.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+        }
+        if spec.destructive == Some(i) {
+            b.setHasDestructiveAction(true);
         }
     }
     // Never brought back by macOS's reopen at login.

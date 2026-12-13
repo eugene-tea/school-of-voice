@@ -245,18 +245,20 @@ pub(super) fn sounds_line(mtm: MainThreadMarker, text: &str, marks: &[(usize, us
 /// the rest stands back in grey, as what was said around it.
 pub(super) fn sentence_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>, line: Option<(usize, usize)>, size: f64) -> Retained<NSTextField> {
     let label = prose(mtm, text, size, true);
-    let Some((start, length)) = mark else { return label };
+    if mark.is_none() && line.is_none() {
+        return label;
+    }
     let size = size * SCALE.get();
     let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
     let whole = NSRange::new(0, string.length());
-    if start + length > whole.length {
-        return label;
-    }
+    let mark = mark.filter(|(start, length)| start + length <= whole.length);
     // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
     // and the ranges are inside the string.
     unsafe {
         string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, true), whole);
-        string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightBold, true), NSRange::new(start, length));
+        if let Some((start, length)) = mark {
+            string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightBold, true), NSRange::new(start, length));
+        }
         if let Some((from, long)) = line.filter(|(from, long)| from + long <= whole.length && *long < whole.length) {
             let grey = NSColor::secondaryLabelColor();
             string.addAttribute_value_range(NSForegroundColorAttributeName, &grey, NSRange::new(0, from));

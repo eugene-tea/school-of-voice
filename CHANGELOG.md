@@ -69,7 +69,11 @@ work.
   by the button that started it. Practice is never counted in your
   speech.
 - **Search** among the words scored and in what was written down of your speech, **back
-  and forward** along the pages visited, and **smaller and larger text**.
+  and forward** along the pages visited, and **smaller and larger text**. A sentence that
+  was found is shown with what you looked for heavier in it, between the sentence before
+  it and the one after, which stand back in grey.
+- **A sound's page** says how the sound is made and lists your words with it, each of
+  which opens its page.
 - **Bookmarks**, a page of the words to keep an eye on: a glossary under their first
   letters, each word with how often it came out right in your speech, or one list by that
   number, lowest or highest first.
@@ -112,16 +116,17 @@ work.
   had the microphone and was not recorded is listed too, with how often. Turning on an app
   the list does not know asks whether you dictate in it or talk with other people, and in
   the second case only your own voice is recorded, on headphones. **Add App…** takes any
-  app on the Mac.
+  app on the Mac, and stays in sight under the list however long that is. What Settings
+  asks is asked in a sheet on its window.
 - **A week, three at most.** Clips, transcripts, scores and the recordings of best tries
   are deleted after 7 days; Settings can shorten that, or lengthen it to two or three
   weeks. The data folder is kept out of backups.
 - **No recording leaves the Mac.** The app goes online only to download the engines, when
-  asked, and does not look for updates. The one thing that can leave is the copy of the
+  asked, and to ask GitHub whether a newer version is out. The one thing that can leave is the copy of the
   history, numbers and words, and only into your own iCloud Drive.
 - **Keyboard and VoiceOver.** The report window's commands are in the menus (⌘F to search,
-  ⌘[ and ⌘] back and forward, ⌥⌘[ and ⌥⌘] the earlier and the later day, ⌘L the longer
-  list, ⌘E Hear It, ⌘R Practice, ⌘D the bookmark, ⌘+ and ⌘- the size of the text).
+  ⌘[ and ⌘] back and forward, ⌥⌘[ and ⌥⌘] the earlier and the later day,
+  ⌘E Hear It, ⌘R Practice, ⌘D the bookmark, ⌘+ and ⌘- the size of the text).
   Buttons, charts and the numbers of the Summary have names for VoiceOver, and the result
   of a practice try is spoken. The windows follow light and dark, Increase Contrast and
   Reduce Motion. [Accessibility](.github/ACCESSIBILITY.md) says what does not work yet.

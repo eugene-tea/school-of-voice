@@ -74,8 +74,9 @@ Looking closer:
                                      (general, audio, apps, progress)
   school-of-voice about FILE [--dark|--light]
                                      draw the About panel into FILE (PNG)
-  school-of-voice alert FILE update|download|newest|unreachable|failed [--dark|--light]
-                                     draw an alert about updates into FILE (PNG)
+  school-of-voice alert FILE update|download|newest|unreachable|failed|role|clear [--dark|--light]
+                                     draw an alert into FILE (PNG): one about updates, or
+                                     one of the two questions Settings asks
   school-of-voice voiceover report [ROW [QUERY]] | settings [PANE] | about
                                      what a window hands to VoiceOver: each thing it stops on,
                                      with its kind, its name and what it holds; a control
@@ -811,14 +812,18 @@ fn about_panel(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWind
 /// An alert about updates, built and not shown.
 fn alert_window(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWindow>, String> {
     let [which] = args else { return Err(ALERTS.into()) };
-    let spec = crate::updates::example(which).ok_or(ALERTS)?;
+    let spec = match which.as_str() {
+        "role" => crate::settings_window::role_spec("role", "ChatGPT", false).0,
+        "clear" => crate::settings_window::clear_spec(false),
+        which => crate::updates::example(which).ok_or(ALERTS)?,
+    };
     Ok(crate::alert::prepared(mtm, spec))
 }
 
-const ALERTS: &str = "which alert: update, download, newest, unreachable or failed";
+const ALERTS: &str = "which alert: update, download, newest, unreachable, failed, role or clear";
 
 fn alert(args: &[String]) -> Outcome {
-    draw(args, "alert FILE update|download|newest|unreachable|failed [--dark|--light]", alert_window)
+    draw(args, "alert FILE update|download|newest|unreachable|failed|role|clear [--dark|--light]", alert_window)
 }
 
 fn about(args: &[String]) -> Outcome {

@@ -246,8 +246,8 @@ pub struct Move {
 
 /// A row's height in points.
 pub const MOVE_HEIGHT: f64 = 22.0;
-/// Room at the line's two ends: half of what "100" takes, written under its end.
-const MOVE_PAD: f64 = 12.0;
+/// Room at the line's two ends: half of what "100%" takes, written under its end.
+const MOVE_PAD: f64 = 14.0;
 
 /// Where `value` is along a row `width` points wide.
 pub fn move_x(value: f64, width: f64) -> f64 {
@@ -300,7 +300,7 @@ fn draw_move(of: &Move, width: f64, height: f64) {
     let middle = (height / 2.0).round() + 0.5;
     let grey = NSColor::secondaryLabelColor();
     if of.scale {
-        for (value, text) in [(0.0, "0"), (0.5, "50"), (1.0, "100")] {
+        for (value, text) in [(0.0, "0%"), (0.5, "50%"), (1.0, "100%")] {
             let text = label(text, &grey);
             let size = text.size();
             text.drawAtPoint(NSPoint::new(move_x(value, width) - size.width / 2.0, height - size.height));
@@ -406,17 +406,38 @@ fn draw(chart: &Chart, width: f64, height: f64) {
     right_of_scale(&written(chart.high), y);
     right_of_scale(&written(chart.low), y + h);
 
+    // With few bars each bar's value is written over it. Where they stand is worked out
+    // before the level's line is drawn, which leaves room for a value it would run through.
+    let mut over: Vec<(NSRect, Retained<NSAttributedString>)> = Vec::new();
+    if chart.values.len() <= WRITTEN {
+        for (slot, ((middle, top), value)) in plot.points.iter().zip(&chart.values).enumerate() {
+            let (Some(top), Some(value)) = (*top, *value) else { continue };
+            let said = chart.written.get(slot).cloned().flatten().unwrap_or_else(|| written(value));
+            let text = label(&said, &NSColor::labelColor());
+            let size = text.size();
+            let at = NSPoint::new(middle - size.width / 2.0, (top - size.height - 2.0).max(0.0));
+            over.push((NSRect::new(at, size), text));
+        }
+    }
+
     // The level to reach: a dashed line, and its number where the scale's are.
     if let (Some(mark_y), Some(mark)) = (plot.mark_y, chart.mark) {
-        let line = NSBezierPath::bezierPath();
-        line.moveToPoint(NSPoint::new(x, mark_y.round() + 0.5));
-        line.lineToPoint(NSPoint::new(x + w, mark_y.round() + 0.5));
-        line.setLineWidth(1.0);
-        let dash = [3.0, 3.0];
-        // SAFETY: the pattern lives through the call and its length is given.
-        unsafe { line.setLineDash_count_phase(dash.as_ptr(), dash.len() as isize, 0.0) };
+        let crossed: Vec<(f64, f64)> = over
+            .iter()
+            .filter(|(rect, _)| mark_y >= rect.origin.y - 1.0 && mark_y <= rect.origin.y + rect.size.height + 1.0)
+            .map(|(rect, _)| (rect.origin.x - 3.0, rect.origin.x + rect.size.width + 3.0))
+            .collect();
         NSColor::secondaryLabelColor().set();
-        line.stroke();
+        for (from, to) in stretches(x, x + w, &crossed) {
+            let line = NSBezierPath::bezierPath();
+            line.moveToPoint(NSPoint::new(from, mark_y.round() + 0.5));
+            line.lineToPoint(NSPoint::new(to, mark_y.round() + 0.5));
+            line.setLineWidth(1.0);
+            let dash = [3.0, 3.0];
+            // SAFETY: the pattern lives through the call and its length is given.
+            unsafe { line.setLineDash_count_phase(dash.as_ptr(), dash.len() as isize, 0.0) };
+            line.stroke();
+        }
         // Not on top of an end of the scale.
         if (mark_y - y).abs() > 11.0 && (mark_y - (y + h)).abs() > 11.0 {
             right_of_scale(&written(mark), mark_y);
@@ -453,27 +474,49 @@ fn draw(chart: &Chart, width: f64, height: f64) {
         }
     }
 
-    // The names of the slots, each under the middle of its slot, and with few bars each
-    // bar's value over it.
+    // The names of the slots, each under the middle of its slot, and the values over the
+    // bars.
     for (slot, name) in &chart.ticks {
         let Some((middle, _)) = plot.points.get(*slot) else { continue };
         let name = label(name, &grey);
         name.drawAtPoint(NSPoint::new(middle - name.size().width / 2.0, names_at));
     }
-    if chart.values.len() <= WRITTEN {
-        for (slot, ((middle, top), value)) in plot.points.iter().zip(&chart.values).enumerate() {
-            let (Some(top), Some(value)) = (*top, *value) else { continue };
-            let over = chart.written.get(slot).cloned().flatten().unwrap_or_else(|| written(value));
-            let text = label(&over, &NSColor::labelColor());
-            let size = text.size();
-            text.drawAtPoint(NSPoint::new(middle - size.width / 2.0, (top - size.height - 2.0).max(0.0)));
+    for (rect, text) in &over {
+        text.drawAtPoint(rect.origin);
+    }
+}
+
+/// What is left of a line from `from` to `to` once the stretches in `out` are taken out
+/// of it, from left to right.
+fn stretches(from: f64, to: f64, out: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = out.to_vec();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut left = Vec::new();
+    let mut at = from;
+    for (start, end) in out {
+        if start > at {
+            left.push((at, start.min(to)));
+        }
+        at = at.max(end);
+        if at >= to {
+            return left;
         }
     }
+    left.push((at, to));
+    left
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_leaves_room_for_what_it_would_run_through() {
+        assert_eq!(stretches(0.0, 100.0, &[]), vec![(0.0, 100.0)]);
+        assert_eq!(stretches(0.0, 100.0, &[(60.0, 70.0), (20.0, 30.0)]), vec![(0.0, 20.0), (30.0, 60.0), (70.0, 100.0)]);
+        // Two that meet are one gap, and one at an end leaves nothing past it.
+        assert_eq!(stretches(0.0, 100.0, &[(20.0, 30.0), (25.0, 40.0), (95.0, 120.0)]), vec![(0.0, 20.0), (40.0, 95.0)]);
+    }
 
     #[test]
     fn a_click_anywhere_in_a_bars_column_is_a_click_on_the_bar() {
@@ -546,8 +589,8 @@ mod tests {
 
     #[test]
     fn a_word_is_placed_along_its_row_and_never_off_it() {
-        assert_eq!((move_x(0.0, 224.0), move_x(0.5, 224.0), move_x(1.0, 224.0)), (12.0, 112.0, 212.0));
-        assert_eq!((move_x(-0.2, 224.0), move_x(1.4, 224.0)), (12.0, 212.0));
+        assert_eq!((move_x(0.0, 224.0), move_x(0.5, 224.0), move_x(1.0, 224.0)), (14.0, 112.0, 210.0));
+        assert_eq!((move_x(-0.2, 224.0), move_x(1.4, 224.0)), (14.0, 210.0));
     }
 
     #[test]

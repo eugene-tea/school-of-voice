@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use objc2::rc::Retained;
-use objc2_app_kit::{NSImage, NSWorkspace};
+use objc2_app_kit::{NSColor, NSImage, NSImageSymbolConfiguration, NSWorkspace};
 use objc2_foundation::{NSBundle, NSNumber, NSString};
 use sov_core::paths::local_date;
 use sov_core::policy::{AppRules, Role};
@@ -182,6 +182,14 @@ fn entries(folder: &Path) -> Vec<PathBuf> {
 /// The icon of the app at `path`, as the Finder shows it.
 pub fn icon(path: &str) -> Retained<NSImage> {
     NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path))
+}
+
+/// What stands in a list of apps for one that is not on this Mac: an empty outline, in
+/// the grey of what is not there.
+pub fn no_icon() -> Option<Retained<NSImage>> {
+    let outline = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str("app.dashed"), None)?;
+    let grey = NSImageSymbolConfiguration::configurationWithHierarchicalColor(&NSColor::tertiaryLabelColor());
+    outline.imageWithSymbolConfiguration(&grey)
 }
 
 #[cfg(test)]

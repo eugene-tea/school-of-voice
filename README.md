@@ -280,7 +280,7 @@ three panes.
 ## Keyboard and accessibility
 
 The report window works from the keyboard: ⌘F searches, ⌘[ and ⌘] go back and forward, ⌥⌘[
-and ⌥⌘] go to the earlier and the later day, ⌘L lengthens or shortens the day's list, ⌘E is
+and ⌥⌘] go to the earlier and the later day, ⌘E is
 Hear It, ⌘R is Practice, ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- change the
 size of the text. With the app in the Dock the same commands are in its menus. The other
 buttons (Hear Yourself, the tries, a sentence's play button) are standard ones, reached

@@ -55,7 +55,7 @@ cargo run -p school-of-voice -- mic
 | `window FILE [ROW [QUERY]] [--dark\|--light]` | Draws the report window into `FILE` as a PNG without showing it, on row `ROW` of its list, with `QUERY` searched for, in the appearance named (the Mac's own when none is). The picture holds a person's own words: keep it out of the repository. |
 | `settings FILE [PANE] [--dark\|--light]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general`, `audio` or `progress`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
 | `about FILE [--dark\|--light]` | Draws the About panel into `FILE` as a PNG. Outside a bundle it shows the crate's version and a plain icon. |
-| `alert FILE update\|download\|newest\|unreachable\|failed [--dark\|--light]` | Draws one of the alerts about updates into `FILE` as a PNG, with a made-up newer version. In the app each is a sheet on the window. |
+| `alert FILE update\|download\|newest\|unreachable\|failed\|role\|clear [--dark\|--light]` | Draws an alert into `FILE` as a PNG: one of those about updates, with a made-up newer version, or one of the two questions Settings asks (what a person does in an app, whether to clear the history). In the app each is a sheet on its window. |
 | `voiceover report [ROW [QUERY]]`, `voiceover settings [PANE]`, `voiceover about` | Prints what the window hands to VoiceOver, a line for each thing it stops on: the kind, the name in double quotes, what it holds in single quotes, the help in brackets. A control without a name is marked `NO NAME` and the command fails. Run it after a change to a window. The output holds a person's own words. |
 
 ## Environment
@@ -228,7 +228,7 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
       pause inside the sentence does not end it, and the result opens under the sentence:
       how the word came out, against how it came out in speech, and the line again with
       the word heavier and the other weak words underlined. Of a stretch of several
-      sentences only the one around the word is in black and asked for. The day gets its
+      sentences only the one around the word is asked for, and the rest is dimmed. The day gets its
       practice dot in the chart; the word's rating and best try do not change.
       `score-line FILE WORD LINE` does the same on a recording.
 - [ ] With an engine chosen that is not installed, Settings shows a row under it with

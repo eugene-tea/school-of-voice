@@ -132,13 +132,16 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
     // and the sentences it was said in, comes under that; how its sound is made is read
     // once, and is last.
     if let Some(history) = &page.history {
-        section_part(&column, history);
+        section_part(&column, history, 0);
     }
     if page.practice.is_some() {
         say_part(&column, shown);
     }
+    // A word a part lists is opened by its place among all that the parts list.
+    let mut listed = 0;
     for section in &page.sections {
-        section_part(&column, section);
+        section_part(&column, section, listed);
+        listed += section.words.len();
     }
     if !page.unrecorded.is_empty() {
         unrecorded_part(&column, &page.unrecorded);
@@ -638,7 +641,7 @@ fn say_part(column: &Column, shown: &Shown) {
     let partly = page.sentences.iter().any(|sentence| sentence.line.is_some_and(|line| line != (0, sentence.text.encode_utf16().count())));
     let mut note = "Press a microphone and say the line beside it. A try is practice: it is not counted in your speech.".to_owned();
     if partly {
-        note.push_str(" Of a long stretch, the part in black is the one to say.");
+        note.push_str(" Of a long stretch, say only the part that is not dimmed.");
     }
     column.add(&text(mtm, &note, 11.0, true), 10.0);
 
@@ -775,8 +778,10 @@ fn try_views(mtm: MainThreadMarker, outcome: &Outcome, page: Option<&Page>) -> R
     column_of(mtm, &views)
 }
 
-/// A headed part of the page: the name of what it is about, a chart, and its text.
-fn section_part(column: &Column, section: &Section) {
+/// A headed part of the page: the name of what it is about, a chart, its text, and the
+/// words it lists, each a button that opens the word's page. `first` is the place of its
+/// first word among all the words the page's parts list.
+fn section_part(column: &Column, section: &Section, first: usize) {
     let mtm = column.mtm;
     column.part(&section.heading);
     if let Some(lead) = &section.lead {
@@ -797,6 +802,17 @@ fn section_part(column: &Column, section: &Section) {
     if !section.text.is_empty() {
         column.add(&prose(mtm, &section.text, 16.0, false), 10.0);
     }
+    let words: Vec<report_model::GlossaryWord> = section
+        .words
+        .iter()
+        .map(|word| report_model::GlossaryWord { word: word.clone(), score: None, grade: None, spoken: word.clone() })
+        .collect();
+    for (line, words) in words.chunks(glossary_columns()).enumerate() {
+        column.add_wide(&glossary_line(mtm, column.controller, words, first + line * glossary_columns()), 6.0);
+    }
+    if !words.is_empty() {
+        column.space(4.0);
+    }
 }
 
 /// Where the word was said: each sentence with the button that plays it.
@@ -813,7 +829,7 @@ fn sentences_part(column: &Column, sentences: &[Sentence]) {
         words.setAlignment(NSLayoutAttribute::Leading);
         words.setSpacing(3.0);
         // A person's own sentence, set as a dictionary sets its examples.
-        words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, None, 16.0));
+        words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, sentence.line, 16.0));
         words.addArrangedSubview(&text(mtm, &sentence.source, 11.0, true));
         column.add(&row_of(mtm, &[&**play as &NSView, &**words as &NSView], 10.0, NSLayoutAttribute::Top), 14.0);
     }
