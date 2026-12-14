@@ -464,8 +464,12 @@ clip that has scores and no rating is scored once more at the next run, for its 
 
 `trend.rs` lays the days out as a UI shows them: a day by its hours, a week or a month by
 its days, a year by its months, each with the rating of the whole stretch, and whether
-there is an earlier and a later stretch to go to. A week begins on the day the UI says
-weeks begin on. `Scoring::grade` says where a rating stands between poor (thirty points
+there is an earlier and a later stretch to go to. A stretch is counted back from the day
+it ends with and is not cut by the calendar (`trend::period`): seven days, a month from the
+day after the same day a month before, twelve whole months. Cut by the calendar, each
+would begin again with a single day in it, and its words would be held against a whole
+stretch before. A month up to a month's last day is the calendar's month, which is what a
+bar of a year opens. `Scoring::grade` says where a rating stands between poor (thirty points
 under a fluent voice) and fluent, which a UI turns into a colour.
 
 The nightly run writes a day's speech when it saves the day (`report::save_day`); doing a
@@ -644,10 +648,11 @@ the one to work on marked, how that sound is made, and the sentences it was said
   to the stretch before and after, the stretch's rating set large, and bars on one scale
   whatever the stretch (forty points under a fluent voice to 100), coloured by
   `ScorerKind::grade` from the system's red through orange and yellow to its green, with a
-  dashed line at a fluent voice. The span is a setting; a day by the hour opens on the
-  newest day that has a rating, since today's speech is rated tonight. A bar with a rating
+  dashed line at a fluent voice. The span is a setting; a stretch opens ending with the
+  newest day that has a rating, since today's speech is rated tonight, and is called by
+  its first and last day unless it is a month or a year of the calendar. A bar with a rating
   is the way into the stretch it stands for (`trend::inside`: a month of a year, the week
-  a day of a month is in, a day of a week); the whole of its column takes the click
+  up to a day of a month, a day of a week); the whole of its column takes the click
   (`chart::slot_at`), and the pointer is a hand over it. It does what the choice of span
   and the steps to the period do, which is how the keyboard and VoiceOver get there. Then the words of the
   same stretch (`trend::words`, worded by `report_model::words_part`): every word of the

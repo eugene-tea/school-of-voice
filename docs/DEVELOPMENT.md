@@ -242,7 +242,8 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
       foot offers Install or to score the clips that wait, and the next practice try
       carries the other engine's name.
 - [ ] **Summary**, at the top of the sidebar: the chart of speech changes with Day, Week,
-      Month and Year and goes to the stretch before and after, and **Your words** under it
+      Month and Year, each ending with the newest day that has a score whatever day of
+      the week or the month it is, and goes to the stretch before and after, and **Your words** under it
       follows: the words said in that stretch, each with its arrow or its ring, a dot
       after the ones practised in it. **Changed Most** puts the furthest moved first,
       **Show 20 More** lengthens the list. A row is lit under the pointer; a click

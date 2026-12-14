@@ -574,8 +574,8 @@ pub struct Speech {
     /// opens nothing, and the arrows go to the day before and the day after among the days
     /// that have a page.
     pub fixed: bool,
-    /// For each bar, the narrower stretch a click on it opens: how much time, and a day in
-    /// it. None for a bar with nothing rated, and for the hours of a day.
+    /// For each bar, the narrower stretch a click on it opens: how much time, and the day
+    /// it ends with. None for a bar with nothing rated, and for the hours of a day.
     pub opens: Vec<Option<(Span, NaiveDate)>>,
 }
 
@@ -601,20 +601,21 @@ fn thousands(n: u32) -> String {
     out
 }
 
-/// The stretch a trend covers, as a person writes it.
+/// The stretch a trend covers, as a person writes it. A month or a year that is the
+/// calendar's own is called by its name: a month lies within one of the calendar's only
+/// when it is that month, and twelve months within one year only when they are that year
+/// (`trend::period`). Any other stretch is called by its first and last day or month.
 fn period_name(trend: &Trend) -> String {
     let (Some(start), Some(end)) = (parse_day(&trend.start), parse_day(&trend.end)) else { return trend.start.clone() };
+    let same = |part: &str| start.format(part).to_string() == end.format(part).to_string();
     match trend.span {
         Span::Day => start.format("%A, %-d %B %Y").to_string(),
-        Span::Week if start.format("%Y-%m").to_string() == end.format("%Y-%m").to_string() => {
-            format!("{} – {}", start.format("%-d"), end.format("%-d %B %Y"))
-        }
-        Span::Week if start.format("%Y").to_string() == end.format("%Y").to_string() => {
-            format!("{} – {}", start.format("%-d %B"), end.format("%-d %B %Y"))
-        }
-        Span::Week => format!("{} – {}", start.format("%-d %B %Y"), end.format("%-d %B %Y")),
-        Span::Month => start.format("%B %Y").to_string(),
-        Span::Year => start.format("%Y").to_string(),
+        Span::Month if same("%Y-%m") => start.format("%B %Y").to_string(),
+        Span::Year if same("%Y") => start.format("%Y").to_string(),
+        Span::Year => format!("{} – {}", start.format("%B %Y"), end.format("%B %Y")),
+        Span::Week | Span::Month if same("%Y-%m") => format!("{} – {}", start.format("%-d"), end.format("%-d %B %Y")),
+        Span::Week | Span::Month if same("%Y") => format!("{} – {}", start.format("%-d %B"), end.format("%-d %B %Y")),
+        Span::Week | Span::Month => format!("{} – {}", start.format("%-d %B %Y"), end.format("%-d %B %Y")),
     }
 }
 
@@ -643,13 +644,24 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
             .enumerate()
             .filter_map(|(index, bar)| Some((index, parse_day(&bar.key)?.format("%a").to_string())))
             .collect(),
-        Span::Month => trend
-            .bars
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| index.is_multiple_of(7))
-            .filter_map(|(index, bar)| Some((index, parse_day(&bar.key)?.format("%-d").to_string())))
-            .collect(),
+        Span::Month => {
+            // A month that runs from one of the calendar's into the next says which at the
+            // first day marked of each: "15 Nov", "22", "29", "6 Dec", "13".
+            let crosses = trend.start.get(..7) != trend.end.get(..7);
+            let mut named = None;
+            trend
+                .bars
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| index.is_multiple_of(7))
+                .filter_map(|(index, bar)| {
+                    let day = parse_day(&bar.key)?;
+                    let month = day.format("%m").to_string();
+                    let new = crosses && named.replace(month.clone()) != Some(month);
+                    Some((index, day.format(if new { "%-d %b" } else { "%-d" }).to_string()))
+                })
+                .collect()
+        }
         Span::Year => trend
             .bars
             .iter()
@@ -1071,11 +1083,11 @@ pub fn spot_of(page: &Page, asked: &Asked) -> Option<Spot> {
     }
 }
 
-/// The day a chart of a day by the hour opens on: the newest one up to `anchor` that has a
+/// The day the chart of speech opens ending with: the newest one up to `end` that has a
 /// rating. Today's speech is rated tonight, so today would open empty every time.
-pub fn rated_day(standing: &Standing, anchor: NaiveDate) -> Option<NaiveDate> {
-    let anchor = anchor.format("%Y-%m-%d").to_string();
-    standing.days.iter().rev().find(|day| day.score_words > 0 && day.date <= anchor).and_then(|day| parse_day(&day.date))
+pub fn rated_day(standing: &Standing, end: NaiveDate) -> Option<NaiveDate> {
+    let end = end.format("%Y-%m-%d").to_string();
+    standing.days.iter().rev().find(|day| day.score_words > 0 && day.date <= end).and_then(|day| parse_day(&day.date))
 }
 
 /// The line under the window's title: how much there is to work on, and whose judgment it
@@ -2715,30 +2727,42 @@ mod tests {
         // Rated 82 on the 8th (200 words) and 88 on the 10th (100 words); today is the 11th.
         let standing = standing(&[]);
         let scorer = Scoring::default();
-        let week = sov_core::trend::trend(Span::Week, day("2026-12-11"), day("2026-12-11"), &standing.days, &[], chrono::Weekday::Mon);
+        let week = sov_core::trend::trend(Span::Week, day("2026-12-11"), day("2026-12-11"), &standing.days, &[]);
         let shown = speech(&week, scorer, &hour, 7, true);
-        assert_eq!((shown.period.as_str(), shown.value.as_str()), ("7 – 13 December 2026", "84"));
+        assert_eq!((shown.period.as_str(), shown.value.as_str()), ("5 – 11 December 2026", "84"));
         assert_eq!(shown.detail, "average of the week · 300 words on 2 days");
-        assert_eq!(shown.chart.values, [None, Some(0.82), None, Some(0.88), None, None, None]);
+        assert_eq!(shown.chart.values, [None, None, None, Some(0.82), None, Some(0.88), None]);
         let names: Vec<&str> = shown.chart.ticks.iter().map(|(_, name)| name.as_str()).collect();
-        assert_eq!(names, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
+        assert_eq!(names, ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"], "the days up to the last, whatever day that is");
         // One scale whatever the stretch; red thirty points under a fluent voice, green at it.
         assert_eq!((shown.chart.low, shown.chart.high, shown.chart.mark), (0.5, 1.0, Some(0.9)));
         let (red, green) = shown.chart.graded.unwrap();
         assert!((red - 0.6).abs() < 1e-9 && (green - 0.9).abs() < 1e-9);
         assert!(shown.chart.tall && shown.chart.marks.is_empty());
-        assert_eq!(shown.chart.spoken, "Your speech, 7 – 13 December 2026: 84 on average over 2 days. Lowest 82 (Tuesday), highest 88 (Thursday).");
+        assert_eq!(shown.chart.spoken, "Your speech, 5 – 11 December 2026: 84 on average over 2 days. Lowest 82 (Tuesday), highest 88 (Thursday).");
         assert!((shown.grade.unwrap() - 0.8).abs() < 1e-9);
         assert!(!shown.earlier && !shown.later);
 
-        let of = |span, at: &str, today: &str| sov_core::trend::trend(span, day(at), day(today), &standing.days, &[], chrono::Weekday::Mon);
-        let year = speech(&of(Span::Year, "2026-12-11", "2026-12-11"), scorer, &hour, 7, true);
+        // A stretch is called by its first and last day, and a month or a year that is the
+        // calendar's own by its name.
+        let of = |span, end: &str, today: &str| speech(&sov_core::trend::trend(span, day(end), day(today), &standing.days, &[]), scorer, &hour, 7, true);
+        let ticks = |shown: &Speech| shown.chart.ticks.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>();
+        let year = of(Span::Year, "2026-12-11", "2026-12-11");
         assert_eq!((year.period.as_str(), year.chart.ticks.len(), year.chart.ticks[11].1.as_str()), ("2026", 12, "Dec"));
         assert_eq!(year.detail, "average of the year · 300 words on 2 days");
-        let month = speech(&of(Span::Month, "2026-12-11", "2026-12-11"), scorer, &hour, 7, true);
-        let names: Vec<&str> = month.chart.ticks.iter().map(|(_, name)| name.as_str()).collect();
-        assert_eq!((month.period.as_str(), names), ("December 2026", vec!["1", "8", "15", "22", "29"]));
-        assert_eq!(speech(&of(Span::Week, "2026-12-30", "2027-01-02"), scorer, &hour, 7, true).period, "28 December 2026 – 3 January 2027");
+        let turned = of(Span::Year, "2027-01-02", "2027-01-02");
+        assert_eq!((turned.period.as_str(), turned.chart.ticks[0].1.as_str(), turned.chart.ticks[11].1.as_str()), ("February 2026 – January 2027", "Feb", "Jan"));
+        assert_eq!(turned.detail, "average of the year · 300 words on 2 days", "the year's first days still have a year behind them");
+        let month = of(Span::Month, "2026-12-11", "2026-12-11");
+        assert_eq!((month.period.as_str(), ticks(&month)), ("12 November – 11 December 2026", vec!["12 Nov".to_owned(), "19".into(), "26".into(), "3 Dec".into(), "10".into()]));
+        let november = of(Span::Month, "2026-11-30", "2026-12-11");
+        assert_eq!((november.period.as_str(), ticks(&november)), ("November 2026", vec!["1".to_owned(), "8".into(), "15".into(), "22".into(), "29".into()]));
+        assert_eq!(of(Span::Month, "2027-01-10", "2027-01-10").period, "11 December 2026 – 10 January 2027");
+        assert_eq!(of(Span::Week, "2026-12-03", "2026-12-11").period, "27 November – 3 December 2026");
+        assert_eq!(of(Span::Week, "2027-01-02", "2027-01-02").period, "27 December 2026 – 2 January 2027");
+        // A bar opens the stretch that ends with it: the month's 8th, the week up to the 8th.
+        assert_eq!(month.opens[26], Some((Span::Week, day("2026-12-08"))));
+        assert_eq!(year.opens[11], Some((Span::Month, day("2026-12-31"))), "the month that is not over, which is shown up to today");
     }
 
     #[test]
@@ -2749,7 +2773,7 @@ mod tests {
             history::HourPoint { hour: 9, score_sum: 90.0, score_words: 100 },
             history::HourPoint { hour: 21, score_sum: 70.0, score_words: 100 },
         ];
-        let kept = sov_core::trend::trend(Span::Day, day("2026-12-10"), day("2026-12-11"), &standing.days, &hours, chrono::Weekday::Mon);
+        let kept = sov_core::trend::trend(Span::Day, day("2026-12-10"), day("2026-12-11"), &standing.days, &hours);
         let shown = speech(&kept, scorer, &hour, 7, true);
         assert_eq!((shown.period.as_str(), shown.detail.as_str()), ("Thursday, 10 December 2026", "average of the day · 100 words"));
         assert_eq!(shown.chart.values.len(), 24);
@@ -2763,12 +2787,12 @@ mod tests {
         assert_eq!(rated_day(&standing, day("2026-12-09")), Some(day("2026-12-08")));
         assert_eq!(rated_day(&standing, day("2026-12-07")), None, "nothing rated that early: the day asked for");
 
-        let gone = sov_core::trend::trend(Span::Day, day("2026-12-08"), day("2026-12-11"), &standing.days, &[], chrono::Weekday::Mon);
+        let gone = sov_core::trend::trend(Span::Day, day("2026-12-08"), day("2026-12-11"), &standing.days, &[]);
         let shown = speech(&gone, scorer, &hour, 7, true);
         assert_eq!(shown.value, "82");
         assert!(shown.note.ends_with("The hours of a day go with its recordings, after 7 days; the day's own rating stays."), "{}", shown.note);
 
-        let empty = sov_core::trend::trend(Span::Week, day("2026-11-02"), day("2026-12-11"), &standing.days, &[], chrono::Weekday::Mon);
+        let empty = sov_core::trend::trend(Span::Week, day("2026-11-02"), day("2026-12-11"), &standing.days, &[]);
         let shown = speech(&empty, scorer, &hour, 7, false);
         assert_eq!((shown.value.as_str(), shown.detail.as_str(), shown.grade), ("–", "Nothing rated in this week", None));
         assert!(shown.note.ends_with("Nothing is rated yet: the recordings still kept are rated at tonight's run, or at once with the Score button under the list."), "{}", shown.note);

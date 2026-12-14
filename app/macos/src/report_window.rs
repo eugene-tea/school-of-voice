@@ -139,8 +139,8 @@ struct State {
     /// How far down that page was when the word was opened from it: coming back from the
     /// word, the list is where it was left.
     list_at: Option<f64>,
-    /// A day in the stretch the chart of speech shows, and whether the chart has been put
-    /// on a day worth opening on since its span was chosen.
+    /// The day the stretch the chart of speech shows ends with, and whether the chart has
+    /// been put on a day worth opening on since its span was chosen.
     speech_anchor: chrono::NaiveDate,
     speech_settled: bool,
     /// How many of the Summary's words are shown.
@@ -716,10 +716,10 @@ fn open_bar(slot: usize) {
     // The chart that was clicked goes with the page that is built again.
     after_the_click(move |mtm| {
         let opened = with_state(|state| {
-            let (span, anchor) = state.page.speech.as_ref()?.opens.get(slot).copied().flatten()?;
+            let (span, end) = state.page.speech.as_ref()?.opens.get(slot).copied().flatten()?;
             state.settings.speech_span = span;
-            state.speech_anchor = anchor;
-            // The day is the one clicked, and not the newest that has a rating.
+            state.speech_anchor = end;
+            // The stretch is the one clicked, and not the newest that has a rating.
             state.speech_settled = true;
             state.words_shown = report_model::WORDS_STEP;
             (state.save)(Box::new(move |settings| settings.speech_span = span));
@@ -756,21 +756,6 @@ fn toolbar_item(id: &str) -> Option<Retained<NSToolbarItem>> {
     TOOLS.with(|tools| tools.borrow().iter().find(|(name, _)| *name == id).map(|(_, item)| item.clone()))
 }
 
-/// The day weeks begin on, as the person's Mac has it.
-fn week_start() -> chrono::Weekday {
-    use chrono::Weekday::*;
-    // 1 is Sunday.
-    match objc2_foundation::NSCalendar::currentCalendar().firstWeekday() {
-        2 => Mon,
-        3 => Tue,
-        4 => Wed,
-        5 => Thu,
-        6 => Fri,
-        7 => Sat,
-        _ => Sun,
-    }
-}
-
 /// An hour of the clock as the person's Mac writes the time of day, without its minutes:
 /// "9 AM", or "09".
 fn hour_name(hour: u32) -> String {
@@ -779,11 +764,12 @@ fn hour_name(hour: u32) -> String {
     at.map_or_else(|| hour.to_string(), |at| crate::app::clock(at.timestamp_millis()).replace(":00", ""))
 }
 
-/// A day by the hour opens on the newest day that has a rating: today's speech is rated
-/// tonight, so today would open empty every time. Once, until the span is chosen again:
-/// after that the stretch is the person's to move.
+/// A stretch opens ending with the newest day that has a rating: today's speech is rated
+/// tonight, so one that ended today would open with its last bar empty every time, and a
+/// day by the hour with nothing at all. Once, until the span is chosen again: after that
+/// the stretch is the person's to move.
 fn settle_speech(state: &mut State) {
-    if std::mem::replace(&mut state.speech_settled, true) || state.settings.speech_span != Span::Day {
+    if std::mem::replace(&mut state.speech_settled, true) {
         return;
     }
     if let Some(day) = state.standing.as_ref().and_then(|standing| report_model::rated_day(standing, state.speech_anchor)) {
@@ -826,15 +812,15 @@ fn speech_of(state: &State, standing: &Standing) -> Option<Speech> {
     speech_for(state, standing, state.settings.speech_span, state.speech_anchor)
 }
 
-/// The chart of speech for the stretch of `span` that `anchor` is in.
-fn speech_for(state: &State, standing: &Standing, span: Span, anchor: chrono::NaiveDate) -> Option<Speech> {
+/// The chart of speech for the stretch of `span` that ends with `end`.
+fn speech_for(state: &State, standing: &Standing, span: Span, end: chrono::NaiveDate) -> Option<Speech> {
     let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
-    let anchor = anchor.min(today);
+    let end = end.min(today);
     let hours = match (span, &state.db) {
-        (Span::Day, Some(db)) => history::hours(db, standing.scoring, &anchor.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+        (Span::Day, Some(db)) => history::hours(db, standing.scoring, &end.format("%Y-%m-%d").to_string()).unwrap_or_default(),
         _ => Vec::new(),
     };
-    let trend = trend::trend(span, anchor, today, &standing.days, &hours, week_start());
+    let trend = trend::trend(span, end, today, &standing.days, &hours);
     let rated_ever = standing.days.iter().any(|day| day.score_words > 0);
     Some(report_model::speech(&trend, standing.scoring, &hour_name, state.settings.retention_days, rated_ever))
 }
@@ -848,11 +834,10 @@ fn words_of(state: &State, standing: &Standing) -> Option<report_model::WordsPar
     words_for(state, standing, state.settings.speech_span, state.speech_anchor)
 }
 
-/// The words of the stretch of `span` that `anchor` is in, against the stretch before.
-fn words_for(state: &State, standing: &Standing, span: Span, anchor: chrono::NaiveDate) -> Option<report_model::WordsPart> {
+/// The words of the stretch of `span` that ends with `end`, against the stretch before.
+fn words_for(state: &State, standing: &Standing, span: Span, end: chrono::NaiveDate) -> Option<report_model::WordsPart> {
     let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
-    let anchor = anchor.min(today);
-    let words = trend::words(span, anchor, today, &standing.words, &standing.days, week_start(), state.settings.words_rank);
+    let words = trend::words(span, end.min(today), &standing.words, &standing.days, state.settings.words_rank);
     Some(report_model::words_part(&words, span, state.words_shown))
 }
 
@@ -1003,7 +988,7 @@ fn sources_of(state: &State, db: &Db, language: Language, from: &str, to: &str, 
 fn summary_sources(state: &State, standing: &Standing) -> Option<report_model::Sources> {
     let db = state.db.as_ref()?;
     let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
-    let (first, last) = trend::period(state.settings.speech_span, state.speech_anchor.min(today), week_start());
+    let (first, last) = trend::period(state.settings.speech_span, state.speech_anchor.min(today));
     let write = |day: chrono::NaiveDate| day.format("%Y-%m-%d").to_string();
     let (from, to) = (write(first), write(last));
     let language = standing.scoring.language;

@@ -1,6 +1,12 @@
 //! How a person's speech was said, over time: the day's rating ([`DayPoint::score`]) laid
 //! out by the hours of a day, the days of a week or a month, or the months of a year.
 //!
+//! A stretch is counted back from the day it ends with ([`period`]) and is not cut by the
+//! calendar: the newest week is the seven days up to its last day, whatever day of the
+//! week that is. Cut by the calendar, the week, the month and the year would each begin
+//! again with a single day in them, and a word's turn since the stretch before would hold
+//! a day against a whole week.
+//!
 //! This is the number to watch for years, so it is made of what stays: a day's rating is
 //! part of the history and is never purged. The hours of a day are made of its clips'
 //! ratings and go with the clips; a day older than the retention still has its rating and
@@ -15,7 +21,7 @@
 //! in the report's order and by the report's week of evidence, so that the page and any
 //! list of the day's words beside it are one list.
 
-use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
+use chrono::{Datelike, Days, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::history::{DayPoint, HourPoint, WordStanding};
@@ -27,12 +33,12 @@ use crate::report::{self, Report};
 pub enum Span {
     /// One day, by the hour.
     Day,
-    /// A week, by the day.
+    /// Seven days, by the day.
     #[default]
     Week,
-    /// A calendar month, by the day.
+    /// A month, by the day.
     Month,
-    /// A calendar year, by the month.
+    /// Twelve months, by the month.
     Year,
 }
 
@@ -70,30 +76,36 @@ pub struct Trend {
     pub later: bool,
 }
 
-/// The first and the last day of the stretch `anchor` is in.
-pub fn period(span: Span, anchor: NaiveDate, week_start: Weekday) -> (NaiveDate, NaiveDate) {
+/// The first and the last day of the stretch that ends with `end`. A week is the seven
+/// days up to it. A month begins the day after the same day a month before, which makes
+/// it the calendar's month when `end` is a month's last day. A year is twelve whole
+/// months, the last of them the one `end` is in: its bars are months, and a month is not
+/// cut in two.
+pub fn period(span: Span, end: NaiveDate) -> (NaiveDate, NaiveDate) {
     match span {
-        Span::Day => (anchor, anchor),
-        Span::Week => {
-            let first = anchor - Days::new(u64::from(anchor.weekday().days_since(week_start)));
-            (first, first + Days::new(6))
-        }
+        Span::Day => (end, end),
+        Span::Week => (end.checked_sub_days(Days::new(6)).unwrap_or(end), end),
         Span::Month => {
-            let first = anchor.with_day(1).unwrap_or(anchor);
-            let last = (first + Months::new(1)).pred_opt().unwrap_or(first);
-            (first, last)
+            let first = end.succ_opt().and_then(|next| next.checked_sub_months(Months::new(1)));
+            (first.unwrap_or(end), end)
         }
         Span::Year => {
-            let first = NaiveDate::from_ymd_opt(anchor.year(), 1, 1).unwrap_or(anchor);
-            let last = NaiveDate::from_ymd_opt(anchor.year(), 12, 31).unwrap_or(anchor);
-            (first, last)
+            let month = end.with_day(1).unwrap_or(end);
+            let first = month.checked_sub_months(Months::new(11)).unwrap_or(month);
+            (first, month_end(month).unwrap_or(end))
         }
     }
 }
 
-/// The narrower stretch a bar of a chart of `span` is: a month of a year, the week a day of
-/// a month is in, a day of a week, each with a day in it. An hour of a day has nothing
-/// narrower, and a bar with nothing rated has nothing to show.
+/// The last day of the month that begins on `first`.
+fn month_end(first: NaiveDate) -> Option<NaiveDate> {
+    first.checked_add_months(Months::new(1))?.pred_opt()
+}
+
+/// The narrower stretch a bar of a chart of `span` is, with the day it ends with: a month
+/// of a year, the week up to a day of a month, a day of a week. An hour of a day has
+/// nothing narrower, and a bar with nothing rated has nothing to show. The month that is
+/// not over ends after today: whoever shows it ends it with today.
 pub fn inside(span: Span, bar: &Bar) -> Option<(Span, NaiveDate)> {
     bar.score?;
     let day = |text: &str| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok();
@@ -101,25 +113,33 @@ pub fn inside(span: Span, bar: &Bar) -> Option<(Span, NaiveDate)> {
         Span::Day => None,
         Span::Week => Some((Span::Day, day(&bar.key)?)),
         Span::Month => Some((Span::Week, day(&bar.key)?)),
-        Span::Year => Some((Span::Month, day(&format!("{}-01", bar.key))?)),
+        Span::Year => Some((Span::Month, month_end(day(&format!("{}-01", bar.key))?)?)),
     }
 }
 
-/// A day in the stretch `by` stretches after the one `anchor` is in (before it when
-/// negative), never later than `today`.
-pub fn step(span: Span, anchor: NaiveDate, by: i32, today: NaiveDate) -> NaiveDate {
+/// The day that ends the stretch `by` stretches after the one that ends with `end` (before
+/// it when negative), never later than `today`. One step back ends the day before the
+/// stretch begins, so that the stretches met going back lie end to end.
+pub fn step(span: Span, end: NaiveDate, by: i32, today: NaiveDate) -> NaiveDate {
+    let end = end.min(today);
     let size = by.unsigned_abs();
-    let moved = match (span, by >= 0) {
-        (Span::Day, true) => anchor.checked_add_days(Days::new(u64::from(size))),
-        (Span::Day, false) => anchor.checked_sub_days(Days::new(u64::from(size))),
-        (Span::Week, true) => anchor.checked_add_days(Days::new(7 * u64::from(size))),
-        (Span::Week, false) => anchor.checked_sub_days(Days::new(7 * u64::from(size))),
-        (Span::Month, true) => anchor.checked_add_months(Months::new(size)),
-        (Span::Month, false) => anchor.checked_sub_months(Months::new(size)),
-        (Span::Year, true) => anchor.checked_add_months(Months::new(size.saturating_mul(12))),
-        (Span::Year, false) => anchor.checked_sub_months(Months::new(size.saturating_mul(12))),
+    let months = |from: NaiveDate, count: u32| match by >= 0 {
+        true => from.checked_add_months(Months::new(count)),
+        false => from.checked_sub_months(Months::new(count)),
     };
-    moved.unwrap_or(anchor).min(today)
+    let days = |count: u64| match by >= 0 {
+        true => end.checked_add_days(Days::new(count)),
+        false => end.checked_sub_days(Days::new(count)),
+    };
+    let moved = match span {
+        Span::Day => days(u64::from(size)),
+        Span::Week => days(7 * u64::from(size)),
+        // Counted from the day after, as the month's first day is ([`period`]): a calendar
+        // month is followed by a calendar month, whatever their lengths.
+        Span::Month => end.succ_opt().and_then(|next| months(next, size)).and_then(|next| next.pred_opt()),
+        Span::Year => months(end, size.saturating_mul(12)),
+    };
+    moved.unwrap_or(end).min(today)
 }
 
 /// The order a stretch's words are listed in.
@@ -189,23 +209,16 @@ pub struct Words {
     pub before_accepted: u32,
 }
 
-/// The words said in the stretch `anchor` is in, against the stretch before it. A day is
-/// held against the seven days before it: one day is too few words to compare with one
-/// other day. `words` and `days` are the history's ([`crate::history::Standing`]).
-pub fn words(
-    span: Span,
-    anchor: NaiveDate,
-    today: NaiveDate,
-    words: &[WordStanding],
-    days: &[DayPoint],
-    week_start: Weekday,
-    rank: WordRank,
-) -> Words {
+/// The words said in the stretch that ends with `end`, against the stretch before it. A
+/// day is held against the seven days before it: one day is too few words to compare with
+/// one other day. `words` and `days` are the history's ([`crate::history::Standing`]).
+pub fn words(span: Span, end: NaiveDate, words: &[WordStanding], days: &[DayPoint], rank: WordRank) -> Words {
     let write = |day: NaiveDate| day.format("%Y-%m-%d").to_string();
-    let (start, end) = period(span, anchor, week_start);
+    let (start, end) = period(span, end);
+    let before = start.pred_opt().unwrap_or(start);
     let (earlier_start, earlier_end) = match span {
-        Span::Day => (start - chrono::Duration::days(7), start - chrono::Duration::days(1)),
-        _ => period(span, step(span, start, -1, today), week_start),
+        Span::Day => period(Span::Week, before),
+        _ => period(span, before),
     };
     let (first, last) = (write(start), write(end));
     let (earlier_first, earlier_last) = (write(earlier_start), write(earlier_end));
@@ -318,11 +331,11 @@ fn rated(sum: f64, words: u32) -> Option<f64> {
     (words > 0).then(|| sum / f64::from(words))
 }
 
-/// The stretch `anchor` is in. `days` are the days kept, the oldest first
-/// ([`crate::history::Standing::days`]); `hours` are those of `anchor`, wanted for a day
+/// The stretch that ends with `end`. `days` are the days kept, the oldest first
+/// ([`crate::history::Standing::days`]); `hours` are those of `end`, wanted for a day
 /// alone ([`crate::history::hours`]).
-pub fn trend(span: Span, anchor: NaiveDate, today: NaiveDate, days: &[DayPoint], hours: &[HourPoint], week_start: Weekday) -> Trend {
-    let (start, end) = period(span, anchor, week_start);
+pub fn trend(span: Span, end: NaiveDate, today: NaiveDate, days: &[DayPoint], hours: &[HourPoint]) -> Trend {
+    let (start, end) = period(span, end);
     let write = |day: NaiveDate| day.format("%Y-%m-%d").to_string();
     let (first, last) = (write(start), write(end));
     let inside: Vec<&DayPoint> = days.iter().filter(|day| day.date >= first && day.date <= last).collect();
@@ -348,9 +361,10 @@ pub fn trend(span: Span, anchor: NaiveDate, today: NaiveDate, days: &[DayPoint],
                 Bar { score: at.and_then(|day| day.score()), words: at.map_or(0, |day| day.score_words), key }
             })
             .collect(),
-        Span::Year => (1..=12)
+        Span::Year => (0..12)
+            .filter_map(|month| start.checked_add_months(Months::new(month)))
             .map(|month| {
-                let key = format!("{:04}-{month:02}", start.year());
+                let key = month.format("%Y-%m").to_string();
                 let (sum, words) = inside
                     .iter()
                     .filter(|day| day.date.starts_with(&key))
@@ -381,7 +395,8 @@ mod tests {
     fn a_bar_is_the_stretch_one_step_narrower() {
         let bar = |key: &str, score| Bar { key: key.into(), score, words: 10 };
         let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).expect("a date");
-        assert_eq!(inside(Span::Year, &bar("2026-12", Some(0.8))), Some((Span::Month, day(2026, 12, 1))));
+        assert_eq!(inside(Span::Year, &bar("2026-12", Some(0.8))), Some((Span::Month, day(2026, 12, 31))));
+        assert_eq!(inside(Span::Year, &bar("2028-02", Some(0.8))), Some((Span::Month, day(2028, 2, 29))));
         assert_eq!(inside(Span::Month, &bar("2026-12-09", Some(0.8))), Some((Span::Week, day(2026, 12, 9))));
         assert_eq!(inside(Span::Week, &bar("2026-12-09", Some(0.8))), Some((Span::Day, day(2026, 12, 9))));
         // An hour has nothing inside it, and a day nothing was rated on has nothing to show.
@@ -413,39 +428,55 @@ mod tests {
     }
 
     #[test]
-    fn a_week_is_seven_days_from_the_day_weeks_begin_on() {
-        assert_eq!(period(Span::Week, date("2026-12-09"), Weekday::Mon), (date("2026-12-07"), date("2026-12-13")));
-        assert_eq!(period(Span::Week, date("2026-12-09"), Weekday::Sun), (date("2026-12-06"), date("2026-12-12")));
-        assert_eq!(period(Span::Week, date("2026-12-06"), Weekday::Sun), (date("2026-12-06"), date("2026-12-12")));
-        assert_eq!(period(Span::Month, date("2028-02-10"), Weekday::Mon), (date("2028-02-01"), date("2028-02-29")));
-        assert_eq!(period(Span::Year, date("2026-12-09"), Weekday::Mon), (date("2026-01-01"), date("2026-12-31")));
+    fn a_stretch_is_counted_back_from_its_last_day_and_not_cut_by_the_calendar() {
+        // A Monday: the week is the seven days up to it, and not the week that began on it.
+        assert_eq!(period(Span::Week, date("2026-12-14")), (date("2026-12-08"), date("2026-12-14")));
+        assert_eq!(period(Span::Month, date("2026-12-14")), (date("2026-11-15"), date("2026-12-14")));
+        assert_eq!(period(Span::Month, date("2026-03-30")), (date("2026-02-28"), date("2026-03-30")));
+        // Up to a month's last day it is the calendar's month, whatever the month before had.
+        assert_eq!(period(Span::Month, date("2026-11-30")), (date("2026-11-01"), date("2026-11-30")));
+        assert_eq!(period(Span::Month, date("2028-02-29")), (date("2028-02-01"), date("2028-02-29")));
+        // Twelve whole months, the last of them the one the day is in.
+        assert_eq!(period(Span::Year, date("2026-12-09")), (date("2026-01-01"), date("2026-12-31")));
+        assert_eq!(period(Span::Year, date("2027-01-02")), (date("2026-02-01"), date("2027-01-31")));
+        assert_eq!(period(Span::Day, date("2026-12-09")), (date("2026-12-09"), date("2026-12-09")));
     }
 
     #[test]
     fn a_week_has_a_bar_for_each_day_and_its_average_weighs_every_word_alike() {
-        let week = trend(Span::Week, date("2026-12-09"), date("2026-12-10"), &days(), &[], Weekday::Mon);
-        assert_eq!((week.start.as_str(), week.end.as_str()), ("2026-12-07", "2026-12-13"));
+        let week = trend(Span::Week, date("2026-12-10"), date("2026-12-10"), &days(), &[]);
+        assert_eq!((week.start.as_str(), week.end.as_str()), ("2026-12-04", "2026-12-10"));
         let scores: Vec<Option<i64>> = week.bars.iter().map(|bar| bar.score.map(|score| (score * 100.0).round() as i64)).collect();
-        assert_eq!(scores, [Some(80), Some(90), None, Some(60), None, None, None], "a day with nothing rated has no bar");
+        assert_eq!(scores, [None, None, None, Some(80), Some(90), None, Some(60)], "a day with nothing rated has no bar");
         // (80 + 270 + 60) / 500: the long day counts for more than the short ones.
         assert!((week.average.unwrap() - 0.82).abs() < 1e-9);
         assert_eq!((week.words, week.days), (500, 3));
         assert!(week.earlier, "the week before has a day");
-        assert!(!week.later, "today is in this week");
+        assert!(!week.later, "it ends today");
+        assert!(trend(Span::Week, date("2026-12-09"), date("2026-12-10"), &days(), &[]).later, "it ends before today");
     }
 
     #[test]
     fn a_year_has_a_bar_for_each_month() {
-        let year = trend(Span::Year, date("2026-12-09"), date("2026-12-10"), &days(), &[], Weekday::Mon);
+        let year = trend(Span::Year, date("2026-12-09"), date("2026-12-10"), &days(), &[]);
         assert_eq!(year.bars.len(), 12);
         assert_eq!(year.bars[10].key, "2026-11");
         assert!((year.bars[10].score.unwrap() - 0.70).abs() < 1e-9);
         assert!((year.bars[11].score.unwrap() - 0.82).abs() < 1e-9);
         assert_eq!(year.bars[0].score, None);
         assert!(!year.earlier && !year.later);
-        let month = trend(Span::Month, date("2026-11-15"), date("2026-12-10"), &days(), &[], Weekday::Mon);
+        // In January the year still has twelve months, and last year's are among them.
+        let turned = trend(Span::Year, date("2027-01-02"), date("2027-01-02"), &days(), &[]);
+        let keys: Vec<&str> = turned.bars.iter().map(|bar| bar.key.as_str()).collect();
+        assert_eq!((keys.len(), keys[0], keys[9], keys[11]), (12, "2026-02", "2026-11", "2027-01"));
+        assert!((turned.bars[10].score.unwrap() - 0.82).abs() < 1e-9 && turned.bars[11].score.is_none());
+        assert!(!turned.later);
+
+        let month = trend(Span::Month, date("2026-11-30"), date("2026-12-10"), &days(), &[]);
         assert_eq!((month.bars.len(), month.days), (30, 1));
         assert!(month.later && !month.earlier);
+        let newest = trend(Span::Month, date("2026-12-10"), date("2026-12-10"), &days(), &[]);
+        assert_eq!((newest.start.as_str(), newest.bars.len(), newest.days), ("2026-11-11", 30, 4), "ten days into December, a month of days");
     }
 
     #[test]
@@ -454,14 +485,14 @@ mod tests {
             HourPoint { hour: 9, score_sum: 90.0, score_words: 100 },
             HourPoint { hour: 21, score_sum: 140.0, score_words: 200 },
         ];
-        let kept = trend(Span::Day, date("2026-12-08"), date("2026-12-10"), &days(), &hours, Weekday::Mon);
+        let kept = trend(Span::Day, date("2026-12-08"), date("2026-12-10"), &days(), &hours);
         assert_eq!(kept.bars.len(), 24);
         assert_eq!((kept.bars[9].key.as_str(), kept.bars[9].score, kept.bars[9].words), ("09", Some(0.9), 100));
         assert!((kept.bars[21].score.unwrap() - 0.7).abs() < 1e-9);
         assert_eq!(kept.bars[10].score, None);
         assert!((kept.average.unwrap() - 0.9).abs() < 1e-9, "the day's own rating, which stays");
 
-        let gone = trend(Span::Day, date("2026-11-30"), date("2026-12-10"), &days(), &[], Weekday::Mon);
+        let gone = trend(Span::Day, date("2026-11-30"), date("2026-12-10"), &days(), &[]);
         assert!(gone.bars.iter().all(|bar| bar.score.is_none()));
         assert!((gone.average.unwrap() - 0.7).abs() < 1e-9);
     }
@@ -470,10 +501,21 @@ mod tests {
     fn a_step_moves_a_whole_stretch_and_never_past_today() {
         let today = date("2026-12-10");
         assert_eq!(step(Span::Week, date("2026-12-09"), -1, today), date("2026-12-02"));
-        assert_eq!(step(Span::Month, date("2026-03-31"), -1, today), date("2026-02-28"));
         assert_eq!(step(Span::Year, date("2026-12-09"), -1, today), date("2025-12-09"));
         assert_eq!(step(Span::Day, date("2026-12-09"), 1, today), today);
-        assert_eq!(step(Span::Week, date("2026-12-09"), 1, today), today, "not into a week that has not begun");
+        assert_eq!(step(Span::Week, date("2026-12-09"), 1, today), today, "not past today");
+        // The stretch before ends the day before this one begins.
+        for span in [Span::Week, Span::Month, Span::Year] {
+            for end in ["2026-12-10", "2026-03-30", "2026-03-31", "2026-02-28"] {
+                let before = step(span, date(end), -1, today);
+                assert_eq!(Some(period(span, before).1), period(span, date(end)).0.pred_opt(), "{span:?} up to {end}");
+            }
+        }
+        // A calendar month is followed by one and comes after one, whatever their lengths.
+        assert_eq!(step(Span::Month, date("2026-03-31"), -1, today), date("2026-02-28"));
+        assert_eq!(step(Span::Month, date("2026-02-28"), 1, today), date("2026-03-31"));
+        // A stretch said to end after today ends today, and is stepped from there.
+        assert_eq!(step(Span::Week, date("2026-12-31"), -1, today), date("2026-12-03"));
         // Further than the calendar goes: the day stays where it is.
         assert_eq!(step(Span::Year, date("2026-12-09"), i32::MIN, today), date("2026-12-09"));
     }
@@ -504,14 +546,15 @@ mod tests {
             // Worse, and never practised: it is listed all the same.
             word("like", &[("2026-12-02", 20, 2, 0), ("2026-12-09", 10, 2, 0)]),
             // Too little before it to say which way it went.
-            word("settings", &[("2026-12-03", 1, 1, 0), ("2026-12-09", 4, 3, 0)]),
+            word("settings", &[("2026-12-02", 1, 1, 0), ("2026-12-09", 4, 3, 0)]),
             // Practised this week and not said: practice alone is not on the list.
             word("thorough", &[("2026-12-01", 3, 3, 0), ("2026-12-08", 0, 0, 5)]),
         ];
         let mut spoken = days();
         spoken[0].spoken = Some((200, 170));
         spoken[2].spoken = Some((300, 270));
-        let week = |rank| words(Span::Week, date("2026-12-09"), date("2026-12-10"), &history, &spoken, Weekday::Mon, rank);
+        // The seven days up to the 9th, against the seven up to the 2nd.
+        let week = |rank| words(Span::Week, date("2026-12-09"), &history, &spoken, rank);
 
         let weakest = week(WordRank::Weakest);
         let names = |listed: &Words| listed.words.iter().map(|word| word.word.clone()).collect::<Vec<_>>();
@@ -527,10 +570,10 @@ mod tests {
         assert_eq!(names(&week(WordRank::Changed)), ["kind", "like", "settings"], "the furthest moved first, either way");
 
         // A day against the seven days before it, and a stretch nothing was said in.
-        let day = words(Span::Day, date("2026-12-09"), date("2026-12-10"), &history, &spoken, Weekday::Mon, WordRank::Weakest);
+        let day = words(Span::Day, date("2026-12-09"), &history, &spoken, WordRank::Weakest);
         assert_eq!(names(&day), ["settings", "like"]);
         assert!(day.words[1].before().is_some(), "held against the seven days before, where it was said, and not the one day, where it was not");
-        let empty = words(Span::Week, date("2026-11-18"), date("2026-12-10"), &history, &spoken, Weekday::Mon, WordRank::Weakest);
+        let empty = words(Span::Week, date("2026-11-18"), &history, &spoken, WordRank::Weakest);
         assert!(empty.words.is_empty() && empty.counted == 0);
     }
 

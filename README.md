@@ -119,9 +119,12 @@ their ratings). No recording and no sentence is part of it.
   said, as one number out of 100 on the scale of a practice try. It can be looked at by
   the **week**, the **month** or the **year**, a bar for each day or month, coloured from
   red through yellow to green where a fluent voice is (about 90), with the average of the
-  stretch above it. **Day** shows one day by the hour, to see whether the morning goes
-  better than the evening. A click on a bar goes into it: a month of the year, the week of
-  a day of the month, a day of the week. The day's number is kept until you clear the history, so the
+  stretch above it. Each is counted back from the newest day that has a score, and is not
+  cut by the calendar: the last seven days, the last month, the last twelve months, so
+  that a week is a whole week on a Monday too. The arrows go a whole stretch back and
+  forward. **Day** shows one day by the hour, to see whether the morning goes
+  better than the evening. A click on a bar goes into it: a month of the year, the week up
+  to a day of the month, a day of the week. The day's number is kept until you clear the history, so the
   chart goes back as far as you have used the app; the hours of a day go with its
   recordings.
 - **Your words**, for the same stretch as the chart: every word of your history that you

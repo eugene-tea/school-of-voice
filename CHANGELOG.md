@@ -83,7 +83,10 @@ work.
 - **The day's score.** Everything dictated on a day is rated as one number out of 100, on
   the scale of a practice try. **Summary** opens with it as a chart by the week, the month
   or the year, its bars coloured from red to green, and by the hours of one day; a click on a bar
-  opens the stretch it stands for, a month of the year down to a day of the week. The
+  opens the stretch it stands for, a month of the year down to a day of the week. A
+  stretch is counted back from the newest day that has a score and is not cut by the
+  calendar: the week is the last seven days on a Monday too, and the month and the year
+  are as whole on their first days. The
   number is kept for as long as the history is, so the chart shows whether your speech is
   getting better over months; the hours of a day go with its recordings.
 - **Progress over weeks.** A history of each word that gave trouble, was practised or is

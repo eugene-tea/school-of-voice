@@ -618,13 +618,13 @@ fn progress(args: &[String]) -> Outcome {
         return Ok(());
     };
     println!("{} by {}, kept since {}", standing.scoring.language.name(), engine.name(), first.date);
-    // How the speech itself was said: the week, the month and the year today is in.
+    // How the speech itself was said: the week, the month and the year up to today.
     if let Ok(today) = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d") {
         use sov_core::trend::{Span, trend};
         for (span, name) in [(Span::Week, "week"), (Span::Month, "month"), (Span::Year, "year")] {
-            let stretch = trend(span, today, today, &standing.days, &[], chrono::Weekday::Mon);
+            let stretch = trend(span, today, today, &standing.days, &[]);
             if let Some(average) = stretch.average {
-                println!("speech this {name}: {:.0} ({} words on {} days)", average * 100.0, stretch.words, stretch.days);
+                println!("speech in the {name} up to today: {:.0} ({} words on {} days)", average * 100.0, stretch.words, stretch.days);
             }
         }
     }
