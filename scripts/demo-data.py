@@ -6,11 +6,22 @@ The speech is said by one of the Mac's English voices, with a learner's usual sl
 into some words ("sink" for "think", "wersion" for "version"), fewer of them from week to
 week. It goes through the app's own run: each recording is put into the folder as a clip
 (`school-of-voice import`) and the real engines transcribe and score it
-(`school-of-voice nightly`), so the windows show what the engines made of it and nothing
-is drawn by hand. A few words then get days of practice and a bookmark, and some clips of
-today are left waiting to be scored.
+(`school-of-voice nightly`), so the windows show what the engines made of it. Three
+things are then written by hand, as the app would have written them: a few words get days
+of practice and a bookmark, which are a person's own doing; and the last weekend is rated
+lower than it was scored (`DIP`), since a voice made by a program is rated the same every
+day and a person's weeks are not that even. Some clips of today are left waiting to be
+scored.
 
-    scripts/demo-data.py FOLDER [--days 21] [--voice Daniel] [--waiting 3]
+    scripts/demo-data.py FOLDER [--days 21] [--voice Daniel] [--waiting 3] [--speaker COMMAND]
+
+The Mac's voices may not be published as sound (Apple's licence for macOS): their
+recordings are for pictures. For a demonstration that is heard, --speaker names a command
+that says the lines in a voice that may be: it is run once, with {lines} standing for a
+file of one recording's words a line, and {folder} for where it leaves 01.wav, 02.wav and
+so on, one for each line.
+
+    scripts/demo-data.py FOLDER --speaker 'my-voice -f {lines} --lines -o {folder}'
 
 FOLDER must be new, or one this script made (it is emptied first). The engines must be
 installed in the usual data folder; nothing is read from or written to that folder besides.
@@ -77,6 +88,14 @@ SENTENCES = [
     "Read the file once, and keep the result in memory.",
     "The {method|mesod|th} is long, and most of it handles one rare case.",
     "Tell me when the build is done and I will try it again.",
+    "Do you {think|sink|th} the users {will|vill|w} notice the delay?",
+    "Bump the {version|wersion|v} before you tag the release.",
+    "Which {version|wersion|v} of the driver do {we|ve|w} ship to customers?",
+    "There are {three|sree|th} places where the path is built by hand.",
+    "This {method|mesod|th} needs a better name and a shorter body.",
+    "I {think|sink|th} the {third|sird|th} option is the safest of the {three|sree|th}.",
+    "{Nothing|Nosing|th} in the log explains the pause before the first request.",
+    "Move the {values|walues|v} that never change into one file.",
 ]
 
 # How often a slip of each habit is made on the oldest day and on the newest: a person at
@@ -91,12 +110,22 @@ PRACTISED = {
 }
 # A practised word slips this much less often from its first day of practice on.
 PRACTICE_HELPS = 0.45
+# A weekend off form: the rating of the last Friday, Saturday and Sunday before today, by
+# the day of the week (Monday is 0). Every slip is made on those days, and their ratings
+# are written down to these after the scoring.
+DIP = {4: 0.73, 5: 0.67, 6: 0.70}
 BOOKMARKS = ["think", "anything", "variable", "through"]
 # Where the speech was said: an editor, a terminal, an assistant.
 APPS = ["com.microsoft.VSCode"] * 5 + ["com.apple.Terminal"] * 2 + ["com.anthropic.claudefordesktop"] * 3
 
 
-def say(sentence, day_share, days_ago, chance):
+def dips(today, days):
+    """The days of the dip that are among the `days` up to `today`, each with its rating."""
+    last_week = (today - datetime.timedelta(days=ago) for ago in range(1, min(days, 8)))
+    return {day: DIP[day.weekday()] for day in last_week if day.weekday() in DIP}
+
+
+def say(sentence, day_share, days_ago, chance, off_form=False):
     """The sentence as it is said on a day: each slip made or not."""
     out, rest = [], sentence
     while "{" in rest:
@@ -108,8 +137,32 @@ def say(sentence, day_share, days_ago, chance):
         practice = PRACTISED.get(meant.lower())
         if practice and days_ago <= max(day for day, _ in practice):
             often *= PRACTICE_HELPS
-        out += [before, said if chance.random() < often else meant]
+        out += [before, said if off_form or chance.random() < often else meant]
     return "".join(out + [rest])
+
+
+def speak(args, lines, scratch):
+    """A recording of each of `lines`, as the app takes them: one channel, 16 kHz."""
+    said = scratch / "said"
+    said.mkdir()
+    if args.speaker:
+        (scratch / "lines.txt").write_text("\n".join(lines) + "\n")
+        command = args.speaker.replace("{lines}", str(scratch / "lines.txt")).replace("{folder}", str(said))
+        print(f"{len(lines)} recordings to be said by {args.speaker}", flush=True)
+        subprocess.run(command, shell=True, check=True, stdout=subprocess.DEVNULL)
+        by_number = {int(wav.stem): wav for wav in said.glob("*.wav") if wav.stem.isdigit()}
+        if sorted(by_number) != list(range(1, len(lines) + 1)):
+            raise SystemExit(f"error: the speaker left {len(by_number)} recordings for {len(lines)} lines")
+    else:
+        by_number = {}
+        for number, line in enumerate(lines, 1):
+            by_number[number] = said / f"{number}.aiff"
+            subprocess.run(["say", "-v", args.voice, "-o", str(by_number[number]), line], check=True)
+    spoken = []
+    for number in range(1, len(lines) + 1):
+        spoken.append(scratch / f"{number}.wav")
+        subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(by_number[number]), str(spoken[-1])], check=True)
+    return spoken
 
 
 def run(binary, env, *args, quiet=False):
@@ -123,6 +176,7 @@ def main():
     parser.add_argument("folder", type=pathlib.Path)
     parser.add_argument("--days", type=int, default=21, help="how many days of speech, today the last (21 at most)")
     parser.add_argument("--voice", default="Daniel", help="the English voice that speaks (see `say -v '?'`)")
+    parser.add_argument("--speaker", help="a command that says the lines in place of the Mac's voice: {lines} is a file of them, {folder} where it leaves 01.wav, 02.wav ...")
     parser.add_argument("--waiting", type=int, default=3, help="clips of today left to be scored")
     parser.add_argument("--binary", type=pathlib.Path, default=ROOT / "target/debug/school-of-voice")
     parser.add_argument("--engines", type=pathlib.Path, default=REAL / "engines")
@@ -149,39 +203,58 @@ def main():
     today = datetime.date.today()
     now = datetime.datetime.now()
 
-    def record(text, when, app, wav):
-        subprocess.run(["say", "-v", args.voice, "-o", str(wav), "--data-format=LEI16@16000", text], check=True)
-        # The folder keeps its recordings as long as the app lets anyone: the days are the demonstration.
-        run(args.binary, env, "import", str(wav), when.strftime("%Y-%m-%dT%H:%M"), app, "21", quiet=True)
+    off_form = dips(today, days)
+    # What is said, worked out before any of it is spoken: a speaker says it all in one go.
+    scored, waiting = [], []
+    for ago in range(days - 1, -1, -1):
+        day = today - datetime.timedelta(days=ago)
+        share = 1.0 if days == 1 else 1.0 - ago / (days - 1)
+        # More is said in the week the list is made of; a weekend day has less.
+        count = (8 if ago < 7 else 4) - (2 if day.weekday() >= 5 else 0)
+        for minute in sorted(chance.sample(range(9 * 60, 17 * 60 + 30), count)):
+            when = datetime.datetime.combine(day, datetime.time(minute // 60, minute % 60))
+            if when > now:
+                continue
+            sentences = chance.sample(SENTENCES, chance.choice([2, 3, 3]))
+            said = " ".join(say(sentence, share, ago, chance, day in off_form) for sentence in sentences)
+            scored.append((said, when, chance.choice(APPS)))
+    for index in range(args.waiting):
+        when = now - datetime.timedelta(minutes=5 + 11 * (args.waiting - index))
+        if when.date() == today:
+            waiting.append((" ".join(say(sentence, 1.0, 0, chance) for sentence in chance.sample(SENTENCES, 2)), when, chance.choice(APPS)))
 
     with tempfile.TemporaryDirectory() as scratch:
-        wav = pathlib.Path(scratch) / "said.wav"
-        clips = 0
-        for ago in range(days - 1, -1, -1):
-            day = today - datetime.timedelta(days=ago)
-            share = 1.0 if days == 1 else 1.0 - ago / (days - 1)
-            # More is said in the week the list is made of; a weekend day has less.
-            count = (8 if ago < 7 else 4) - (2 if day.weekday() >= 5 else 0)
-            minutes = sorted(chance.sample(range(9 * 60, 17 * 60 + 30), count))
-            for minute in minutes:
-                when = datetime.datetime.combine(day, datetime.time(minute // 60, minute % 60))
-                if when > now:
-                    continue
-                said = " ".join(say(sentence, share, ago, chance) for sentence in chance.sample(SENTENCES, chance.choice([2, 3, 3])))
-                record(said, when, chance.choice(APPS), wav)
-                clips += 1
-        print(f"{clips} clips said by {args.voice} over {days} days; scoring them", flush=True)
-        run(args.binary, env, "nightly")
+        scratch = pathlib.Path(scratch)
+        spoken = speak(args, [text for text, _, _ in scored + waiting], scratch)
 
-        for index in range(args.waiting):
-            when = now - datetime.timedelta(minutes=5 + 11 * (args.waiting - index))
-            if when.date() == today:
-                record(" ".join(say(sentence, 1.0, 0, chance) for sentence in chance.sample(SENTENCES, 2)), when, chance.choice(APPS), wav)
+        def record(clip, wav):
+            _, when, app = clip
+            # The folder keeps its recordings as long as the app lets anyone: the days are the demonstration.
+            run(args.binary, env, "import", str(wav), when.strftime("%Y-%m-%dT%H:%M"), app, "21", quiet=True)
+
+        for clip, wav in zip(scored, spoken):
+            record(clip, wav)
+        print(f"{len(scored)} clips said by {args.speaker or args.voice} over {days} days; scoring them", flush=True)
+        run(args.binary, env, "nightly")
+        for clip, wav in zip(waiting, spoken[len(scored):]):
+            record(clip, wav)
 
     # Practice and bookmarks are a person's own doing, which no run makes: they are written
     # as the app writes them (crates/core/src/history.rs, `record_try`; the bookmarks table).
     db = sqlite3.connect(folder / "coach.db")
     with db:
+        # The dip: the days' ratings and those of their clips, which their hours are made of.
+        for day, rating in off_form.items():
+            row = db.execute("SELECT rating_sum, rated FROM day_totals WHERE date = ? AND language = 'en' AND engine = 'pronunciada'", (day.isoformat(),)).fetchone()
+            if not row or not row[0]:
+                continue
+            down = rating * row[1] / row[0]
+            db.execute("UPDATE day_totals SET rating_sum = rating_sum * ? WHERE date = ? AND language = 'en' AND engine = 'pronunciada'", (down, day.isoformat()))
+            db.execute(
+                "UPDATE clip_ratings SET rating_sum = rating_sum * ? WHERE engine = 'pronunciada' AND clip_id IN "
+                "(SELECT id FROM clips WHERE local_date = ?)",
+                (down, day.isoformat()),
+            )
         for word, practice in PRACTISED.items():
             for ago, ratings in practice:
                 if ago >= days:
@@ -195,6 +268,10 @@ def main():
                         "rating_sum = rating_sum + ?3, best = MAX(COALESCE(best, ?3), ?3), last = ?3",
                         (date, word, rating),
                     )
+        # Last looked at some days ago: the window opens on the week, where a day would
+        # show the few hours of today.
+        looked = (today - datetime.timedelta(days=4)).isoformat()
+        db.execute("UPDATE settings SET value = json_set(value, '$.last_look', ?) WHERE key = 'settings'", (looked,))
         stamp = int(now.timestamp() * 1000)
         for word in BOOKMARKS:
             db.execute("INSERT OR REPLACE INTO bookmarks (language, word, marked, changed_at) VALUES ('en', ?, 1, ?)", (word, stamp))

@@ -81,7 +81,6 @@ recorded, without recording anything. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - [Notes for people and coding agents changing the code](AGENTS.md)
 - [Releasing](docs/RELEASING.md) · [Plan](PLAN.md) · [Changelog](CHANGELOG.md)
 
-School of Voice is an independent project with no affiliation to Apple. The code is MIT
-licensed ([LICENSE](LICENSE)). The crates it is built from are under permissive licences,
-and their notices go with the app. The engines and their models stay under their authors'
-licences, which [the guide](docs/GUIDE.md#licences) lists.
+The code is MIT licensed ([LICENSE](LICENSE)). The crates it is built from are under
+permissive licences, and their notices go with the app. The engines and their models stay
+under their authors' licences, which [the guide](docs/GUIDE.md#licences) lists.

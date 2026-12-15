@@ -67,7 +67,7 @@ work.
   with nothing in it yet says so in the middle of the page. After choosing another
   language, the page says that the history of the one before is kept.
 - **Practice.** Under **Say it** a word's page lists what you can say: the word alone,
-  then each sentence you said it in, each with a microphone before it and, at its end, the
+  then each sentence you said it in (a line said twice in the same words is listed once), each with a microphone before it and, at its end, the
   same loudspeaker and speaking figure as beside the word: the Mac's voice saying the line, and
   the line as you said it. A try at the word is rated
   out of 100 on the spot, as clean, close or not yet, with the sounds it came out weak in
@@ -107,8 +107,8 @@ work.
   from how often it came out right in the stretch before to how often in this one, and a
   small microphone if you practised it. A click anywhere on a word's row opens its page, and Back
   returns to the list where you left it. A word's page opens with a chart of the last 30 days: a bar for
-  how often the word came out right in each day's speech, in percent, with the count over each bar
-  and the date under it while there are few enough ("0 of 7", "1 of 1"), and a small
+  how often the word came out right in each day's speech, in percent, with the count over the bar
+  ("0 of 7", "1 of 1") wherever there is room for it, the date under it while the days are few, and a small
   microphone under the days you practised
   it. Speech is the measure throughout; practice is rated where you make a try
   and is not counted, as a goal or otherwise. The history can be

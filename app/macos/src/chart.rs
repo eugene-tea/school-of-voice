@@ -74,7 +74,8 @@ pub struct Chart {
     /// first of a week). A chart of few bars has each value written over its bar.
     pub ticks: Vec<(usize, String)>,
     /// What is written over each bar in place of its value, where the value alone would
-    /// mislead ("0 of 7" over a bar of nothing). Empty: the values are written.
+    /// mislead ("0 of 7" over a bar of nothing), and over the bars of a long chart as far
+    /// as there is room. Empty: the values are written, over few bars only.
     pub written: Vec<Option<String>>,
     /// Colours each bar by its value: red at the first of these and below, green at the
     /// second and above, through orange and yellow between. Without it, the accent colour.
@@ -423,16 +424,25 @@ fn draw(chart: &Chart, width: f64, height: f64) {
     right_of_scale(&chart.says(chart.high), y);
     right_of_scale(&chart.says(chart.low), y + h);
 
-    // With few bars each bar's value is written over it. Where they stand is worked out
-    // before the level's line is drawn, which leaves room for a value it would run through.
+    // With few bars each bar's value is written over it. What a chart has to write in a
+    // value's place is written over many bars too, where there is room: from the newest
+    // back, and one that would run into the one after it is left out, as with the days'
+    // names. Where they stand is worked out before the level's line is drawn, which leaves
+    // room for a value it would run through.
     let mut over: Vec<(NSRect, Retained<NSAttributedString>)> = Vec::new();
-    if chart.values.len() <= WRITTEN {
-        for (slot, ((middle, top), value)) in plot.points.iter().zip(&chart.values).enumerate() {
+    let many = chart.values.len() > WRITTEN;
+    if !many || !chart.written.is_empty() {
+        let mut free_to = f64::INFINITY;
+        for (slot, ((middle, top), value)) in plot.points.iter().zip(&chart.values).enumerate().rev() {
             let (Some(top), Some(value)) = (*top, *value) else { continue };
             let said = chart.written.get(slot).cloned().flatten().unwrap_or_else(|| chart.says(value));
             let text = label(&said, &NSColor::labelColor());
             let size = text.size();
             let at = NSPoint::new(middle - size.width / 2.0, (top - size.height - 2.0).max(0.0));
+            if many && at.x + size.width + 4.0 > free_to {
+                continue;
+            }
+            free_to = at.x;
             over.push((NSRect::new(at, size), text));
         }
     }

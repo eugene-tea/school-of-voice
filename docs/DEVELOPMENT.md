@@ -204,14 +204,38 @@ SCHOOL_OF_VOICE_HOME="$PWD/target/demo-home" \
 with a learner's usual slips written into some words ("sink" for "think"), fewer from week
 to week; puts each recording in with `import`; and has the real engines transcribe and
 score all of it with `nightly`. What the windows then show is what the engines made of
-that speech. It adds days of practice and bookmarks for a few words, as the app writes
-them, and leaves some clips of today waiting. It needs the engines installed, takes some
-minutes, and empties only a folder it made itself.
+that speech, but for three things it writes by hand, as the app would have written them:
+days of practice and bookmarks for a few words, and a last weekend rated lower than it
+was scored (a voice made by a program is rated the same every day, and a chart of that
+shows nothing). It leaves some clips of today waiting. It needs the engines installed,
+takes some minutes, and empties only a folder it made itself.
 
-The recordings in that folder are of a system voice. Apple's licence for macOS lets a
-system voice be used on the Mac and not be recorded or published: a picture of the folder
-can be shown, and its sound, like that of the Mac's voice saying a word, is left out of
-anything published.
+The recordings in that folder are of a system voice. Apple's licence for macOS (2F) lets
+the system voices be used while running macOS and for a person's own, non-commercial
+projects, and for nothing else: a picture of the folder can be shown, and its sound, like
+that of the Mac's voice saying a word, is left out of anything published. For a
+demonstration that is heard, `--speaker` has a command say the lines in a voice that may
+be published, a person's own or one whose licence allows it:
+
+```sh
+scripts/demo-data.py target/demo-home --speaker 'my-voice -f {lines} --lines -o {folder}'
+```
+
+The pictures that are published are taken by `scripts/picture.sh`, which opens a copy of
+the app as an app with a place in the Dock, so that the window has the keyboard (a window
+behind others has grey buttons and no glass on its toolbar), and photographs it with
+`screencapture`:
+
+```sh
+make sign
+export SCHOOL_OF_VOICE_HOME="$PWD/target/demo-home"
+export SCHOOL_OF_VOICE_ENGINES="$HOME/Library/Application Support/School of Voice/engines"
+scripts/picture.sh docs/assets/summary.png window 0 --light --height 940
+scripts/picture.sh docs/assets/word.png window 17 --light --height 760
+```
+
+The terminal it is run from needs the permission to record the screen. The pictures of
+the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 
 ## Checking the report by hand
 

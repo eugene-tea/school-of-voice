@@ -1655,6 +1655,9 @@ pub fn prepared(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) 
         look_for(mtm, query);
     }
     if let Some(row) = row {
+        // The page the window opens on is a place visited, as it is for a person: Back
+        // leads to it from the row.
+        visit();
         choose(&views, row);
     }
     Some(views.window.clone())

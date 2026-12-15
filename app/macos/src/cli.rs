@@ -74,11 +74,13 @@ Looking closer:
   school-of-voice glyph DIR          draw the menu bar glyph's four forms into DIR, large
   school-of-voice icon DIR           draw the app icon into DIR, in the sizes of an icon set
   school-of-voice icon-document DIR  write the app icon into DIR as an Icon Composer document
-  school-of-voice window FILE [ROW [QUERY]] [--dark|--light] [--height N] [--on-screen]
+  school-of-voice window FILE [ROW [QUERY]] [--dark|--light] [--height N] [--on-screen|--show SECONDS]
                                      draw the report window into FILE (PNG), on ROW of its list,
                                      with QUERY searched for; N points tall, for a long page;
                                      --on-screen shows it for a moment and photographs it, as
-                                     the screen draws it (for a picture to publish)
+                                     the screen draws it; --show keeps it on the screen and
+                                     writes its number into FILE, for scripts/picture.sh,
+                                     which takes the pictures that are published
   school-of-voice settings FILE [PANE] [--dark|--light]
                                      draw the Settings window into FILE (PNG), on PANE
                                      (general, recording, apps, scoring, storage)
@@ -895,6 +897,15 @@ fn draw(args: &[String], usage: &str, window: impl FnOnce(MainThreadMarker, &[St
     let appearance = Appearance::take(&mut args);
     let height = crate::look::take_height(&mut args)?;
     let on_screen = args.iter().position(|arg| arg == "--on-screen").map(|found| args.remove(found)).is_some();
+    let shown = match args.iter().position(|arg| arg == "--show") {
+        Some(found) if found + 1 < args.len() => {
+            args.remove(found);
+            let seconds = args.remove(found);
+            Some(seconds.parse::<f64>().ok().filter(|seconds| (0.0..=60.0).contains(seconds)).ok_or(format!("not a number of seconds up to 60: {seconds}"))?)
+        }
+        Some(_) => return Err("--show takes a number of seconds".into()),
+        None => None,
+    };
     let Some((file, rest)) = args.split_first() else { return Err(format!("usage: school-of-voice {usage}")) };
     let mtm = main_thread()?;
     let window = window(mtm, rest)?;
@@ -902,6 +913,9 @@ fn draw(args: &[String], usage: &str, window: impl FnOnce(MainThreadMarker, &[St
         crate::look::stretch(&window, height);
     }
     crate::look::dress(&window, appearance);
+    if let Some(seconds) = shown {
+        return show(mtm, &window, file, seconds);
+    }
     if on_screen {
         photograph(mtm, &window, file)?;
     } else {
@@ -912,20 +926,44 @@ fn draw(args: &[String], usage: &str, window: impl FnOnce(MainThreadMarker, &[St
     Ok(())
 }
 
-/// The window as the screen shows it, for a picture that is to be published: a sidebar's
-/// material and its chosen row are the window server's work, which a drawing made off
-/// screen does not have (`look::png`). The window is put on the screen for a moment,
-/// behind whatever has the keyboard, and macOS's own `screencapture` takes it by its
-/// number. That needs the permission to record the screen for the program this was started
-/// from; without it the picture is of the desktop behind, or none.
-fn photograph(mtm: MainThreadMarker, window: &NSWindow, file: &str) -> Outcome {
+/// Puts `window` on the screen as a window in use, for a picture that is to be published:
+/// a sidebar's material and its chosen row are the window server's work, which a drawing
+/// made off screen does not have (`look::png`), and a window behind others is drawn without
+/// the colours of its buttons and without the toolbar's glass. So it asks for the keyboard,
+/// which macOS gives to a program opened as an app (`scripts/picture.sh`) and may refuse
+/// one started from a shell; a click on the window gives it too, and is waited for a while.
+fn put_in_front(mtm: MainThreadMarker, window: &NSWindow) {
     use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
-    // No Dock icon and no menu bar of its own: nothing but the window shows.
-    NSApplication::sharedApplication(mtm).setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    app.finishLaunching();
     window.center();
-    window.orderFrontRegardless();
+    #[allow(deprecated)] // `activate` alone does not take the keyboard from the app in front.
+    app.activateIgnoringOtherApps(true);
+    window.makeKeyAndOrderFront(None);
+    for _ in 0..40 {
+        if window.isKeyWindow() {
+            break;
+        }
+        turn(0.25);
+    }
     // The window server draws it over the next turns of the run loop.
-    objc2_foundation::NSRunLoop::currentRunLoop().runUntilDate(&objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(1.5));
+    turn(1.5);
+    if !window.isKeyWindow() {
+        eprintln!("note: the window was not given the keyboard, and is pictured as a window behind others");
+    }
+}
+
+/// Lets the run loop turn for `seconds`.
+fn turn(seconds: f64) {
+    objc2_foundation::NSRunLoop::currentRunLoop().runUntilDate(&objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(seconds));
+}
+
+/// The window as the screen shows it, taken by macOS's own `screencapture` by its number.
+/// That needs the permission to record the screen for the program this was started from;
+/// without it the picture is of the desktop behind, or none.
+fn photograph(mtm: MainThreadMarker, window: &NSWindow, file: &str) -> Outcome {
+    put_in_front(mtm, window);
     let taken = std::process::Command::new("/usr/sbin/screencapture")
         .args(["-x", &format!("-l{}", window.windowNumber()), file])
         .status()
@@ -934,12 +972,23 @@ fn photograph(mtm: MainThreadMarker, window: &NSWindow, file: &str) -> Outcome {
     if taken.success() && std::path::Path::new(file).is_file() { Ok(()) } else { Err("the screen could not be photographed: it may be locked, or recording it is not allowed for this program".into()) }
 }
 
+/// The window on the screen for `seconds`, and its number written into `file` once it is
+/// drawn: for a picture taken from outside (`scripts/picture.sh`). The app opened as an
+/// app gets the keyboard, and is not the program to be allowed to record the screen.
+fn show(mtm: MainThreadMarker, window: &NSWindow, file: &str, seconds: f64) -> Outcome {
+    put_in_front(mtm, window);
+    std::fs::write(file, window.windowNumber().to_string()).map_err(text)?;
+    turn(seconds);
+    window.orderOut(None);
+    Ok(())
+}
+
 fn window(args: &[String]) -> Outcome {
-    draw(args, "window FILE [ROW [QUERY]] [--dark|--light] [--height N] [--on-screen]", report_window)
+    draw(args, "window FILE [ROW [QUERY]] [--dark|--light] [--height N] [--on-screen|--show SECONDS]", report_window)
 }
 
 fn settings_window(args: &[String]) -> Outcome {
-    draw(args, "settings FILE [general|recording|apps|scoring|storage] [--dark|--light] [--on-screen]", settings_pane)
+    draw(args, "settings FILE [general|recording|apps|scoring|storage] [--dark|--light] [--on-screen|--show SECONDS]", settings_pane)
 }
 
 fn about_panel(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWindow>, String> {

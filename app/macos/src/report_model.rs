@@ -1260,13 +1260,8 @@ pub fn word_page(
         Trouble::Sound { index, .. } => vec![*index],
         _ => Vec::new(),
     };
-    let sentences = word
-        .occurrences
-        .iter()
-        .filter(|occurrence| occurrence.weak)
-        .take(5)
-        .filter_map(|occurrence| sentence(&word.word, occurrence, &transcript, &name_of, &clock))
-        .collect();
+    let weak = word.occurrences.iter().filter(|occurrence| occurrence.weak);
+    let sentences = each_once(weak.filter_map(|occurrence| sentence(&word.word, occurrence, &transcript, &name_of, &clock)), 5);
     Page {
         empty: None,
         setup: None,
@@ -1285,6 +1280,14 @@ pub fn word_page(
         sources: None,
         sentences,
     }
+}
+
+/// The sentences to list, `most` of them at most, each wording once: a line said twice in
+/// the same words is one line to practise, and the first of them is the one listed.
+fn each_once(sentences: impl Iterator<Item = Sentence>, most: usize) -> Vec<Sentence> {
+    let wording = |text: &str| -> String { text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() };
+    let mut listed = std::collections::HashSet::new();
+    sentences.filter(|sentence| listed.insert(wording(&sentence.text))).take(most).collect()
 }
 
 /// Where `word` is in a sentence, in UTF-16 units: a place and a length. A sentence that
@@ -1793,11 +1796,7 @@ fn history_section(word: &WordStanding, today: &str, week_said: bool) -> Section
     }
     let text = parts.join(" ");
     let note = chart.as_ref().map(|chart| {
-        let mut note = if chart.written.is_empty() {
-            "Bar: how often it came out right that day.".to_owned()
-        } else {
-            "Over a bar: times right of times said that day.".to_owned()
-        };
+        let mut note = "Over a bar: times right of times said that day.".to_owned();
         if chart.marks.contains(&true) {
             note.push_str(" Microphone: practised that day.");
         }
@@ -1826,18 +1825,15 @@ fn word_chart(word: &WordStanding, today: &str) -> Option<Chart> {
         return None;
     }
     // A share alone hides how much it rests on: none of seven and one of one both stand
-    // at an end of the scale. So where there is room the counts are written.
-    let counts: Vec<Option<String>> = if dates.len() <= crate::chart::WRITTEN {
-        dates
-            .iter()
-            .map(|date| on(date).filter(|day| day.said > 0).map(|day| format!("{} of {}", day.said - day.weak.min(day.said), day.said)))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    // A name under every day while the days are few enough to have their counts written
-    // (the chart leaves out the ones a narrow window has no room for); under a longer
-    // stretch, under today and each day a whole number of weeks before it.
+    // at an end of the scale. So the counts are written, and the chart leaves out the ones
+    // it has no room for.
+    let counts: Vec<Option<String>> = dates
+        .iter()
+        .map(|date| on(date).filter(|day| day.said > 0).map(|day| format!("{} of {}", day.said - day.weak.min(day.said), day.said)))
+        .collect();
+    // A name under every day while the days are few (the chart leaves out the ones a
+    // narrow window has no room for); under a longer stretch, under today and each day a
+    // whole number of weeks before it.
     let last = dates.len() - 1;
     let ticks = (0..dates.len())
         .filter(|slot| dates.len() <= crate::chart::WRITTEN || (last - slot).is_multiple_of(7))
@@ -1888,7 +1884,7 @@ pub fn found_word_page(
         Trouble::Sound { index, .. } if word.weak > 0 => vec![*index],
         _ => Vec::new(),
     };
-    let sentences = word.occurrences.iter().take(8).filter_map(|occurrence| sentence(&word.word, occurrence, &transcript, &name_of, &clock)).collect();
+    let sentences = each_once(word.occurrences.iter().filter_map(|occurrence| sentence(&word.word, occurrence, &transcript, &name_of, &clock)), 8);
     Page {
         title: word.word.clone(),
         sounds: Some(sounds_text(&word.phones, &marked)),
@@ -3020,6 +3016,37 @@ mod tests {
         assert_eq!(sounds_text(&phones, &[1]).1, [(3, 2)], "a sound of two code points is marked whole");
         assert_eq!(sounds_text(&phones, &[0, 2]).1.len(), 2);
         assert!(sounds_text(&phones, &[]).1.is_empty());
+    }
+
+    #[test]
+    fn a_line_said_twice_in_the_same_words_is_listed_once() {
+        let line = |text: &str, clip_id| Sentence {
+            text: text.into(),
+            mark: None,
+            source: String::new(),
+            clip_id,
+            start_ms: 0,
+            end_ms: 0,
+            word_start_ms: 0,
+            word_end_ms: 0,
+            weak: true,
+            line: None,
+        };
+        let said = [line("Check the version.", 1), line("check the version", 2), line("This version works.", 3), line("A third version.", 4)];
+        let listed: Vec<i64> = each_once(said.into_iter(), 2).iter().map(|sentence| sentence.clip_id).collect();
+        assert_eq!(listed, [1, 3], "the first of a wording, and as many wordings as there is room for");
+    }
+
+    #[test]
+    fn a_long_chart_of_a_word_has_its_counts_too() {
+        let standing = standing(&[spoken_on("2026-11-20", "report", 4, 1), spoken_on("2026-12-11", "report", 2, 0)]);
+        let chart = history_section(standing.word("report").unwrap(), "2026-12-11", false).chart.unwrap();
+        assert!(chart.values.len() > crate::chart::WRITTEN, "{} days", chart.values.len());
+        // The chart writes the ones it has room for (`chart::draw`).
+        assert_eq!(chart.written.first(), Some(&Some("3 of 4".to_owned())));
+        assert_eq!(chart.written.last(), Some(&Some("2 of 2".to_owned())));
+        let names: Vec<&str> = chart.ticks.iter().map(|(_, name)| name.as_str()).collect();
+        assert_eq!(names, ["20 Nov", "27 Nov", "4 Dec", "11 Dec"], "a name a week");
     }
 
     #[test]

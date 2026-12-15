@@ -65,10 +65,11 @@ clip), to hear one against the other. The same two stand wherever there is somet
 hear, and a microphone wherever there is something to say. The
 sound to work on is marked in the word's sounds. Then comes **In
 your speech**: a chart of the last 30 days, a bar for how often the word came out right in
-each day's speech, in percent, and a small microphone under the days you practised it.
+each day's speech, in percent, with the count over it ("3 of 4") wherever there is room,
+and a small microphone under the days you practised it.
 
 **Say it** is everything you can say of the word, one line under another: the word alone,
-then each sentence you said it in. A line begins with a microphone, which takes a try of
+then each sentence you said it in, a line said twice in the same words once. A line begins with a microphone, which takes a try of
 it, and ends with what there is to hear: the speaker, where the Mac's voice says the line,
 and the speaking figure, with the best try of the word that is still kept or the sentence as
 you said it. While either sounds, the same button shows a stop and stops it. The result of

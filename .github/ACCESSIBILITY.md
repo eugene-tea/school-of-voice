@@ -86,8 +86,9 @@ where it stands and how to report a barrier.
   Finder's sidebar. Without Increase Contrast they are fainter than the 4.5 to 1 that
   WCAG asks of text.
 - In the charts the yellow bars of a middling day are faint in the light appearance, and
-  on a chart of more than twelve bars (a month, a day by the hour, a word's 30 days) no
-  number is written over a bar. VoiceOver's sentences do not give every bar either: the
+  on a chart of more than twelve bars (a month, a day by the hour) no number is written
+  over a bar; over a word's 30 days the counts are written only where they do not run into
+  one another. VoiceOver's sentences do not give every bar either: the
   average, the lowest and the highest of speech, the first and the last of a word.
 - Some controls have no menu command and are reached with Full Keyboard Access or
   VoiceOver: your own recording of the word, the try played back, the best try, and the microphone, the loudspeaker and the speaking figure of a
