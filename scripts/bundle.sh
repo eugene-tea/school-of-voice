@@ -35,6 +35,9 @@ cp "$BIN" "$APP/Contents/MacOS/school-of-voice"
 # The icon (make icon): Assets.car holds the layered one macOS 26 and later draw
 # (CFBundleIconName), AppIcon.icns the bitmaps older systems read (CFBundleIconFile).
 cp packaging/Assets.car packaging/AppIcon.icns "$APP/Contents/Resources/"
+# The notices of the open-source code the binary is linked from go wherever it goes, as
+# their licences ask. Made from Cargo.lock each time, so never of another build.
+/usr/bin/python3 scripts/licenses.py "$APP/Contents/Resources/THIRD-PARTY-LICENSES.txt" >/dev/null
 
 # LSUIElement: a menu bar item, no Dock icon, until the app puts itself in the Dock because
 # its Settings say so. LSMinimumSystemVersion 14.2: the first macOS that says which process
@@ -79,7 +82,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>School of Voice records what you dictate to other apps, so it can score your pronunciation overnight. The recordings stay on this Mac and are deleted after 7 days, or after as long as you choose, three weeks at most.</string>
+	<string>School of Voice records what you dictate to other apps and, unless you turn that off, your own side of meetings while you wear headphones, so it can score your pronunciation overnight. The recordings stay on this Mac and are deleted after 7 days, or after as long as you choose, three weeks at most.</string>
 	<key>NSFileProviderDomainUsageDescription</key>
 	<string>School of Voice keeps a copy of your word history in iCloud Drive, because you turned that on in its Settings. No recording goes there.</string>
 $( [ -n "$COMMIT" ] && printf '\t<key>SchoolOfVoiceCommit</key>\n\t<string>%s</string>' "$COMMIT" )

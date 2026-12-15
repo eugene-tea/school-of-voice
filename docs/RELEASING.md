@@ -1,8 +1,8 @@
 # Releasing School of Voice
 
 The public build is a DMG, signed with a Developer ID and notarized by Apple, published on
-GitHub Releases. Every step that publishes something is the maintainer's to run, or runs on
-the maintainer's word.
+GitHub Releases, with the info page on GitHub Pages. Every step that publishes something is
+the maintainer's to run, or runs on the maintainer's word.
 
 Dev builds are unaffected: `make sign`, `make run` and `make install` keep using the local
 self-signed identity (`scripts/sign.sh`).
@@ -35,6 +35,12 @@ self-signed identity (`scripts/sign.sh`).
    export DEVELOPER_ID="Developer ID Application: Your Name (TEAMID1234)"   # or its SHA-1
    export NOTARY_PROFILE=school-of-voice-notary
    ```
+
+4. **GitHub Pages**, once `master` exists (the first release makes it). Repository Settings
+   → Pages → Build and deployment → Deploy from a branch → `master`, folder `/docs`. The
+   page is `docs/index.html` (static, no scripts; `docs/.nojekyll` serves the folder as
+   is). It appears at https://eugene-tea.github.io/school-of-voice/. The picture at its top
+   is written by `scripts/page-art.py` from the icon's measures.
 
 ## Each release
 
@@ -93,18 +99,26 @@ self-signed identity (`scripts/sign.sh`).
    ```
 
    The release notes are for someone who uses the app: short, what they will notice, with
-   a link to the changelog for the rest.
+   a link to the changelog for the rest. Their first lines show in the app's update alert
+   (up to six lines, Markdown reduced to plain text), so they lead with what people will
+   notice.
 
-**What every release keeps:** the asset named `School-of-Voice.dmg`; the same Developer ID
-team and the bundle ID `dev.eugene.schoolofvoice` (macOS ties the microphone grant to both:
+**What every release must keep, or installed copies cannot update themselves:** the asset
+named `School-of-Voice.dmg` on the release; the same Developer ID team (the running app
+reads its own team and designated requirement, and the new app must match both); the bundle
+ID `dev.eugene.schoolofvoice` (macOS ties the microphone grant to it and the team as well:
 with another, every installed copy is asked again); the DMG signed with
-`-i dev.eugene.schoolofvoice.dmg`; the app notarized with its ticket stapled.
+`-i dev.eugene.schoolofvoice.dmg`; the app notarized with its ticket stapled (`make release`
+does both); a higher version, and a release version: a tag with a pre-release part
+(`v0.1.0-rc.1`) is never offered or installed.
 
-The app never looks for a newer version by itself: it opens no network connection outside
-the engines' downloads (AGENTS.md, "Fully local"). A new release reaches people through the
-release page.
+An installed copy asks GitHub for the newest release when its window is opened, at most
+once a day and not at all once that is turned off in Settings, and installs one only on a
+click (AGENTS.md, "Fully local"; `app/macos/src/updates.rs`). So a release reaches people
+from the moment it is published.
 
-The tag, the release and `master` are public: each one only on the maintainer's word.
+The tag, the release, `master` and the Pages deploy are public: each one only on the
+maintainer's word.
 
 ## Art
 

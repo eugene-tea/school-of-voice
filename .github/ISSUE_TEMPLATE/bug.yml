@@ -1,0 +1,54 @@
+name: Bug
+description: Something does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Please leave out recordings and what you said. A report needs what you did and
+        what the app did, not your words.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: School of Voice version
+      description: In About School of Voice, with the build in parentheses.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where you were speaking
+      options:
+        - Dictation
+        - A meeting
+        - Practice in the app
+        - Not while speaking
+    validations:
+      required: true
+  - type: input
+    id: engine
+    attributes:
+      label: Scoring engine and language
+      description: As chosen in Settings, Scoring.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (optional)
+      description: >
+        The day's log is in `~/Library/Logs/School of Voice`. It says what the app did,
+        never what was said, but it does name the apps you were recorded in: read it
+        before pasting.
+      render: text

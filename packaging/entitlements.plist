@@ -4,8 +4,9 @@
   Hardened-runtime entitlements (scripts/sign.sh, scripts/release.sh). One is needed: under
   the hardened runtime an app gets no audio from the microphone without it, whatever the
   person allowed. Nothing else: the app is not sandboxed, loads only Apple's frameworks
-  (library validation stays on), opens no network connection of its own and sends no Apple
-  Events. Add a key here only with the reason beside it.
+  (library validation stays on) and sends no Apple Events. Its network connections (the
+  engines' downloads, the check for a newer version and that version's download) need no
+  entitlement outside the sandbox. Add a key here only with the reason beside it.
 -->
 <plist version="1.0">
 <dict>
