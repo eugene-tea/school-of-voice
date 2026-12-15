@@ -1,0 +1,200 @@
+<!doctype html>
+<!-- The info page, served by GitHub Pages from this folder. Static: no scripts, no fonts or
+     images from anywhere else, nothing that counts a visit. Black text on white in one
+     narrow column; the one picture is the app icon's mark set in pronunciation symbols
+     (scripts/page-art.py writes it between its marks below). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>School of Voice</title>
+<meta name="description" content="A menu bar app for the Mac that records what you dictate, scores your pronunciation at night on the Mac itself, and shows which words to practise. Free and open source.">
+<meta name="color-scheme" content="light">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://eugene-tea.github.io/school-of-voice/">
+<meta property="og:site_name" content="School of Voice">
+<meta property="og:title" content="School of Voice">
+<meta property="og:description" content="Records what you dictate, scores your pronunciation at night on the Mac itself, and shows which words to practise.">
+<style>
+  :root {
+    --text: #000;
+    --grey: #6b6b6b;
+    --line: #e4e4e4;
+    /* Apple's system yellow, the app's accent: the page's one colour, on its one button. */
+    --gold: #ffcc00;
+    --gold-hover: #f5c000;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: #fff; color: var(--text);
+    font: 13px/1.5 "Helvetica Neue", Helvetica, Arimo, Arial, sans-serif;
+  }
+  a { color: inherit; text-decoration: underline; text-decoration-color: #bdbdbd; text-underline-offset: 3px; }
+  a:hover { text-decoration-color: currentColor; }
+  a:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+
+  .art {
+    display: block; width: min(92vw, 560px); height: auto; margin: 56px auto 44px;
+    font: 11px ui-monospace, Menlo, "DejaVu Sans Mono", Consolas, monospace;
+    fill: var(--text); text-anchor: middle;
+  }
+  main, footer { width: min(100% - 44px, 430px); margin: 0 auto; }
+
+  .top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
+  .top h1 { font-size: inherit; font-weight: 400; letter-spacing: 0.04em; text-transform: uppercase; margin: 0; }
+  .top nav a { color: var(--grey); text-decoration: none; margin-left: 18px; }
+  .top nav a:hover { color: var(--text); }
+
+  p { margin: 0 0 12px; }
+  .lead { font-weight: 700; }
+
+  .get { margin: 30px 0 44px; }
+  .download {
+    display: inline-block; background: var(--gold); color: #1d1d1f; text-decoration: none;
+    font-size: 15px; font-weight: 500; text-align: center;
+    padding: 10px 24px; border-radius: 980px; min-width: 180px;
+  }
+  .download:hover { background: var(--gold-hover); }
+  .meta { color: var(--grey); margin-top: 12px; }
+
+  h2 { font-size: inherit; font-weight: 400; color: var(--grey); margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  section { margin-bottom: 40px; }
+  dl { margin: 0; }
+  dl div { display: grid; grid-template-columns: 96px 1fr; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  dt { margin: 0; }
+  dd { margin: 0; color: var(--grey); }
+  .sound { font-family: ui-monospace, Menlo, "DejaVu Sans Mono", Consolas, monospace; font-size: 12px; }
+
+  footer { color: var(--grey); padding: 8px 0 64px; }
+  footer a { text-decoration: none; margin-right: 16px; }
+  footer a:hover { color: var(--text); }
+
+  @media (max-width: 420px) {
+    dl div { grid-template-columns: 76px 1fr; }
+    .download { display: block; }
+  }
+</style>
+</head>
+<body>
+
+  <!-- art: scripts/page-art.py -->
+  <svg class="art" viewBox="0 0 644 432" role="img" aria-label="The sound of th in think, written between slashes as a dictionary writes a sound, and drawn in pronunciation symbols.">
+    <text y="21" x="283.5 290.5 297.5 304.5 311.5 318.5 325.5 332.5 339.5 346.5 353.5 360.5">ˑskuːləvvɔɪˑ</text>
+    <text y="33" x="108.5 115.5 122.5 129.5 262.5 269.5 276.5 283.5 290.5 297.5 304.5 311.5 318.5 325.5 332.5 339.5 346.5 353.5 360.5 367.5 374.5 381.5 598.5 605.5 612.5 619.5">////sskuːləvvɔɪsskuːlə////</text>
+    <text y="45" x="108.5 115.5 122.5 129.5 241.5 248.5 255.5 262.5 269.5 276.5 283.5 290.5 297.5 304.5 311.5 318.5 325.5 332.5 339.5 346.5 353.5 360.5 367.5 374.5 381.5 388.5 395.5 402.5 598.5 605.5 612.5 619.5">////ˑvvɔɪsskuːlˑˑəvvɔɪsskuːˑ////</text>
+    <text y="57" x="101.5 108.5 115.5 122.5 227.5 234.5 241.5 248.5 255.5 262.5 269.5 276.5 283.5 360.5 367.5 374.5 381.5 388.5 395.5 402.5 409.5 416.5 591.5 598.5 605.5 612.5">////ˑləvvɔɪsskuːləvvɔˑ////</text>
+    <text y="69" x="101.5 108.5 115.5 122.5 220.5 227.5 234.5 241.5 248.5 255.5 262.5 269.5 374.5 381.5 388.5 395.5 402.5 409.5 416.5 423.5 591.5 598.5 605.5 612.5">////ɪsskuːləvvɔɪssku////</text>
+    <text y="81" x="94.5 101.5 108.5 115.5 122.5 213.5 220.5 227.5 234.5 241.5 248.5 255.5 262.5 381.5 388.5 395.5 402.5 409.5 416.5 423.5 430.5 584.5 591.5 598.5 605.5 612.5">/////ːləvvɔɪsskuːləvv/////</text>
+    <text y="93" x="94.5 101.5 108.5 115.5 206.5 213.5 220.5 227.5 234.5 241.5 248.5 255.5 388.5 395.5 402.5 409.5 416.5 423.5 430.5 437.5 584.5 591.5 598.5 605.5">////ɔɪsskuːləvvɔɪssk////</text>
+    <text y="105" x="94.5 101.5 108.5 115.5 199.5 206.5 213.5 220.5 227.5 234.5 241.5 248.5 395.5 402.5 409.5 416.5 423.5 430.5 437.5 444.5 584.5 591.5 598.5 605.5">////uːləvvɔɪsskuːləv////</text>
+    <text y="117" x="87.5 94.5 101.5 108.5 192.5 199.5 206.5 213.5 220.5 227.5 234.5 241.5 402.5 409.5 416.5 423.5 430.5 437.5 444.5 451.5 577.5 584.5 591.5 598.5">////vɔɪsskuːləvvɔɪss////</text>
+    <text y="129" x="87.5 94.5 101.5 108.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 234.5 241.5 402.5 409.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 577.5 584.5 591.5 598.5">////kuːləvvɔɪsskuːləvv////</text>
+    <text y="141" x="80.5 87.5 94.5 101.5 108.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 234.5 409.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 570.5 577.5 584.5 591.5 598.5">/////ɔɪsskuːləvvɔɪssk/////</text>
+    <text y="153" x="80.5 87.5 94.5 101.5 178.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 234.5 311.5 318.5 325.5 332.5 409.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 465.5 570.5 577.5 584.5 591.5">////uːləvvɔɪsǀǀǀǀskuːləvvɔ////</text>
+    <text y="165" x="80.5 87.5 94.5 101.5 178.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 234.5 283.5 290.5 297.5 311.5 318.5 325.5 332.5 409.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 465.5 570.5 577.5 584.5 591.5">////ɪsskuːləˑǀǀǀǀǀǀǀˑvvɔɪssku////</text>
+    <text y="177" x="73.5 80.5 87.5 94.5 178.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 283.5 290.5 297.5 311.5 318.5 325.5 332.5 346.5 353.5 360.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 465.5 563.5 570.5 577.5 584.5">////ːləvvɔɪsǀǀǀǀǀǀǀǀǀǀskuːləvv////</text>
+    <text y="189" x="73.5 80.5 87.5 94.5 171.5 178.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 248.5 255.5 262.5 283.5 290.5 297.5 311.5 318.5 325.5 332.5 346.5 353.5 360.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 465.5 472.5 563.5 570.5 577.5 584.5">////ˑɔɪsskuːlǀǀǀǀǀǀǀǀǀǀǀǀǀəvvɔɪsskˑ////</text>
+    <text y="201" x="66.5 73.5 80.5 87.5 171.5 178.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 248.5 255.5 262.5 283.5 290.5 297.5 311.5 318.5 325.5 332.5 346.5 353.5 360.5 381.5 388.5 395.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 465.5 472.5 556.5 563.5 570.5 577.5 584.5">////uːləvvɔɪsǀǀǀǀǀǀǀǀǀǀǀǀǀǀǀǀskuːləvvɔ/////</text>
+    <text y="213" x="66.5 73.5 80.5 87.5 171.5 178.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 248.5 255.5 262.5 283.5 290.5 297.5 311.5 318.5 325.5 332.5 346.5 353.5 360.5 381.5 388.5 395.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 465.5 472.5 556.5 563.5 570.5 577.5">////ɪsskuːləvǀǀǀǀǀǀǀǀǀǀǀǀǀǀǀǀvɔɪsskuːl////</text>
+    <text y="225" x="59.5 66.5 73.5 80.5 87.5 171.5 178.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 248.5 255.5 262.5 283.5 290.5 297.5 311.5 318.5 325.5 332.5 346.5 353.5 360.5 381.5 388.5 395.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 465.5 472.5 556.5 563.5 570.5 577.5">/////əvvɔɪsskuǀǀǀǀǀǀǀǀǀǀǀǀǀǀǀǀːləvvɔɪss////</text>
+    <text y="237" x="59.5 66.5 73.5 80.5 171.5 178.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 248.5 255.5 262.5 283.5 290.5 297.5 311.5 318.5 325.5 332.5 346.5 353.5 360.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 465.5 472.5 549.5 556.5 563.5 570.5">////ˑkuːləvvɔǀǀǀǀǀǀǀǀǀǀǀǀǀɪsskuːləˑ////</text>
+    <text y="249" x="59.5 66.5 73.5 80.5 178.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 283.5 290.5 297.5 311.5 318.5 325.5 332.5 346.5 353.5 360.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 465.5 549.5 556.5 563.5 570.5">////vvɔɪsskuǀǀǀǀǀǀǀǀǀǀːləvvɔɪs////</text>
+    <text y="261" x="52.5 59.5 66.5 73.5 178.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 234.5 283.5 290.5 297.5 311.5 318.5 325.5 332.5 409.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 465.5 542.5 549.5 556.5 563.5">////skuːləvvˑǀǀǀǀǀǀǀˑɔɪsskuːl////</text>
+    <text y="273" x="52.5 59.5 66.5 73.5 178.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 234.5 311.5 318.5 325.5 332.5 409.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 465.5 542.5 549.5 556.5 563.5">////əvvɔɪsskuǀǀǀǀːləvvɔɪss////</text>
+    <text y="285" x="45.5 52.5 59.5 66.5 73.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 234.5 409.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 535.5 542.5 549.5 556.5 563.5">/////kuːləvvɔɪsskuːlə/////</text>
+    <text y="297" x="45.5 52.5 59.5 66.5 185.5 192.5 199.5 206.5 213.5 220.5 227.5 234.5 241.5 402.5 409.5 416.5 423.5 430.5 437.5 444.5 451.5 458.5 535.5 542.5 549.5 556.5">////vvɔɪsskuːləvvɔɪssk////</text>
+    <text y="309" x="45.5 52.5 59.5 66.5 192.5 199.5 206.5 213.5 220.5 227.5 234.5 241.5 402.5 409.5 416.5 423.5 430.5 437.5 444.5 451.5 535.5 542.5 549.5 556.5">////uːləvvɔɪsskuːləv////</text>
+    <text y="321" x="38.5 45.5 52.5 59.5 199.5 206.5 213.5 220.5 227.5 234.5 241.5 248.5 395.5 402.5 409.5 416.5 423.5 430.5 437.5 444.5 528.5 535.5 542.5 549.5">////vɔɪsskuːləvvɔɪss////</text>
+    <text y="333" x="38.5 45.5 52.5 59.5 206.5 213.5 220.5 227.5 234.5 241.5 248.5 255.5 388.5 395.5 402.5 409.5 416.5 423.5 430.5 437.5 528.5 535.5 542.5 549.5">////kuːləvvɔɪsskuːlə////</text>
+    <text y="345" x="31.5 38.5 45.5 52.5 59.5 213.5 220.5 227.5 234.5 241.5 248.5 255.5 262.5 381.5 388.5 395.5 402.5 409.5 416.5 423.5 430.5 521.5 528.5 535.5 542.5 549.5">/////vvɔɪsskuːləvvɔɪs/////</text>
+    <text y="357" x="31.5 38.5 45.5 52.5 220.5 227.5 234.5 241.5 248.5 255.5 262.5 269.5 374.5 381.5 388.5 395.5 402.5 409.5 416.5 423.5 521.5 528.5 535.5 542.5">////skuːləvvɔɪsskuːl////</text>
+    <text y="369" x="31.5 38.5 45.5 52.5 227.5 234.5 241.5 248.5 255.5 262.5 269.5 276.5 283.5 360.5 367.5 374.5 381.5 388.5 395.5 402.5 409.5 416.5 521.5 528.5 535.5 542.5">////ˑəvvɔɪsskuːləvvɔɪˑ////</text>
+    <text y="381" x="24.5 31.5 38.5 45.5 241.5 248.5 255.5 262.5 269.5 276.5 283.5 290.5 297.5 304.5 311.5 318.5 325.5 332.5 339.5 346.5 353.5 360.5 367.5 374.5 381.5 388.5 395.5 402.5 514.5 521.5 528.5 535.5">////ˑsskuːləvvˑˑˑˑɔɪsskuːləˑ////</text>
+    <text y="393" x="24.5 31.5 38.5 45.5 262.5 269.5 276.5 283.5 290.5 297.5 304.5 311.5 318.5 325.5 332.5 339.5 346.5 353.5 360.5 367.5 374.5 381.5 514.5 521.5 528.5 535.5">////vvɔɪsskuːləvvɔɪssk////</text>
+    <text y="405" x="283.5 290.5 297.5 304.5 311.5 318.5 325.5 332.5 339.5 346.5 353.5 360.5">ˑuːləvvɔɪssˑ</text>
+  </svg>
+  <!-- /art -->
+
+<main>
+  <div class="top">
+    <h1>School of Voice</h1>
+    <nav>
+      <a href="https://github.com/eugene-tea/school-of-voice">Source</a>
+      <a href="#get">Download</a>
+    </nav>
+  </div>
+
+  <p class="lead">A pronunciation coach for the speech you already do on your Mac.</p>
+
+  <p>School of Voice is a menu bar app. During the day it keeps a recording of what you
+  dictate, and of your own side of meetings while you wear headphones. At night it writes
+  down what you said and scores how each word and each sound came out. In the morning its
+  window lists the words to work on.</p>
+
+  <p>Each word has a page set like a dictionary entry: its sounds, how to make the one that
+  came out weak, and the sentences you said it in. You can hear your own recording beside
+  the Mac’s voice, press the microphone, say the word again and get a rating at once.</p>
+
+  <p>A chart for each word shows, day by day, how often it came out right in your speech,
+  and the days you practised it.</p>
+
+  <p>The app stays quiet while you work. It shows, plays and asks nothing during the day.</p>
+
+  <p>Everything runs on the Mac. The transcriber and the scoring engines are open models
+  that you install from the app, and recordings are deleted after a week. The app goes
+  online for those downloads and for a daily check for a new version, which Settings
+  turns off.</p>
+
+  <div class="get" id="get">
+    <a class="download" href="https://github.com/eugene-tea/school-of-voice/releases/latest/download/School-of-Voice.dmg">Download</a>
+    <div class="meta">Free and open source · Signed and notarized · Apple silicon · macOS 14.2 or later</div>
+  </div>
+
+  <section>
+    <h2>A day with it</h2>
+    <dl>
+      <div><dt>Day</dt><dd>Recording runs beside your dictation tool and stops when the tool stops. A meeting is recorded from your microphone alone, on headphones. Private calls are left out.</dd></div>
+      <div><dt>Night</dt><dd>Whisper writes down what you said. Pronunciada or OpenPronounce scores each word and sound, at low priority.</dd></div>
+      <div><dt>Morning</dt><dd>The words that cost you most this week, the one that comes out right least often first, and the sounds that keep coming back.</dd></div>
+      <div><dt>Any time</dt><dd>Practise a word or a whole sentence, hear the try, and compare it with your best.</dd></div>
+    </dl>
+  </section>
+
+  <section>
+    <h2>A word’s page</h2>
+    <dl>
+      <div><dt>Sounds</dt><dd>A word is written out in its sounds, <span class="sound">think /θ ɪ ŋ k/</span>, with the one to work on marked and how to make it: put the tip of your tongue lightly between your teeth and blow air over it.</dd></div>
+      <div><dt>Hear</dt><dd>The Mac’s voice says the word. Your own recording plays beside it.</dd></div>
+      <div><dt>Say it</dt><dd>A try is rated out of 100. A fluent voice gets about 90.</dd></div>
+    </dl>
+  </section>
+
+  <section>
+    <h2>Languages</h2>
+    <dl>
+      <div><dt>English</dt><dd>Two engines to choose between, and each sound has a plain name and a note on how it is made.</dd></div>
+      <div><dt>Six more</dt><dd>Spanish, French, German, Italian, Portuguese and Russian, scored by Pronunciada, with sounds shown by their phonetic symbols.</dd></div>
+    </dl>
+  </section>
+
+  <section>
+    <h2>What it needs</h2>
+    <dl>
+      <div><dt>A Mac</dt><dd>Apple silicon, macOS 14.2 or later.</dd></div>
+      <div><dt>Disk</dt><dd>About 1.9 GB for the transcriber and the first engine, installed from the app.</dd></div>
+      <div><dt>uv</dt><dd>The engine install uses <a href="https://docs.astral.sh/uv/">uv</a>, which has to be on the Mac.</dd></div>
+      <div><dt>A microphone</dt><dd>And something you dictate with. The app records beside it and never opens the microphone by itself.</dd></div>
+    </dl>
+  </section>
+</main>
+
+<footer>
+  <a href="https://github.com/eugene-tea/school-of-voice#readme">Read more</a>
+  <a href="https://github.com/eugene-tea/school-of-voice/blob/HEAD/CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/eugene-tea/school-of-voice/blob/HEAD/.github/ACCESSIBILITY.md">Accessibility</a>
+  <a href="https://github.com/eugene-tea/school-of-voice/blob/HEAD/LICENSE">MIT licence</a>
+</footer>
+
+</body>
+</html>
