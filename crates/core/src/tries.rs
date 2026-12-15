@@ -9,7 +9,7 @@
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 
-use crate::{DataPaths, Db, IoContext, Result, Scoring, UnixMillis, audio};
+use crate::{DataPaths, Db, Error, IoContext, Result, Scoring, UnixMillis, audio};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BestTry {
@@ -28,6 +28,18 @@ pub fn rel_path(word: &str, by: Scoring) -> String {
     let plain = !word.is_empty() && word.len() <= 64 && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '\'' || c == '-');
     let name = if plain { word.to_ascii_lowercase() } else { word.bytes().map(|byte| format!("{byte:02x}")).collect() };
     format!("tries/{}-{}/{name}.opus", by.engine(), by.language.id())
+}
+
+/// What went wrong with a try's file, said without the file's name. The name is the word,
+/// and an error ends in the log, which says what the app did and never what was said: the
+/// folder is named in the file's place.
+fn unnamed(err: Error, file: &std::path::Path) -> Error {
+    let (named, folder) = (file.display().to_string(), file.parent().unwrap_or(file).display().to_string());
+    match err {
+        Error::Io { context, source } => Error::Io { context: context.replace(&named, &folder), source },
+        Error::Audio(what) => Error::Audio(what.replace(&named, &folder)),
+        other => other,
+    }
 }
 
 /// The best try kept of `word` by `by`, when its recording is still there.
@@ -55,7 +67,7 @@ pub fn keep_if_best(db: &Db, paths: &DataPaths, word: &str, by: Scoring, rating:
         std::fs::create_dir_all(dir).at(dir)?;
         crate::paths::owner_only(dir)?;
     }
-    audio::opus_ogg::write(&file, pcm)?;
+    audio::opus_ogg::write(&file, pcm).map_err(|err| unnamed(err, &file))?;
     db.conn().execute(
         "INSERT INTO best_tries (word, language, engine, rating, path, made_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (word, language, engine) DO UPDATE SET rating = excluded.rating, path = excluded.path, made_at = excluded.made_at",
@@ -66,7 +78,8 @@ pub fn keep_if_best(db: &Db, paths: &DataPaths, word: &str, by: Scoring, rating:
 
 /// The recording of a best try, to play.
 pub fn read(paths: &DataPaths, best: &BestTry) -> Result<Vec<f32>> {
-    audio::opus_ogg::read(&paths.resolve(&best.path))
+    let file = paths.resolve(&best.path);
+    audio::opus_ogg::read(&file).map_err(|err| unnamed(err, &file))
 }
 
 #[cfg(test)]
@@ -126,6 +139,22 @@ mod tests {
         std::fs::remove_file(paths.resolve("tries/pronunciada-en/never.opus")).unwrap();
         assert_eq!(best(&db, &paths, "never", FIRST).unwrap(), None);
         assert!(keep_if_best(&db, &paths, "never", FIRST, 0.70, &tone(400), 20).unwrap(), "the next try is the best again");
+    }
+
+    #[test]
+    fn an_error_about_a_trys_file_does_not_name_the_word() {
+        let (_dir, paths, db) = home();
+        keep_if_best(&db, &paths, "never", FIRST, 0.90, &tone(400), 10).unwrap();
+        let kept = best(&db, &paths, "never", FIRST).unwrap().unwrap();
+        // A recording that cannot be read: the error is logged, and the log never says what was said.
+        std::fs::write(paths.resolve(&kept.path), b"not a recording").unwrap();
+        let said = read(&paths, &kept).unwrap_err().to_string();
+        assert!(!said.contains("never"), "{said}");
+        assert!(said.contains("pronunciada-en"), "the folder is named in the file's place: {said}");
+        // And one that cannot be written, a folder standing where the file goes.
+        std::fs::create_dir_all(paths.resolve("tries/pronunciada-en/thorough.opus")).unwrap();
+        let said = keep_if_best(&db, &paths, "thorough", FIRST, 0.90, &tone(400), 20).unwrap_err().to_string();
+        assert!(!said.contains("thorough"), "{said}");
     }
 
     #[test]

@@ -393,9 +393,14 @@ impl App {
                 Change::History(_) | Change::RetentionDays(_) | Change::App(..) => {
                     crate::report_window::settings_changed(self.mtm, &self.settings);
                 }
-                Change::Copy(true) => {
-                    self.drive = crate::history_copy::drive();
-                    self.copy_history();
+                Change::Copy(on) => {
+                    // An open report writes the copy as it closes, by the settings it
+                    // holds: told at once, or a copy turned off would be written once more.
+                    crate::report_window::settings_changed(self.mtm, &self.settings);
+                    if *on {
+                        self.drive = crate::history_copy::drive();
+                        self.copy_history();
+                    }
                 }
                 _ => {}
             }
