@@ -65,7 +65,7 @@ use crate::sound::{self, Player};
 
 use list::{HEAD, QuietRow, RELOADING, choose, first_row, is_heading, is_place, line, list_table, reload_list, row_view, select};
 use page::{COLUMN, MARGIN, Shown, lay_out};
-use parts::{activate, announce, button, ns, pair, raised, target, text, tool};
+use parts::{activate, announce, button, ns, pair, target, text, tool};
 
 /// The sidebar's width when the window first opens; a person can drag it between the two
 /// others.
@@ -508,9 +508,21 @@ define_class!(
             watch_playing();
         }
 
+        /// The tag is the sentence whose line the Mac says; -1 is the page's word.
         #[unsafe(method(hearIt:))]
-        fn hear_it(&self, _sender: Option<&AnyObject>) {
-            hear_it();
+        fn hear_it(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
+            let button = sender.and_then(|sender| sender.downcast_ref::<NSButton>());
+            with_state(|state| {
+                if stopped_by(state, button) {
+                    return Some(());
+                }
+                let text = report_model::model_says(&state.page, usize::try_from(tag).ok())?;
+                state.player.say(&text, state.settings.language);
+                playing_from(state, button);
+                Some(())
+            });
+            watch_playing();
         }
 
         /// The tag is the sentence to play; -1 is the word alone, from the first sentence.
@@ -1372,7 +1384,7 @@ pub fn offer(command: Command) -> (bool, Option<String>) {
 /// The page's word in the Mac's voice.
 fn hear_it() {
     with_state(|state| {
-        if let Some(text) = state.page.say.clone() {
+        if let Some(text) = report_model::model_says(&state.page, None) {
             state.player.say(&text, state.settings.language);
         }
     });
@@ -1730,7 +1742,6 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     let foot = text(mtm, "", 11.0, true);
     foot.setSelectable(false);
     let action = button(mtm, &controller, "Score", None, sel!(footAction:), "Score");
-    raised(&action, false);
     let below = NSStackView::new(mtm);
     below.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     below.setAlignment(NSLayoutAttribute::Leading);

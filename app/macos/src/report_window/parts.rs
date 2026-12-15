@@ -8,7 +8,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSBezelStyle, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl, NSFont,
+    NSAccessibility, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl, NSFont,
     NSFontAttributeName, NSForegroundColorAttributeName, NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
     NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSKernAttributeName, NSLayoutAttribute,
     NSLayoutConstraint, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextField, NSTintProminence,
@@ -70,31 +70,55 @@ pub(super) fn button(
     button
 }
 
-/// Gives one of a page's buttons an edge and a shadow, and the page's main one the accent
-/// colour: among lines of text a plain button's flat grey capsule reads, from a little
-/// away, as one more label.
-pub(super) fn raised(button: &NSButton, main: bool) {
-    // Glass and a tint's prominence came with macOS 26. Before it a push button has an edge
-    // of its own, and the main one takes the accent as its bezel's colour.
+/// Gives the one button a page is there for the accent colour. Every other button of a
+/// page is a push button as it comes: glass is for what floats over a page, the toolbar and
+/// the sidebar, and not for what is set in it.
+pub(super) fn accented(button: &NSButton) {
+    button.setBezelColor(Some(&NSColor::controlAccentColor()));
+    // From macOS 26 a button shows as much of its tint as its prominence says, and only a
+    // window's default button shows all of it unasked.
     if button.respondsToSelector(sel!(setTintProminence:)) {
-        button.setBezelStyle(NSBezelStyle::Glass);
-        if main {
-            button.setTintProminence(NSTintProminence::Primary);
-        }
-    } else if main {
-        button.setBezelColor(Some(&NSColor::controlAccentColor()));
+        button.setTintProminence(NSTintProminence::Primary);
     }
 }
 
-/// A round play button without a frame, in the accent colour: the one beside a sentence.
-pub(super) fn play_button(mtm: MainThreadMarker, controller: &Controller, action: Sel, spoken: &str) -> Retained<NSButton> {
-    let play = button(mtm, controller, "", Some("play.circle.fill"), action, spoken);
-    play.setBordered(false);
+/// What the round buttons beside a word or a line do, each with one symbol wherever it
+/// stands: the Mac's voice says it, the person's own recording of it is played, a try of it
+/// is taken.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Round {
+    Model,
+    Mine,
+    Say,
+    Stop,
+}
+
+impl Round {
+    fn symbol(self) -> &'static str {
+        match self {
+            Round::Model => "speaker.wave.2.circle",
+            Round::Mine => "play.circle",
+            Round::Say => "mic.circle.fill",
+            Round::Stop => "stop.circle.fill",
+        }
+    }
+}
+
+/// A round button without a frame. The microphone and its stop are filled, in the accent
+/// colour, and what there is to hear is an outline in grey: saying is what a line is for,
+/// and hearing comes second to it. The two are told apart by their shapes as well.
+pub(super) fn round_button(mtm: MainThreadMarker, controller: &Controller, what: Round, action: Sel, spoken: &str) -> Retained<NSButton> {
+    let round = button(mtm, controller, "", Some(what.symbol()), action, spoken);
+    round.setBordered(false);
     // SAFETY: a constant of AppKit.
     let larger = NSImageSymbolConfiguration::configurationWithPointSize_weight(22.0, unsafe { NSFontWeightRegular });
-    play.setSymbolConfiguration(Some(&larger));
-    play.setContentTintColor(Some(&NSColor::controlAccentColor()));
-    play
+    round.setSymbolConfiguration(Some(&larger));
+    let tint = match what {
+        Round::Say | Round::Stop => NSColor::controlAccentColor(),
+        Round::Model | Round::Mine => NSColor::secondaryLabelColor(),
+    };
+    round.setContentTintColor(Some(&tint));
+    round
 }
 
 /// Two symbols side by side that each do something when pressed: back and forward, smaller
@@ -290,18 +314,6 @@ pub(super) fn said_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, 
     }
     label.setAttributedStringValue(&string);
     label
-}
-
-/// A round button without a frame, in grey: what there is to hear at the end of a line,
-/// which is second to the microphone the line begins with.
-pub(super) fn quiet_button(mtm: MainThreadMarker, controller: &Controller, symbol: &str, action: Sel, spoken: &str) -> Retained<NSButton> {
-    let quiet = button(mtm, controller, "", Some(symbol), action, spoken);
-    quiet.setBordered(false);
-    // SAFETY: a constant of AppKit.
-    let larger = NSImageSymbolConfiguration::configurationWithPointSize_weight(20.0, unsafe { NSFontWeightRegular });
-    quiet.setSymbolConfiguration(Some(&larger));
-    quiet.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
-    quiet
 }
 
 pub(super) fn row_of(mtm: MainThreadMarker, views: &[&NSView], spacing: f64, alignment: NSLayoutAttribute) -> Retained<NSStackView> {

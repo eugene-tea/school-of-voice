@@ -81,7 +81,9 @@ Notes for anyone changing this code, people and coding agents alike.
   without a name; [.github/ACCESSIBILITY.md](.github/ACCESSIBILITY.md) says what works and
   is kept true.
 - **Standard look:** standard controls, system fonts and dynamic system colours only, laid
-  out as the Mac's own apps lay them out (the Dictionary, Mail's sidebar). A page of the
+  out as the Mac's own apps lay them out (the Dictionary, Mail's sidebar). Glass is the
+  system's, on what floats over a page (the toolbar, the sidebar): no button set in a page
+  or on the sidebar is given it. A page of the
   report is set as a dictionary sets an entry: what is read on it is in the system's serif
   face (the page's title, a word, a sound, a sentence, how a sound is made, what a try
   came to), and its labels, controls, numbers and notes are in the system's plain face, as

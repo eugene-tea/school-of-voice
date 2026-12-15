@@ -217,8 +217,10 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
       end of the word's line under **Say it**, with a button that plays it; a lesser try
       leaves it alone and says what the best is.
 - [ ] A word's page: the sound to work on is heavier and underlined; beside the word,
-      **Model** says it and **You** plays it from the clip; under **Say it**, the button
-      at the end of a sentence plays the sentence.
+      the speaker says it in the Mac's voice and the play button plays it from the clip;
+      under **Say it**, each line ends with the same two, the speaker saying the line and
+      the play button playing the sentence as it was said, and each turns to Stop while it
+      sounds. No button of the page or of the sidebar's foot is glass.
 - [ ] A try at the word alone (the microphone before it, or ⌘R): the microphone turns to
       Stop and the other microphones wait, "Listening…" shows under the line, the try ends
       by itself after the word (or at Stop), "Scoring…" shows, and the verdict opens under
@@ -254,7 +256,8 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
       under its name: a bar for each day it was said and a dot under each day it was
       practised, today's dot appearing with the first try; a try that beats the word's
       best says so.
-- [ ] You, a sentence played and Hear That Try are as loud as Model.
+- [ ] The word out of the clip, a sentence played and Hear That Try are as loud as the
+      Mac's voice.
 - [ ] ⌘W closes the window, ⌘Q quits, text on the page can be selected and copied.
 - [ ] With VoiceOver every button says what it does.
 

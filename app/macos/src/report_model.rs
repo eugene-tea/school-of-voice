@@ -1048,6 +1048,14 @@ pub enum Spot {
     Sentence(usize),
 }
 
+/// What the Mac's voice says as the model: the page's word, or of a sentence the part a
+/// try of it would be asked to say, and the whole of one that has no such part.
+pub fn model_says(page: &Page, sentence: Option<usize>) -> Option<String> {
+    let Some(index) = sentence else { return page.say.clone() };
+    let sentence = page.sentences.get(index)?;
+    Some(sentence.line.map_or_else(|| sentence.text.clone(), |line| part_of(&sentence.text, line)))
+}
+
 /// What a try at `spot` of `page` asks for. `None`: the page is no word's, or the
 /// sentence has nothing to say again.
 pub fn asked_at(page: &Page, spot: Spot) -> Option<Asked> {
@@ -3027,6 +3035,17 @@ mod tests {
         assert_eq!((line.text.as_str(), line.mark, line.was_weak), ("I think so.", Some((2, 5)), true));
         assert_eq!((spot_of(&page, &asked), spot_of(&page, &Asked::word("think"))), (Some(Spot::Sentence(0)), Some(Spot::Word)));
         assert_eq!(asked_at(&page, Spot::Sentence(1)), None, "the page has no such sentence");
+
+        // The Mac's voice says the word beside the word, and beside a sentence what a try
+        // of it is asked to say: its part, or the whole of one with nothing to say again.
+        assert_eq!(model_says(&page, None).as_deref(), Some("think"));
+        assert_eq!(model_says(&page, Some(0)).as_deref(), Some("I think so."));
+        let mut long = page.clone();
+        long.sentences[0].line = Some((2, 5));
+        assert_eq!(model_says(&long, Some(0)).as_deref(), Some("think"));
+        long.sentences[0].line = None;
+        assert_eq!(model_says(&long, Some(0)).as_deref(), Some("I think so."));
+        assert_eq!(model_says(&page, Some(1)), None, "the page has no such sentence");
         let gone = Asked { line: Some(Line { clip_id: 99, ..line.clone() }), ..asked.clone() };
         assert_eq!(spot_of(&page, &gone), None, "a try of a sentence the page no longer has shows nowhere");
 

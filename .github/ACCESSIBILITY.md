@@ -7,9 +7,10 @@ where it stands and how to report a barrier.
 
 - **VoiceOver.** The report's sidebar is two tables whose rows read by their words: the
   three rows that stay in sight, and the list under them that scrolls. A bookmarked word
-  says so, and the day's row has a **Choose the day** menu. On a word's page each button
-  is called by the words on it and adds what it does; the microphone and the play button
-  of a sentence name the sentence, and a microphone says Stop while it records. What a
+  says so, and the day's row has a **Choose the day** menu. On a word's page a button
+  with words on it is called by them and adds what it does, and a round one is called by
+  what it does; the microphone, the speaker and the play button
+  of a sentence name the sentence, a microphone says Stop while it records, and a speaker or a play button while it sounds. What a
   try is doing ("Listening…", "Scoring…") and its result are text under its line; a
   sentence try's result names the other weak words, which the page underlines. A word's chart reads as a sentence: over how many days it was said, the
   first and the last value, and on how many days it was practised. A word in the sidebar
@@ -78,7 +79,7 @@ where it stands and how to report a barrier.
 - The larger text applies to the page only. The sidebar, Settings and the menus keep their
   size.
 - A word of another language than English is read by VoiceOver in the voice VoiceOver is
-  set to, not in the word's language. **Model** on a word's page says it in its language.
+  set to, not in the word's language. The speaker on a word's page says it in its language.
 - The headings of the sidebar and the grey explanations are the system's greys, as in the
   Finder's sidebar. Without Increase Contrast they are fainter than the 4.5 to 1 that
   WCAG asks of text.
@@ -87,8 +88,8 @@ where it stands and how to report a barrier.
   number is written over a bar. VoiceOver's sentences do not give every bar either: the
   average, the lowest and the highest of speech, the first and the last of a word.
 - Some controls have no menu command and are reached with Full Keyboard Access or
-  VoiceOver: You, Hear That Try, the best try, the microphone and the play button of a
-  sentence (which is called Stop while its sentence plays),
+  VoiceOver: your own recording of the word, Hear That Try, the best try, and the microphone, the speaker and the play button of a
+  sentence (each called Stop while it sounds),
   the button at the sidebar's foot that scores the clips that wait, and the choices over
   the chart of speech and on the Bookmarks page.
 - With the sound on speakers, what VoiceOver says during a practice try can end up in the

@@ -76,17 +76,20 @@ speaker's words down by chance. So the list is short and sorted by evidence: the
 came out weak most often in the last seven days come first, and a word weak a single time
 is as likely the engine's doubt as yours.
 
-A word's page has what there is to hear beside the word itself: **Model** (the Mac's
-voice) and **You** (the word cut out of your own clip), to hear one against the other. The
+A word's page has what there is to hear beside the word itself, as two round buttons: the
+speaker is the Mac's voice and the play button is yours (the word cut out of your own
+clip), to hear one against the other. The same two stand wherever there is something to
+hear, and a microphone wherever there is something to say. The
 sound to work on is marked in the word's sounds and named under them. Then comes **In
 your speech**: a chart of the last 30 days, a bar for how often the word came out right in
 each day's speech, and a dot under the days you practised it.
 
 **Say it** is everything you can say of the word, one line under another: the word alone,
 then each sentence you said it in. A line begins with a microphone, which takes a try of
-it, and ends with what there is to hear: the best try of the word that is still kept, or
-the sentence as you said it; while it plays, the same button stops it. The result of a try
-opens under its own line.
+it, and ends with what there is to hear: the speaker, where the Mac's voice says the line,
+and the play button, with the best try of the word that is still kept or the sentence as
+you said it. While either sounds, the same button stops it. The result of a try opens
+under its own line.
 
 - A try at **the word alone** is graded on the spot: a rating out of 100, clean, close or
   not yet, the sounds the try came out weak in, and how each of them is made. They need
@@ -297,7 +300,7 @@ The report window works from the keyboard: ⌘F searches, ⌘[ and ⌘] go back 
 and ⌥⌘] go to the earlier and the later day, ⌘E is
 Hear It, ⌘R is Practice, ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- change the
 size of the text. With the app in the Dock the same commands are in its menus. The other
-buttons (Hear Yourself, the tries, a sentence's play button) are standard ones, reached
+buttons (your own recording of the word, the tries, a line's speaker and play button) are standard ones, reached
 with Full Keyboard Access or VoiceOver.
 
 The windows read with VoiceOver, follow light and dark, Increase Contrast and Reduce

@@ -591,10 +591,10 @@ the one to work on marked, how that sound is made, and the sentences it was said
   opened the app no sign of what is left. With both in place, or with anything scored,
   a start shows the menu bar item only: the window then holds a person's words, and
   only they open it.
-- **Model**, beside the word, is the Mac's voice (`AVSpeechSynthesizer`) in the language
+- **The speaker**, beside the word, is the Mac's voice (`AVSpeechSynthesizer`) in the language
   practised: the best voice of its variety (American English, Brazilian Portuguese) the
   person has downloaded, else the system's.
-- **You**, next to it, plays the word cut out of the clip with 150 ms around it. A single
+- **The play button**, next to it, plays the word cut out of the clip with 150 ms around it. A single
   sound is 20 to 40 ms and cannot be recognised alone. The two stand by the word because
   hearing one against the other is the word's own business, and not a step of practice.
 - **Everything of the person's own is played at the level of the Mac's voice**
@@ -641,8 +641,17 @@ the one to work on marked, how that sound is made, and the sentences it was said
   down for it: it belongs to the line, and a place kept empty for it under every line
   would be most of the page. The last try stays there, dimmed, while the next one is
   said, with "Listening…" and then "Scoring…" over it.
-- **The microphones are the accent colour and what there is to hear is grey:** saying is
-  what the list is for. While one microphone is open the others wait.
+- **One round button for each thing done, wherever it stands** (`parts::Round`): the
+  speaker is the Mac's voice, the play button the person's own recording, the microphone a
+  try. Beside the headword and at the end of every line stand the speaker and then the
+  play button; a line's speaker says what a try of the line is asked to say
+  (`report_model::model_says`). The microphones are filled, in the accent colour, and what
+  there is to hear is an outline in grey: saying is what the list is for. While one
+  microphone is open the others wait.
+- **No glass in a page.** Glass is the system's for what floats over a page: the toolbar
+  and the sidebar. A button set in a page, or on the sidebar, which is glass itself, is a
+  push button as it comes, and the one a page is there for has the accent
+  (`parts::accented`).
 - **The summary** is a page of the `Standing`. It opens with the chart of speech
   (`report_model::speech` over a `Trend`): a choice of Day, Week, Month and Year, the way
   to the stretch before and after, the stretch's rating set large, and bars on one scale
