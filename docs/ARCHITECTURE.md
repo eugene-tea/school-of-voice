@@ -459,6 +459,10 @@ numbers, in three tables:
   last. A word gets a row for a day when it was weak that day, when it was practised that
   day, or when it already has a row. A word that never gave trouble and was never practised
   is never listed, so the table is the words a person works on and not the words they say.
+  A word that gets its first row also gets one for each day the history has taken in
+  whose recordings are still kept (`take_in_kept_days`): right six times and then weak
+  once is six of seven that week, here as in the sidebar's list, which is counted from
+  the recordings themselves. No day from before the history was cleared is taken in so.
 - **`day_totals`**: a day, an engine, the words that counted and how many a listener would
   accept, and the day's rating (below). It names no word, and is kept whether or not a
   history of words is.
