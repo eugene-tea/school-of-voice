@@ -8,9 +8,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl, NSFont,
+    NSAccessibility, NSBezelStyle, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl, NSControlBorderShape, NSControlSize, NSFont,
     NSFontAttributeName, NSForegroundColorAttributeName, NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
-    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSKernAttributeName, NSLayoutAttribute,
+    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSKernAttributeName, NSLayoutAttribute,
     NSLayoutConstraint, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextField, NSTintProminence,
     NSToolbarItem, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
 };
@@ -100,44 +100,56 @@ impl Round {
         match self {
             Round::Model => "speaker.wave.2.fill",
             Round::Mine => "person.wave.2.fill",
-            Round::Say => "mic.circle.fill",
-            Round::Stop => "stop.circle.fill",
+            Round::Say => "mic.fill",
+            Round::Stop => STOP,
         }
     }
 }
 
-/// What a button that plays shows while it sounds, when it is the way to stop it.
-pub(super) const STOP_HEARING: &str = "stop.fill";
+/// The symbol that says a word was practised: the microphone a try is made with.
+pub(crate) const PRACTISED: &str = "mic.fill";
 
-/// The room each of these buttons takes, whatever its symbol: they stand in columns down
-/// the lines, and a symbol changed for its stop moves nothing.
-pub(super) const ROUND_SIDE: f64 = 28.0;
-
-/// Makes one of these buttons as tall as it is wide, its symbol in the middle: at the head
-/// and the end of a line, where a large symbol and a small one stand level. Beside the
-/// headword a button keeps its own height and stands on the line of writing.
-pub(super) fn squared(round: &NSButton) {
-    activate(&[round.heightAnchor().constraintEqualToConstant(ROUND_SIDE)]);
+/// The mark of a word that was practised, after the word in a list: a small microphone,
+/// the symbol of the button a try is made with, in grey. A dot said nothing to someone
+/// who had not read the legend, and a dot is also how a rating's colour is shown.
+pub(super) fn practised_mark(mtm: MainThreadMarker) -> Retained<NSImageView> {
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(PRACTISED), None).unwrap_or_default();
+    let mark = NSImageView::imageViewWithImage(&image, mtm);
+    // SAFETY: a constant of AppKit.
+    mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(9.0 * SCALE.get(), unsafe { NSFontWeightRegular })));
+    mark.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    mark.setToolTip(Some(&ns("Practised")));
+    mark
 }
 
-/// A button without a frame, a symbol alone. The microphone and its stop are a filled
-/// circle in the accent colour, and what there is to hear is a bare symbol in grey, a size
-/// down: saying is what a line is for, and hearing comes second to it. They are told apart
-/// by their shapes as well.
+/// What a round button shows while what it started goes on, when it is the way to stop it.
+pub(super) const STOP: &str = "stop.fill";
+
+/// A round push button with a symbol in it, as the Music app has beside an album. The
+/// microphone and its stop have the accent, and what there is to hear is the plain grey
+/// of a push button: saying is what a line is for, and hearing comes second to it. All are
+/// one size, so they stand in columns down the lines, and a symbol changed for its stop
+/// moves nothing.
 pub(super) fn round_button(mtm: MainThreadMarker, controller: &Controller, what: Round, action: Sel, spoken: &str) -> Retained<NSButton> {
     let round = button(mtm, controller, "", Some(what.symbol()), action, spoken);
-    round.setBordered(false);
-    let (size, tint) = match what {
-        Round::Say | Round::Stop => (22.0, NSColor::controlAccentColor()),
-        Round::Model | Round::Mine => (15.0, NSColor::secondaryLabelColor()),
-    };
-    // SAFETY: a constant of AppKit.
-    round.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(size, unsafe { NSFontWeightRegular })));
-    round.setContentTintColor(Some(&tint));
+    // The shape of a control's edge came with macOS 26; before it the round button is a
+    // style of its own.
+    if round.respondsToSelector(sel!(setBorderShape:)) {
+        round.setBorderShape(NSControlBorderShape::Circle);
+    } else {
+        round.setBezelStyle(NSBezelStyle::Circular);
+    }
+    if matches!(what, Round::Say | Round::Stop) {
+        accented(&round);
+    }
+    round.setControlSize(NSControlSize::Large);
     round.setTranslatesAutoresizingMaskIntoConstraints(false);
-    activate(&[round.widthAnchor().constraintEqualToConstant(ROUND_SIDE)]);
+    activate(&[round.widthAnchor().constraintEqualToConstant(ROUND), round.heightAnchor().constraintEqualToConstant(ROUND)]);
     round
 }
+
+/// How wide and tall a round button is.
+pub(super) const ROUND: f64 = 30.0;
 
 /// Two symbols side by side that each do something when pressed: back and forward, smaller
 /// and larger. `spoken` is what VoiceOver calls each.

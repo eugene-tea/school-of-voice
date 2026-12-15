@@ -16,7 +16,7 @@ use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityImageRole, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSCursor,
-    NSEvent, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSView,
+    NSEvent, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSImage, NSImageSymbolConfiguration, NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSAttributedString, NSDictionary, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
@@ -36,13 +36,25 @@ const OVER: f64 = 12.0;
 /// Room for the days' names under the plot.
 const BOTTOM: f64 = 20.0;
 /// Room for the row of dots under the plot, where a chart has marked days.
-const MARKS: f64 = 9.0;
+const MARKS: f64 = 14.0;
 const DOT: f64 = 3.0;
 const BAR: f64 = 14.0;
 
 /// A value as it is written beside the plot: a rating or a share, kept as 0 to 1, out of 100.
 fn written(value: f64) -> String {
     format!("{:.0}", value * 100.0)
+}
+
+impl Chart {
+    /// A value of this chart as it is written beside the plot or over a bar.
+    fn says(&self, value: f64) -> String {
+        if self.share { format!("{}%", written(value)) } else { written(value) }
+    }
+
+    /// The room for the scale's numbers before the plot: a percent sign needs a little more.
+    fn left(&self) -> f64 {
+        if self.share { LEFT + 10.0 } else { LEFT }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -67,6 +79,10 @@ pub struct Chart {
     /// Colours each bar by its value: red at the first of these and below, green at the
     /// second and above, through orange and yellow between. Without it, the accent colour.
     pub graded: Option<(f64, f64)>,
+    /// The values are shares, how often of all the times, and are written with a percent
+    /// sign: a rating is a number on a scale nobody reaches the top of, and a share of 100%
+    /// is seven times of seven. The two are not to be taken for one another.
+    pub share: bool,
     /// Set large: the page's main chart.
     pub tall: bool,
     /// The chart in words, for VoiceOver.
@@ -101,7 +117,8 @@ pub fn plot(chart: &Chart, width: f64, height: f64) -> Plot {
     let top = TOP + OVER;
     // The dots of marked days have a row of their own between the plot and the days' names.
     let bottom = if chart.marks.is_empty() { BOTTOM } else { BOTTOM + MARKS };
-    let area = (LEFT, top, (width - LEFT - RIGHT).max(1.0), (height - top - bottom).max(1.0));
+    let left = chart.left();
+    let area = (left, top, (width - left - RIGHT).max(1.0), (height - top - bottom).max(1.0));
     let span = (chart.high - chart.low).max(f64::EPSILON);
     let y_of = |value: f64| area.1 + area.3 * (1.0 - ((value - chart.low) / span).clamp(0.0, 1.0));
     let slot = area.2 / chart.values.len().max(1) as f64;
@@ -403,8 +420,8 @@ fn draw(chart: &Chart, width: f64, height: f64) {
         let size = text.size();
         text.drawAtPoint(NSPoint::new(x - 6.0 - size.width, at - size.height / 2.0));
     };
-    right_of_scale(&written(chart.high), y);
-    right_of_scale(&written(chart.low), y + h);
+    right_of_scale(&chart.says(chart.high), y);
+    right_of_scale(&chart.says(chart.low), y + h);
 
     // With few bars each bar's value is written over it. Where they stand is worked out
     // before the level's line is drawn, which leaves room for a value it would run through.
@@ -412,7 +429,7 @@ fn draw(chart: &Chart, width: f64, height: f64) {
     if chart.values.len() <= WRITTEN {
         for (slot, ((middle, top), value)) in plot.points.iter().zip(&chart.values).enumerate() {
             let (Some(top), Some(value)) = (*top, *value) else { continue };
-            let said = chart.written.get(slot).cloned().flatten().unwrap_or_else(|| written(value));
+            let said = chart.written.get(slot).cloned().flatten().unwrap_or_else(|| chart.says(value));
             let text = label(&said, &NSColor::labelColor());
             let size = text.size();
             let at = NSPoint::new(middle - size.width / 2.0, (top - size.height - 2.0).max(0.0));
@@ -440,7 +457,7 @@ fn draw(chart: &Chart, width: f64, height: f64) {
         }
         // Not on top of an end of the scale.
         if (mark_y - y).abs() > 11.0 && (mark_y - (y + h)).abs() > 11.0 {
-            right_of_scale(&written(mark), mark_y);
+            right_of_scale(&chart.says(mark), mark_y);
         }
     }
 
@@ -466,20 +483,45 @@ fn draw(chart: &Chart, width: f64, height: f64) {
 
     // The marked days: a dot under each, in the colour of the days' names.
     let names_at = if chart.marks.is_empty() { y + h + 5.0 } else { y + h + 5.0 + MARKS };
+    // The mark is the microphone a try is made with, as after a practised word in a list.
+    let mark = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(crate::report_window::PRACTISED), None)
+        .and_then(|image| {
+            let grey = NSImageSymbolConfiguration::configurationWithPaletteColors(&objc2_foundation::NSArray::from_retained_slice(std::slice::from_ref(&grey)));
+            // SAFETY: a constant of AppKit.
+            let small = NSImageSymbolConfiguration::configurationWithPointSize_weight(9.0, unsafe { objc2_app_kit::NSFontWeightRegular });
+            image.imageWithSymbolConfiguration(&small.configurationByApplyingConfiguration(&grey))
+        });
     grey.set();
     for ((middle, _), marked) in plot.points.iter().zip(&chart.marks) {
-        if *marked {
-            let dot = NSRect::new(NSPoint::new(middle - 2.5, y + h + 4.0), NSSize::new(5.0, 5.0));
-            NSBezierPath::bezierPathWithOvalInRect(dot).fill();
+        if !*marked {
+            continue;
+        }
+        match &mark {
+            Some(mark) => {
+                let size = mark.size();
+                mark.drawInRect(NSRect::new(NSPoint::new(middle - size.width / 2.0, y + h + 3.0), size));
+            }
+            None => {
+                let dot = NSRect::new(NSPoint::new(middle - 2.5, y + h + 4.0), NSSize::new(5.0, 5.0));
+                NSBezierPath::bezierPathWithOvalInRect(dot).fill();
+            }
         }
     }
 
     // The names of the slots, each under the middle of its slot, and the values over the
     // bars.
-    for (slot, name) in &chart.ticks {
+    // From the newest back, and a name that would run into the one after it is left out:
+    // in a narrow window fewer days are named, and the newest always is.
+    let mut free_to = f64::INFINITY;
+    for (slot, name) in chart.ticks.iter().rev() {
         let Some((middle, _)) = plot.points.get(*slot) else { continue };
         let name = label(name, &grey);
-        name.drawAtPoint(NSPoint::new(middle - name.size().width / 2.0, names_at));
+        let wide = name.size().width;
+        if middle + wide / 2.0 + 8.0 > free_to {
+            continue;
+        }
+        name.drawAtPoint(NSPoint::new(middle - wide / 2.0, names_at));
+        free_to = middle - wide / 2.0;
     }
     for (rect, text) in &over {
         text.drawAtPoint(rect.origin);

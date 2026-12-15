@@ -85,6 +85,9 @@ pub struct Settings {
     /// The order the Summary lists a stretch's words in.
     #[serde(deserialize_with = "known")]
     pub words_rank: crate::trend::WordRank,
+    /// The day the report was last opened, as a local date: the Summary opens on the
+    /// stretch that has come since ([`crate::trend::span_since`]).
+    pub last_look: Option<String>,
 }
 
 impl Default for Settings {
@@ -112,6 +115,7 @@ impl Default for Settings {
             history_copy: false,
             text_size: 0,
             speech_span: crate::trend::Span::default(),
+            last_look: None,
             bookmarks_order: crate::history::WordOrder::default(),
             words_rank: crate::trend::WordRank::default(),
         }

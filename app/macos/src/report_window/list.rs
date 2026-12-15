@@ -9,17 +9,15 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSColor, NSControlSize, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSImage,
-    NSImageSymbolConfiguration, NSImageView, NSLineBreakMode, NSPopUpButton, NSTableCellView, NSTableColumn, NSTableRowView,
+    NSAccessibility, NSColor, NSFont, NSFontWeightRegular, NSFontWeightSemibold, NSImage,
+    NSImageSymbolConfiguration, NSImageView, NSLineBreakMode, NSTableCellView, NSTableColumn, NSTableRowView,
     NSTableView, NSTableViewStyle, NSTextField, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSIndexSet, NSInteger, NSPoint, NSRect};
-use sov_core::now_ms;
-use sov_core::paths::local_date;
 
 use crate::report_model::{self, Row};
 
-use super::parts::{activate, hide_from_voiceover, ns, serif, target};
+use super::parts::{activate, hide_from_voiceover, ns, practised_mark, serif, target};
 use super::{Controller, Views, views, with_state};
 
 thread_local! {
@@ -42,8 +40,8 @@ pub(super) fn list_table(mtm: MainThreadMarker, controller: &Controller, spoken:
     table.addTableColumn(&column);
     table.setHeaderView(None);
     table.setStyle(NSTableViewStyle::SourceList);
-    // The height a sidebar's rows have at the system's medium size, as in Mail and the Finder.
-    table.setRowHeight(28.0);
+    // As tall as the system makes a sidebar's rows, at the size chosen in System Settings.
+    table.setRowSizeStyle(objc2_app_kit::NSTableViewRowSizeStyle::Default);
     table.setFloatsGroupRows(false);
     // Each of the two is without a selection while the place chosen is in the other.
     table.setAllowsEmptySelection(true);
@@ -189,25 +187,30 @@ pub(super) fn reload_list(views: &Views, selected: Option<usize>) {
     select(views, selected);
 }
 
+/// How far in from a row's leading edge what is listed begins, a symbol or a word: as in
+/// the sidebars of the Mac's own apps (Music, the Finder), under the headings and to
+/// their right.
+const INDENT: f64 = 13.0;
+
 /// What the list shows on a row.
 pub(super) struct Line {
     kind: Row,
     title: String,
     /// The row is a word that is bookmarked.
     marked: bool,
-    /// For the day's row: the days to choose from as they are named, and the one shown.
-    days: Option<(Vec<String>, usize)>,
     /// For a word of the day: how it came out in speech, and whether it was practised.
     speech: Option<report_model::WordSpeech>,
+    /// What the row says under the pointer: for a heading, which days its rows are of; for
+    /// a sentence shown from its middle, the whole of it.
+    tip: Option<String>,
 }
 
 pub(super) fn line(row: NSInteger) -> Option<Line> {
     with_state(|state| {
         let kind = *state.rows.get(usize::try_from(row).ok()?)?;
         let report = state.report.as_ref();
-        let title = report_model::row_title(report, &state.lists, &local_date(now_ms()), kind);
+        let title = report_model::row_title(report, &state.lists, kind);
         let marked = report_model::row_word(report, &state.lists, kind).is_some_and(|word| state.marked.contains(&word));
-        let days = (kind == Row::Day && state.day_titles.len() > 1).then(|| (state.day_titles.clone(), state.day_chosen));
         let speech = match kind {
             Row::Word(index) => report.and_then(|report| {
                 let focus = report.focus.get(index)?;
@@ -219,7 +222,15 @@ pub(super) fn line(row: NSInteger) -> Option<Line> {
             }),
             _ => None,
         };
-        Some(Line { kind, title, marked, days, speech })
+        let mut tip = report_model::heading_tip(report, kind);
+        let mut title = title;
+        if let (Row::FoundSentence(_), Some(found)) = (kind, &state.lists.found) {
+            let excerpt = report_model::found_excerpt(&title, &found.query);
+            if excerpt != title {
+                tip = Some(std::mem::replace(&mut title, excerpt));
+            }
+        }
+        Some(Line { kind, title, marked, speech, tip })
     })?
 }
 
@@ -237,12 +248,10 @@ pub(super) fn is_place(row: NSInteger) -> bool {
 
 /// A line of the list, as a sidebar of the Mac's own apps sets one (Mail, the Finder): a
 /// small grey heading over each group; an anchor with its symbol before it; and the words,
-/// which are the person's own and set in the page's serif face. A word of the day has how
-/// often it came out right at its trailing edge, small, and a dot after it if it was
-/// practised; a bookmarked word has the bookmark before that number. The day's row has
-/// the chooser of the day there, and the row under a day's words is the button that
-/// lengthens the list.
-pub(super) fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &Line) -> Retained<NSView> {
+/// which are the person's own and set in the page's serif face. A word to work on has how
+/// often it came out right at its trailing edge, small, and a microphone after it if it
+/// was practised; a bookmarked word has the bookmark before that number.
+pub(super) fn row_view(mtm: MainThreadMarker, shown: &Line) -> Retained<NSView> {
     let cell = NSTableCellView::new(mtm);
     let symbol = |name: &str, spoken: Option<&str>| {
         let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), spoken.map(ns).as_deref())?;
@@ -266,8 +275,18 @@ pub(super) fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &L
     label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     label.setTranslatesAutoresizingMaskIntoConstraints(false);
     cell.addSubview(&label);
-    // SAFETY: the label is a subview of the cell, which keeps it.
-    unsafe { cell.setTextField(Some(&label)) };
+    if let Some(tip) = &shown.tip {
+        // Over the whole row, and read by VoiceOver after the row's name.
+        cell.setToolTip(Some(&ns(tip)));
+        label.setAccessibilityHelp(Some(&ns(tip)));
+    }
+    // The table sets the words of a cell's own text field in the sidebar's face and size,
+    // and heavier on the chosen row. A word of the person's keeps the page's serif face,
+    // so it is not handed over.
+    if !shown.kind.is_content() {
+        // SAFETY: the label is a subview of the cell, which keeps it.
+        unsafe { cell.setTextField(Some(&label)) };
+    }
 
     // The leading edge: the anchor's symbol, then the words; a word alone starts where an
     // anchor's words do not, as in a sidebar whose folders have symbols and whose tags have none.
@@ -278,53 +297,24 @@ pub(super) fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &L
             // Decoration beside the name: VoiceOver reads the name.
             hide_from_voiceover(&image);
             image.setContentTintColor(Some(&NSColor::controlAccentColor()));
-            // SAFETY: the image view is a subview of the cell, which keeps it.
-            unsafe { cell.setImageView(Some(&image)) };
+            // SAFETY: a constant of AppKit.
+            image.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(18.0, unsafe { NSFontWeightRegular })));
+            // Not handed to the cell as its image view: the table would then size the
+            // symbol itself, smaller than the sidebars of the Mac's own apps have theirs.
             activate(&[
-                image.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), -0.5),
+                image.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), INDENT - 5.0),
                 image.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
-                image.widthAnchor().constraintEqualToConstant(20.0),
+                image.widthAnchor().constraintEqualToConstant(28.0),
             ]);
-            label.leadingAnchor().constraintEqualToAnchor_constant(&image.trailingAnchor(), 8.5)
+            label.leadingAnchor().constraintEqualToAnchor_constant(&image.trailingAnchor(), 3.5)
         }
-        None => label.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), 2.0),
+        // A heading stands out to the left of what is listed under it.
+        None if shown.kind.is_heading() => label.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), 8.0),
+        None => label.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), INDENT),
     };
 
-    // The trailing edge: the day's chooser, or a word's bookmark, or nothing.
-    let trailing: Option<Retained<NSView>> = if let Some((days, chosen)) = &shown.days {
-        // A pull-down whose face is the two chevrons: the row says which day, this chooses another.
-        let chooser = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), NSRect::ZERO, true);
-        chooser.setBordered(false);
-        chooser.setControlSize(NSControlSize::Small);
-        chooser.addItemWithTitle(&ns(""));
-        if let (Some(face), Some(image)) =
-            (chooser.itemAtIndex(0), NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("chevron.up.chevron.down"), None))
-        {
-            face.setImage(Some(&image));
-        }
-        if let Some(cell) = chooser.cell().and_then(|cell| cell.downcast::<objc2_app_kit::NSPopUpButtonCell>().ok()) {
-            cell.setArrowPosition(objc2_app_kit::NSPopUpArrowPosition::NoArrow);
-        }
-        if let Some(menu) = chooser.menu() {
-            for (index, day) in days.iter().enumerate() {
-                let item = objc2_app_kit::NSMenuItem::new(mtm);
-                item.setTitle(&ns(day));
-                item.setState(if index == *chosen { objc2_app_kit::NSControlStateValueOn } else { objc2_app_kit::NSControlStateValueOff });
-                menu.addItem(&item);
-            }
-        }
-        // SAFETY: the controller implements the action and outlives the control.
-        unsafe {
-            chooser.setTarget(target(controller));
-            chooser.setAction(Some(sel!(dayChanged:)));
-        }
-        chooser.setAccessibilityLabel(Some(&ns("Choose the day")));
-        chooser.setToolTip(Some(&ns("Choose the day")));
-        chooser.setTranslatesAutoresizingMaskIntoConstraints(false);
-        cell.addSubview(&chooser);
-        activate(&[chooser.widthAnchor().constraintEqualToConstant(24.0)]);
-        Some(Retained::into_super(Retained::into_super(Retained::into_super(chooser))))
-    } else if shown.marked {
+    // The trailing edge: a word's bookmark, or nothing.
+    let trailing: Option<Retained<NSView>> = if shown.marked {
         symbol("bookmark.fill", None).map(|mark| {
             // The row's words say it: one stop for VoiceOver, as for the dot of practice.
             hide_from_voiceover(&mark);
@@ -348,7 +338,7 @@ pub(super) fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &L
         small
     };
     let mut edge = cell.trailingAnchor();
-    let mut gap = -2.0;
+    let mut gap = -6.0;
     if shown.marked {
         let word = shown.speech.as_ref().map_or(&shown.title, |speech| &speech.spoken);
         label.setAccessibilityLabel(Some(&ns(&format!("{word}, bookmarked"))));
@@ -371,13 +361,19 @@ pub(super) fn row_view(mtm: MainThreadMarker, controller: &Controller, shown: &L
         ]);
         (edge, gap) = (view.leadingAnchor(), -4.0);
     }
-    // The dot of a word that was practised, right after the word.
+    // The mark of a word that was practised, right after the word.
     let mut end = label.trailingAnchor();
     if shown.speech.as_ref().is_some_and(|speech| speech.practised) {
-        let dot = small("●", 6.0);
+        let dot = practised_mark(mtm);
+        // The row's words say it.
+        hide_from_voiceover(&dot);
+        dot.setTranslatesAutoresizingMaskIntoConstraints(false);
+        cell.addSubview(&dot);
+        // On the word's own line of writing, as a small letter after it would stand: in the
+        // row's middle it rides above the word's letters.
         constraints.extend([
             dot.leadingAnchor().constraintEqualToAnchor_constant(&label.trailingAnchor(), 5.0),
-            dot.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),
+            dot.lastBaselineAnchor().constraintEqualToAnchor(&label.lastBaselineAnchor()),
         ]);
         end = dot.trailingAnchor();
     }

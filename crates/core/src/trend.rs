@@ -159,6 +159,18 @@ impl WordRank {
     pub const ALL: [WordRank; 2] = [WordRank::Weakest, WordRank::Changed];
 }
 
+/// The stretch the Summary opens on, by when it was last looked at: what has come since.
+/// Someone who looks every morning opens on the day, and someone back after a week away
+/// on the week, without choosing it.
+pub fn span_since(last_look: Option<NaiveDate>, today: NaiveDate) -> Span {
+    match last_look.map(|last| (today - last).num_days()) {
+        None | Some(..=1) => Span::Day,
+        Some(2..=7) => Span::Week,
+        Some(8..=31) => Span::Month,
+        Some(_) => Span::Year,
+    }
+}
+
 /// A word is compared with the stretch before only when it was said this often in both:
 /// once right and once weak is not a turn.
 pub const ENOUGH: u32 = 3;
@@ -247,12 +259,20 @@ pub fn words(span: Span, end: NaiveDate, words: &[WordStanding], days: &[DayPoin
             (trend.said > 0).then_some(trend)
         })
         .collect();
+    let (counted, accepted) = spoken(days, &first, &last);
     match rank {
-        WordRank::Weakest => listed.sort_by(|a, b| b.weak.cmp(&a.weak).then(a.said.cmp(&b.said)).then(a.word.cmp(&b.word))),
+        // As the report ranks a day's words: by the weak times that are a word's own, over
+        // what the stretch's usual rate brings a word said as often.
+        WordRank::Weakest => {
+            let usual = match counted {
+                0 => 0.0,
+                counted => f64::from(counted - accepted.min(counted)) / f64::from(counted),
+            };
+            listed.sort_by(|a, b| report::most_to_work_on((a.weak, a.said), (b.weak, b.said), usual).then(a.word.cmp(&b.word)));
+        }
         WordRank::Changed => listed.sort_by(most_changed),
     }
 
-    let (counted, accepted) = spoken(days, &first, &last);
     let (before_counted, before_accepted) = spoken(days, &earlier_first, &earlier_last);
     Words { rank, words: listed, counted, accepted, before_counted, before_accepted }
 }
@@ -390,6 +410,20 @@ pub fn trend(span: Span, end: NaiveDate, today: NaiveDate, days: &[DayPoint], ho
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_summary_opens_on_what_has_come_since_the_last_look() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        let ago = |days: i64| Some(today - chrono::Duration::days(days));
+        // A first look, one the same day and one the day before: the day.
+        assert_eq!(span_since(None, today), Span::Day);
+        assert_eq!((span_since(ago(0), today), span_since(ago(1), today)), (Span::Day, Span::Day));
+        assert_eq!((span_since(ago(2), today), span_since(ago(7), today)), (Span::Week, Span::Week));
+        assert_eq!((span_since(ago(8), today), span_since(ago(31), today)), (Span::Month, Span::Month));
+        assert_eq!(span_since(ago(32), today), Span::Year);
+        // A clock set back since the last look is no reason for a longer stretch.
+        assert_eq!(span_since(ago(-3), today), Span::Day);
+    }
 
     #[test]
     fn a_bar_is_the_stretch_one_step_narrower() {

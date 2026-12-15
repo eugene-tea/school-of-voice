@@ -17,23 +17,34 @@ const WORD_PAD_MS: i64 = 150;
 /// Set (to anything) to play and speak at no volume: test runs.
 const MUTE: &str = "SCHOOL_OF_VOICE_MUTE";
 
+/// The Mac's voice is given this long to begin once it is asked to speak: the first use of
+/// a voice loads it, and until it has begun the synthesizer says it is not speaking.
+const VOICE_BEGINS_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
 pub struct Player {
     player: Option<Retained<AVAudioPlayer>>,
     voice: Retained<AVSpeechSynthesizer>,
     volume: f32,
+    /// When the voice was asked to speak, until it has been seen speaking: asked and not
+    /// yet begun is busy too, or what shows a stop for it would take the wait for the end.
+    asked: std::cell::Cell<Option<std::time::Instant>>,
 }
 
 impl Player {
     pub fn new() -> Self {
         let volume = if std::env::var_os(MUTE).is_some() { 0.0 } else { 1.0 };
         // SAFETY: a plain object with no arguments.
-        Self { player: None, voice: unsafe { AVSpeechSynthesizer::new() }, volume }
+        Self { player: None, voice: unsafe { AVSpeechSynthesizer::new() }, volume, asked: std::cell::Cell::new(None) }
     }
 
-    /// Whether something is being played or said.
+    /// Whether something is being played or said, or the voice is about to speak.
     pub fn is_busy(&self) -> bool {
         // SAFETY: getters with no preconditions.
-        unsafe { self.player.as_ref().is_some_and(|player| player.isPlaying()) || self.voice.isSpeaking() }
+        let (playing, speaking) = unsafe { (self.player.as_ref().is_some_and(|player| player.isPlaying()), self.voice.isSpeaking()) };
+        if speaking {
+            self.asked.set(None);
+        }
+        playing || speaking || self.asked.get().is_some_and(|at| at.elapsed() < VOICE_BEGINS_WITHIN)
     }
 
     pub fn stop(&mut self) {
@@ -44,6 +55,7 @@ impl Player {
             }
             self.voice.stopSpeakingAtBoundary(AVSpeechBoundary::Immediate);
         }
+        self.asked.set(None);
     }
 
     /// Plays 16 kHz mono samples, as loud as the voice of [`Player::say`] so that the two
@@ -77,6 +89,7 @@ impl Player {
             utterance.setVolume(self.volume);
             self.voice.speakUtterance(&utterance);
         }
+        self.asked.set(Some(std::time::Instant::now()));
     }
 }
 

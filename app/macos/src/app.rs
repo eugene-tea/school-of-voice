@@ -365,6 +365,8 @@ impl App {
             self.clear_history();
         } else if change == Change::ShowRecordings {
             self.show_recordings();
+        } else if change == Change::CheckNow {
+            self.on_action(MenuAction::CheckForUpdates);
         } else if let Change::Login(on) = change {
             self.login = login_item::set(on);
             tracing::info!(on, now = ?self.login, "opening at login was changed in Settings");
@@ -616,8 +618,8 @@ fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, target: &MainMe
             report_does("Back", "[", Command::Back),
             report_does("Forward", "]", Command::Forward),
             NSMenuItem::separatorItem(mtm),
-            with(report_does("Earlier Day", "[", Command::EarlierDay), NSEventModifierFlags::Command | NSEventModifierFlags::Option),
-            with(report_does("Later Day", "]", Command::LaterDay), NSEventModifierFlags::Command | NSEventModifierFlags::Option),
+            with(report_does("Earlier", "[", Command::Earlier), NSEventModifierFlags::Command | NSEventModifierFlags::Option),
+            with(report_does("Later", "]", Command::Later), NSEventModifierFlags::Command | NSEventModifierFlags::Option),
             NSMenuItem::separatorItem(mtm),
             report_does("Make Text Bigger", "+", Command::LargerText),
             report_does("Make Text Smaller", "-", Command::SmallerText),

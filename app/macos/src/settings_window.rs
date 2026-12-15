@@ -29,7 +29,7 @@ use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
     NSApplication, NSBox, NSBoxType, NSBackingStoreType, NSColor, NSDatePicker, NSDatePickerElementFlags,
-    NSDatePickerStyle, NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSPopUpButton, NSScreen, NSScrollView, NSSwitch, NSTextField, NSToolbar,
+    NSDatePickerStyle, NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSPopUpButton, NSScrollView, NSSwitch, NSTextField, NSToolbar,
     NSToolbarDelegate,
     NSToolbarDisplayMode, NSToolbarItem, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
 };
@@ -58,22 +58,29 @@ const WIDTH: f64 = 560.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Pane {
     #[default]
+    /// How the app itself behaves: opening, the Dock, the menu, updates.
     General,
-    Audio,
+    /// What is recorded: the microphone, and a person's own side of meetings.
+    Recording,
+    /// In which apps.
     Apps,
-    Progress,
+    /// How speech is judged: the language, the engine, and when.
+    Scoring,
+    /// What is kept and for how long: the recordings, and the history.
+    Storage,
 }
 
 impl Pane {
-    pub const ALL: [Pane; 4] = [Pane::General, Pane::Audio, Pane::Apps, Pane::Progress];
+    pub const ALL: [Pane; 5] = [Pane::General, Pane::Recording, Pane::Apps, Pane::Scoring, Pane::Storage];
 
     /// Its toolbar item identifier.
     pub fn id(self) -> &'static str {
         match self {
             Pane::General => "general",
-            Pane::Audio => "audio",
+            Pane::Recording => "recording",
             Pane::Apps => "apps",
-            Pane::Progress => "progress",
+            Pane::Scoring => "scoring",
+            Pane::Storage => "storage",
         }
     }
 
@@ -85,9 +92,10 @@ impl Pane {
     pub fn title(self) -> &'static str {
         match self {
             Pane::General => "General",
-            Pane::Audio => "Audio",
+            Pane::Recording => "Recording",
             Pane::Apps => "Apps",
-            Pane::Progress => "Progress",
+            Pane::Scoring => "Scoring",
+            Pane::Storage => "Storage",
         }
     }
 
@@ -95,9 +103,10 @@ impl Pane {
     fn symbol(self) -> &'static str {
         match self {
             Pane::General => "gearshape",
-            Pane::Audio => "mic",
+            Pane::Recording => "mic",
             Pane::Apps => "square.grid.2x2",
-            Pane::Progress => "chart.line.uptrend.xyaxis",
+            Pane::Scoring => "waveform",
+            Pane::Storage => "internaldrive",
         }
     }
 
@@ -346,6 +355,8 @@ pub enum Change {
     Pauses(bool),
     /// Opening the window asks whether a newer version is out, or does not.
     Updates(bool),
+    /// Ask now whether a newer version is out. Changes no setting.
+    CheckNow,
     /// Show the folder of the recordings in the Finder. Changes no setting.
     ShowRecordings,
     History(bool),
@@ -374,6 +385,7 @@ impl Change {
             Change::Pauses(_) => "pauses in the menu",
             Change::Updates(_) => "update checks",
             Change::ShowRecordings => "show recordings",
+            Change::CheckNow => "check for updates now",
             Change::History(_) => "history",
             Change::Copy(_) => "history copy",
             Change::ClearHistory => "clear history",
@@ -384,7 +396,12 @@ impl Change {
     /// what "headphones" was said of.
     pub fn apply_to(&self, settings: &mut Settings, output: Option<&SoundOutput>) {
         match self {
-            Change::Looked | Change::Install | Change::ClearHistory | Change::ShowRecordings | Change::Login(_) => {}
+            Change::Looked
+            | Change::Install
+            | Change::ClearHistory
+            | Change::ShowRecordings
+            | Change::CheckNow
+            | Change::Login(_) => {}
             Change::Dock(on) => settings.show_in_dock = *on,
             Change::Pauses(on) => settings.pause_in_menu = *on,
             Change::Updates(on) => settings.check_for_updates = *on,
@@ -434,6 +451,7 @@ mod tag {
     pub const LANGUAGE: isize = 16;
     pub const ADD_APP: isize = 17;
     pub const UPDATES: isize = 18;
+    pub const CHECK_NOW: isize = 19;
     /// The switch of the app in this row of the list is `APP` and its row.
     pub const APP: isize = 1000;
     /// The toolbar items: `PANE + n` for the nth pane.
@@ -577,7 +595,7 @@ pub fn app_detail(row: &AppRow, meetings: bool) -> String {
         (Some(Role::Dictation), _) => "Dictation".to_owned(),
         (Some(Role::Tool), _) => "Dictation tool, in any app".to_owned(),
         (Some(Role::Meeting), _) if meetings => "Meetings, headphones only".to_owned(),
-        (Some(Role::Meeting), _) => "Meetings, while they are turned on under Audio".to_owned(),
+        (Some(Role::Meeting), _) => "Meetings, while they are turned on under Recording".to_owned(),
         (Some(Role::Never), _) => "Never recorded".to_owned(),
         (None, _) if row.recorded => "Dictation, while it is in front".to_owned(),
         (None, 1) => "Not recorded. Had the microphone once this week".to_owned(),
@@ -814,6 +832,7 @@ fn change_for(open: &Open, tag: isize) -> Option<Change> {
         tag::PAUSES => Change::Pauses(form::is_on(&controls.pauses)),
         tag::UPDATES => Change::Updates(form::is_on(&controls.updates)),
         tag::RECORDINGS => Change::ShowRecordings,
+        tag::CHECK_NOW => Change::CheckNow,
         tag::HISTORY => Change::History(form::is_on(&controls.history)),
         tag::COPY => Change::Copy(form::is_on(&controls.copy)),
         tag::CLEAR => Change::ClearHistory,
@@ -1011,18 +1030,6 @@ fn time_field(mtm: MainThreadMarker, at: (u32, u32), target: &ActionTarget) -> R
     field
 }
 
-/// The General pane and its controls: the retention, the time, the engine, and the switches
-/// of opening at login, of the Dock, of the menu's pauses and of the check for updates.
-type General = (
-    Form,
-    Retained<NSPopUpButton>,
-    Retained<NSDatePicker>,
-    Retained<NSPopUpButton>,
-    Retained<NSPopUpButton>,
-    [Retained<NSSwitch>; 4],
-);
-
-/// Under the switch of the check for updates: what is asked, when, and what is not sent.
 const UPDATES_DETAIL: &str = "Asks GitHub when you open the window, at most once a day, and sends nothing about you. \
                               Nothing is installed until you choose to.";
 
@@ -1034,36 +1041,63 @@ fn language_index(language: Language) -> usize {
     Language::ALL.iter().position(|each| *each == language).unwrap_or(0)
 }
 
-fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> General {
+/// The General pane and its controls: how the app itself behaves. The switches of opening
+/// at login, of the Dock, of the menu's pauses and of the check for updates.
+fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> (Form, [Retained<NSSwitch>; 4]) {
     let mut form = Form::new(mtm, WIDTH);
-    let days: Vec<String> = RETENTIONS.iter().copied().map(retention_title).collect();
-    let retention = form::popup(mtm, &days, retention_index(values.retention_days), target, tag::RETENTION);
-    let nightly = time_field(mtm, values.nightly_at, target);
-    let languages: Vec<String> = Language::ALL.iter().map(|language| language.name().to_owned()).collect();
-    let language = form::popup(mtm, &languages, language_index(values.language), target, tag::LANGUAGE);
-    let engines: Vec<String> = engines_for(values.language).iter().map(|kind| kind.name().to_owned()).collect();
-    let scorer = form::popup(mtm, &engines, scorer_index(values.scorer, values.language), target, tag::SCORER);
-    for control in [&**retention as &objc2_app_kit::NSControl, &**nightly, &**language, &**scorer] {
-        control.setEnabled(values.running);
+    let dock = form::switch(mtm, values.dock, target, tag::DOCK);
+    dock.setEnabled(values.running);
+    let pauses = form::switch(mtm, values.pauses, target, tag::PAUSES);
+    pauses.setEnabled(values.running);
+    let updates = form::switch(mtm, values.updates, target, tag::UPDATES);
+    updates.setEnabled(values.running);
+    // macOS keeps this one, so it needs nothing of the capture service.
+    let login = form::switch(mtm, values.login.is_on(), target, tag::LOGIN);
+    let (detail, wrong) = login_detail(&values.login);
+    let mut login_row = Row::new("Open at login", Some(view(&login))).detail(detail);
+    if wrong {
+        login_row.detail_color = Some(NSColor::systemRedColor());
     }
-
     let mut rows = Vec::new();
     if !values.running {
         rows.push(stopped_row());
     }
     rows.extend([
-        Row::new("Keep recordings for", Some(view(&retention))).detail(
-            "Clips, what was said in them and how each word scored are removed after this. A shorter time \
-             takes effect within six hours.",
+        login_row,
+        Row::new("Show in the Dock", Some(view(&dock)))
+            .detail("A click on the Dock icon opens the window. The menu bar item stays either way."),
+        Row::new("Show Pause in the menu", Some(view(&pauses))).detail(
+            "The menu bar item offers to pause recording for an hour, until tomorrow, or until you resume.",
         ),
-        // Showing a folder needs nothing of the capture service.
-        Row::new("Recordings on this Mac", Some(view(&form::button(mtm, "Show in Finder", target, tag::RECORDINGS))))
-            .detail("The folder of the clips still kept, a folder for each day."),
-        Row::new("Score each day's speech at", Some(view(&nightly))).detail(
-            "The transcriber and the scoring engine run then, at low priority. A Mac asleep at that time runs \
-             them when it wakes.",
-        ),
+        Row::new("Check for updates", Some(view(&updates))).detail(UPDATES_DETAIL),
+        // Asking by hand needs nothing of the capture service, and is the one way to ask
+        // with the switch off or with no Dock icon, where the app has no menu of its own.
+        Row::new(&format!("Version {}", crate::about::versions().0), Some(view(&form::button(mtm, "Check Now", target, tag::CHECK_NOW))))
+            .detail("The School of Voice window opens and says what came of it."),
     ]);
+    // One group: with no heading to name a second, a wider gap would read as a slip.
+    form.group(rows);
+    (form, [login, dock, pauses, updates])
+}
+
+/// The Scoring pane and its controls: the language, the engine with what is still to be
+/// installed for it, and the time of the nightly run.
+type ScoringPane = (Form, Retained<NSPopUpButton>, Retained<NSPopUpButton>, Retained<NSDatePicker>);
+
+fn scoring(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> ScoringPane {
+    let mut form = Form::new(mtm, WIDTH);
+    let nightly = time_field(mtm, values.nightly_at, target);
+    let languages: Vec<String> = Language::ALL.iter().map(|language| language.name().to_owned()).collect();
+    let language = form::popup(mtm, &languages, language_index(values.language), target, tag::LANGUAGE);
+    let engines: Vec<String> = engines_for(values.language).iter().map(|kind| kind.name().to_owned()).collect();
+    let scorer = form::popup(mtm, &engines, scorer_index(values.scorer, values.language), target, tag::SCORER);
+    for control in [&**nightly as &objc2_app_kit::NSControl, &**language, &**scorer] {
+        control.setEnabled(values.running);
+    }
+    let mut rows = Vec::new();
+    if !values.running {
+        rows.push(stopped_row());
+    }
     rows.push(Row::new("Language", Some(view(&language))).detail(LANGUAGE_DETAIL));
     rows.push(Row::new("Scoring engine", Some(view(&scorer))).detail(scorer_detail(values.scorer, values.language)));
     if let Some(install) = install_row(values) {
@@ -1078,40 +1112,23 @@ fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
         }
         rows.push(row);
     }
+    rows.push(Row::new("Score each day's speech at", Some(view(&nightly))).detail(
+        "The transcriber and the scoring engine run then, at low priority. A Mac asleep at that time runs \
+         them when it wakes.",
+    ));
     form.group(rows);
-    let dock = form::switch(mtm, values.dock, target, tag::DOCK);
-    dock.setEnabled(values.running);
-    let pauses = form::switch(mtm, values.pauses, target, tag::PAUSES);
-    pauses.setEnabled(values.running);
-    let updates = form::switch(mtm, values.updates, target, tag::UPDATES);
-    updates.setEnabled(values.running);
-    // macOS keeps this one, so it needs nothing of the capture service.
-    let login = form::switch(mtm, values.login.is_on(), target, tag::LOGIN);
-    let (detail, wrong) = login_detail(&values.login);
-    let mut login_row = Row::new("Open at login", Some(view(&login))).detail(detail);
-    if wrong {
-        login_row.detail_color = Some(NSColor::systemRedColor());
-    }
-    form.group(vec![
-        login_row,
-        Row::new("Show in the Dock", Some(view(&dock)))
-            .detail("A click on the Dock icon opens the window. The menu bar item stays either way."),
-        Row::new("Show Pause in the menu", Some(view(&pauses))).detail(
-            "The menu bar item offers to pause recording for an hour, until tomorrow, or until you resume.",
-        ),
-        Row::new("Check for updates", Some(view(&updates))).detail(UPDATES_DETAIL),
-    ]);
-    form.footnote("Recordings stay on this Mac.", None);
-    (form, retention, nightly, language, scorer, [login, dock, pauses, updates])
+    (form, language, scorer, nightly)
 }
 
-/// The Progress pane and its controls: the history and its copy.
-fn progress(
-    mtm: MainThreadMarker,
-    values: &SettingsValues,
-    target: &ActionTarget,
-) -> (Form, Retained<NSSwitch>, Retained<NSSwitch>) {
+/// The Storage pane and its controls: what is kept and for how long. The recordings, which
+/// go after a time, and the history, which stays until it is cleared.
+type StoragePane = (Form, Retained<NSPopUpButton>, Retained<NSSwitch>, Retained<NSSwitch>);
+
+fn storage(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> StoragePane {
     let mut form = Form::new(mtm, WIDTH);
+    let days: Vec<String> = RETENTIONS.iter().copied().map(retention_title).collect();
+    let retention = form::popup(mtm, &days, retention_index(values.retention_days), target, tag::RETENTION);
+    retention.setEnabled(values.running);
     let history = form::switch(mtm, values.history, target, tag::HISTORY);
     history.setEnabled(values.running);
     let copy = form::switch(mtm, values.copy, target, tag::COPY);
@@ -1121,6 +1138,17 @@ fn progress(
         form.group(vec![stopped_row()]);
     }
 
+    form.heading("Recordings");
+    form.group(vec![
+        Row::new("Keep recordings for", Some(view(&retention))).detail(
+            "Clips, what was said in them and how each word scored are removed after this. A shorter time \
+             takes effect within six hours.",
+        ),
+        // Showing a folder needs nothing of the capture service.
+        Row::new("Recordings on this Mac", Some(view(&form::button(mtm, "Show in Finder", target, tag::RECORDINGS))))
+            .detail("The folder of the clips still kept, a folder for each day."),
+    ]);
+
     let (detail, wrong) = copy_detail(&values.drive);
     let mut copy_row = Row::new("Keep a copy in iCloud Drive", Some(view(&copy))).detail(detail);
     if wrong {
@@ -1128,6 +1156,7 @@ fn progress(
     }
     // Clearing needs nothing of the capture service.
     let clear = form::button(mtm, "Clear…", target, tag::CLEAR);
+    form.heading("History");
     form.group(vec![
         Row::new("Keep a history of words", Some(view(&history))).detail(HISTORY_DETAIL),
         copy_row,
@@ -1137,11 +1166,11 @@ fn progress(
             "Removes it from this Mac."
         }),
     ]);
-    form.footnote("Recordings, transcripts and sentences are never part of the history.", None);
-    (form, history, copy)
+    form.footnote("Recordings stay on this Mac. Recordings, transcripts and sentences are never part of the history.", None);
+    (form, retention, history, copy)
 }
 
-/// The Audio pane and its controls: the microphone, the switch of the meetings, the switch
+/// The Recording pane and its controls: the microphone, the switch of the meetings, the switch
 /// that says the output is headphones (absent without an output), and the line under them.
 type Audio = (Form, Retained<NSPopUpButton>, Retained<NSSwitch>, Option<Retained<NSSwitch>>, Retained<NSTextField>);
 
@@ -1164,11 +1193,9 @@ fn audio(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
         rows.push(stopped_row());
     }
     rows.push(microphone_row);
-    form.group(rows);
 
     let meetings = form::switch(mtm, values.meetings, target, tag::MEETINGS);
     meetings.setEnabled(values.running);
-    let mut rows = Vec::new();
     rows.push(Row::new("Record my side of meetings", Some(view(&meetings))).detail(MEETINGS_DETAIL));
     let headphones = values.output.as_ref().map(|output| {
         let headphones = form::switch(mtm, output.headphones, target, tag::HEADPHONES);
@@ -1193,15 +1220,17 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
         let (view, height) = form.finish();
         PaneView { pane, view: view.into_super(), height }
     };
-    let (general_form, retention, nightly, language, scorer, [login, dock, pauses, updates]) = general(mtm, values, target);
+    let (general_form, [login, dock, pauses, updates]) = general(mtm, values, target);
     let (audio_form, microphone, meetings, headphones, now) = audio(mtm, values, target);
-    let (progress_form, history, copy) = progress(mtm, values, target);
+    let (scoring_form, language, scorer, nightly) = scoring(mtm, values, target);
+    let (storage_form, retention, history, copy) = storage(mtm, values, target);
     let (apps_form, apps_foot, apps) = apps_pane(mtm, values, target);
     let panes = vec![
-        scrolling(mtm, Pane::General, general_form, None, on_screen(mtm)),
-        pane(Pane::Audio, audio_form),
+        pane(Pane::General, general_form),
+        pane(Pane::Recording, audio_form),
         scrolling(mtm, Pane::Apps, apps_form, Some(apps_foot), TALLEST),
-        pane(Pane::Progress, progress_form),
+        pane(Pane::Scoring, scoring_form),
+        pane(Pane::Storage, storage_form),
     ];
     let controls = Controls {
         microphone, retention, nightly, language, scorer, meetings, headphones, now, login, dock, pauses, updates, history, copy, apps,
@@ -1214,13 +1243,6 @@ const TALLEST: f64 = 560.0;
 
 /// The room between a list that scrolls and what stays under it.
 const UNDER_LIST: f64 = 12.0;
-
-/// The tallest a pane can be and still be whole on the screen, under the window's title
-/// and toolbar: a small display scrolls a pane that a large one shows whole.
-fn on_screen(mtm: MainThreadMarker) -> f64 {
-    const BARS: f64 = 110.0;
-    NSScreen::mainScreen(mtm).map_or(TALLEST, |screen| (screen.visibleFrame().size.height - BARS).max(TALLEST))
-}
 
 /// A pane of `form` with `foot` under it. Where the two are taller than `tallest` the
 /// form scrolls, and the foot stays in sight under a hairline.
@@ -1496,7 +1518,7 @@ mod tests {
         let row = |role, unrecorded| AppRow { bundle_id: "com.example.App".into(), name: "App".into(), path: None, role, unrecorded, recorded: false };
         assert_eq!(app_detail(&row(Some(Role::Dictation), 0), true), "Dictation");
         assert_eq!(app_detail(&row(Some(Role::Meeting), 0), true), "Meetings, headphones only");
-        assert!(app_detail(&row(Some(Role::Meeting), 0), false).ends_with("while they are turned on under Audio"));
+        assert!(app_detail(&row(Some(Role::Meeting), 0), false).ends_with("while they are turned on under Recording"));
         assert_eq!(app_detail(&row(Some(Role::Never), 4), true), "Never recorded");
         assert_eq!(app_detail(&row(None, 1), true), "Not recorded. Had the microphone once this week");
         assert_eq!(app_detail(&row(None, 3), true), "Not recorded. Had the microphone 3 times this week");
@@ -1549,6 +1571,7 @@ mod tests {
             tag::CLEAR,
             tag::PAUSES,
             tag::UPDATES,
+            tag::CHECK_NOW,
             tag::RECORDINGS,
             tag::LOGIN,
         ];
@@ -1630,7 +1653,7 @@ mod tests {
 
         // What asks for something to be done changes no setting.
         // Opening at login is kept by macOS, not here.
-        for change in [Change::Looked, Change::Install, Change::ClearHistory, Change::ShowRecordings, Change::Login(true)] {
+        for change in [Change::Looked, Change::Install, Change::ClearHistory, Change::ShowRecordings, Change::CheckNow, Change::Login(true)] {
             change.apply_to(&mut settings, Some(&display));
             assert_eq!(settings, before, "{change:?}");
         }

@@ -7,13 +7,17 @@
 
 use super::ms_to_samples;
 
-/// The level of the Mac's voices over the frames with speech in them, measured on the
-/// output of the system's synthesizer: -20 dBFS.
-pub const SPOKEN: f32 = 0.1;
+/// The level of the Mac's voice over the frames with speech in them, measured on what the
+/// system's synthesizer writes for single words and for a sentence (the voice of American
+/// English on macOS 27: -16.3 to -14.9 dBFS): -16 dBFS. Weighted as the ear hears
+/// (ITU-R BS.1770) the voice and a clip brought to its level are within half a decibel of
+/// one another, so the plain level is what is matched.
+pub const SPOKEN: f32 = 0.158;
 
-/// Never turned up by more than this (20 dB): a stretch with no speech in it stays quiet
-/// instead of becoming a loud hiss.
-const MOST: f32 = 10.0;
+/// Never turned up by more than this (26 dB): a stretch with no speech in it stays quiet
+/// instead of becoming a loud hiss. A headset's microphone gives clips as low as -42 dBFS,
+/// and those are still brought all the way up.
+const MOST: f32 = 20.0;
 
 /// Where the rounding of peaks begins. Nothing leaves [`at_spoken_level`] above 1.
 const KNEE: f32 = 0.7;

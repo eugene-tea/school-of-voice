@@ -346,6 +346,19 @@ impl Form {
         label
     }
 
+    /// A small grey heading over the group that follows, as System Settings heads a box:
+    /// for a pane that holds two things.
+    pub fn heading(&mut self, text: &str) {
+        let label = NSTextField::labelWithString(&NSString::from_str(text), self.mtm);
+        // SAFETY: a constant of AppKit.
+        label.setFont(Some(&NSFont::systemFontOfSize_weight(11.0, unsafe { objc2_app_kit::NSFontWeightSemibold })));
+        label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        label.sizeToFit();
+        let height = label.frame().size.height;
+        self.place(&label, height);
+        self.y += 2.0;
+    }
+
     /// A group of rows, one under the other.
     pub fn group(&mut self, rows: Vec<Row>) {
         let width = self.inner();

@@ -165,6 +165,37 @@ pub fn lower_share(weak: u32, said: u32) -> f64 {
     ((centre - spread) / (1.0 + 1.0 / n)).max(0.0)
 }
 
+/// How many of a word's weak times are its own: the times it came out weak, less the
+/// times a word said that often comes out weak at the person's usual rate (`usual`, the
+/// share of all their counted words that came out weak in the same days). An engine marks
+/// some of every speaker's words down by chance, so a word said two hundred times collects
+/// weak marks by being said: ranked by the bare count, the commonest words lead the list
+/// whatever their own rate, and a word that is nearly always right stands among the worst.
+pub fn beyond_usual(weak: u32, said: u32, usual: f64) -> f64 {
+    f64::from(weak) - usual.clamp(0.0, 1.0) * f64::from(said)
+}
+
+/// The order of the words to work on: the most weak times of its own first
+/// ([`beyond_usual`]); of two alike, the one weak more often, then the one said less.
+pub fn most_to_work_on(a: (u32, u32), b: (u32, u32), usual: f64) -> std::cmp::Ordering {
+    let ((a_weak, a_said), (b_weak, b_said)) = (a, b);
+    beyond_usual(b_weak, b_said, usual)
+        .total_cmp(&beyond_usual(a_weak, a_said, usual))
+        .then(b_weak.cmp(&a_weak))
+        .then(a_said.cmp(&b_said))
+}
+
+/// The order words are shown in once they are chosen: the one that came out right least
+/// often first; of two alike, the one weak more often.
+fn worst_first(a: &FocusWord, b: &FocusWord) -> std::cmp::Ordering {
+    right_share(a.weak, a.said).total_cmp(&right_share(b.weak, b.said)).then(b.weak.cmp(&a.weak)).then(a.word.cmp(&b.word))
+}
+
+/// The share of the times a word was said that it came out right.
+pub fn right_share(weak: u32, said: u32) -> f64 {
+    f64::from(said - weak.min(said)) / f64::from(said.max(1))
+}
+
 fn level_of_share(share: f64) -> Option<u8> {
     match share {
         s if s >= EVERY_TIME => Some(1),
@@ -224,6 +255,25 @@ pub fn load(db: &Db, date: &str, settings: &Settings) -> Result<Report> {
     let by = scoring_of(db, date, settings.scoring())?;
     let rows = db.scored_words(by, &window_start(date), date)?;
     Ok(build(&rows, date, by, settings))
+}
+
+/// The same, with every word that came out weak in the week up to `date` put forward
+/// ([`Focus::Week`]): where a person stands, whatever day they look at.
+pub fn load_week(db: &Db, date: &str, settings: &Settings) -> Result<Report> {
+    let by = scoring_of(db, date, settings.scoring())?;
+    let rows = db.scored_words(by, &window_start(date), date)?;
+    Ok(build_with(&rows, date, by, settings, Focus::Week))
+}
+
+/// Which of the words of the week of evidence a report puts forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    /// The ones that came out weak on the report's day, each with the times of that day:
+    /// what a day's own list holds.
+    Day,
+    /// Every one that came out weak in the week, each with all its times: the list to work
+    /// from. It moves a day's worth at a time, and not with the day looked at.
+    Week,
 }
 
 /// The days any engine has scores of in `language`, the newest first.
@@ -350,6 +400,12 @@ pub fn find_word(db: &Db, word: &str, settings: &Settings) -> Result<Option<Focu
 
 /// The report of `date` from `rows`: the words `by` scored in the days of evidence.
 pub fn build(rows: &[WordRow], date: &str, by: Scoring, settings: &Settings) -> Report {
+    build_with(rows, date, by, settings, Focus::Day)
+}
+
+/// The report of `date` from `rows`, putting forward the words of `focus`.
+pub fn build_with(rows: &[WordRow], date: &str, by: Scoring, settings: &Settings, focus: Focus) -> Report {
+    let put_forward = focus;
     let rows: Vec<&WordRow> = rows.iter().filter(|row| counts(row, by.language, settings)).collect();
     let today: Vec<&WordRow> = rows.iter().copied().filter(|row| row.local_date == date).collect();
 
@@ -412,20 +468,24 @@ pub fn build(rows: &[WordRow], date: &str, by: Scoring, settings: &Settings) -> 
     let mut focus: Vec<FocusWord> = by_word
         .into_iter()
         .filter_map(|(word, said)| {
-            let on = |row: &WordRow| row.local_date == date;
+            let on = |row: &WordRow| put_forward == Focus::Week || row.local_date == date;
             said.iter().any(|row| on(row) && is_weak(row)).then(|| focus_word(word, &said, on, &sound_level)).flatten()
         })
         .collect();
-    // The words that came out weak most often first: what costs a person most. Of two as
-    // often weak, the one said less came out weak more of the time. The Summary ranks a
-    // stretch's words the same way (`trend::words`).
+    // The words with the most weak times of their own first: what costs a person most
+    // and is theirs to mend. The usual rate is the week's, over every word that counted.
+    // The Summary ranks a stretch's words the same way (`trend::words`).
+    let usual = if rows.is_empty() { 0.0 } else { rows.iter().filter(|row| is_weak(row)).count() as f64 / rows.len() as f64 };
     focus.sort_by(|a, b| {
-        b.weak
-            .cmp(&a.weak)
-            .then(a.said.cmp(&b.said))
+        most_to_work_on((a.weak, a.said), (b.weak, b.said), usual)
             .then(a.occurrences[0].score.total_cmp(&b.occurrences[0].score))
             .then(a.word.cmp(&b.word))
     });
+    // Which words are put forward is settled by what they cost. Among those, the one that
+    // comes out right least often is first: the list is read beside each word's share, and
+    // an order that share does not explain reads as no order.
+    let put = focus.len().min(TOP_WORDS);
+    focus[..put].sort_by(worst_first);
 
     let mut clips: Vec<i64> = today.iter().map(|row| row.clip_id).collect();
     clips.sort_unstable();
@@ -602,10 +662,21 @@ mod tests {
         // Weak in the week and right on the day: not a word of the day's report.
         rows.push(weak(&before(1), "figure"));
         rows.push(fine(TODAY, "figure"));
+        // The rest of the week's speech, which came out right: the usual the words are held against.
+        rows.extend((0..20).map(|_| fine(&before(4), "man")));
         let report = build(&rows, TODAY, &[]);
         let names = |words: &[crate::trend::WordTrend]| words.iter().map(|word| word.word.clone()).collect::<Vec<_>>();
         let focus: Vec<String> = report.focus.iter().map(|word| word.word.clone()).collect();
-        assert_eq!(focus, ["weather", "little"]);
+        // Both are put forward; the one that never came out right is shown first.
+        assert_eq!(focus, ["little", "weather"]);
+        // The list to work from holds the week: the word that was weak on another day of it
+        // too, with every time it was said, and it is the same whichever day is looked at.
+        let settings = Settings::default();
+        let week = super::build_with(&rows, TODAY, FIRST, &settings, Focus::Week);
+        let listed: Vec<(&str, usize)> = week.focus.iter().map(|word| (word.word.as_str(), word.occurrences.len())).collect();
+        assert_eq!(listed.iter().map(|(word, _)| *word).collect::<Vec<_>>(), ["little", "weather", "figure"], "half right, the one weak more often first");
+        assert!(listed[1].1 > report.focus[1].occurrences.len(), "the times of the whole week, and not of the day alone");
+        assert_eq!((week.words, week.accepted), (report.words, report.accepted), "the day's own counts are the day's");
 
         let day = |date: String, word: &str, said: u32, weak: u32, tries: u32| crate::history::WordDay {
             date,
@@ -624,10 +695,10 @@ mod tests {
 
         let listed = day_words(&report, &standing.words, &standing.days, WordRank::Weakest);
         assert_eq!(names(&listed.words), focus, "the report's own order: the list beside the page is the same list");
-        let weather = &listed.words[0];
+        let weather = &listed.words[1];
         assert_eq!((weather.said, weather.weak), (word(&report, "weather").said, word(&report, "weather").weak), "counted as the report counts it");
         assert_eq!((weather.said, weather.weak, weather.before_said, weather.before_weak, weather.practised), (8, 4, 8, 3, false));
-        let little = &listed.words[1];
+        let little = &listed.words[0];
         assert_eq!((little.said, little.weak, little.before_said, little.practised), (2, 2, 0, true), "three weeks ago is not the week before");
 
         let changed = day_words(&report, &standing.words, &standing.days, WordRank::Changed);
@@ -638,7 +709,33 @@ mod tests {
     }
 
     #[test]
-    fn words_are_listed_by_how_often_they_came_out_weak_and_each_has_its_level() {
+    fn a_common_word_that_is_mostly_right_does_not_lead_the_list() {
+        let weak = |word: &str| said(TODAY, word, &[("w", 0.9), ("ɛ", 0.2)]);
+        let mut rows = Vec::new();
+        // Said sixty times and weak nine: about what this speaker's usual brings a word
+        // said that often.
+        rows.extend((0..9).map(|_| weak("like")));
+        rows.extend((0..51).map(|_| fine(TODAY, "like")));
+        // Said six times and weak five.
+        rows.extend((0..5).map(|_| weak("pretty")));
+        rows.push(fine(TODAY, "pretty"));
+        // The rest of the day, all right: 14 weak of 106 in all.
+        rows.extend((0..40).map(|_| fine(TODAY, "man")));
+
+        let report = build(&rows, TODAY, &[]);
+        let focus: Vec<(&str, u32, u32)> = report.focus.iter().map(|word| (word.word.as_str(), word.weak, word.said)).collect();
+        assert_eq!(focus, [("pretty", 5, 6), ("like", 9, 60)], "fewer weak times, and more of them its own");
+
+        let close = |a: f64, b: f64| (a - b).abs() < 0.05;
+        assert!(close(beyond_usual(27, 183, 0.1), 8.7) && close(beyond_usual(64, 162, 0.1), 47.8));
+        assert!(beyond_usual(3, 60, 0.1) < 0.0, "better than the usual: after every word that is not");
+        // With no usual to hold them against, the words are in the order of their weak times.
+        assert_eq!(most_to_work_on((9, 60), (5, 6), 0.0), std::cmp::Ordering::Less);
+        assert_eq!(most_to_work_on((2, 2), (2, 6), 0.0), std::cmp::Ordering::Less, "of two as often weak, the one said less");
+    }
+
+    #[test]
+    fn words_are_listed_by_the_weak_times_that_are_their_own_and_each_has_its_level() {
         let mut rows = Vec::new();
         // Weak every one of four times: a habit of the word's own.
         rows.extend((0..4).map(|_| said(TODAY, "weather", &[("w", 0.9), ("ɛ", 0.2), ("ð", 0.9), ("ɜ˞", 0.9)])));
@@ -655,7 +752,9 @@ mod tests {
         let report = build(&rows, TODAY, &[]);
 
         let levels: Vec<(&str, u8)> = report.focus.iter().map(|w| (w.word.as_str(), w.level)).collect();
-        assert_eq!(levels, [("weather", 1), ("little", 2), ("really", 3), ("figure", 4)], "twice of two before twice of six");
+        // Half of this day's words came out weak. Twice of six is better than that, and
+        // comes after once of one.
+        assert_eq!(levels, [("weather", 1), ("little", 2), ("figure", 4), ("really", 3)], "twice of two before twice of six");
         assert_eq!(report.level, Some(1));
         assert_eq!(report.top().len(), 4, "all of them, while there are no more than are put forward");
         assert_eq!((report.words, report.accepted), (18, 9));
@@ -695,7 +794,8 @@ mod tests {
         assert_eq!(both.trouble, Trouble::Sound { index: 2, ipa: "θ".into() });
         // Only what came out weak today is listed; the evidence is the whole week's.
         let listed: Vec<&str> = report.focus.iter().map(|w| w.word.as_str()).collect();
-        assert_eq!(listed, ["think", "both"]);
+        // Right none of its one time, before right twice of five.
+        assert_eq!(listed, ["both", "think"]);
         let think = word(&report, "think");
         assert_eq!((think.said, think.weak, think.said_today, think.weak_today), (5, 3, 1, 1));
         assert_eq!(think.occurrences.len(), 1);

@@ -39,7 +39,8 @@ pub enum MenuAction {
     OpenReport,
     /// The standard About panel.
     About,
-    /// Ask now whether a newer version is out; the window says what came of it.
+    /// Ask now whether a newer version is out; the window says what came of it. Asked in
+    /// the app's own menu and in Settings: this menu keeps to what is used day to day.
     CheckForUpdates,
     OpenSettings,
     Quit,
@@ -131,11 +132,6 @@ define_class!(
             dispatch(MenuAction::About);
         }
 
-        #[unsafe(method(checkForUpdates:))]
-        fn check_for_updates(&self, _sender: Option<&AnyObject>) {
-            dispatch(MenuAction::CheckForUpdates);
-        }
-
         #[unsafe(method(openSettings:))]
         fn open_settings(&self, _sender: Option<&AnyObject>) {
             dispatch(MenuAction::OpenSettings);
@@ -185,7 +181,6 @@ pub enum Item {
     OpenMicrophoneSettings,
     OpenReport,
     Settings,
-    CheckForUpdates,
     About,
     Quit,
 }
@@ -208,7 +203,6 @@ fn all_items() -> Vec<Item> {
         Separator(2),
         OpenReport,
         Settings,
-        CheckForUpdates,
         About,
         Separator(3),
         Quit,
@@ -238,7 +232,7 @@ pub fn items(state: &MenuState) -> Vec<Item> {
     if out.len() > before {
         out.push(Separator(2));
     }
-    out.extend([OpenReport, Settings, CheckForUpdates]);
+    out.extend([OpenReport, Settings]);
     // In the Dock the app's own menu has About, where every app has it.
     if !state.in_dock {
         out.push(About);
@@ -350,7 +344,6 @@ fn entry(mtm: MainThreadMarker, which: Item, target: &MenuTarget) -> Retained<NS
         }
         Item::OpenReport => item(mtm, "Open School of Voice", Some(sel!(openReport:)), "", target),
         Item::Settings => item(mtm, "Settings…", Some(sel!(openSettings:)), ",", target),
-        Item::CheckForUpdates => item(mtm, "Check for Updates…", Some(sel!(checkForUpdates:)), "", target),
         Item::About => item(mtm, "About School of Voice", Some(sel!(about:)), "", target),
         Item::Quit => item(mtm, "Quit School of Voice", Some(sel!(quit:)), "q", target),
         Item::Separator(_) => NSMenuItem::separatorItem(mtm),
@@ -446,7 +439,6 @@ mod tests {
                 Separator(1),
                 OpenReport,
                 Settings,
-                CheckForUpdates,
                 About,
                 Separator(3),
                 Quit
@@ -460,7 +452,7 @@ mod tests {
     #[test]
     fn a_menu_without_the_pauses_still_ends_one_and_in_the_dock_leaves_about_to_the_apps_menu() {
         let quiet = MenuState { pauses: false, in_dock: true, ..state(Status::Idle) };
-        assert_eq!(items(&quiet), [StatusLine, Separator(0), OpenReport, Settings, CheckForUpdates, Separator(3), Quit]);
+        assert_eq!(items(&quiet), [StatusLine, Separator(0), OpenReport, Settings, Separator(3), Quit]);
         // A pause started before the pauses were taken out of the menu.
         let paused = MenuState { status: Some(Status::Paused { until: None }), ..quiet };
         assert_eq!(items(&paused)[..4], [StatusLine, Separator(0), Resume, Separator(1)]);

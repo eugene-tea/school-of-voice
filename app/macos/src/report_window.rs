@@ -65,6 +65,7 @@ use crate::sound::{self, Player};
 
 use list::{HEAD, QuietRow, RELOADING, choose, first_row, is_heading, is_place, line, list_table, reload_list, row_view, select};
 use page::{COLUMN, MARGIN, Shown, lay_out};
+pub(crate) use parts::PRACTISED;
 use parts::{activate, announce, button, ns, pair, target, text, tool};
 
 /// The sidebar's width when the window first opens; a person can drag it between the two
@@ -75,7 +76,6 @@ const SIDEBAR_WIDEST: f64 = 340.0;
 
 /// The toolbar's own items.
 const NAV_ITEM: &str = "nav";
-const TEXT_ITEM: &str = "text";
 const SEARCH_ITEM: &str = "search";
 /// How many words and how many sentences a search lists.
 const FOUND: usize = 30;
@@ -94,8 +94,6 @@ struct Views {
     table: Retained<NSTableView>,
     /// Back and forward.
     nav: Retained<NSSegmentedControl>,
-    /// Smaller and larger text.
-    text: Retained<NSSegmentedControl>,
     search: Retained<NSSearchField>,
     page: Retained<NSStackView>,
     foot: Retained<NSTextField>,
@@ -104,6 +102,9 @@ struct Views {
     update: Retained<NSTextField>,
     /// The hairline over the foot: the list ends at it, where it would look cut off.
     foot_line: Retained<NSBox>,
+    /// The foot's line and its button: side by side while the line is short, one under
+    /// the other when it is a sentence.
+    foot_row: Retained<NSStackView>,
 }
 
 struct State {
@@ -126,9 +127,6 @@ struct State {
     lists: Lists,
     /// The words that are bookmarked now.
     marked: HashSet<String>,
-    /// The days of the chooser as they are named, and which is shown.
-    day_titles: Vec<String>,
-    day_chosen: usize,
     /// What is being searched for; empty when nothing is.
     query: String,
     /// The places visited, for back and forward.
@@ -237,7 +235,7 @@ define_class!(
     unsafe impl NSTableViewDelegate for Controller {
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn view_for_row(&self, table: &NSTableView, _column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
-            line(first_row(table) + row).map(|line| row_view(self.mtm(), self, &line))
+            line(first_row(table) + row).map(|line| row_view(self.mtm(), &line))
         }
 
         #[unsafe(method_id(tableView:rowViewForRow:))]
@@ -339,32 +337,11 @@ define_class!(
 
     impl Controller {
         // SAFETY (all methods): action signature `- (void)name:(id)sender`.
-        /// The day's chooser, in the day's row: its first item is the button's own face.
-        #[unsafe(method(dayChanged:))]
-        fn day_changed(&self, sender: Option<&AnyObject>) {
-            let Some(popup) = sender.and_then(|sender| sender.downcast_ref::<NSPopUpButton>()) else { return };
-            let Ok(index) = usize::try_from(popup.indexOfSelectedItem() - 1) else { return };
-            let date = with_state(|state| state.dates.get(index).cloned()).flatten();
-            if date.is_some() {
-                after_the_click(move |mtm| {
-                    load(mtm, date);
-                    visit();
-                });
-            }
-        }
-
         /// Back (the first segment) and forward.
         #[unsafe(method(navigate:))]
         fn navigate(&self, sender: Option<&AnyObject>) {
             let forward = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).is_some_and(|nav| nav.selectedSegment() == 1);
             step(self.mtm(), forward);
-        }
-
-        /// Smaller text (the first segment) and larger.
-        #[unsafe(method(textSize:))]
-        fn text_size(&self, sender: Option<&AnyObject>) {
-            let larger = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).is_some_and(|text| text.selectedSegment() == 1);
-            resize_text(self.mtm(), if larger { 1 } else { -1 });
         }
 
         #[unsafe(method(search:))]
@@ -409,7 +386,7 @@ define_class!(
                 let word = match (&state.page.glossary, &state.page.words) {
                     (Some(glossary), _) => glossary.words().nth(at)?.word.clone(),
                     (None, Some(words)) => words.rows.get(at)?.word.clone(),
-                    (None, None) => state.page.sections.iter().flat_map(|section| section.words.iter()).nth(at)?.clone(),
+                    (None, None) => state.page.sections.iter().flat_map(|section| section.words.iter()).nth(at)?.word.clone(),
                 };
                 state.opened = Some(word);
                 state.player.stop();
@@ -477,20 +454,7 @@ define_class!(
         #[unsafe(method(periodStep:))]
         fn period_step(&self, sender: Option<&AnyObject>) {
             let later = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).is_some_and(|step| step.selectedSegment() == 1);
-            with_state(|state| {
-                let today = local_time(now_ms()).date_naive();
-                state.speech_anchor = trend::step(state.settings.speech_span, state.speech_anchor, if later { 1 } else { -1 }, today);
-                state.words_shown = report_model::WORDS_STEP;
-            });
-            show_page(self.mtm());
-        }
-
-        /// The day before the one a day's page shows (the first segment), or the day after.
-        #[unsafe(method(dayStep:))]
-        fn day_step(&self, sender: Option<&AnyObject>) {
-            let later = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).is_some_and(|step| step.selectedSegment() == 1);
-            // The control that asked is on the page that is built again.
-            after_the_click(move |mtm| other_day(mtm, if later { -1 } else { 1 }));
+            step_stretch(self.mtm(), later);
         }
 
         #[unsafe(method(hearBest:))]
@@ -679,7 +643,7 @@ fn playing_from(state: &mut State, button: Option<&NSButton>) {
     let Some(button) = button else { return };
     let playing = Playing { button: objc2::Message::retain(button), image: button.image(), label: button.accessibilityLabel() };
     if button.title().is_empty() {
-        if let Some(stop) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(parts::STOP_HEARING), None) {
+        if let Some(stop) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(parts::STOP), None) {
             button.setImage(Some(&stop));
         }
         button.setAccessibilityLabel(Some(&ns("Stop")));
@@ -760,7 +724,7 @@ fn after_the_click(then: impl FnOnce(MainThreadMarker) + Send + 'static) {
 fn toolbar_ids() -> Retained<NSArray<NSString>> {
     // SAFETY: constants of AppKit.
     let (separator, space) = unsafe { (NSToolbarSidebarTrackingSeparatorItemIdentifier, NSToolbarFlexibleSpaceItemIdentifier) };
-    NSArray::from_retained_slice(&[ns(&separator.to_string()), ns(NAV_ITEM), ns(&space.to_string()), ns(TEXT_ITEM), ns(SEARCH_ITEM)])
+    NSArray::from_retained_slice(&[ns(&separator.to_string()), ns(NAV_ITEM), ns(&space.to_string()), ns(SEARCH_ITEM)])
 }
 
 /// One of the toolbar's own items; the system's (the separator, the space) it makes itself.
@@ -904,15 +868,18 @@ fn page_now(state: &State) -> Page {
                 let mut page = report_model::summary_page(standing, kept, scorer, state.settings.keep_history);
                 if page.empty.is_none() {
                     page.speech = speech_of(state, standing);
-                    page.words = words_of(state, standing);
+                    // A day lists the words its own report puts forward, while its
+                    // recordings are kept: it needs no history to do so.
+                    page.words = day_words_of(state, standing).or_else(|| words_of(state, standing));
                     page.sources = summary_sources(state, standing);
-                } else if state.report.is_none() && state.db.as_ref().is_some_and(|db| history::languages(db).is_ok_and(|kept| kept.is_empty())) {
-                    // Someone with no report yet who came here first: the way to one is a row down.
-                    if let Some(empty) = &mut page.empty {
-                        empty.text.push_str(report_model::SETUP_IS_UNDER_TODAY);
-                    }
+                    page.unrecorded = unrecorded_of(state, standing);
+                    page
+                } else if state.report.is_none() {
+                    // Nothing is scored yet: what has to be in place for a first report.
+                    setup_page(state)
+                } else {
+                    page
                 }
-                page
             }
             None => Page::default(),
         },
@@ -927,56 +894,65 @@ fn page_now(state: &State) -> Page {
             let query = state.lists.found.as_ref().map_or("", |found| found.query.as_str());
             found.map(|found| report_model::found_sentence_page(found, query, transcript.as_ref(), app_name, day_clock)).unwrap_or_default()
         }
-        (Some(report), Some(Row::Sound(index)), _) => report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language)).unwrap_or_default(),
-        (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
-        (Some(report), _, _) => day_page(state, report),
-        (None, _, _) => {
-            let kept = state.db.as_ref().and_then(|db| history::languages(db).ok()).unwrap_or_default();
-            report_model::nothing_scored_page(&report_model::Ready {
-                language: state.settings.language,
-                kept: &kept,
-                microphone: crate::mic_access::status(),
-                scorer: state.settings.scorer,
-                missing: engines::missing(&state.settings),
-                whisper_found: engines::found_whisper(&state.settings).is_some(),
-                work: &state.work,
-                login: &crate::login_item::status(),
-                clips: state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings)),
-                nightly_at: &state.settings.nightly_at,
-            })
+        (Some(report), Some(Row::Sound(index)), _) => {
+            let week = |word: &str| report.focus.iter().find(|focus| focus.word == word).map(|focus| (focus.said, focus.weak));
+            report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language, &week)).unwrap_or_default()
         }
+        (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
+        (Some(_), _, _) => Page::default(),
+        (None, _, _) => setup_page(state),
     }
 }
 
-/// A day's page, laid out as the Summary lays out a stretch: the day's rating with its
-/// chart by the hour and the way to the day before and after, the words its report puts
-/// forward (the list beside the page, whole), the apps its speech came from, and what only
-/// a day has: the apps that had the microphone and were not recorded.
-fn day_page(state: &State, report: &Report) -> Page {
-    let mut page = report_model::overview(report, &local_date(now_ms()), state.settings.scorer);
-    let by = state.settings.scoring().by(report.engine);
-    let standing = state.standing.iter().chain(&state.elsewhere).find(|standing| standing.scoring == by);
-    if let (Some(standing), Ok(date)) = (standing, chrono::NaiveDate::parse_from_str(&report.date, "%Y-%m-%d")) {
-        // The days are the newest first: the one before is the next in the list.
-        let (earlier, later) = (state.day_chosen + 1 < state.dates.len(), state.day_chosen > 0);
-        page.speech = speech_for(state, standing, Span::Day, date).map(|speech| Speech { fixed: true, earlier, later, ..speech });
+/// What has to be in place for a first report, for someone who has none yet.
+fn setup_page(state: &State) -> Page {
+    let kept = state.db.as_ref().and_then(|db| history::languages(db).ok()).unwrap_or_default();
+    report_model::nothing_scored_page(&report_model::Ready {
+        language: state.settings.language,
+        kept: &kept,
+        microphone: crate::mic_access::status(),
+        scorer: state.settings.scorer,
+        missing: engines::missing(&state.settings),
+        whisper_found: engines::found_whisper(&state.settings).is_some(),
+        work: &state.work,
+        login: &crate::login_item::status(),
+        clips: state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings)),
+        nightly_at: &state.settings.nightly_at,
+    })
+}
+
+/// The first and the last day of the stretch the Summary is on, as dates are written.
+fn stretch(state: &State, standing: &Standing) -> Option<(String, String)> {
+    let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
+    let (first, last) = trend::period(state.settings.speech_span, state.speech_anchor.min(today));
+    let write = |day: chrono::NaiveDate| day.format("%Y-%m-%d").to_string();
+    Some((write(first), write(last)))
+}
+
+/// The words of the day the Summary is on, when it is on a day whose scored words are
+/// still kept: the ones that came out weak on it, each counted over the week up to it.
+fn day_words_of(state: &State, standing: &Standing) -> Option<report_model::WordsPart> {
+    if state.settings.speech_span != Span::Day {
+        return None;
     }
-    if report.overall().is_some() {
-        let (words, days) = standing.map_or((&[][..], &[][..]), |standing| (&standing.words[..], &standing.days[..]));
-        let words = trend::day_words(report, words, days, state.settings.words_rank);
-        page.words = Some(report_model::day_words_part(&words, state.words_shown));
-    }
-    let Some(db) = &state.db else { return page };
+    let (_, day) = stretch(state, standing)?;
+    let report = report::load(state.db.as_ref()?, &day, &state.settings).ok()?;
+    report.overall()?;
+    let words = trend::day_words(&report, &standing.words, &standing.days, state.settings.words_rank);
+    Some(report_model::day_words_part(&words, state.words_shown))
+}
+
+/// The apps that had the microphone in the stretch the Summary is on and were not
+/// recorded, for a person to say what each is.
+fn unrecorded_of(state: &State, standing: &Standing) -> Vec<report_model::Unrecorded> {
+    let (Some(db), Some((from, to))) = (&state.db, stretch(state, standing)) else { return Vec::new() };
     let rules = &state.settings.rules;
-    page.sources = sources_of(state, db, report.language, &report.date, &report.date, None);
-    page.unrecorded = db
-        .unrecorded(&report.date, &report.date)
+    db.unrecorded(&from, &to)
         .unwrap_or_default()
         .into_iter()
         .filter(|(id, _)| rules.role(id).is_none())
         .map(|(id, times)| report_model::Unrecorded { name: app_name(&id), bundle_id: id, times })
-        .collect();
-    page
+        .collect()
 }
 
 /// The apps the scored speech of the days `from..=to` came from, with `note` under them.
@@ -999,10 +975,7 @@ fn sources_of(state: &State, db: &Db, language: Language, from: &str, to: &str, 
 /// that has speech from before says from when its apps are.
 fn summary_sources(state: &State, standing: &Standing) -> Option<report_model::Sources> {
     let db = state.db.as_ref()?;
-    let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
-    let (first, last) = trend::period(state.settings.speech_span, state.speech_anchor.min(today));
-    let write = |day: chrono::NaiveDate| day.format("%Y-%m-%d").to_string();
-    let (from, to) = (write(first), write(last));
+    let (from, to) = stretch(state, standing)?;
     let language = standing.scoring.language;
     let kept_from = db.sources_from(language, &from, &to).ok().flatten()?;
     let speech_before = standing.days.iter().any(|day| day.date >= from && day.date < kept_from && day.spoken.is_some());
@@ -1045,6 +1018,10 @@ fn foot(state: &State) -> (String, Option<(String, FootAction)>) {
     report_model::footer(&state.work, engines::missing(&state.settings), (waiting, today), state.problem.as_deref())
 }
 
+/// The longest line the foot's button stands beside: "128 clips to score" does, and a
+/// sentence about engines that are missing does not.
+const FOOT_BESIDE: usize = 24;
+
 /// Brings the foot of the list up to date: what is waiting, or going on.
 fn show_foot() {
     let Some((views, _)) = views() else { return };
@@ -1052,6 +1029,10 @@ fn show_foot() {
     views.foot.setStringValue(&ns(&line));
     views.foot.setHidden(line.is_empty());
     views.action.setHidden(action.is_none());
+    // A few words and their button are one line; a sentence has its button under it.
+    let beside = line.chars().count() <= FOOT_BESIDE;
+    views.foot_row.setOrientation(if beside { NSUserInterfaceLayoutOrientation::Horizontal } else { NSUserInterfaceLayoutOrientation::Vertical });
+    views.foot_row.setAlignment(if beside { NSLayoutAttribute::CenterY } else { NSLayoutAttribute::Leading });
     if let Some((title, _)) = action {
         views.action.setTitle(&ns(&title));
         // Called by the words on it; the line over it, when there is one, is what
@@ -1087,7 +1068,9 @@ fn place_now(state: &State) -> Option<Place> {
     let target = match (&state.opened, row) {
         (Some(word), Row::Bookmarks) => Target::Marked(word.clone()),
         (Some(word), Row::Summary) => Target::Listed(word.clone()),
-        (Some(word), Row::Day) => Target::OfDay(word.clone()),
+        (Some(word), Row::Sound(index)) => {
+            Target::OfSound(state.report.as_ref()?.sounds.get(index)?.ipa.clone(), word.clone())
+        }
         _ => report_model::target_of(state.report.as_ref(), &state.lists, row)?,
     };
     Some(Place { date: state.report.as_ref().map(|report| report.date.clone()), query: state.query.clone(), target })
@@ -1125,19 +1108,19 @@ fn refill(mtm: MainThreadMarker) {
     show_foot();
 }
 
-/// Reads the report of `date` (the newest day when `None` or gone) and shows it, on the
-/// place the window was on when that is still there.
-fn load(mtm: MainThreadMarker, date: Option<String>) {
+/// Reads what the list holds, the words and the sounds of the week up to the newest day
+/// that is scored, and shows it, on the place the window was on when that is still there.
+/// The list is where a person stands: it moves as days are scored, and not with the
+/// stretch the Summary is on.
+fn load(mtm: MainThreadMarker) {
     let Some((views, _)) = views() else { return };
     let shown = with_state(|state| {
         let was = place_now(state).map(|place| place.target);
         state.dates = state.db.as_ref().and_then(|db| report::dates(db, state.settings.language).ok()).unwrap_or_default();
-        let date = date.filter(|date| state.dates.contains(date)).or_else(|| state.dates.first().cloned());
-        state.report = match (&state.db, &date) {
-            (Some(db), Some(date)) => report::load(db, date, &state.settings).ok(),
+        state.report = match (&state.db, state.dates.first()) {
+            (Some(db), Some(date)) => report::load_week(db, date, &state.settings).ok(),
             _ => None,
         };
-        let today = local_date(now_ms());
         read_standing(state);
         let standing = state.standing.as_ref();
         state.marked = standing.map(|standing| standing.bookmarks.iter().cloned().collect()).unwrap_or_default();
@@ -1147,8 +1130,6 @@ fn load(mtm: MainThreadMarker, date: Option<String>) {
         state.selected = was
             .and_then(|was| report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &was))
             .unwrap_or_else(|| report_model::first_choice(&state.rows));
-        state.day_titles = state.dates.iter().map(|date| report_model::day_title(date, &today)).collect();
-        state.day_chosen = date.and_then(|date| state.dates.iter().position(|d| *d == date)).unwrap_or(0);
         report_model::subtitle(state.report.as_ref(), state.settings.scoring().by(day_engine(state)))
     });
     let Some(subtitle) = shown else { return };
@@ -1179,18 +1160,15 @@ fn look_for(mtm: MainThreadMarker, query: &str) {
 /// Goes to a place visited before: its search, its day, its row.
 fn go(mtm: MainThreadMarker, place: Place) {
     let Some((views, _)) = views() else { return };
-    let (query, date) = with_state(|state| (state.query.clone(), state.report.as_ref().map(|report| report.date.clone()))).unwrap_or_default();
+    let query = with_state(|state| state.query.clone()).unwrap_or_default();
     if place.query != query {
         views.search.setStringValue(&ns(&place.query));
         look_for(mtm, &place.query);
     }
-    if place.date != date && place.date.is_some() {
-        load(mtm, place.date.clone());
-    }
     let found = with_state(|state| {
         let row = report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &place.target)?;
         let opened = match &place.target {
-            Target::Marked(word) | Target::Listed(word) | Target::OfDay(word) => Some(word.clone()),
+            Target::Marked(word) | Target::Listed(word) | Target::OfSound(_, word) => Some(word.clone()),
             _ => None,
         };
         if row != state.selected || opened != state.opened {
@@ -1246,7 +1224,6 @@ fn step(mtm: MainThreadMarker, forward: bool) {
 
 /// Sets the page's text a step larger or smaller, and keeps that.
 fn resize_text(mtm: MainThreadMarker, by: i32) {
-    let Some((views, _)) = views() else { return };
     let step = with_state(|state| {
         let (smallest, largest) = sov_core::settings::TEXT_SIZES;
         let step = (state.settings.text_size + by).clamp(smallest, largest);
@@ -1256,10 +1233,9 @@ fn resize_text(mtm: MainThreadMarker, by: i32) {
         }
         step
     });
-    let Some(step) = step else { return };
-    let (smallest, largest) = sov_core::settings::TEXT_SIZES;
-    views.text.setEnabled_forSegment(step > smallest, 0);
-    views.text.setEnabled_forSegment(step < largest, 1);
+    if step.is_none() {
+        return;
+    }
     show_page(mtm);
 }
 
@@ -1310,9 +1286,9 @@ pub enum Command {
     LargerText,
     SmallerText,
     Find,
-    /// The day before the one shown, and the day after: what the chooser in the day's row does.
-    EarlierDay,
-    LaterDay,
+    /// The stretch before the one the Summary shows, and the one after: what its arrows do.
+    Earlier,
+    Later,
     /// The page's word said by the Mac.
     HearIt,
     /// Starts a practice try of the page's word, or stops the one going on.
@@ -1329,8 +1305,8 @@ impl Command {
         Command::LargerText,
         Command::SmallerText,
         Command::Find,
-        Command::EarlierDay,
-        Command::LaterDay,
+        Command::Earlier,
+        Command::Later,
         Command::HearIt,
         Command::Practise,
         Command::Bookmark,
@@ -1347,9 +1323,8 @@ pub fn command(mtm: MainThreadMarker, command: Command) {
         Command::Find => {
             views.window.makeFirstResponder(Some(&views.search));
         }
-        // The days are listed newest first.
-        Command::EarlierDay => other_day(mtm, 1),
-        Command::LaterDay => other_day(mtm, -1),
+        Command::Earlier => step_stretch(mtm, false),
+        Command::Later => step_stretch(mtm, true),
         Command::HearIt => hear_it(),
         Command::Practise => practise(mtm, Spot::Word),
         Command::Bookmark => toggle_bookmark(mtm),
@@ -1368,8 +1343,8 @@ pub fn offer(command: Command) -> (bool, Option<String>) {
             Command::LargerText => (state.settings.text_size < largest, None),
             Command::SmallerText => (state.settings.text_size > smallest, None),
             Command::Find => (true, None),
-            Command::EarlierDay => (state.day_chosen + 1 < state.dates.len(), None),
-            Command::LaterDay => (state.day_chosen > 0 && !state.dates.is_empty(), None),
+            Command::Earlier => (state.page.speech.as_ref().is_some_and(|speech| speech.earlier), None),
+            Command::Later => (state.page.speech.as_ref().is_some_and(|speech| speech.later), None),
             Command::HearIt => (state.page.say.is_some(), None),
             Command::Practise => (word.is_some(), Some(if state.practice.is_recording() { "Stop" } else { "Practice" }.to_owned())),
             Command::Bookmark => {
@@ -1390,13 +1365,14 @@ fn hear_it() {
     });
 }
 
-/// Shows the day `by` places from the one shown in the list of days, when there is one.
-fn other_day(mtm: MainThreadMarker, by: isize) {
-    let date = with_state(|state| state.dates.get(state.day_chosen.checked_add_signed(by)?).cloned()).flatten();
-    if date.is_some() {
-        load(mtm, date);
-        visit();
-    }
+/// Moves the Summary to the stretch after the one its chart shows, or to the one before.
+fn step_stretch(mtm: MainThreadMarker, later: bool) {
+    with_state(|state| {
+        let today = local_time(now_ms()).date_naive();
+        state.speech_anchor = trend::step(state.settings.speech_span, state.speech_anchor, if later { 1 } else { -1 }, today);
+        state.words_shown = report_model::WORDS_STEP;
+    });
+    show_page(mtm);
 }
 
 /// Starts a practice try at `spot` of the page (its word alone, or one of its sentences),
@@ -1618,8 +1594,8 @@ pub fn set_microphone(device: Option<String>) {
 /// made of changed behind it (a run scored the clips that waited, a setting it shows by).
 pub fn reload(mtm: MainThreadMarker) {
     // `None`: no report window is open.
-    if let Some(date) = with_state(|state| state.report.as_ref().map(|report| report.date.clone())) {
-        load(mtm, date);
+    if with_state(|_| ()).is_some() {
+        load(mtm);
     }
 }
 
@@ -1706,18 +1682,12 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     list.setAutohidesScrollers(true);
     list.setDrawsBackground(false);
 
-    // The toolbar's own: back and forward before the title; the size of the text and the
-    // search at the trailing edge, as in the Dictionary.
+    // The toolbar's own: back and forward before the title and the search at the trailing
+    // edge. The size of the text is the View menu's, as in Safari and Mail: macOS gives an
+    // app no text size of the system's to follow, so the app keeps its own.
     let nav = pair(mtm, &controller, ["chevron.left", "chevron.right"], ["Back", "Forward"], sel!(navigate:));
     nav.setEnabled_forSegment(false, 0);
     nav.setEnabled_forSegment(false, 1);
-    let text_size = pair(
-        mtm,
-        &controller,
-        ["textformat.size.smaller", "textformat.size.larger"],
-        ["Smaller Text", "Larger Text"],
-        sel!(textSize:),
-    );
     let search_item = NSSearchToolbarItem::initWithItemIdentifier(NSSearchToolbarItem::alloc(mtm), &ns(SEARCH_ITEM));
     let search = search_item.searchField();
     search_item.setPreferredWidthForSearchField(220.0);
@@ -1732,7 +1702,6 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     TOOLS.with(|tools| {
         *tools.borrow_mut() = vec![
             (NAV_ITEM, nav_item),
-            (TEXT_ITEM, tool(mtm, TEXT_ITEM, "Text Size", &text_size)),
             (SEARCH_ITEM, Retained::into_super(search_item)),
         ];
     });
@@ -1746,8 +1715,15 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     below.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     below.setAlignment(NSLayoutAttribute::Leading);
     below.setSpacing(8.0);
-    below.addArrangedSubview(&foot);
-    below.addArrangedSubview(&action);
+    let foot_row = NSStackView::new(mtm);
+    foot_row.setSpacing(8.0);
+    foot_row.addArrangedSubview(&foot);
+    foot_row.addArrangedSubview(&action);
+    // The line takes the room, so that beside it the button stands at the sidebar's edge.
+    foot.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+    action.setContentHuggingPriority_forOrientation(900.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+    below.addArrangedSubview(&foot_row);
+    activate(&[foot_row.widthAnchor().constraintEqualToAnchor(&below.widthAnchor())]);
     // A newer version on its way in, under what the app itself has going on.
     let update = text(mtm, "", 11.0, true);
     update.setSelectable(false);
@@ -1781,16 +1757,18 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         anchors.leadingAnchor().constraintEqualToAnchor(&sidebar.leadingAnchor()),
         anchors.trailingAnchor().constraintEqualToAnchor(&sidebar.trailingAnchor()),
         head_height.clone(),
-        list.topAnchor().constraintEqualToAnchor_constant(&anchors.bottomAnchor(), 8.0),
+        list.topAnchor().constraintEqualToAnchor_constant(&anchors.bottomAnchor(), 2.0),
         list.leadingAnchor().constraintEqualToAnchor(&sidebar.leadingAnchor()),
         list.trailingAnchor().constraintEqualToAnchor(&sidebar.trailingAnchor()),
         list.bottomAnchor().constraintEqualToAnchor(&foot_line.topAnchor()),
-        foot_line.leadingAnchor().constraintEqualToAnchor_constant(&sidebar.leadingAnchor(), 16.0),
-        foot_line.trailingAnchor().constraintEqualToAnchor_constant(&sidebar.trailingAnchor(), -16.0),
+        // From edge to edge of the sidebar: a line that stops short of them reads as a
+        // rule under something, and this one ends the list.
+        foot_line.leadingAnchor().constraintEqualToAnchor(&sidebar.leadingAnchor()),
+        foot_line.trailingAnchor().constraintEqualToAnchor(&sidebar.trailingAnchor()),
         foot_line.heightAnchor().constraintEqualToConstant(1.0),
         below.topAnchor().constraintEqualToAnchor_constant(&foot_line.bottomAnchor(), 10.0),
         below.leadingAnchor().constraintEqualToAnchor_constant(&sidebar.leadingAnchor(), 16.0),
-        below.trailingAnchor().constraintLessThanOrEqualToAnchor_constant(&sidebar.trailingAnchor(), -16.0),
+        below.trailingAnchor().constraintEqualToAnchor_constant(&sidebar.trailingAnchor(), -16.0),
         below.bottomAnchor().constraintEqualToAnchor_constant(&sidebar.bottomAnchor(), -14.0),
     ]);
 
@@ -1883,11 +1861,26 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
 
     let paths = DataPaths::new(data_dir());
     let db = Db::open(&paths.db()).ok();
-    let settings = db.as_ref().and_then(|db| db.load_settings().ok()).unwrap_or_default();
-    let (smallest, largest) = sov_core::settings::TEXT_SIZES;
-    text_size.setEnabled_forSegment(settings.text_size > smallest, 0);
-    text_size.setEnabled_forSegment(settings.text_size < largest, 1);
-    let views = Views { window: window.clone(), head, head_height, table, nav, text: text_size, search, page, foot, action, update, foot_line };
+    let mut settings = db.as_ref().and_then(|db| db.load_settings().ok()).unwrap_or_default();
+    // The Summary opens on what has come since the report was last looked at: the day for
+    // someone who looks every morning, the week for someone back after some days.
+    let today = local_time(now_ms()).date_naive();
+    let last_look = settings.last_look.as_deref().and_then(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok());
+    let span = trend::span_since(last_look, today);
+    let looked = today.format("%Y-%m-%d").to_string();
+    settings.speech_span = span;
+    settings.last_look = Some(looked.clone());
+    // Saved a moment later: the window is opened by the app while the app is in hand, and
+    // what is saved goes through the app, which would be passed over while it is.
+    DispatchQueue::main().exec_async(move || {
+        with_state(|state| {
+            (state.save)(Box::new(move |settings| {
+                settings.speech_span = span;
+                settings.last_look = Some(looked);
+            }));
+        });
+    });
+    let views = Views { window: window.clone(), head, head_height, table, nav, search, page, foot, action, update, foot_line, foot_row };
     let state = State {
         paths,
         db,
@@ -1898,8 +1891,6 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         elsewhere: Vec::new(),
         lists: Lists::default(),
         marked: HashSet::new(),
-        day_titles: Vec::new(),
-        day_chosen: 0,
         query: String::new(),
         trail: Trail::default(),
         opened: None,
@@ -1922,7 +1913,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     };
     OPEN.with(|open| *open.borrow_mut() = Some(Open { views, state, controller }));
 
-    load(mtm, None);
+    load(mtm);
     // A frame kept from before the window had a widest: brought inside it.
     let size = window.contentLayoutRect().size;
     if size.width > widest {

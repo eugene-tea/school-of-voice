@@ -6,7 +6,7 @@
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSColor, NSControlSize, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
+    NSAccessibility, NSButton, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
     NSFontWeightRegular, NSFontWeightSemibold, NSGridCellPlacement, NSGridView, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
     NSLineBreakMode, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation,
     NSView,
@@ -23,8 +23,8 @@ use crate::report_model::{self, Empty, Glossary, Page, Section, Setup, Sources, 
 use super::Controller;
 use super::row::{OpenRow, Plate};
 use super::parts::{
-    ROUND_SIDE, Round, SCALE, accented, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, prose, round_button,
-    row_of, rule, said_line, sentence_line, serif, sounds_line, squared, target, text,
+    ROUND, Round, SCALE, accented, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, practised_mark, prose, round_button,
+    row_of, rule, said_line, sentence_line, serif, sounds_line, target, text,
 };
 
 /// The room kept between the page's column and the edges of the page.
@@ -34,9 +34,9 @@ const EMPTY_WIDTH: f64 = 400.0;
 /// How wide the lines of the first report's setup are, each with a control at its end.
 const SETUP_WIDTH: f64 = 460.0;
 
-/// The page's text is no wider than this: a longer line is hard to read back from. The
-/// window is no wider than the widest sidebar and this column, so that it cannot be pulled
-/// out into white.
+/// How wide the page's column is beside the widest sidebar, in the widest window: the
+/// column is as wide as the page has room for, and the window stops where a line of text
+/// would get too long to read back from.
 pub(super) const COLUMN: f64 = 680.0;
 
 /// What a page is laid out from: what it says, and what the window knows beside that.
@@ -68,20 +68,30 @@ impl Column<'_> {
     fn add(&self, view: &NSView, space_after: f64) {
         self.stack.addArrangedSubview(view);
         self.stack.setCustomSpacing_afterView(space_after, view);
-        // No wider than the page, so that text wraps instead of running off its edge, and
-        // no wider than a column that reads well.
-        activate(&[
-            view.widthAnchor().constraintLessThanOrEqualToAnchor_constant(&self.stack.widthAnchor(), -2.0 * MARGIN),
-            view.widthAnchor().constraintLessThanOrEqualToConstant(COLUMN),
-        ]);
+        // No wider than the page, so that text wraps instead of running off its edge.
+        activate(&[view.widthAnchor().constraintLessThanOrEqualToAnchor_constant(&self.stack.widthAnchor(), -2.0 * MARGIN)]);
     }
 
     /// The same, as wide as the column: for a line under a heading.
     fn add_wide(&self, view: &NSView, space_after: f64) {
         self.add(view, space_after);
-        let wide = view.widthAnchor().constraintEqualToConstant(COLUMN);
+        let wide = view.widthAnchor().constraintEqualToAnchor_constant(&self.stack.widthAnchor(), -2.0 * MARGIN);
         wide.setPriority(700.0);
         activate(&[wide]);
+    }
+
+    /// The same, as wide as the column up to `most`: for the lines of a list, whose word
+    /// and whose number are read together and drift apart in a wide window.
+    fn add_within(&self, view: &NSView, space_after: f64, most: f64) {
+        self.add(view, space_after);
+        // `most` wide where the page has the room, and no wider. The wish is a weak one:
+        // just over what a row keeps to its own content with, and under what the sidebar
+        // keeps its width with. A strong wish to be as wide as the page, beside a width it
+        // may not pass, holds the page itself to that width, and a window made wider then
+        // has only the sidebar to give its room to.
+        let wide = view.widthAnchor().constraintEqualToConstant(most);
+        wide.setPriority(255.0);
+        activate(&[view.widthAnchor().constraintLessThanOrEqualToConstant(most), wide]);
     }
 
     /// Sets what was added last `space` from what comes next.
@@ -93,7 +103,7 @@ impl Column<'_> {
 
     /// A part of the page: its label, a line under it, then what it holds.
     fn part(&self, title: &str) {
-        self.space(26.0);
+        self.space(40.0);
         self.add(&heading(self.mtm, title), 5.0);
         self.add_wide(&rule(self.mtm), 12.0);
     }
@@ -118,7 +128,9 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
         return;
     }
     title_line(&column, page, shown.marked);
-    column.add(&text(mtm, &page.summary, 13.0, true), 18.0);
+    if !page.summary.is_empty() {
+        column.add(&text(mtm, &page.summary, 13.0, true), 18.0);
+    }
     if let Some(speech) = &page.speech {
         speech_part(&column, speech);
     }
@@ -373,14 +385,18 @@ fn setup_steps(mtm: MainThreadMarker, controller: &Controller, setup: &Setup) ->
 fn title_line(column: &Column, page: &Page, marked: Option<bool>) {
     let (mtm, controller) = (column.mtm, column.controller);
     let title = headword(mtm, &page.title);
-    let mut line: Vec<Retained<NSView>> = vec![Retained::into_super(Retained::into_super(title.clone()))];
+    // The word and its sounds are one line of writing; the buttons after them stand level
+    // with its middle, as round ones do beside a title.
+    let mut written: Vec<Retained<NSView>> = vec![Retained::into_super(Retained::into_super(title.clone()))];
     if let Some((sounds, marks)) = &page.sounds {
         let sounds = sounds_line(mtm, sounds, marks, 19.0);
         // In a narrow window it is the sounds that give way.
         sounds.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         sounds.setContentCompressionResistancePriority_forOrientation(250.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
-        line.push(Retained::into_super(Retained::into_super(sounds)));
+        written.push(Retained::into_super(Retained::into_super(sounds)));
     }
+    let written_parts: Vec<&NSView> = written.iter().map(|view| &**view).collect();
+    let mut line: Vec<Retained<NSView>> = vec![Retained::into_super(row_of(mtm, &written_parts, 12.0, NSLayoutAttribute::FirstBaseline))];
     if let Some(say) = &page.say {
         let model = round_button(mtm, controller, Round::Model, sel!(hearIt:), &format!("Hear {say} said by the Mac"));
         model.setTag(-1);
@@ -409,7 +425,22 @@ fn title_line(column: &Column, page: &Page, marked: Option<bool>) {
         line.push(Retained::into_super(Retained::into_super(mark)));
     }
     let parts: Vec<&NSView> = line.iter().map(|view| &**view).collect();
-    column.add_wide(&row_of(mtm, &parts, 12.0, NSLayoutAttribute::FirstBaseline), 6.0);
+    column.add_wide(&row_of(mtm, &parts, 12.0, NSLayoutAttribute::CenterY), 6.0);
+}
+
+/// The two arrows that go to the stretch before the chart's and to the one after.
+fn speech_steps(mtm: MainThreadMarker, controller: &Controller, speech: &Speech) -> Retained<objc2_app_kit::NSSegmentedControl> {
+    let whole = report_model::span_name(speech.span).to_lowercase();
+    let steps = pair(
+        mtm,
+        controller,
+        ["chevron.left", "chevron.right"],
+        [&format!("The {whole} before"), &format!("The {whole} after")],
+        sel!(periodStep:),
+    );
+    steps.setEnabled_forSegment(speech.earlier, 0);
+    steps.setEnabled_forSegment(speech.later, 1);
+    steps
 }
 
 /// The chart of speech: what it holds and of when, its rating set large, the chart, and
@@ -422,7 +453,7 @@ fn speech_part(column: &Column, speech: &Speech) {
     // A bar is the way into the stretch it stands for: a month of the year, the week of a
     // day of the month, a day of the week.
     let opens: Vec<bool> = speech.opens.iter().map(Option::is_some).collect();
-    let chart = if !speech.fixed && opens.contains(&true) {
+    let chart = if opens.contains(&true) {
         ChartView::clickable(mtm, speech.chart.clone(), opens, super::open_bar)
     } else {
         ChartView::new(mtm, speech.chart.clone())
@@ -437,23 +468,11 @@ fn speech_part(column: &Column, speech: &Speech) {
 /// the one before and the one after. A day's page has no choice of how much time, and its
 /// arrows go from day to day among the days that have a page.
 fn speech_controls(mtm: MainThreadMarker, controller: &Controller, speech: &Speech) -> Retained<NSStackView> {
-    let whole = report_model::span_name(speech.span).to_lowercase();
-    let steps = pair(
-        mtm,
-        controller,
-        ["chevron.left", "chevron.right"],
-        [&format!("The {whole} before"), &format!("The {whole} after")],
-        if speech.fixed { sel!(dayStep:) } else { sel!(periodStep:) },
-    );
-    steps.setEnabled_forSegment(speech.earlier, 0);
-    steps.setEnabled_forSegment(speech.later, 1);
+    let steps = speech_steps(mtm, controller, speech);
     let period = NSTextField::labelWithString(&ns(&speech.period), mtm);
     // SAFETY: a constant of AppKit.
     period.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold })));
     period.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    if speech.fixed {
-        return row_of(mtm, &[&**steps as &NSView, &**period as &NSView], 12.0, NSLayoutAttribute::CenterY);
-    }
     let names: Vec<&str> = Span::ALL.iter().map(|span| report_model::span_name(*span)).collect();
     let chosen = Span::ALL.iter().position(|span| *span == speech.span).unwrap_or(0);
     let spans = choice(mtm, controller, &names, chosen, sel!(spanChanged:), "How much time the chart holds");
@@ -594,9 +613,9 @@ fn words_part(column: &Column, words: &WordsPart) {
     let names: Vec<&str> = WordRank::ALL.iter().map(|rank| report_model::rank_name(*rank)).collect();
     let chosen = WordRank::ALL.iter().position(|rank| *rank == words.rank).unwrap_or(0);
     column.add(&choice(mtm, column.controller, &names, chosen, sel!(rankChanged:), "The order of the words"), 8.0);
-    column.add_wide(&word_line(mtm, None, &chart::MoveView::new(mtm, chart::Move { scale: true, ..chart::Move::default() }), ""), 0.0);
+    column.add_within(&word_line(mtm, None, &chart::MoveView::new(mtm, chart::Move { scale: true, ..chart::Move::default() }), ""), 0.0, COLUMN);
     for (at, row) in words.rows.iter().enumerate() {
-        column.add_wide(&word_row(mtm, column.controller, row, at), 0.0);
+        column.add_within(&word_row(mtm, column.controller, row, at), 0.0, COLUMN);
     }
     column.space(8.0);
     if words.more > 0 {
@@ -640,16 +659,18 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
 /// it heads the list.
 fn word_line(mtm: MainThreadMarker, word: Option<(&NSButton, bool)>, arrow: &chart::MoveView, value: &str) -> Retained<NSStackView> {
     let scale = SCALE.get();
-    let dot = NSTextField::labelWithString(&ns(if word.is_some_and(|(_, practised)| practised) { "●" } else { "" }), mtm);
-    dot.setFont(Some(&NSFont::systemFontOfSize(6.0)));
-    dot.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    let dot: Retained<NSView> = if word.is_some_and(|(_, practised)| practised) {
+        Retained::into_super(Retained::into_super(practised_mark(mtm)))
+    } else {
+        NSView::new(mtm)
+    };
     // The word and its dot stay together at the leading edge of their column.
     let filler = NSView::new(mtm);
     filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
     let name = match word {
         Some((open, _)) => {
             open.setContentCompressionResistancePriority_forOrientation(250.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
-            row_of(mtm, &[open, &dot, &filler], 5.0, NSLayoutAttribute::CenterY)
+            row_of(mtm, &[open, &dot, &filler], 5.0, NSLayoutAttribute::LastBaseline)
         }
         None => row_of(mtm, &[&filler], 0.0, NSLayoutAttribute::CenterY),
     };
@@ -668,7 +689,7 @@ fn word_line(mtm: MainThreadMarker, word: Option<(&NSButton, bool)>, arrow: &cha
         }
         None => NSView::new(mtm),
     };
-    for part in [&**dot as &NSView, &**number as &NSView, &*leads] {
+    for part in [&*dot, &**number as &NSView, &*leads] {
         // The word's button says the row.
         hide_from_voiceover(part);
     }
@@ -694,14 +715,8 @@ fn say_part(column: &Column, shown: &Shown) {
     let (mtm, controller, page) = (column.mtm, column.controller, &shown.page);
     let Some(word) = &page.practice else { return };
     column.part("Say it");
-    let partly = page.sentences.iter().any(|sentence| sentence.line.is_some_and(|line| line != (0, sentence.text.encode_utf16().count())));
-    let mut note =
-        "Press a microphone and say the line beside it. At a line's end the loudspeaker is the Mac's voice and the speaking figure is your own. A try is practice: it is not counted in your speech."
-            .to_owned();
-    if partly {
-        note.push_str(" Of a long stretch, say only the part that is not dimmed.");
-    }
-    column.add(&text(mtm, &note, 11.0, true), 10.0);
+    // What each button does, it says under the pointer. Here only what no button says.
+    column.add(&text(mtm, "A try is practice and is not counted in your speech.", 11.0, true), 10.0);
 
     // The word alone, and after it the best try kept of it.
     let alone = prose(mtm, word, 17.0, false);
@@ -710,15 +725,20 @@ fn say_part(column: &Column, shown: &Shown) {
     // The person's own recording of the word alone is the best try kept of it.
     let (what, mine) = match shown.best {
         Some((rating, made_at)) => {
-            let which = format!("{:.0} of 100, on {}", rating * 100.0, local_time(made_at).format("%-d %b"));
+            let which = format!("rated {:.0}, on {}", rating * 100.0, local_time(made_at).format("%-d %b"));
             let hear = round_button(mtm, controller, Round::Mine, sel!(hearBest:), &format!("Hear your best try: {which}"));
-            (format!("the word alone · best try {:.0}", rating * 100.0), Some(hear))
+            // A bare number could be anything, a year or a count of tries, and "95 of 100"
+            // reads as the chart's "7 of 8" does, times right of times said: a rating is
+            // called one, as a try's own result calls it.
+            (format!("best try rated {:.0}", rating * 100.0), Some(hear))
         }
-        None => ("the word alone".to_owned(), None),
+        // That the line is the word alone, the line shows.
+        None => (String::new(), None),
     };
     let what = text(mtm, &what, 11.0, true);
     let name = row_of(mtm, &[&**alone as &NSView, &**what as &NSView], 8.0, NSLayoutAttribute::FirstBaseline);
-    column.add_wide(&say_line(column, shown, Spot::Word, "Record yourself saying the word", &name, &heard_after(mtm, model, mine)), 12.0);
+    let tall = name.fittingSize().height;
+    column.add_wide(&say_line(column, shown, Spot::Word, "Record yourself saying the word", &name, tall, &heard_after(mtm, model, mine)), 12.0);
 
     for (index, sentence) in page.sentences.iter().enumerate() {
         let words = NSStackView::new(mtm);
@@ -727,12 +747,16 @@ fn say_part(column: &Column, shown: &Shown) {
         words.setSpacing(3.0);
         // A person's own sentence, set as a dictionary sets its examples.
         words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, sentence.line, 16.0));
-        words.addArrangedSubview(&text(mtm, &sentence.source, 11.0, true));
+        // A page that says where and when once, under its title, has no line of it here.
+        if !sentence.source.is_empty() {
+            words.addArrangedSubview(&text(mtm, &sentence.source, 11.0, true));
+        }
         let spoken = match sentence.line {
             Some(line) => format!("Record yourself saying: {}", report_model::part_of(&sentence.text, line)),
             None => String::new(),
         };
-        column.add_wide(&say_line(column, shown, Spot::Sentence(index), &spoken, &words, &sentence_heard(mtm, controller, page, index)), 12.0);
+        let heard = sentence_heard(mtm, controller, page, index);
+        column.add_wide(&say_line(column, shown, Spot::Sentence(index), &spoken, &words, sentence_tall(), &heard), 12.0);
     }
     column.space(4.0);
 }
@@ -756,31 +780,41 @@ fn sentence_heard(mtm: MainThreadMarker, controller: &Controller, page: &Page, i
 /// recording keeps the room of one, so that each voice stands in a column of its own down
 /// the lines.
 fn heard_after(mtm: MainThreadMarker, model: Retained<NSButton>, mine: Option<Retained<NSButton>>) -> Vec<Retained<NSView>> {
-    squared(&model);
     let second: Retained<NSView> = match mine {
-        Some(mine) => {
-            squared(&mine);
-            Retained::into_super(Retained::into_super(mine))
-        }
+        Some(mine) => Retained::into_super(Retained::into_super(mine)),
         None => {
             let room = NSView::new(mtm);
             room.setTranslatesAutoresizingMaskIntoConstraints(false);
-            activate(&[room.widthAnchor().constraintEqualToConstant(ROUND_SIDE)]);
+            activate(&[room.widthAnchor().constraintEqualToConstant(ROUND)]);
             room
         }
     };
     vec![Retained::into_super(Retained::into_super(model)), second]
 }
 
-/// One line of what there is to say: its microphone, what it is (`body`), what is on its
+/// How tall a line of a sentence is, as `sentence_line` sets one.
+fn sentence_tall() -> f64 {
+    // SAFETY: a constant of AppKit.
+    let face = serif(16.0 * SCALE.get(), unsafe { NSFontWeightRegular }, true);
+    face.ascender() - face.descender() + face.leading()
+}
+
+/// The room over a line's words that brings their first line, `tall` high, level with the
+/// middle of the round buttons beside it: the words may run on under it, and the buttons
+/// stay at the top.
+fn level_with_round(tall: f64) -> objc2_foundation::NSEdgeInsets {
+    objc2_foundation::NSEdgeInsets { top: ((ROUND - tall) / 2.0).max(0.0), left: 0.0, bottom: 0.0, right: 0.0 }
+}
+
+/// One line of what there is to say: its microphone, what it is (`body`, whose first line
+/// is `tall` high), what is on its
 /// way or came of a try of it under that, and `after` at the line's end. A line with
 /// nothing to say again (`spoken` empty) has no microphone, and keeps its place.
-fn say_line(column: &Column, shown: &Shown, spot: Spot, spoken: &str, body: &NSView, after: &[Retained<NSView>]) -> Retained<NSStackView> {
+fn say_line(column: &Column, shown: &Shown, spot: Spot, spoken: &str, body: &NSView, tall: f64, after: &[Retained<NSView>]) -> Retained<NSStackView> {
     let (mtm, controller) = (column.mtm, column.controller);
     let recording = shown.recording == Some(spot);
     let (what, says) = if recording { (Round::Stop, "Stop recording") } else { (Round::Say, spoken) };
     let mic = round_button(mtm, controller, what, sel!(practice:), says);
-    squared(&mic);
     mic.setTag(match spot {
         Spot::Word => -1,
         Spot::Sentence(index) => index as NSInteger,
@@ -795,6 +829,7 @@ fn say_line(column: &Column, shown: &Shown, spot: Spot, spoken: &str, body: &NSV
     under.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     under.setAlignment(NSLayoutAttribute::Leading);
     under.setSpacing(8.0);
+    under.setEdgeInsets(level_with_round(tall));
     under.addArrangedSubview(body);
     if shown.awaited == Some(spot) {
         let going = match (recording, spot) {
@@ -821,19 +856,22 @@ fn say_line(column: &Column, shown: &Shown, spot: Spot, spoken: &str, body: &NSV
     line
 }
 
-/// A try's result on a plate of its own, under the line it was a try of: what it came to,
-/// and the button that plays it back.
+/// A try's result on a plate of its own, under the line it was a try of: the button that
+/// plays it back, and what it came to.
 fn try_plate(mtm: MainThreadMarker, controller: &Controller, outcome: &Outcome, page: &Page) -> Retained<Plate> {
     let inside = NSStackView::new(mtm);
-    inside.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-    inside.setAlignment(NSLayoutAttribute::Leading);
-    inside.setSpacing(8.0);
-    inside.addArrangedSubview(&try_views(mtm, outcome, Some(page)));
+    inside.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
+    inside.setAlignment(NSLayoutAttribute::Top);
+    inside.setDistribution(objc2_app_kit::NSStackViewDistribution::Fill);
+    inside.setSpacing(10.0);
     if matches!(outcome, Outcome::Scored(_) | Outcome::Said(_)) {
-        let again = button(mtm, controller, "Hear That Try", Some("play.fill"), sel!(hearTry:), "Hear the try you just made");
-        again.setControlSize(NSControlSize::Small);
-        inside.addArrangedSubview(&again);
+        // The person's own recording, as everywhere on the page: the same round button,
+        // and at the plate's head, near the microphone that was just pressed.
+        inside.addArrangedSubview(&round_button(mtm, controller, Round::Mine, sel!(hearTry:), "Hear the try you just made"));
     }
+    let came_to = try_views(mtm, outcome, Some(page));
+    came_to.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+    inside.addArrangedSubview(&came_to);
     Plate::new(mtm, &inside)
 }
 
@@ -889,11 +927,7 @@ fn section_part(column: &Column, section: &Section, first: usize) {
     if !section.text.is_empty() {
         column.add(&prose(mtm, &section.text, 16.0, false), 10.0);
     }
-    let words: Vec<report_model::GlossaryWord> = section
-        .words
-        .iter()
-        .map(|word| report_model::GlossaryWord { word: word.clone(), score: None, grade: None, spoken: word.clone() })
-        .collect();
+    let words = &section.words;
     for (line, words) in words.chunks(glossary_columns()).enumerate() {
         column.add_wide(&glossary_line(mtm, column.controller, words, first + line * glossary_columns()), 6.0);
     }
@@ -914,8 +948,12 @@ fn sentences_part(column: &Column, page: &Page) {
         words.setSpacing(3.0);
         // A person's own sentence, set as a dictionary sets its examples.
         words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, sentence.line, 16.0));
-        words.addArrangedSubview(&text(mtm, &sentence.source, 11.0, true));
+        // A page that says where and when once, under its title, has no line of it here.
+        if !sentence.source.is_empty() {
+            words.addArrangedSubview(&text(mtm, &sentence.source, 11.0, true));
+        }
         words.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+        words.setEdgeInsets(level_with_round(sentence_tall()));
         let heard = sentence_heard(mtm, column.controller, page, index);
         let mut parts: Vec<&NSView> = vec![&**words as &NSView];
         parts.extend(heard.iter().map(|view| &**view));

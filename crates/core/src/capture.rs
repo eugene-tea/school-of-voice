@@ -293,7 +293,21 @@ impl Engine {
             (Some(Verdict::Record { .. } | Verdict::Meeting { .. }), Some(_)) | (_, None) => {}
             // Among the rest: the headphones came off in a meeting. What follows would have
             // the others in it.
-            (_, Some(_)) => self.finish(),
+            (_, Some(_)) => {
+                // Why a recording ended is asked afterwards, of a meeting that went on longer
+                // than its clips: the log says what the verdict became and how many apps then
+                // had the microphone. No app is named: which ones a person had open, with the
+                // time of day, is not the log's to keep.
+                let why = match &verdict {
+                    Some(Verdict::Idle) => "nobody has the microphone",
+                    Some(Verdict::Blocked { .. }) => "an app that is never recorded",
+                    Some(Verdict::Speakers { .. }) => "a meeting with the sound on speakers",
+                    Some(Verdict::NotAllowed) => "no app speech is kept for",
+                    Some(Verdict::Record { .. } | Verdict::Meeting { .. }) | None => "paused",
+                };
+                tracing::info!(why, holders = self.holders.holders.len(), "recording ended");
+                self.finish();
+            }
         }
 
         let status = match (&self.recording, pause, verdict) {
