@@ -5,7 +5,8 @@
 # kept. Only ever the copy this script started.
 #
 # Passed through to the app when set: RUST_LOG, SCHOOL_OF_VOICE_HOME (data and logs in that
-# folder), SCHOOL_OF_VOICE_NO_PROMPT (no question about the microphone at launch).
+# folder), SCHOOL_OF_VOICE_NO_PROMPT (no question about the microphone at launch),
+# SCHOOL_OF_VOICE_ENGINES (the engines are in that folder) and SCHOOL_OF_VOICE_MUTE.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -36,7 +37,7 @@ if [ -n "$(app_pid)" ]; then
 fi
 
 ENV_ARGS=()
-for var in RUST_LOG SCHOOL_OF_VOICE_HOME SCHOOL_OF_VOICE_NO_PROMPT; do
+for var in RUST_LOG SCHOOL_OF_VOICE_HOME SCHOOL_OF_VOICE_NO_PROMPT SCHOOL_OF_VOICE_ENGINES SCHOOL_OF_VOICE_MUTE; do
   if [ -n "${!var+x}" ]; then ENV_ARGS+=(--env "$var=${!var}"); fi
 done
 

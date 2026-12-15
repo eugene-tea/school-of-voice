@@ -36,6 +36,12 @@ Looking at what it does:
   school-of-voice capture            run the capture service here, printing what it does
   school-of-voice clips [N]          the newest N clips (20)
   school-of-voice export ID FILE     write clip ID as a WAV file
+  school-of-voice import FILE WHEN [APP] [DAYS]
+                                     put a recording (16 kHz mono WAV) into a test data folder
+                                     as a clip begun at WHEN (2026-12-07T10:15, local) in APP
+                                     (a bundle ID), to be scored by the nightly run; DAYS sets
+                                     how long that folder keeps its recordings. Only with
+                                     SCHOOL_OF_VOICE_HOME set: never into a person's own data
   school-of-voice purge              remove what is older than the retention, now
 
 The nightly run and the report:
@@ -68,9 +74,11 @@ Looking closer:
   school-of-voice glyph DIR          draw the menu bar glyph's four forms into DIR, large
   school-of-voice icon DIR           draw the app icon into DIR, in the sizes of an icon set
   school-of-voice icon-document DIR  write the app icon into DIR as an Icon Composer document
-  school-of-voice window FILE [ROW [QUERY]] [--dark|--light] [--height N]
+  school-of-voice window FILE [ROW [QUERY]] [--dark|--light] [--height N] [--on-screen]
                                      draw the report window into FILE (PNG), on ROW of its list,
-                                     with QUERY searched for; N points tall, for a long page
+                                     with QUERY searched for; N points tall, for a long page;
+                                     --on-screen shows it for a moment and photographs it, as
+                                     the screen draws it (for a picture to publish)
   school-of-voice settings FILE [PANE] [--dark|--light]
                                      draw the Settings window into FILE (PNG), on PANE
                                      (general, recording, apps, scoring, storage)
@@ -104,6 +112,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "capture" => capture(),
         "clips" => clips(args),
         "export" => export(args),
+        "import" => import(args),
         "purge" => purge(),
         "engines" => engines(args),
         "nightly" => nightly(args),
@@ -353,6 +362,48 @@ fn export(args: &[String]) -> Outcome {
     Ok(())
 }
 
+/// Puts a recording into a test data folder as a clip that waits to be scored: speech made
+/// for a test or a demonstration goes through the same run as a person's own, and what the
+/// windows then show is what the engines made of it. Refused without a data folder of the
+/// test's own, so nothing that was never said can get among a person's clips.
+fn import(args: &[String]) -> Outcome {
+    let usage = || "usage: SCHOOL_OF_VOICE_HOME=<folder> school-of-voice import FILE WHEN [APP] [DAYS]".to_owned();
+    let (file, when, rest) = match args {
+        [file, when, rest @ ..] if rest.len() <= 2 => (file, when, rest),
+        _ => return Err(usage()),
+    };
+    if std::env::var_os("SCHOOL_OF_VOICE_HOME").is_none_or(|home| home.is_empty()) {
+        return Err(format!("import is for a test data folder, never a person's own\n{}", usage()));
+    }
+    let began = chrono::NaiveDateTime::parse_from_str(when, "%Y-%m-%dT%H:%M")
+        .ok()
+        .and_then(|at| chrono::TimeZone::from_local_datetime(&chrono::Local, &at).earliest())
+        .ok_or_else(|| format!("not a time like 2026-12-07T10:15: {when}"))?
+        .timestamp_millis();
+    let pcm = audio::wav::read(std::path::Path::new(file)).map_err(text)?;
+    let paths = DataPaths::new(data_dir());
+    paths.ensure().map_err(text)?;
+    let db = Db::open(&paths.db()).map_err(text)?;
+    if let Some(days) = rest.get(1) {
+        let mut settings = db.load_settings().map_err(text)?;
+        settings.retention_days = days.parse().map_err(|_| format!("not a number of days: {days}"))?;
+        db.save_settings(&settings.sanitized()).map_err(text)?;
+    }
+    let rel = DataPaths::clip_rel_path(began);
+    let to = paths.resolve(&rel);
+    if let Some(folder) = to.parent() {
+        std::fs::create_dir_all(folder).map_err(text)?;
+    }
+    audio::opus_ogg::write(&to, &pcm).map_err(text)?;
+    let app = rest.first().map(String::as_str);
+    let duration_ms = pcm.len() as i64 * 1000 / i64::from(audio::CLIP_RATE);
+    let id = db
+        .insert_clip(&sov_core::db::NewClip { path: &rel, started_at: began, duration_ms, bundle_id: app, frontmost_bundle_id: app, trigger: app })
+        .map_err(text)?;
+    println!("clip {id}: {rel}, {:.1} s", duration_ms as f64 / 1000.0);
+    Ok(())
+}
+
 fn purge() -> Outcome {
     let (paths, db) = existing_db()?;
     let days = db.load_settings().map_err(text)?.retention_days;
@@ -522,7 +573,7 @@ fn report(args: &[String]) -> Outcome {
     match report.level {
         None => println!("\nNothing came out weak."),
         Some(level) => {
-            println!("\nTo work on, the ones weak most often first ({} words came out weak; the lowest level is {level}):", report.focus.len());
+            println!("\nTo work on first, the one that comes out right least often at the top ({} words came out weak; the lowest level is {level}):", report.focus.len());
             for word in report.top() {
                 let trouble = match &word.trouble {
                     Trouble::Sound { ipa, .. } => name(ipa),
@@ -843,24 +894,52 @@ fn draw(args: &[String], usage: &str, window: impl FnOnce(MainThreadMarker, &[St
     let mut args = args.to_vec();
     let appearance = Appearance::take(&mut args);
     let height = crate::look::take_height(&mut args)?;
+    let on_screen = args.iter().position(|arg| arg == "--on-screen").map(|found| args.remove(found)).is_some();
     let Some((file, rest)) = args.split_first() else { return Err(format!("usage: school-of-voice {usage}")) };
-    let window = window(main_thread()?, rest)?;
+    let mtm = main_thread()?;
+    let window = window(mtm, rest)?;
     if let Some(height) = height {
         crate::look::stretch(&window, height);
     }
     crate::look::dress(&window, appearance);
-    let png = crate::look::png(&window).ok_or("the window could not be drawn")?;
-    std::fs::write(file, png).map_err(text)?;
+    if on_screen {
+        photograph(mtm, &window, file)?;
+    } else {
+        let png = crate::look::png(&window).ok_or("the window could not be drawn")?;
+        std::fs::write(file, png).map_err(text)?;
+    }
     println!("{file}");
     Ok(())
 }
 
+/// The window as the screen shows it, for a picture that is to be published: a sidebar's
+/// material and its chosen row are the window server's work, which a drawing made off
+/// screen does not have (`look::png`). The window is put on the screen for a moment,
+/// behind whatever has the keyboard, and macOS's own `screencapture` takes it by its
+/// number. That needs the permission to record the screen for the program this was started
+/// from; without it the picture is of the desktop behind, or none.
+fn photograph(mtm: MainThreadMarker, window: &NSWindow, file: &str) -> Outcome {
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+    // No Dock icon and no menu bar of its own: nothing but the window shows.
+    NSApplication::sharedApplication(mtm).setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    window.center();
+    window.orderFrontRegardless();
+    // The window server draws it over the next turns of the run loop.
+    objc2_foundation::NSRunLoop::currentRunLoop().runUntilDate(&objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(1.5));
+    let taken = std::process::Command::new("/usr/sbin/screencapture")
+        .args(["-x", &format!("-l{}", window.windowNumber()), file])
+        .status()
+        .map_err(text)?;
+    window.orderOut(None);
+    if taken.success() && std::path::Path::new(file).is_file() { Ok(()) } else { Err("the screen could not be photographed".into()) }
+}
+
 fn window(args: &[String]) -> Outcome {
-    draw(args, "window FILE [ROW [QUERY]] [--dark|--light] [--height N]", report_window)
+    draw(args, "window FILE [ROW [QUERY]] [--dark|--light] [--height N] [--on-screen]", report_window)
 }
 
 fn settings_window(args: &[String]) -> Outcome {
-    draw(args, "settings FILE [general|audio|progress] [--dark|--light]", settings_pane)
+    draw(args, "settings FILE [general|recording|apps|scoring|storage] [--dark|--light] [--on-screen]", settings_pane)
 }
 
 fn about_panel(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWindow>, String> {

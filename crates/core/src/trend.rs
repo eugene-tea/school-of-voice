@@ -146,8 +146,8 @@ pub fn step(span: Span, end: NaiveDate, by: i32, today: NaiveDate) -> NaiveDate 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WordRank {
-    /// The words that came out weak most often first: what costs a person most. Of two as
-    /// often weak, the one said less, which came out weak more of the time.
+    /// The words to work on first: the ones that came out weak more often than a person's
+    /// words usually do, which is what costs them most ([`crate::report::most_to_work_on`]).
     #[default]
     Weakest,
     /// The words whose share that came out right moved most since the stretch before,

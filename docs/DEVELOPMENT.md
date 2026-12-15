@@ -40,6 +40,7 @@ cargo run -p school-of-voice -- mic
 | `capture` | Runs the capture service in the terminal and prints what it does. Records under the terminal's microphone permission. |
 | `clips [N]` | The newest clips: ID, start, length, status, app, file. |
 | `export ID FILE` | A clip as a WAV file. |
+| `import FILE WHEN [APP] [DAYS]` | Puts a recording (16 kHz mono WAV) into a test data folder as a clip begun at `WHEN` (`2026-12-07T10:15`, local) in `APP` (a bundle ID), to be scored by `nightly`; `DAYS` sets how long that folder keeps its recordings. Refused without `SCHOOL_OF_VOICE_HOME`: nothing that was never said goes among a person's own clips. |
 | `purge` | Removes what is older than the retention, now. |
 | `devices` | The input devices, and where the sound goes: its name, its ID (what the settings keep when a person says it is headphones) and whether it counts as headphones. |
 | `paths` | Where the data and the logs are. |
@@ -186,6 +187,31 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
   French, Italian, Russian and Korean voices was taken for those languages and dropped. A
   person's accent is far milder than that, but how strong an accent can be before a clip
   is taken for the speaker's first language has not been measured.
+
+## Made-up speech, for pictures and demonstrations
+
+A picture of the app shows what was said, so pictures for the README, the info page or a
+demonstration are made of a data folder of made-up speech, never of a person's own:
+
+```sh
+cargo build -p school-of-voice
+scripts/demo-data.py target/demo-home
+SCHOOL_OF_VOICE_HOME="$PWD/target/demo-home" \
+  SCHOOL_OF_VOICE_ENGINES="$HOME/Library/Application Support/School of Voice/engines" make run
+```
+
+`scripts/demo-data.py` has one of the Mac's English voices say three weeks of dictation,
+with a learner's usual slips written into some words ("sink" for "think"), fewer from week
+to week; puts each recording in with `import`; and has the real engines transcribe and
+score all of it with `nightly`. What the windows then show is what the engines made of
+that speech. It adds days of practice and bookmarks for a few words, as the app writes
+them, and leaves some clips of today waiting. It needs the engines installed, takes some
+minutes, and empties only a folder it made itself.
+
+The recordings in that folder are of a system voice. Apple's licence for macOS lets a
+system voice be used on the Mac and not be recorded or published: a picture of the folder
+can be shown, and its sound, like that of the Mac's voice saying a word, is left out of
+anything published.
 
 ## Checking the report by hand
 
