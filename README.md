@@ -34,7 +34,9 @@ open it and drag the app into Applications. It is signed and notarized. It needs
 Apple silicon and macOS 14.2 or later.
 
 The transcriber and the scoring engine are a separate download of about 1.9 GB, started
-with **Install** in the app. That step needs [uv](https://docs.astral.sh/uv/) on the Mac.
+with **Install** in the app. Whisper's model is 1.5 GB of that, and is not downloaded again
+when another program has put the same model on the Mac already: the app says so before you
+install. That step needs [uv](https://docs.astral.sh/uv/) on the Mac.
 
 When you open the window, the app asks GitHub whether a newer version is out, at most once
 a day. The request says nothing about you or your Mac, and **Check for updates** in
