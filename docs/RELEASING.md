@@ -36,7 +36,12 @@ self-signed identity (`scripts/sign.sh`).
    export NOTARY_PROFILE=school-of-voice-notary
    ```
 
-4. **GitHub Pages**, once `master` exists (the first release makes it). Repository Settings
+4. **The default branch**, once `master` exists (the first release makes it): Repository
+   Settings → General → Default branch → `master`, so that the repository opens on the
+   released files. Pull requests still go to `dev`: `.github/workflows/pr-to-dev.yml`,
+   which GitHub runs from the default branch, moves one opened against `master`.
+
+5. **GitHub Pages**, once `master` exists. Repository Settings
    → Pages → Build and deployment → Deploy from a branch → `master`, folder `/docs`. The
    page is `docs/index.html` (static, no scripts; `docs/.nojekyll` serves the folder as
    is). It appears at https://eugene-tea.github.io/school-of-voice/. The picture at its top

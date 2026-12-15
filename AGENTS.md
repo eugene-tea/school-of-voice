@@ -17,7 +17,7 @@ Notes for anyone changing this code, people and coding agents alike.
 
 - **`dev`** holds all the work, a commit at a time. Pull requests go to `dev`. CI
   (`make check`) runs on every push to it and on every pull request.
-- **`master`** is for releases: one commit per release, with dev's files at that release
+- **`master`** is for releases, and the branch GitHub shows first: one commit per release, with dev's files at that release
   and its CHANGELOG section as the message, tagged `vX.Y.Z` (annotated) with a GitHub
   release and the DMG. It shares no history with `dev`; `scripts/master-commit.sh` writes
   its commits, and between releases can give it a change to the repository's own pages

@@ -1,14 +1,14 @@
 # Contributing
 
 Pull requests are welcome. They go to `dev`, where the work happens, a commit at a time.
-`master` holds one commit per release and shares no history with `dev` (see
-[AGENTS.md](../AGENTS.md)). So:
+`master`, the branch GitHub shows first, holds one commit per release and shares no history
+with `dev` (see [AGENTS.md](../AGENTS.md)). So:
 
-- When you fork, untick **Copy the default branch only** if it is offered, so your fork
-  has `dev`.
+- When you fork, untick **Copy the `master` branch only**, so your fork has `dev`.
 - Make your branch from `dev`, and open the pull request against `dev`.
 
-A few things keep pull requests easy to take.
+A pull request opened against `master` is moved to `dev`; one made from `master` gets a
+comment with the commands that put it on `dev`. A few things keep them easy to take.
 
 **The rules the app keeps.** [AGENTS.md](../AGENTS.md) lists them. The ones a change runs
 into most often:
