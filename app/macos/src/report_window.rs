@@ -679,7 +679,7 @@ fn playing_from(state: &mut State, button: Option<&NSButton>) {
     let Some(button) = button else { return };
     let playing = Playing { button: objc2::Message::retain(button), image: button.image(), label: button.accessibilityLabel() };
     if button.title().is_empty() {
-        if let Some(stop) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("stop.circle"), None) {
+        if let Some(stop) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(parts::STOP_HEARING), None) {
             button.setImage(Some(&stop));
         }
         button.setAccessibilityLabel(Some(&ns("Stop")));

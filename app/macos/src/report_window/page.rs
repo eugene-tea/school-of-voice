@@ -23,8 +23,8 @@ use crate::report_model::{self, Empty, Glossary, Page, Section, Setup, Sources, 
 use super::Controller;
 use super::row::{OpenRow, Plate};
 use super::parts::{
-    Round, SCALE, accented, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, prose, round_button,
-    row_of, rule, said_line, sentence_line, serif, sounds_line, target, text,
+    ROUND_SIDE, Round, SCALE, accented, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, prose, round_button,
+    row_of, rule, said_line, sentence_line, serif, sounds_line, squared, target, text,
 };
 
 /// The room kept between the page's column and the edges of the page.
@@ -368,7 +368,7 @@ fn setup_steps(mtm: MainThreadMarker, controller: &Controller, setup: &Setup) ->
 }
 
 /// The headword with its sounds beside it, on one line of writing; after them what there
-/// is to hear of it, the Mac's voice and the person's own, as the same two round buttons a
+/// is to hear of it, the Mac's voice and the person's own, as the same two buttons a
 /// line under Say it ends with; and the bookmark at the line's end.
 fn title_line(column: &Column, page: &Page, marked: Option<bool>) {
     let (mtm, controller) = (column.mtm, column.controller);
@@ -696,7 +696,7 @@ fn say_part(column: &Column, shown: &Shown) {
     column.part("Say it");
     let partly = page.sentences.iter().any(|sentence| sentence.line.is_some_and(|line| line != (0, sentence.text.encode_utf16().count())));
     let mut note =
-        "Press a microphone and say the line beside it. At a line's end the speaker is the Mac's voice and the play button is yours. A try is practice: it is not counted in your speech."
+        "Press a microphone and say the line beside it. At a line's end the loudspeaker is the Mac's voice and the speaking figure is your own. A try is practice: it is not counted in your speech."
             .to_owned();
     if partly {
         note.push_str(" Of a long stretch, say only the part that is not dimmed.");
@@ -756,12 +756,16 @@ fn sentence_heard(mtm: MainThreadMarker, controller: &Controller, page: &Page, i
 /// recording keeps the room of one, so that each voice stands in a column of its own down
 /// the lines.
 fn heard_after(mtm: MainThreadMarker, model: Retained<NSButton>, mine: Option<Retained<NSButton>>) -> Vec<Retained<NSView>> {
+    squared(&model);
     let second: Retained<NSView> = match mine {
-        Some(mine) => Retained::into_super(Retained::into_super(mine)),
+        Some(mine) => {
+            squared(&mine);
+            Retained::into_super(Retained::into_super(mine))
+        }
         None => {
             let room = NSView::new(mtm);
             room.setTranslatesAutoresizingMaskIntoConstraints(false);
-            activate(&[room.widthAnchor().constraintEqualToConstant(model.fittingSize().width)]);
+            activate(&[room.widthAnchor().constraintEqualToConstant(ROUND_SIDE)]);
             room
         }
     };
@@ -776,6 +780,7 @@ fn say_line(column: &Column, shown: &Shown, spot: Spot, spoken: &str, body: &NSV
     let recording = shown.recording == Some(spot);
     let (what, says) = if recording { (Round::Stop, "Stop recording") } else { (Round::Say, spoken) };
     let mic = round_button(mtm, controller, what, sel!(practice:), says);
+    squared(&mic);
     mic.setTag(match spot {
         Spot::Word => -1,
         Spot::Sentence(index) => index as NSInteger,

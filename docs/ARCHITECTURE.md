@@ -594,7 +594,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
 - **The speaker**, beside the word, is the Mac's voice (`AVSpeechSynthesizer`) in the language
   practised: the best voice of its variety (American English, Brazilian Portuguese) the
   person has downloaded, else the system's.
-- **The play button**, next to it, plays the word cut out of the clip with 150 ms around it. A single
+- **The speaking figure**, next to it, plays the word cut out of the clip with 150 ms around it. A single
   sound is 20 to 40 ms and cannot be recognised alone. The two stand by the word because
   hearing one against the other is the word's own business, and not a step of practice.
 - **Everything of the person's own is played at the level of the Mac's voice**
@@ -641,12 +641,13 @@ the one to work on marked, how that sound is made, and the sentences it was said
   down for it: it belongs to the line, and a place kept empty for it under every line
   would be most of the page. The last try stays there, dimmed, while the next one is
   said, with "Listening…" and then "Scoring…" over it.
-- **One round button for each thing done, wherever it stands** (`parts::Round`): the
-  speaker is the Mac's voice, the play button the person's own recording, the microphone a
+- **One symbol for each thing done, wherever it stands** (`parts::Round`): the
+  loudspeaker is the Mac's voice, the speaking figure the person's own recording (two plays
+  side by side would not say whose voice each is), the microphone a
   try. Beside the headword and at the end of every line stand the speaker and then the
-  play button; a line's speaker says what a try of the line is asked to say
+  figure; a line's speaker says what a try of the line is asked to say
   (`report_model::model_says`). The microphones are filled, in the accent colour, and what
-  there is to hear is an outline in grey: saying is what the list is for. While one
+  there is to hear is a bare symbol in grey, a size down: saying is what the list is for. While one
   microphone is open the others wait.
 - **No glass in a page.** Glass is the system's for what floats over a page: the toolbar
   and the sidebar. A button set in a page, or on the sidebar, which is glass itself, is a

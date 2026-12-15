@@ -44,8 +44,8 @@ work.
   which is that day's: the day's weak words, the ones weak most often first, each with how often it came out right
   that week and a dot if you practised it, then the sounds that are habits. A button at its foot scores the clips that
   wait, without waiting for the night. The window opens on the day's page. A word's page marks the sound to work on and has,
-  beside the word, what there is to hear of it, as two round buttons: the speaker is the
-  Mac's voice, the play button the word out of your own clip.
+  beside the word, what there is to hear of it, as two small buttons: the loudspeaker is the
+  Mac's voice, the speaking figure the word out of your own clip.
 - **A day's page** is laid out as the Summary is, for one day: the day's score with its
   chart by the hour, and arrows to the day before and the day after. Then the words that
   came out weak on it, each on the Summary's own row: the same words in the same order
@@ -64,7 +64,7 @@ work.
   language, the page says that the history of the one before is kept.
 - **Practice.** Under **Say it** a word's page lists what you can say: the word alone,
   then each sentence you said it in, each with a microphone before it and, at its end, the
-  same speaker and play button as beside the word: the Mac's voice saying the line, and
+  same loudspeaker and speaking figure as beside the word: the Mac's voice saying the line, and
   the line as you said it. A try at the word is rated
   out of 100 on the spot, as clean, close or not yet, with the sounds it came out weak in
   and how each is made. A try at a sentence says how the word came out in it this time,

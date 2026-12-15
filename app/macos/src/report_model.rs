@@ -380,7 +380,7 @@ pub struct Page {
     pub sections: Vec<Section>,
     /// The apps the speech of the page's day or stretch came from.
     pub sources: Option<Sources>,
-    /// Where the word was said on the day, each with a play button.
+    /// Where the word was said on the day, each with what there is to hear of it.
     pub sentences: Vec<Sentence>,
 }
 

@@ -9,8 +9,8 @@ where it stands and how to report a barrier.
   three rows that stay in sight, and the list under them that scrolls. A bookmarked word
   says so, and the day's row has a **Choose the day** menu. On a word's page a button
   with words on it is called by them and adds what it does, and a round one is called by
-  what it does; the microphone, the speaker and the play button
-  of a sentence name the sentence, a microphone says Stop while it records, and a speaker or a play button while it sounds. What a
+  what it does; the microphone, the loudspeaker and the speaking figure
+  of a sentence name the sentence, a microphone says Stop while it records, and a loudspeaker or a figure while it sounds. Each says what it does under the pointer. What a
   try is doing ("Listening…", "Scoring…") and its result are text under its line; a
   sentence try's result names the other weak words, which the page underlines. A word's chart reads as a sentence: over how many days it was said, the
   first and the last value, and on how many days it was practised. A word in the sidebar
@@ -88,7 +88,7 @@ where it stands and how to report a barrier.
   number is written over a bar. VoiceOver's sentences do not give every bar either: the
   average, the lowest and the highest of speech, the first and the last of a word.
 - Some controls have no menu command and are reached with Full Keyboard Access or
-  VoiceOver: your own recording of the word, Hear That Try, the best try, and the microphone, the speaker and the play button of a
+  VoiceOver: your own recording of the word, Hear That Try, the best try, and the microphone, the loudspeaker and the speaking figure of a
   sentence (each called Stop while it sounds),
   the button at the sidebar's foot that scores the clips that wait, and the choices over
   the chart of speech and on the Bookmarks page.

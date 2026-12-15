@@ -82,7 +82,7 @@ pub(super) fn accented(button: &NSButton) {
     }
 }
 
-/// What the round buttons beside a word or a line do, each with one symbol wherever it
+/// What the small buttons beside a word or a line do, each with one symbol wherever it
 /// stands: the Mac's voice says it, the person's own recording of it is played, a try of it
 /// is taken.
 #[derive(Clone, Copy, PartialEq)]
@@ -94,30 +94,48 @@ pub(super) enum Round {
 }
 
 impl Round {
+    /// A loudspeaker is the Mac speaking and a figure speaking is the person: two plays
+    /// side by side would not say whose voice each is.
     fn symbol(self) -> &'static str {
         match self {
-            Round::Model => "speaker.wave.2.circle",
-            Round::Mine => "play.circle",
+            Round::Model => "speaker.wave.2.fill",
+            Round::Mine => "person.wave.2.fill",
             Round::Say => "mic.circle.fill",
             Round::Stop => "stop.circle.fill",
         }
     }
 }
 
-/// A round button without a frame. The microphone and its stop are filled, in the accent
-/// colour, and what there is to hear is an outline in grey: saying is what a line is for,
-/// and hearing comes second to it. The two are told apart by their shapes as well.
+/// What a button that plays shows while it sounds, when it is the way to stop it.
+pub(super) const STOP_HEARING: &str = "stop.fill";
+
+/// The room each of these buttons takes, whatever its symbol: they stand in columns down
+/// the lines, and a symbol changed for its stop moves nothing.
+pub(super) const ROUND_SIDE: f64 = 28.0;
+
+/// Makes one of these buttons as tall as it is wide, its symbol in the middle: at the head
+/// and the end of a line, where a large symbol and a small one stand level. Beside the
+/// headword a button keeps its own height and stands on the line of writing.
+pub(super) fn squared(round: &NSButton) {
+    activate(&[round.heightAnchor().constraintEqualToConstant(ROUND_SIDE)]);
+}
+
+/// A button without a frame, a symbol alone. The microphone and its stop are a filled
+/// circle in the accent colour, and what there is to hear is a bare symbol in grey, a size
+/// down: saying is what a line is for, and hearing comes second to it. They are told apart
+/// by their shapes as well.
 pub(super) fn round_button(mtm: MainThreadMarker, controller: &Controller, what: Round, action: Sel, spoken: &str) -> Retained<NSButton> {
     let round = button(mtm, controller, "", Some(what.symbol()), action, spoken);
     round.setBordered(false);
-    // SAFETY: a constant of AppKit.
-    let larger = NSImageSymbolConfiguration::configurationWithPointSize_weight(22.0, unsafe { NSFontWeightRegular });
-    round.setSymbolConfiguration(Some(&larger));
-    let tint = match what {
-        Round::Say | Round::Stop => NSColor::controlAccentColor(),
-        Round::Model | Round::Mine => NSColor::secondaryLabelColor(),
+    let (size, tint) = match what {
+        Round::Say | Round::Stop => (22.0, NSColor::controlAccentColor()),
+        Round::Model | Round::Mine => (15.0, NSColor::secondaryLabelColor()),
     };
+    // SAFETY: a constant of AppKit.
+    round.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(size, unsafe { NSFontWeightRegular })));
     round.setContentTintColor(Some(&tint));
+    round.setTranslatesAutoresizingMaskIntoConstraints(false);
+    activate(&[round.widthAnchor().constraintEqualToConstant(ROUND_SIDE)]);
     round
 }
 

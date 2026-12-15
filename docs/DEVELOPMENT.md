@@ -217,9 +217,9 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
       end of the word's line under **Say it**, with a button that plays it; a lesser try
       leaves it alone and says what the best is.
 - [ ] A word's page: the sound to work on is heavier and underlined; beside the word,
-      the speaker says it in the Mac's voice and the play button plays it from the clip;
+      the loudspeaker says it in the Mac's voice and the speaking figure plays it from the clip;
       under **Say it**, each line ends with the same two, the speaker saying the line and
-      the play button playing the sentence as it was said, and each turns to Stop while it
+      the figure playing the sentence as it was said, and each turns to Stop while it
       sounds. No button of the page or of the sidebar's foot is glass.
 - [ ] A try at the word alone (the microphone before it, or ⌘R): the microphone turns to
       Stop and the other microphones wait, "Listening…" shows under the line, the try ends
