@@ -73,7 +73,7 @@ Looking closer:
                                      with QUERY searched for; N points tall, for a long page
   school-of-voice settings FILE [PANE] [--dark|--light]
                                      draw the Settings window into FILE (PNG), on PANE
-                                     (general, audio, apps, progress)
+                                     (general, recording, apps, scoring, storage)
   school-of-voice about FILE [--dark|--light]
                                      draw the About panel into FILE (PNG)
   school-of-voice alert FILE update|download|newest|unreachable|failed|refused|role|clear [--dark|--light]

@@ -645,9 +645,9 @@ fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarg
     (form, foot, switches)
 }
 
-const HEADPHONES_DETAIL: &str = "The sound goes there now. Turn this on for something worn on the ears that macOS \
-                                 does not know as headphones, such as a USB headset, and off for a Bluetooth \
-                                 loudspeaker.";
+const HEADPHONES_DETAIL: &str = "The sound goes there now. Turn this on for something worn on the ears that is not \
+                                 known as headphones, such as a USB headset or headphones on a cable, and off for a \
+                                 Bluetooth loudspeaker.";
 
 /// Every line [`now_line`] can say; the longest decides the room the line gets.
 const NOW_LINES: [&str; 4] = [

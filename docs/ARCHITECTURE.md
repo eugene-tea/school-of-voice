@@ -134,11 +134,14 @@ another app comes forward, and takes the verdict again. With nobody on the micro
 nothing is watched, and a person goes from app to app unseen.
 
 The same watch says where the sound goes: the default output device, and whether it is
-worn on the ears. The system knows that of two kinds only: its own jack with headphones in
-it (the output's source is `hdpn`) and sound over Bluetooth, which is taken for a headset.
-A USB headset looks like a display's loudspeakers, so everything else counts as speakers
-until a person says otherwise; what they said is kept by the output's ID, in both
-directions (a Bluetooth loudspeaker can be unticked). Listeners on the default output and
+worn on the ears. One kind is taken for that by itself: sound over Bluetooth, which is
+nearly always a headset. A USB headset looks like a display's loudspeakers, and the Mac's
+own jack has loudspeakers on it as often as headphones, so everything else counts as
+speakers until a person says otherwise: an output wrongly taken for headphones would let a
+meeting be recorded with the others in it. What they said is kept by the output's ID, in
+both directions (a Bluetooth loudspeaker can be unticked); the jack (the output's source
+is `hdpn`) has an ID apart from its device's, so that what was said of headphones in it
+does not hold for the speakers of the same device. Listeners on the default output and
 on its source bring a change in at once: headphones coming off in a meeting end the
 recording there. Asking Bluetooth what kind of device it is would settle the loudspeaker
 case, and needs a permission the app does not ask for.
@@ -581,7 +584,10 @@ The window is AppKit's split view controller with a sidebar item, so the sidebar
 material, its full height under the title bar and the line beside it are the system's in
 every appearance; the list is a table in the source-list style. The title has a subtitle
 that counts the week's weak words and says which engine scored them ("12 weak words ·
-scored by Pronunciada": an engine's name alone says nothing to someone new). The page is set as a dictionary sets
+scored by Pronunciada": an engine's name alone says nothing to someone new). Under the
+pointer it says what is counted, every word that came out weak even once in the week, and
+what the name is (`report_model::subtitle_tip`); a window has no say in that line but its
+words, so the tooltip is put on the field AppKit shows them in, found by those words. The page is set as a dictionary sets
 an entry: the system's serif face for what is read (the headword heavy, its sounds grey
 beside it, a person's own sentences in italics), the plain face for labels, a hairline
 under each label, and a column no wider than reads well. A word's page has its sounds with

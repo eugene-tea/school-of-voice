@@ -243,8 +243,9 @@ verdict and shows in the rating.
   my side of meetings** is on from the first day, the window says so before the first
   report, and Settings turns it off. A meeting in a browser, Zoom, Teams, Webex or Slack
   is recorded from your microphone, and only while the sound is on headphones. On speakers the microphone would hear the others, so nothing is recorded and
-  the menu says why. The Mac knows its own headphone jack and Bluetooth headsets; for
-  anything else (a USB headset) Settings has **Treat “…” as headphones**. Private calls
+  the menu says why. A Bluetooth output is taken for a headset; for anything else (a USB
+  headset, headphones on a cable) Settings has **Treat “…” as headphones**, since the Mac
+  cannot tell those from loudspeakers. Private calls
   (FaceTime, the phone, WhatsApp, Signal and the like) are never recorded, whatever is
   turned on.
 - **Silence is cut.** A recording with no speech in it is not kept at all.

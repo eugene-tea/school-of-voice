@@ -42,7 +42,7 @@ const SYSTEM: AudioObjectID = kAudioObjectSystemObject as AudioObjectID;
 /// it started a moment before the process behind it says so.
 const SETTLE: Duration = Duration::from_millis(150);
 
-/// What the Mac's own jack reports as its source while headphones are in it.
+/// What the Mac's own jack reports as its source while something is plugged into it.
 const HEADPHONE_JACK: u32 = u32::from_be_bytes(*b"hdpn");
 
 fn address_in(selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope) -> AudioObjectPropertyAddress {
@@ -155,31 +155,33 @@ fn holders() -> Vec<MicHolder> {
     holders
 }
 
-/// Whether the system knows an output as worn on the ears, from how it is connected and,
-/// for the Mac's own output, what is plugged in. Sound over Bluetooth is taken for a
-/// headset, which it nearly always is; a person can say otherwise for a device, and has to
-/// say so for a USB headset, which the system cannot tell from USB loudspeakers.
-fn worn(transport: Option<u32>, source: Option<u32>) -> bool {
-    match transport {
-        Some(kind) if kind == kAudioDeviceTransportTypeBluetooth || kind == kAudioDeviceTransportTypeBluetoothLE => {
-            true
-        }
-        Some(kind) if kind == kAudioDeviceTransportTypeBuiltIn => source == Some(HEADPHONE_JACK),
-        _ => false,
-    }
+/// Whether the system knows an output as worn on the ears, from how it is connected. Sound
+/// over Bluetooth is taken for a headset, which it nearly always is. Nothing else is: the
+/// Mac's own jack is as often a pair of loudspeakers as headphones, and a USB headset
+/// looks like USB loudspeakers. A person says so for those, and can say otherwise for a
+/// Bluetooth loudspeaker. Taken wrongly for headphones, an output lets a meeting be
+/// recorded with the others in it, so what is not known counts as speakers.
+fn worn(transport: Option<u32>) -> bool {
+    matches!(transport, Some(kind) if kind == kAudioDeviceTransportTypeBluetooth || kind == kAudioDeviceTransportTypeBluetoothLE)
+}
+
+/// The name the settings keep an output by. The Mac's own jack is kept apart from the
+/// device it belongs to: where the jack and the speakers are one device, what a person
+/// said of the headphones in the jack must not hold for the speakers once they are out.
+fn output_id(uid: String, transport: Option<u32>, source: Option<u32>) -> String {
+    if transport == Some(kAudioDeviceTransportTypeBuiltIn) && source == Some(HEADPHONE_JACK) { format!("{uid}#jack") } else { uid }
 }
 
 /// Where the system's sound goes right now.
 pub fn sound_output() -> Option<SoundOutput> {
     let device = read::<AudioObjectID>(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice).filter(|&id| id != 0)?;
-    let id = read_string(device, kAudioDevicePropertyDeviceUID)?;
+    let uid = read_string(device, kAudioDevicePropertyDeviceUID)?;
+    let transport = read(device, kAudioDevicePropertyTransportType);
+    let source = read_in(device, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput);
     Some(SoundOutput {
-        name: read_string(device, kAudioObjectPropertyName).unwrap_or_else(|| id.clone()),
-        headphones: worn(
-            read(device, kAudioDevicePropertyTransportType),
-            read_in(device, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput),
-        ),
-        id,
+        name: read_string(device, kAudioObjectPropertyName).unwrap_or_else(|| uid.clone()),
+        headphones: worn(transport),
+        id: output_id(uid, transport, source),
     })
 }
 
@@ -412,17 +414,26 @@ mod tests {
     }
 
     #[test]
-    fn only_the_jack_and_bluetooth_are_known_as_worn_on_the_ears() {
-        let speakers = u32::from_be_bytes(*b"ispk");
-        assert!(worn(Some(kAudioDeviceTransportTypeBluetooth), None));
-        assert!(worn(Some(kAudioDeviceTransportTypeBluetoothLE), None));
-        assert!(worn(Some(kAudioDeviceTransportTypeBuiltIn), Some(HEADPHONE_JACK)));
-        assert!(!worn(Some(kAudioDeviceTransportTypeBuiltIn), Some(speakers)));
-        assert!(!worn(Some(kAudioDeviceTransportTypeBuiltIn), None));
-        // A USB headset and a display's loudspeakers look the same: not known, so not worn.
-        assert!(!worn(Some(u32::from_be_bytes(*b"usb ")), None));
-        assert!(!worn(Some(u32::from_be_bytes(*b"hdmi")), None));
-        assert!(!worn(None, Some(HEADPHONE_JACK)));
+    fn only_bluetooth_is_known_as_worn_on_the_ears() {
+        assert!(worn(Some(kAudioDeviceTransportTypeBluetooth)));
+        assert!(worn(Some(kAudioDeviceTransportTypeBluetoothLE)));
+        // The call case: an output taken wrongly for headphones lets a meeting be recorded
+        // with the others in it. The Mac's own jack may have loudspeakers on it, and a USB
+        // headset and a display's loudspeakers look the same: not known, so not worn.
+        assert!(!worn(Some(kAudioDeviceTransportTypeBuiltIn)));
+        assert!(!worn(Some(u32::from_be_bytes(*b"usb "))));
+        assert!(!worn(Some(u32::from_be_bytes(*b"hdmi"))));
+        assert!(!worn(None));
+    }
+
+    #[test]
+    fn what_is_said_of_the_jack_is_not_said_of_the_speakers_of_the_same_device() {
+        let (built_in, speakers) = (Some(kAudioDeviceTransportTypeBuiltIn), Some(u32::from_be_bytes(*b"ispk")));
+        assert_eq!(output_id("BuiltIn".into(), built_in, Some(HEADPHONE_JACK)), "BuiltIn#jack");
+        assert_eq!(output_id("BuiltIn".into(), built_in, speakers), "BuiltIn");
+        assert_eq!(output_id("BuiltIn".into(), built_in, None), "BuiltIn");
+        // Another device keeps its name whatever its source is called.
+        assert_eq!(output_id("Headset".into(), Some(u32::from_be_bytes(*b"usb ")), Some(HEADPHONE_JACK)), "Headset");
     }
 
     // These read the real audio system (no microphone is opened, no permission is needed).

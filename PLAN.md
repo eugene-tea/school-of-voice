@@ -92,7 +92,8 @@ the first four real clips. None of it has been heard by a person yet.
       a meeting through the loopback device (`make test-capture`): recorded with the
       output counted as headphones, not recorded with it counted as speakers. Not done
       yet: a meeting in a browser on a Bluetooth headset, headphones in the Mac's own jack
-      (known by the jack's source, which could not be read with nothing plugged in), and
+      (kept apart from the speakers by the jack's source, which could not be read with
+      nothing plugged in), and
       whether a browser keeps the microphone while one is muted in the meeting. If it does,
       what is said to someone in the room is recorded too.
 

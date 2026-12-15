@@ -170,13 +170,7 @@ pub fn first_choice(rows: &[Row]) -> usize {
 /// what order. The list does not move with the stretch the Summary is on, and says so here.
 pub fn heading_tip(report: Option<&Report>, row: Row) -> Option<String> {
     let report = report?;
-    let last = parse_day(&report.date)?;
-    let first = parse_day(&sov_core::report::window_start(&report.date))?;
-    let days = if first.format("%Y-%m").to_string() == last.format("%Y-%m").to_string() {
-        format!("{} – {}", first.format("%-d"), last.format("%-d %B"))
-    } else {
-        format!("{} – {}", first.format("%-d %B"), last.format("%-d %B"))
-    };
+    let days = week_days(report)?;
     match row {
         Row::WordsHeading => Some(format!(
             "Your speech of {days}, the seven days up to the newest one scored: the words that cost you most, the one that comes out right least often first."
@@ -184,6 +178,41 @@ pub fn heading_tip(report: Option<&Report>, row: Row) -> Option<String> {
         Row::SoundsHeading => Some(format!("Your speech of {days}: the sounds that came out weak often, across all your words.")),
         _ => None,
     }
+}
+
+/// The seven days a report is of, as a person writes them: "9 – 15 December".
+fn week_days(report: &Report) -> Option<String> {
+    let last = parse_day(&report.date)?;
+    let first = parse_day(&sov_core::report::window_start(&report.date))?;
+    Some(if first.format("%Y-%m").to_string() == last.format("%Y-%m").to_string() {
+        format!("{} – {}", first.format("%-d"), last.format("%-d %B"))
+    } else {
+        format!("{} – {}", first.format("%-d %B"), last.format("%-d %B"))
+    })
+}
+
+/// What the line under the window's title says under the pointer: what its count is a
+/// count of, and what the name after it is. The count alone can read as a verdict (some
+/// hundreds of weak words in a week), where it is every word that came out weak even once.
+pub fn subtitle_tip(report: Option<&Report>, by: Scoring) -> String {
+    let engine = format!("{} is the engine that scores your speech, chosen in Settings.", by.scorer.name());
+    let Some((report, days)) = report.and_then(|report| Some((report, week_days(report)?))) else { return engine };
+    let counted = match report.focus.len() {
+        0 => format!("No word came out weak in your speech of {days}, the seven days up to the newest one scored."),
+        count => {
+            let words = if count == 1 { "1 word".to_owned() } else { format!("{count} different words") };
+            let listed = if count > sov_core::report::TOP_WORDS {
+                format!(" The list has the {} to work on first.", sov_core::report::TOP_WORDS)
+            } else {
+                String::new()
+            };
+            format!(
+                "{words} came out weak at least once in your speech of {days}, the seven days up to the newest one \
+                 scored.{listed}"
+            )
+        }
+    };
+    format!("{counted} {engine}")
 }
 
 pub fn row_title(report: Option<&Report>, lists: &Lists, row: Row) -> String {
@@ -2271,6 +2300,25 @@ mod tests {
         let quiet = self::report(vec![], vec![]);
         assert_eq!(rows(Some(&quiet), &none), [Summary, Bookmarks]);
         assert_eq!(first_choice(&rows(Some(&quiet), &none)), 0);
+    }
+
+    #[test]
+    fn the_line_under_the_title_says_under_the_pointer_what_it_counts() {
+        let by = Scoring::new(ENGLISH, ScorerKind::Pronunciada);
+        let engine = "Pronunciada is the engine that scores your speech, chosen in Settings.";
+        assert_eq!(subtitle_tip(None, by), engine);
+        let one = report(vec![focus("think", 1, th())], vec![]);
+        assert_eq!(
+            subtitle_tip(Some(&one), by),
+            format!("1 word came out weak at least once in your speech of 1 – 7 December, the seven days up to the newest one scored. {engine}")
+        );
+        // More than the list holds: the count is of all of them, and the list of the first.
+        let many = report((0..25).map(|index| focus(&format!("word{index}"), 4, Trouble::Whole)).collect(), vec![]);
+        let said = subtitle_tip(Some(&many), by);
+        assert!(said.starts_with("25 different words came out weak at least once"), "{said}");
+        assert!(said.contains("The list has the 20 to work on first."), "{said}");
+        let none = subtitle_tip(Some(&report(vec![], vec![])), by);
+        assert!(none.starts_with("No word came out weak in your speech of 1 – 7 December"), "{none}");
     }
 
     #[test]

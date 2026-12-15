@@ -66,9 +66,9 @@ pub struct SoundOutput {
     /// Stable across restarts; what the settings store.
     pub id: String,
     pub name: String,
-    /// The system knows it as something worn on the ears: the headphone jack, a Bluetooth
-    /// headset. `false` for speakers, and for everything the system cannot tell from
-    /// speakers (a USB headset looks like a USB loudspeaker).
+    /// The system knows it as something worn on the ears: a Bluetooth headset. `false` for
+    /// speakers, and for everything that cannot be told from speakers (a USB headset looks
+    /// like a USB loudspeaker, and the Mac's own jack may have either on it).
     pub headphones: bool,
 }
 

@@ -1130,11 +1130,32 @@ fn load(mtm: MainThreadMarker) {
         state.selected = was
             .and_then(|was| report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &was))
             .unwrap_or_else(|| report_model::first_choice(&state.rows));
-        report_model::subtitle(state.report.as_ref(), state.settings.scoring().by(day_engine(state)))
+        let by = state.settings.scoring().by(day_engine(state));
+        (report_model::subtitle(state.report.as_ref(), by), report_model::subtitle_tip(state.report.as_ref(), by))
     });
-    let Some(subtitle) = shown else { return };
+    let Some((subtitle, tip)) = shown else { return };
     views.window.setSubtitle(&ns(&subtitle));
+    explain_subtitle(subtitle, tip);
     refill(mtm);
+}
+
+/// Gives the line under the window's title its tooltip. A window has no say in that line
+/// but its words, so the field AppKit shows them in is looked for by those words, once the
+/// title bar has taken them; where none is found the line goes without.
+fn explain_subtitle(subtitle: String, tip: String) {
+    fn field_saying(view: &NSView, words: &str) -> Option<Retained<NSTextField>> {
+        if let Some(field) = view.downcast_ref::<NSTextField>().filter(|field| field.stringValue().to_string() == words) {
+            return Some(objc2::Message::retain(field));
+        }
+        view.subviews().iter().find_map(|inner| field_saying(&inner, words))
+    }
+    DispatchQueue::main().exec_async(move || {
+        // SAFETY: the content view is in a window, whose frame view is its superview.
+        let Some(frame) = window().and_then(|window| window.contentView()).and_then(|content| unsafe { content.superview() }) else { return };
+        if let Some(field) = field_saying(&frame, &subtitle) {
+            field.setToolTip(Some(&ns(&tip)));
+        }
+    });
 }
 
 /// Looks for `query` and puts what is found in the list's place; with nothing to look for,
@@ -1667,7 +1688,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
 
     // The list, in the sidebar's own style, as two tables of one list: the anchors, which
     // stay where they are, and under them what the day brought, which scrolls.
-    let head = list_table(mtm, &controller, "Summary, bookmarks and the day");
+    let head = list_table(mtm, &controller, "Summary and bookmarks");
     head.setTag(HEAD);
     head.setBackgroundColor(&NSColor::clearColor());
     // A table outside a scroll view draws a ring round itself while it has the keyboard,

@@ -19,8 +19,9 @@ work.
   the microphone, and dictation typed into one is not kept. Looking at a chat during a
   meeting does not end the meeting's recording. **Record my side of meetings** (on unless turned off)
   records your own microphone in a meeting in a browser, Zoom, Teams, Webex or Slack, and
-  only while the sound is on headphones. Private calls (FaceTime, WhatsApp, Signal and the
-  like) are never recorded.
+  only while the sound is on headphones: a Bluetooth output counts as that, and anything
+  else (a USB headset, headphones on a cable) once you say so in Settings. Private calls
+  (FaceTime, WhatsApp, Signal and the like) are never recorded.
 - **Scoring at night.** At the hour you set (02:00 at first), or when the Mac next wakes,
   each clip is transcribed on the Mac (Whisper) and each word is scored by one of two
   engines to choose between, Pronunciada and OpenPronounce. A run that starts as the Mac

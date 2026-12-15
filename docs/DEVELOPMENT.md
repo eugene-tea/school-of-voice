@@ -327,8 +327,9 @@ What the tests cannot cover is the real microphone and real dictation. With a si
       meeting in …", and the clip has one voice in it.
 - [ ] Taking the headset off in the meeting ends the recording; the menu says "Not
       recording in … while the sound is on speakers". Putting it back on starts the next.
-- [ ] Headphones in the Mac's own jack are known by themselves: **Treat “…” as
-      headphones** is on without anyone turning it on.
+- [ ] Headphones in the Mac's own jack are not known by themselves: **Treat “…” as
+      headphones** is off until it is turned on, stays on when they are plugged in again,
+      and does not turn on for the Mac's speakers.
 - [ ] A FaceTime call is not recorded with meetings on and the headset on.
 - [ ] In a meeting that is being recorded, bringing Telegram (or another call app) to the
       front does not end the recording. Dictating into Telegram is not recorded ("Not
