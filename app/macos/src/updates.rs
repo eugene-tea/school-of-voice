@@ -237,6 +237,14 @@ pub fn asks(enabled: bool, update: &Update, asking: bool, last: Option<u64>, now
     enabled && *update == Update::Quiet && !asking && release::due(last, now)
 }
 
+/// Whether what came of asking GitHub is the day's, after which the window's opening does
+/// not ask again before tomorrow. An answer is, from the moment it comes: a version offered
+/// on the window is not asked about again while the offer waits for a click. No answer is
+/// the day's too when the window asked; a person who asked and got none may ask again.
+fn is_the_days(outcome: &Outcome, asked: bool) -> bool {
+    !(asked && matches!(outcome, Outcome::Failed(_)))
+}
+
 /// What the lock file says of the copy that holds it: its process and its version.
 pub fn parse_running(text: &str) -> Option<Running> {
     let mut words = text.split_whitespace();
@@ -254,6 +262,9 @@ struct Run {
     asking: bool,
     /// The person asked: the answer is said whatever it is.
     asked: bool,
+    /// A newer version is offered and the person has not answered: it is not asked about
+    /// or offered a second time meanwhile.
+    offered: bool,
     recording: bool,
     /// What the helper left, until a window is there to say it in.
     note: Option<Note>,
@@ -341,7 +352,7 @@ pub fn window_opened(asked: bool, enabled: bool) {
     }
     let ask = asked
         && with(|run| {
-            let ask = asks(enabled, &run.update, run.asking, last_checked(), now_secs());
+            let ask = asks(enabled, &run.update, run.asking || run.offered, last_checked(), now_secs());
             run.asking |= ask;
             ask
         });
@@ -355,7 +366,7 @@ pub fn window_opened(asked: bool, enabled: bool) {
 /// that is. A question already on its way is the one that gets answered.
 pub fn check_now() {
     let ask = with(|run| {
-        if run.update != Update::Quiet && run.update != Update::Checking {
+        if run.offered || (run.update != Update::Quiet && run.update != Update::Checking) {
             return None;
         }
         run.asked = true;
@@ -370,7 +381,7 @@ pub fn check_now() {
 }
 
 /// GitHub's answer. Nothing newer is said only to a person who asked, and so is a version
-/// they chose to skip; no answer is taken as the day's unless they asked, and may ask again.
+/// they chose to skip.
 fn answered(outcome: Outcome) {
     let asked = with(|run| {
         run.asking = false;
@@ -379,10 +390,12 @@ fn answered(outcome: Outcome) {
     if state() == Update::Checking {
         set(Update::Quiet);
     }
+    if is_the_days(&outcome, asked) {
+        checked_now();
+    }
     match outcome {
         Outcome::Available(release) if asked || release::worth_telling(&release, skipped().as_deref()) => offer(release),
         Outcome::Available(_) | Outcome::UpToDate => {
-            checked_now();
             if asked {
                 present(newest_spec(), |_| {});
             }
@@ -391,8 +404,6 @@ fn answered(outcome: Outcome) {
             tracing::info!("the update check got no answer: {why}");
             if asked {
                 present(no_answer_spec(), |_| {});
-            } else {
-                checked_now();
             }
         }
     }
@@ -402,6 +413,7 @@ fn answered(outcome: Outcome) {
 /// itself, which takes a look at its own signature.
 fn offer(release: Release) {
     tracing::info!(version = %release.version, "a newer version is out");
+    with(|run| run.offered = true);
     let spawned = std::thread::Builder::new().name("update-offer".into()).spawn(move || {
         let install = updater::can_install().map(|_| ());
         dispatch2::DispatchQueue::main().exec_async(move || {
@@ -409,8 +421,7 @@ fn offer(release: Release) {
             // disk image; any other refusal leaves the download in the browser.
             let verifiable = install.as_ref().map_or_else(Refusal::opens_disk_image, |()| true);
             present(offer_spec(&release, install.as_ref().copied()), move |button| {
-                // Whatever the answer, it is the day's: asked again tomorrow at the earliest.
-                checked_now();
+                with(|run| run.offered = false);
                 match button {
                     0 if verifiable => install_release(release.clone()),
                     0 => open(release.download_url()),
@@ -421,6 +432,7 @@ fn offer(release: Release) {
         });
     });
     if let Err(err) = spawned {
+        with(|run| run.offered = false);
         tracing::warn!("the offer of the update did not start: {err}");
     }
 }
@@ -606,6 +618,15 @@ mod tests {
         assert!(!asks(true, &Update::Quiet, true, None, 1_000), "an answer is on its way");
         let busy = Update::Downloading { version: "0.2.0".into() };
         assert!(!asks(true, &busy, false, None, 1_000), "a version is on its way in");
+    }
+
+    #[test]
+    fn an_answer_is_the_days_when_it_comes() {
+        assert!(is_the_days(&Outcome::Available(release()), false), "an offer nobody has answered yet");
+        assert!(is_the_days(&Outcome::Available(release()), true));
+        assert!(is_the_days(&Outcome::UpToDate, false));
+        assert!(is_the_days(&Outcome::Failed("offline".into()), false), "the window does not try again today");
+        assert!(!is_the_days(&Outcome::Failed("offline".into()), true), "a person who asked may ask again");
     }
 
     #[test]
