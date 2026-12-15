@@ -4,6 +4,10 @@ Notes for anyone changing this code, people and coding agents alike.
 
 ## Where things are
 
+- [README.md](README.md) is the short page a visitor reads first;
+  [docs/GUIDE.md](docs/GUIDE.md) says what the app does in full, for someone using it. What
+  a person can notice is described in the guide, and in the README only if it belongs in
+  its few paragraphs.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the app is built and the rules the code
   keeps (the parts, the threads, how capture decides, storage and retention, the one call
   outside the SDK).
