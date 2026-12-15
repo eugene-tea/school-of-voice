@@ -112,8 +112,8 @@ work.
   microphone under the days you practised
   it. Speech is the measure throughout; practice is rated where you make a try
   and is not counted, as a goal or otherwise. The history can be
-  turned off and cleared, and a copy can be kept in your own iCloud Drive if you turn that
-  on.
+  turned off and cleared, and what was cleared does not come back; a copy can be kept in
+  your own iCloud Drive if you turn that on.
 - **The menu bar item** is the ring of the app icon's θ, and shows by what is inside it
   whether the app is waiting, recording, paused, or kept from recording by a call. Its menu
   says the same in words, and has the pauses (which Settings can take out), **Open School

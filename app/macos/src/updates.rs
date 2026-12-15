@@ -48,6 +48,12 @@ const CHECKED_FILE: &str = ".update-checked";
 const SKIPPED_FILE: &str = ".update-skipped";
 /// One alert about updates at a time: a newer one takes the place of the one before.
 const KEY: &str = "update";
+/// Whether an alert about updates brings the app forward: never. What it says is an answer
+/// from the network or the end of a download, which comes when it comes, and by then the
+/// person may be dictating into another app: an alert that took the keyboard there would
+/// have its first button, Install and Relaunch, pressed by the next Return. It waits as a
+/// sheet on the window it was asked from.
+const WAITS: bool = false;
 /// Left by a copy that quits to be replaced: the new version opens the window the person
 /// was in when they clicked.
 const REOPEN_FILE: &str = ".reopen-window";
@@ -102,7 +108,7 @@ pub fn offer_spec(release: &Release, install: Result<(), &Refusal>) -> AlertSpec
         cancel: Some(1),
         warning: false,
         destructive: None,
-        activate: true,
+        activate: WAITS,
     }
 }
 
@@ -175,7 +181,7 @@ fn note_words(note: &Note) -> String {
 }
 
 fn told(title: String, text: String, warning: bool) -> AlertSpec {
-    AlertSpec { key: KEY, title, text, buttons: vec!["OK".into()], cancel: Some(0), warning, destructive: None, activate: true }
+    AlertSpec { key: KEY, title, text, buttons: vec!["OK".into()], cancel: Some(0), warning, destructive: None, activate: WAITS }
 }
 
 /// The answer to a person who asked, when nothing is newer.
@@ -209,7 +215,7 @@ pub fn failed_spec(version: &str, cause: &Cause) -> (AlertSpec, bool) {
         cancel: Some(if by_hand { 1 } else { 0 }),
         warning: true,
         destructive: None,
-        activate: true,
+        activate: WAITS,
     };
     (spec, by_hand)
 }

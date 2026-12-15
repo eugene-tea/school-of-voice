@@ -992,7 +992,8 @@ fn confirm_clear(mtm: MainThreadMarker) {
 pub fn clear_spec(copy: bool) -> AlertSpec {
     let text = if copy {
         "Every word's days, the days' counts and the averages by sound are removed from this Mac, and the copy \
-         from iCloud Drive. Another Mac that keeps a copy will bring its own back. This cannot be undone."
+         from iCloud Drive. A history kept on another Mac stays there, and does not come back to this one. This \
+         cannot be undone."
     } else {
         "Every word's days, the days' counts and the averages by sound are removed from this Mac. This cannot be \
          undone."

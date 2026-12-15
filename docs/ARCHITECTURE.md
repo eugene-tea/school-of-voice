@@ -490,6 +490,13 @@ day again replaces its speech and leaves its practice. A practice try joins its 
 is made (`history::record_try`). The days scored before there was a history join it at the
 app's start (`history::catch_up`).
 
+Clearing (`history::clear`) removes every row and keeps the day it was done on beside the
+settings. The recordings of the week before are still there, and so may a copy be: without
+that day what was cleared would come back at the next start, from a copy, or with an
+engine scoring an old day again. So the days up to the clearing are left out of the catch
+up and of what is taken from a copy, and a day before it is not written again
+(`history::cleared_on`). What is said and practised afterwards is history as before.
+
 Two measures are kept apart: **speech** (weak 2 of 5, by the engine's verdict) and
 **practice** (the engine's rating of a try). Each engine has a history of its own, and so
 has each language: their numbers are on different scales, and a word of one is not a word
@@ -850,7 +857,10 @@ What is the app's own is when and where:
   who never opens the window is told nothing, and nothing is asked for them.
 - **It is said in a sheet on the window** (`alert.rs`, Stage Manager's: the standard
   `NSAlert` begun as a sheet, which runs no modal loop, so the capture service goes on
-  reporting while it waits; with the window gone meanwhile it stands by itself). One
+  reporting while it waits; with the window gone meanwhile it stands by itself). It
+  never brings the app forward: the answer comes from the network when it comes, and an
+  alert that took the keyboard from the app a person is dictating into would have its
+  first button pressed by their next Return. One
   rule gives each button its keys (`alert::keys`): the first answers Return and the
   cancel button Escape; a button that takes something away is never Return's; an alert's
   only button answers both, with Return as its own key and Escape through a monitor of

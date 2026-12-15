@@ -69,7 +69,8 @@ pub fn sync_later(settings: &Settings, done: impl FnOnce(Result<usize, String>) 
 /// the history would come back at the next start.
 pub fn clear(settings: &Settings) -> Result<usize, String> {
     let mut db = open()?;
-    let gone = history::clear(&mut db).map_err(|err| err.to_string())?;
+    let today = sov_core::paths::local_date(sov_core::now_ms());
+    let gone = history::clear(&mut db, &today).map_err(|err| err.to_string())?;
     if settings.history_copy {
         history::remove_copy(&folder()?).map_err(|err| in_words(&err))?;
     }

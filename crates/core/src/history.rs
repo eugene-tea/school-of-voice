@@ -425,6 +425,10 @@ pub fn record_day(db: &mut Db, date: &str, by: Scoring, settings: &Settings) -> 
 /// Keeps a day's speech from the words an engine scored, already read: those of `date`
 /// among `rows` are counted the way the report counts them.
 pub(crate) fn record_words(db: &mut Db, date: &str, by: Scoring, rows: &[WordRow], settings: &Settings) -> Result<()> {
+    // A day from before the history was cleared is not kept again, whoever scores it now.
+    if cleared_on(db)?.is_some_and(|cleared| date < cleared.as_str()) {
+        return Ok(());
+    }
     let tally = report::tally(rows, date, by.language, settings);
     record_speech(db, date, by, &tally.words, tally.counted, tally.accepted, settings.keep_history)?;
     record_rating(db, date, by)
@@ -484,9 +488,13 @@ pub fn hours(db: &Db, by: Scoring, date: &str) -> Result<Vec<HourPoint>> {
 /// took in.
 pub fn catch_up(db: &mut Db, settings: &Settings) -> Result<usize> {
     let mut taken = 0;
+    // What was scored up to the day the history was cleared is what was cleared: its
+    // recordings are still kept for their week, and it is not history again for that.
+    let cleared = cleared_on(db)?;
     for by in Language::ALL.into_iter().flat_map(Scoring::all) {
         let mut dates = db.scored_dates(by)?;
         dates.reverse();
+        dates.retain(|date| cleared.as_deref().is_none_or(|cleared| date.as_str() > cleared));
         for date in dates {
             let known: Option<i64> = db
                 .conn()
@@ -545,13 +553,29 @@ pub fn languages(db: &Db) -> Result<Vec<Language>> {
 /// Forgets the history: every word's days, the days' counts and the averages by sound.
 /// Gives how many rows went. The bookmarks stay: a person put each one there, and takes
 /// each one off.
-pub fn clear(db: &mut Db) -> Result<usize> {
+pub fn clear(db: &mut Db, today: &str) -> Result<usize> {
     let tx = db.conn_mut().transaction()?;
     let mut gone = tx.execute("DELETE FROM word_days", [])?;
     gone += tx.execute("DELETE FROM day_totals", [])?;
     gone += tx.execute("DELETE FROM progress_stats", [])?;
+    // Kept with the clearing: what was cleared would else come back from the recordings
+    // still kept ([`catch_up`]) and from a copy written before ([`merge`]).
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![CLEARED_KEY, today],
+    )?;
     tx.commit()?;
     Ok(gone)
+}
+
+/// Under this key, beside the settings, is the day the history was last cleared.
+const CLEARED_KEY: &str = "history_cleared";
+
+/// The day the history was last cleared, if it ever was. Nothing of that day or of the
+/// days before it comes back into the history: not from the recordings still kept, and
+/// not from a copy.
+pub fn cleared_on(db: &Db) -> Result<Option<String>> {
+    Ok(db.conn().query_row("SELECT value FROM settings WHERE key = ?1", [CLEARED_KEY], |row| row.get(0)).optional()?)
 }
 
 /// A word's day as the copy writes it: `[date, engine, word, said, weak, tries, rating_sum,
@@ -663,6 +687,9 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
             copy.format
         )));
     }
+    // A copy written before the history was cleared, or by another Mac that still has
+    // those days, does not bring them back to this one.
+    let cleared = cleared_on(db)?;
     let tx = db.conn_mut().transaction()?;
     let mut taken = 0;
     {
@@ -697,7 +724,9 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
             if Language::from_id(language).is_none() {
                 continue;
             }
-            let known = |date: &str, engine: &str| day(date).is_some() && Scoring::from_ids(language, engine).is_some();
+            let known = |date: &str, engine: &str| {
+                day(date).is_some() && Scoring::from_ids(language, engine).is_some() && cleared.as_deref().is_none_or(|cleared| date > cleared)
+            };
             for (date, engine, name, said, weak, tries, rating_sum, best, last) in &rows.word_days {
                 // A row with nothing behind it, or with a date that is none, is not history.
                 if said + tries > 0 && known(date, engine) {
@@ -940,7 +969,7 @@ mod tests {
         assert_eq!(languages(&db).unwrap(), [Language::English, Language::German]);
 
         // Clearing takes every language's.
-        clear(&mut db).unwrap();
+        clear(&mut db, "2026-01-01").unwrap();
         assert!(languages(&db).unwrap().is_empty());
         assert!(all_word_days(&db).is_empty() && all_day_totals(&db).is_empty());
     }
@@ -960,7 +989,7 @@ mod tests {
         assert_eq!(load(&db, &Settings::default(), "2026-12-10").unwrap().bookmarks, ["morning"]);
 
         // Clearing the history leaves the bookmarks where the person put them.
-        clear(&mut db).unwrap();
+        clear(&mut db, "2026-01-01").unwrap();
         assert_eq!(bookmarks(&db, ENGLISH).unwrap(), ["morning"]);
     }
 
@@ -1008,7 +1037,7 @@ mod tests {
         let standing = standing(ENGINE, &days, &[], "2026-12-09");
         assert_eq!(standing.word("really").unwrap().practised_days, 1);
 
-        clear(&mut db).unwrap();
+        clear(&mut db, "2026-01-01").unwrap();
         assert!(word_days(&db, ENGINE).unwrap().is_empty());
     }
 
@@ -1102,7 +1131,7 @@ mod tests {
         assert!(bare.languages["en"].day_ratings.is_empty() && bare.languages["en"].bookmarks.is_empty());
 
         // Clearing the history takes it.
-        clear(&mut db).unwrap();
+        clear(&mut db, "2026-01-01").unwrap();
         assert!(all_day_totals(&db).is_empty());
     }
 
@@ -1174,6 +1203,53 @@ mod tests {
     }
 
     #[test]
+    fn a_cleared_history_does_not_come_back_from_what_is_still_kept() {
+        let settings = Settings::default();
+        let folder = tempfile::tempdir().unwrap();
+        let mut db = Db::open_in_memory().unwrap();
+        // A day that was scored, whose recording is still kept for its week, with practice
+        // on it; and a copy of the history as it then was.
+        let clip = rated_clip(&mut db, 9, 15, 0.9, 100);
+        let weak = crate::db::NewWordScore {
+            word: "never".into(),
+            position: 0,
+            segment: 0,
+            score: 0.2,
+            start_ms: 0,
+            end_ms: 300,
+            omitted: false,
+            heard: Some(0.9),
+            in_dictionary: true,
+            stress: None,
+            phones: Vec::new(),
+        };
+        db.save_word_scores(clip, ENGINE, &[weak], 0.9, 1).unwrap();
+        assert_eq!(catch_up(&mut db, &settings).unwrap(), 1);
+        assert!(!all_day_totals(&db).is_empty(), "the day is in the history");
+        record_try(&db, "2026-12-09", ENGINE, "never", 0.74).unwrap();
+        sync(&mut db, folder.path(), 1).unwrap();
+        let before = read_copy(folder.path()).unwrap().unwrap();
+
+        clear(&mut db, "2026-12-09").unwrap();
+        assert_eq!(cleared_on(&db).unwrap().as_deref(), Some("2026-12-09"));
+        // Not at the next start, from the recording.
+        assert_eq!(catch_up(&mut db, &settings).unwrap(), 0);
+        // Not from a copy written before, by this Mac or another.
+        assert_eq!(merge(&mut db, &before).unwrap(), 0);
+        // Nor from an earlier day scored again, by another engine or the same.
+        record_day(&mut db, "2026-12-08", ENGINE, &settings).unwrap();
+        assert!(all_word_days(&db).is_empty() && all_day_totals(&db).is_empty());
+
+        // What is said and practised from then on is history again, a copy's too.
+        record_try(&db, "2026-12-10", ENGINE, "never", 0.80).unwrap();
+        assert_eq!(all_word_days(&db).len(), 1);
+        let other = Db::open_in_memory().unwrap();
+        record_try(&other, "2026-12-11", ENGINE, "right", 0.70).unwrap();
+        record_try(&other, "2026-12-05", ENGINE, "right", 0.60).unwrap();
+        assert_eq!(merge(&mut db, &export(&other, 0).unwrap()).unwrap(), 1, "the day after the clearing, not the one before");
+    }
+
+    #[test]
     fn clearing_forgets_the_history_and_removing_the_copy_keeps_it_from_coming_back() {
         let folder = tempfile::tempdir().unwrap();
         let mut db = Db::open_in_memory().unwrap();
@@ -1182,7 +1258,7 @@ mod tests {
         db.save_sound_progress("2026-12-09", ENGINE, &[("θ".to_owned(), 0.4, 12)]).unwrap();
         sync(&mut db, folder.path(), 1).unwrap();
 
-        assert_eq!(clear(&mut db).unwrap(), 3);
+        assert_eq!(clear(&mut db, "2026-01-01").unwrap(), 3);
         remove_copy(folder.path()).unwrap();
         remove_copy(folder.path()).unwrap();
         assert_eq!(sync(&mut db, folder.path(), 2).unwrap(), 0);

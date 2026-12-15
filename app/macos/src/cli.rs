@@ -931,7 +931,7 @@ fn photograph(mtm: MainThreadMarker, window: &NSWindow, file: &str) -> Outcome {
         .status()
         .map_err(text)?;
     window.orderOut(None);
-    if taken.success() && std::path::Path::new(file).is_file() { Ok(()) } else { Err("the screen could not be photographed".into()) }
+    if taken.success() && std::path::Path::new(file).is_file() { Ok(()) } else { Err("the screen could not be photographed: it may be locked, or recording it is not allowed for this program".into()) }
 }
 
 fn window(args: &[String]) -> Outcome {

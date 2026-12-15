@@ -967,7 +967,7 @@ mod tests {
         assert_eq!((days[0].word.as_str(), days[0].said, days[0].weak), ("think", 2, 2));
 
         // With no history kept, the counts are renewed and no word is added.
-        crate::history::clear(&mut db).unwrap();
+        crate::history::clear(&mut db, "2026-01-01").unwrap();
         save_day(&mut db, &date, FIRST, &Settings { keep_history: false, ..Settings::default() }, 6).unwrap();
         assert_eq!(crate::history::day_totals(&db, FIRST).unwrap().len(), 1);
         assert!(crate::history::word_days(&db, FIRST).unwrap().is_empty());

@@ -421,7 +421,7 @@ mod tests {
         assert_eq!((fx.count("word_days"), fx.count("day_totals")), (3, 3), "kept until the person clears it");
 
         // Clearing is the person's, and takes all of it.
-        crate::history::clear(&mut fx.db).unwrap();
+        crate::history::clear(&mut fx.db, "2026-01-01").unwrap();
         assert_eq!((fx.count("word_days"), fx.count("day_totals"), fx.count("progress_stats")), (0, 0, 0));
     }
 
