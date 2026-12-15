@@ -79,6 +79,11 @@
   .download:hover { background: var(--cover-hover); }
   .meta { color: var(--grey); margin-top: 12px; }
 
+  /* A picture of the app is wider than the column of text, as the mark at the top is. The
+     pictures are of made-up speech (scripts/demo-data.py), by day and by night. */
+  .shot { width: min(94vw, 760px); margin: 4px 0 40px 50%; transform: translateX(-50%); }
+  .shot img { display: block; width: 100%; height: auto; }
+
   h2 { font-size: inherit; font-weight: 400; color: var(--grey); margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
   section { margin-bottom: 40px; }
   dl { margin: 0; }
@@ -172,6 +177,13 @@
     <div class="meta">Free and open source · Signed and notarized · Apple silicon · macOS 14.2 or later</div>
   </div>
 
+  <figure class="shot">
+    <picture>
+      <source srcset="assets/summary-dark.png" media="(prefers-color-scheme: dark)">
+      <img src="assets/summary.png" width="760" height="790" alt="The Summary: a week of speech rated day by day, the words to work on first with how often each came out right, and the same words in the sidebar.">
+    </picture>
+  </figure>
+
   <section>
     <h2>A day with it</h2>
     <dl>
@@ -190,6 +202,13 @@
       <div><dt>Say it</dt><dd>A try is rated out of 100. A fluent voice gets about 90.</dd></div>
     </dl>
   </section>
+
+  <figure class="shot">
+    <picture>
+      <source srcset="assets/word-dark.png" media="(prefers-color-scheme: dark)">
+      <img src="assets/word.png" width="760" height="609" alt="A word's page: the word written out in its sounds with one marked, a chart of how often it came out right day by day, the sentences it was said in, each with a microphone to say it again, and how to make the sound.">
+    </picture>
+  </figure>
 
   <section>
     <h2>Languages</h2>
