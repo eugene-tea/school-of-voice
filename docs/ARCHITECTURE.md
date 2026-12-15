@@ -893,7 +893,10 @@ person who has it off.
 The menu is short: what the app is doing, the three pauses (or **Resume** during one),
 anything that is wrong, **Open School of Voice**, **Settings…**, out of the Dock **About School of Voice**
 (`about.rs`: AppKit's standard panel, with the version, the build number and the commit
-from the bundle's Info.plist, and two links that a click hands to the browser) and
+from the bundle's Info.plist, two links that a click hands to the browser, and
+**Acknowledgements**, which opens the notices of what the app is built from and of the
+engines it installs: `THIRD-PARTY-LICENSES.txt` in the bundle, written by
+`scripts/licenses.py` at each bundle) and
 **Quit**. The pauses show while `pause_in_menu` is set; **Resume** shows during a pause
 whatever is set, so no pause is left without an end. In the Dock the app's own menus show
 too (the app menu, File, Edit, View, Word and Window), and About is there, with **Check

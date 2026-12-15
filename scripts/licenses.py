@@ -66,18 +66,61 @@ def linked(metadata):
 
 
 def terms(package):
-    """The licence files a crate ships, as (name, text), by name."""
+    """The licence files a crate ships, as (name, text), by name. Not only at its top: a
+    crate carries the terms of what it took from elsewhere beside that part (the Unicode
+    tables of `regex-syntax`, in its `src`)."""
     folder = pathlib.Path(package["manifest_path"]).parent
-    files = [file for file in folder.iterdir() if file.is_file() and file.name.upper().startswith(NAMES)]
-    return [(file.name, file.read_text(encoding="utf-8", errors="replace").strip()) for file in sorted(files)]
+    # Under the top, only what is plainly a notice: a source file may be named for copying too.
+    plain = lambda file: file.parent == folder or file.suffix.lower() in ("", ".md", ".txt")
+    files = [file for file in folder.rglob("*") if file.is_file() and file.name.upper().startswith(NAMES) and plain(file)]
+    named = sorted((str(file.relative_to(folder)), file) for file in files)
+    return [(name, file.read_text(encoding="utf-8", errors="replace").strip()) for name, file in named]
 
 
-def notices(packages):
+# What Install downloads, said where the notices are read. None of it is in the app: this
+# is credit, and where each part's own terms are found.
+ENGINES = """The speech engines are not part of School of Voice. When you choose Install, they come
+to your Mac from their own publishers, under their own licences:
+
+  faster-whisper (MIT) and CTranslate2 (MIT), with OpenAI's Whisper model large-v3-turbo
+  (MIT), in the copy converted for faster-whisper.
+  https://github.com/SYSTRAN/faster-whisper
+
+  Pronunciada (its code Apache-2.0). Pronunciada uses the ZIPA phone recognition model by
+  Zhu et al. (CC BY 4.0), in the compressed copy Pronunciada publishes. Its dictionaries
+  keep their own licences: CMUdict for English (Carnegie Mellon University, BSD-style),
+  ipa-dict for German, French and Spanish (MIT), and for Italian, Portuguese and Russian
+  data derived from Wiktionary (Wiktionary contributors, CC BY-SA 4.0).
+  https://github.com/moglearn/Pronunciada
+
+  OpenPronounce (AGPL-3.0-or-later), only when you choose it, with the wav2vec2 model it
+  recognises sounds with (Apache-2.0). It is never built into the app or shipped with it,
+  and runs as a program of its own.
+  https://github.com/OpenPronounce/OpenPronounce
+
+The Python packages each of them depends on are named, with their versions, in the lock
+files of the app's source (scoring/uv.lock, scoring/openpronounce/uv.lock)."""
+
+
+def notices(packages, own):
     out = [
+        "School of Voice",
+        RULE,
+        own.strip(),
+        "",
+        RULE,
+        "",
+        ENGINES,
+        "",
+        RULE,
+        "",
         "School of Voice is built with the open-source software listed here.",
         "Each part is under its own licence, given below with its notices.",
         "",
-        f"{len(packages)} packages:",
+        "  The Rust standard library, (c) The Rust Project Contributors (MIT OR Apache-2.0)",
+        "  https://github.com/rust-lang/rust",
+        "",
+        f"and {len(packages)} packages:",
         "",
     ]
     out += [f"  {package['name']} {package['version']} ({package['license'] or 'see its files'})" for package in packages]
@@ -115,9 +158,10 @@ def main():
             text=True,
         ).stdout
     )
-    text, bare = notices(linked(metadata))
+    packages = linked(metadata)
+    text, bare = notices(packages, (root / "LICENSE").read_text(encoding="utf-8"))
     pathlib.Path(sys.argv[1]).write_text(text, encoding="utf-8")
-    print(f"{sys.argv[1]}: {text.count(RULE) // 2} packages, {len(bare)} by the name of their licence alone")
+    print(f"{sys.argv[1]}: {len(packages)} packages, {len(bare)} by the name of their licence alone")
 
 
 if __name__ == "__main__":

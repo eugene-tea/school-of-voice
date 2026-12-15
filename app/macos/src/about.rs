@@ -71,8 +71,20 @@ fn run(text: &str, link: Option<&str>, color: &NSColor) -> Retained<NSAttributed
     unsafe { NSAttributedString::initWithString_attributes(NSAttributedString::alloc(), &NSString::from_str(text), Some(&attrs)) }
 }
 
-/// The credits: who made it, and "Source code on GitHub". The app opens neither by itself;
-/// a click hands the address to the person's browser.
+/// The notices of the open-source code the app is built from, which `scripts/bundle.sh`
+/// puts into the bundle: the file's name without its ending.
+const NOTICES: &str = "THIRD-PARTY-LICENSES";
+
+/// The address of the notices in this bundle; none in a build that is no bundle.
+fn notices() -> Option<String> {
+    let path = NSBundle::mainBundle().pathForResource_ofType(Some(&NSString::from_str(NOTICES)), Some(&NSString::from_str("txt")))?;
+    NSURL::fileURLWithPath(&path).absoluteString().map(|address| address.to_string())
+}
+
+/// The credits: who made it, "Source code on GitHub", and "Acknowledgements", the notices
+/// of what the app is built from and of the engines it installs. The app opens none of
+/// them by itself; a click hands the address to the person's browser, or the file to the
+/// app that reads text.
 pub fn credits() -> Retained<NSAttributedString> {
     let out = NSMutableAttributedString::new();
     let grey = NSColor::secondaryLabelColor();
@@ -80,6 +92,10 @@ pub fn credits() -> Retained<NSAttributedString> {
     out.appendAttributedString(&run(AUTHOR.0, Some(AUTHOR.1), &grey));
     out.appendAttributedString(&run("\n", None, &grey));
     out.appendAttributedString(&run("Source code on GitHub", Some(REPO_URL), &grey));
+    if let Some(notices) = notices() {
+        out.appendAttributedString(&run(" · ", None, &grey));
+        out.appendAttributedString(&run("Acknowledgements", Some(&notices), &grey));
+    }
     out.into_super()
 }
 

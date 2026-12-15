@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: MIT
+# It imports OpenPronounce (AGPL-3.0-or-later), which is not distributed with School of
+# Voice: a person installs it from the package index. Run together with it, the two are a
+# combination under the AGPL's terms.
 """School of Voice's Python side for its second scoring engine, OpenPronounce.
 
 The same protocol as the first engine's script (one request per line on standard input, one
