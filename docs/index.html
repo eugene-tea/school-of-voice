@@ -1,36 +1,55 @@
 <!doctype html>
 <!-- The info page, served by GitHub Pages from this folder. Static: no scripts, no fonts or
-     images from anywhere else, nothing that counts a visit. Black text on white in one
-     narrow column; the one picture is the app icon's mark set in pronunciation symbols
-     (scripts/page-art.py writes it between its marks below). -->
+     images from anywhere else, nothing that counts a visit. Black text on white (white on
+     black at night) in one
+     narrow column, the app described before the platform it is downloaded for; the one
+     picture is the app icon's mark set in pronunciation symbols (scripts/page-art.py writes
+     it between its marks below). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>School of Voice</title>
-<meta name="description" content="A menu bar app for the Mac that records what you dictate, scores your pronunciation at night on the Mac itself, and shows which words to practise. Free and open source.">
-<meta name="color-scheme" content="light">
+<meta name="description" content="Records what you dictate, scores your pronunciation overnight on your own computer, and shows which words to practise. Free and open source.">
+<meta name="color-scheme" content="light dark">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://eugene-tea.github.io/school-of-voice/">
 <meta property="og:site_name" content="School of Voice">
 <meta property="og:title" content="School of Voice">
-<meta property="og:description" content="Records what you dictate, scores your pronunciation at night on the Mac itself, and shows which words to practise.">
+<meta property="og:description" content="Records what you dictate, scores your pronunciation overnight on your own computer, and shows which words to practise.">
 <style>
   :root {
+    --bg: #fff;
     --text: #000;
     --grey: #6b6b6b;
     --line: #e4e4e4;
-    /* Apple's system yellow, the app's accent: the page's one colour, on its one button. */
-    --gold: #ffcc00;
-    --gold-hover: #f5c000;
+    --faint: #bdbdbd;
+    /* The page's one colour, on its one button: the cover of the app icon, as the icon has
+       it in the light appearance and, below, in the dark one (app/macos/src/icon.rs). */
+    --cover: #962438;
+    --cover-hover: #a82a40;
+    --cover-edge: transparent;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #000;
+      --text: #fff;
+      --grey: #9a9a9a;
+      --line: #2b2b2b;
+      --faint: #5c5c5c;
+      --cover: #42121c;
+      --cover-hover: #521724;
+      /* The dark cover is near the page's black: a hairline keeps the button's shape. */
+      --cover-edge: rgba(255, 255, 255, 0.22);
+    }
   }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
   body {
-    margin: 0; background: #fff; color: var(--text);
+    margin: 0; background: var(--bg); color: var(--text);
     font: 13px/1.5 "Helvetica Neue", Helvetica, Arimo, Arial, sans-serif;
   }
-  a { color: inherit; text-decoration: underline; text-decoration-color: #bdbdbd; text-underline-offset: 3px; }
+  a { color: inherit; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
   a:hover { text-decoration-color: currentColor; }
   a:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
 
@@ -51,11 +70,12 @@
 
   .get { margin: 30px 0 44px; }
   .download {
-    display: inline-block; background: var(--gold); color: #1d1d1f; text-decoration: none;
+    display: inline-block; background: var(--cover); color: #fff; text-decoration: none;
     font-size: 15px; font-weight: 500; text-align: center;
     padding: 10px 24px; border-radius: 980px; min-width: 180px;
+    box-shadow: inset 0 0 0 1px var(--cover-edge);
   }
-  .download:hover { background: var(--gold-hover); }
+  .download:hover { background: var(--cover-hover); }
   .meta { color: var(--grey); margin-top: 12px; }
 
   h2 { font-size: inherit; font-weight: 400; color: var(--grey); margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
@@ -64,7 +84,7 @@
   dl div { display: grid; grid-template-columns: 96px 1fr; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
   dt { margin: 0; }
   dd { margin: 0; color: var(--grey); }
-  .sound { font-family: ui-monospace, Menlo, "DejaVu Sans Mono", Consolas, monospace; font-size: 12px; }
+  .sound { font-family: ui-monospace, Menlo, "DejaVu Sans Mono", Consolas, monospace; font-size: 12px; white-space: nowrap; }
 
   footer { color: var(--grey); padding: 8px 0 64px; }
   footer a { text-decoration: none; margin-right: 16px; }
@@ -125,29 +145,29 @@
     </nav>
   </div>
 
-  <p class="lead">A pronunciation coach for the speech you already do on your Mac.</p>
+  <p class="lead">A pronunciation coach for the speech you already do at your computer.</p>
 
-  <p>School of Voice is a menu bar app. During the day it keeps a recording of what you
-  dictate, and of your own side of meetings while you wear headphones. At night it writes
-  down what you said and scores how each word and each sound came out. In the morning its
-  window lists the words to work on.</p>
+  <p>School of Voice listens while you dictate. During the day it keeps a recording of what
+  you say to your computer, and of your own side of meetings while you wear headphones. At
+  night it writes down what you said and scores how each word and each sound came out. In
+  the morning it lists the words to work on.</p>
 
   <p>Each word has a page set like a dictionary entry: its sounds, how to make the one that
   came out weak, and the sentences you said it in. You can hear your own recording beside
-  the Mac’s voice, press the microphone, say the word again and get a rating at once.</p>
+  a model voice, press the microphone, say the word again and get a rating at once.</p>
 
   <p>A chart for each word shows, day by day, how often it came out right in your speech,
   and the days you practised it.</p>
 
-  <p>The app stays quiet while you work. It shows, plays and asks nothing during the day.</p>
+  <p>It stays quiet while you work. It shows, plays and asks nothing during the day.</p>
 
-  <p>Everything runs on the Mac. The transcriber and the scoring engines are open models
-  that you install from the app, and recordings are deleted after a week. The app goes
-  online for those downloads and for a daily check for a new version, which Settings
+  <p>Everything runs on your own computer. The transcriber and the scoring engines are open
+  models that you install from the app, and recordings are deleted after a week. The app
+  goes online for those downloads and for a daily check for a new version, which Settings
   turns off.</p>
 
   <div class="get" id="get">
-    <a class="download" href="https://github.com/eugene-tea/school-of-voice/releases/latest/download/School-of-Voice.dmg">Download</a>
+    <a class="download" href="https://github.com/eugene-tea/school-of-voice/releases/latest/download/School-of-Voice.dmg">Download for Mac</a>
     <div class="meta">Free and open source · Signed and notarized · Apple silicon · macOS 14.2 or later</div>
   </div>
 
@@ -165,7 +185,7 @@
     <h2>A word’s page</h2>
     <dl>
       <div><dt>Sounds</dt><dd>A word is written out in its sounds, <span class="sound">think /θ ɪ ŋ k/</span>, with the one to work on marked and how to make it: put the tip of your tongue lightly between your teeth and blow air over it.</dd></div>
-      <div><dt>Hear</dt><dd>The Mac’s voice says the word. Your own recording plays beside it.</dd></div>
+      <div><dt>Hear</dt><dd>A model voice says the word. Your own recording plays beside it.</dd></div>
       <div><dt>Say it</dt><dd>A try is rated out of 100. A fluent voice gets about 90.</dd></div>
     </dl>
   </section>
@@ -179,9 +199,9 @@
   </section>
 
   <section>
-    <h2>What it needs</h2>
+    <h2>On the Mac</h2>
     <dl>
-      <div><dt>A Mac</dt><dd>Apple silicon, macOS 14.2 or later.</dd></div>
+      <div><dt>Where</dt><dd>In the menu bar, with a window you open when you want the report. Apple silicon, macOS 14.2 or later.</dd></div>
       <div><dt>Disk</dt><dd>About 1.9 GB for the transcriber and the first engine, installed from the app.</dd></div>
       <div><dt>uv</dt><dd>The engine install uses <a href="https://docs.astral.sh/uv/">uv</a>, which has to be on the Mac.</dd></div>
       <div><dt>A microphone</dt><dd>And something you dictate with. The app records beside it and never opens the microphone by itself.</dd></div>
