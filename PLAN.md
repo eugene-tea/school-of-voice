@@ -41,7 +41,7 @@ the first four real clips. None of it has been heard by a person yet.
       accessibility: choosing a word, back, the earlier day, the longer list of words (a switch since removed),
       larger text, a search typed and its results, the bookmark put on from the menu,
       Practice with no engine installed, the About panel and the Settings window all did
-      what they should. Still not done by anyone: the day's chooser opened by hand, the
+      what they should. Still not done by anyone: the
       window's widest and narrowest, the light appearance on screen (seen as pictures
       only), a best try kept and played, Hear It and Hear Yourself by ear from the new
       menu commands.
@@ -213,13 +213,13 @@ the first four real clips. None of it has been heard by a person yet.
       each app, a person's choices before the built-in lists, and a note of each app that
       had the microphone and was not recorded. To build: an Apps pane in Settings that
       lists the apps on this Mac with their role, as System Settings lists apps under
-      Privacy, with a way to add one; the day's page saying which apps the speech came
+      Privacy, with a way to add one; the Summary's Day saying which apps the speech came
       from and which had the microphone unrecorded, with the choice there (asking whether
       the person dictates in it or talks with others, which decides headphones only); and
       the setup before the first report naming an unrecorded app.
 - [ ] **One way to show a word.** The Summary's row (the word, the arrow from the stretch
-      before, how often right, the practice dot) on the day's page and the Bookmarks too,
-      and the day's page as the Summary's layout for one day: its rating, the chart by the
+      before, how often right, the practice mark) on the Summary's Day and the Bookmarks too,
+      and a day as the Summary's layout for one day: its rating, the chart by the
       hour, the words against the week before.
 - [ ] **The languages other than English, with people who learn them.** Spanish, French,
       German, Italian, Portuguese and Russian were checked with the Mac's voices alone:

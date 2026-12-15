@@ -222,7 +222,9 @@ While recording, the service wakes ten times a second, takes what the device has
 `f32` at the device's rate, through a lock-free ring from the audio thread) and resamples it
 to 16 kHz. When the verdict stops being "record" it closes the device at once (so a
 Bluetooth headset goes back to its better sound), finds the speech, cuts the silence around
-and inside it, writes an Opus file and adds a row to `clips`. A recording with no speech, or
+and inside it, writes an Opus file and adds a row to `clips`. The log says why the recording
+ended (nobody has the microphone, an app that is never recorded, a meeting with the sound
+on speakers) and how many apps had the microphone then, and names none of them. A recording with no speech, or
 less than the minimum, is dropped. A recording longer than five minutes is cut into clips of
 that length at the most. The microphone is opened again for the next clip, and what is
 said meanwhile is lost, so in its last fifteen seconds a clip is cut early at a pause:
@@ -401,7 +403,7 @@ process runs at the priority macOS gives work nobody waits for.
   each clip, and before any engine process is started, the run waits for as long as the
   capture's status is a recording or a meeting; the clip in hand is finished. It is woken
   by the status, not by a timer. A blocked app that has the microphone does not hold the
-  run: a browser tab can have it all day. **Score Today's Clips** tells a waiting run to
+  run: a browser tab can have it all day. **Score Now** tells a waiting run to
   go on.
 - **Quitting ends the engine processes of a run** (`engines::end_runs`): one in the middle
   of a five-minute clip would otherwise work on for minutes with nobody to answer to. Its
@@ -428,10 +430,18 @@ down by chance. The report's work is to keep the list short and in the right ord
   sound said ten times or more gets a level of its own, and a word takes the level of the
   sound that troubles it: "think" said badly once belongs to the th habit, not to chance.
 - **The window.** The evidence is the week up to the day, however much longer a person keeps
-  things: the levels are counts over a week. The list is of one day: the words that came
-  out weak on it, the ones weak most often in that week first, and of two as often weak
-  the one said less. The level is kept with each word and each sound and orders the
-  sounds; the window's list of words shows the count and not the level.
+  things: the levels are counts over a week. A report puts forward either the words that
+  came out weak on its day (`Focus::Day`, what the Summary lists for a day) or every word
+  that came out weak in the week (`Focus::Week`, `report::load_week`: the sidebar's list).
+- **The order.** An engine marks some of every speaker's words down by chance, so a word
+  said often collects weak marks by being said. The words are ranked by the weak times
+  that are their own (`report::beyond_usual`: the weak times, less what the person's usual
+  rate over all the week's counted words gives a word said as often), the most first
+  (`most_to_work_on`), and the first twenty are put forward (`TOP_WORDS`). Those are then
+  set out by the share that came out right, the lowest first (`worst_first`): the list is
+  read beside each word's share, and an order that number does not explain reads as no
+  order. The level is kept with each word and each sound and orders the sounds; the
+  window's list of words shows the share and not the level.
 
 The report is worked out from the stored words each time it is shown, so a word added to
 the leave-out list is gone from it at once.
@@ -488,7 +498,7 @@ progress --json`): every day from the first kept to today as a point (the day's 
 and its rating), and each word with its days, how often it was said and came out weak, and
 the days it was practised on. `trend::words` makes of it the words of a stretch against the
 stretch before. Practice is kept as what was done (a word's row of a day has the tries and
-their ratings) and shown as that: a dot on the day. Nothing is worked out from it, no stage
+their ratings) and shown as that: a mark on the day. Nothing is worked out from it, no stage
 of a word, no goal of a day and no run of days: a word said well for the microphone is not
 yet a word said well, and a count of tries rewards trying.
 
@@ -509,43 +519,54 @@ back at the next start.
 ## The report window (`report_window.rs`, `report_model.rs`)
 
 In the manner of the Dictionary app: a sidebar, a page beside it, and a toolbar with back
-and forward before the title and, at the trailing edge, the size of the text and a search.
+and forward before the title and a search at the trailing edge.
 
-- **The sidebar** starts with three anchors, each with a symbol and in the system's face:
-  the summary, the bookmarks and the day, named by its date and last, so that it heads
-  the words and sounds under it, which are that day's. They stay in sight while
+- **The sidebar** starts with two anchors, each with a symbol and in the system's face:
+  the summary and the bookmarks. They stay in sight while
   the rest scrolls: the list is one (`rows`), shown in two tables, the anchors' and the
   one in the scroll view, with one selection between them and the arrow keys crossing
   from one to the other. The anchors' table is left to size itself, as the one in the
   scroll view is, inside a view the layout holds in place: a table held to a height by a
-  constraint takes its own height back at every step of a resize, and its rows jump. The
-  day's row carries the chooser of the day (a pull-down whose
-  face is two chevrons), next to the words it chooses among. Under them: the day's words,
-  the ones weak most often first (`report::build` orders them as `trend::words` orders
-  the Summary's), a button that lengthens the list to 20 or shortens it to 10 when there
-  are more than 10, and the sounds that are habits. Words, sounds and sentences are the
-  person's own speech and are set in the page's serif face. A word of the day has, small
-  at its trailing edge, how often it came out right in the week up to the day, a dot
-  after it if it was practised in that week, and its bookmark before the number. Rows are 28
-  points high with small grey headings, as in Mail and the Finder at the system's medium
-  sidebar size.
-- **The sidebar's foot** (`report_model::footer`) stays under the list. It is empty when
-  there is nothing to do. While clips wait it is one button that says how many and scores
-  them now (**Score Today's 12 Clips** when all of them are today's); while what the
+  constraint takes its own height back at every step of a resize, and its rows jump.
+  Under them: the words to work on, twenty at most, in the report's order, and the sounds
+  that are habits. Both are of the week up to the newest day scored (`report::load_week`),
+  whatever stretch the Summary is on: the list is what to work from, and it moves a day's
+  worth at a time and not with the page looked at. A heading says under the pointer which
+  days its rows are of (`report_model::heading_tip`). Words, sounds and sentences are the
+  person's own speech and are set in the page's serif face. A word has, small
+  at its trailing edge, how often it came out right in that week, a small microphone
+  after it if it was practised in that week (`parts::practised_mark`: the symbol of the
+  button a try is made with), and its bookmark before the number. Rows are as high as the
+  system makes a sidebar's (`NSTableViewRowSizeStyle::Default`), with small grey headings,
+  as in Mail and the Finder.
+- **The sidebar's foot** (`report_model::footer`) stays under the list, under a hairline
+  that runs from edge to edge. It is empty when
+  there is nothing to do. While clips wait it is a line that counts them (**12 clips to
+  score**) with **Score Now** beside it; a line too long to stand beside its button
+  (`FOOT_BESIDE`) has the button under it. While what the
   engine chosen needs is not installed it is a line that says so and **Install**; while
   either runs it names the step or the clip in hand.
 - **A search** puts what it found in the list's place (`search.rs`): the words scored that
   hold what was typed (the word itself first, then those that begin with it, then the most
   said), and the sentences of the transcripts that hold the phrase, the newest first. A
   word found is looked up in everything still kept (`report::find_word`), so it has a page
-  whether or not it was ever weak. Nothing older than the retention exists to be found.
+  whether or not it was ever weak. A sentence stands in its narrow row from the word
+  before the one that holds what was typed (`report_model::found_excerpt`), with the whole
+  of it under the pointer; its page says the app and the time once, under the title,
+  since the sentence and the ones around it are of one recording. Nothing older than the
+  retention exists to be found.
 - **Back and forward** go along the places visited (`report_model::Trail`). A place is the
   day, the search and what was chosen, by what it holds and not by its row, so that it is
   found again after the list changed.
-- **The size of the text** is a setting in steps of a tenth; it scales what is read on the
-  page and leaves the sidebar, the charts and the labels alone.
+- **The size of the text** is a setting in steps of a tenth, changed from the View menu
+  (⌘+ and ⌘-) and not from the toolbar, as in Safari and Mail; it scales what is read on
+  the page and leaves the sidebar, the charts and the labels alone. macOS gives an app no
+  text size of the system's to follow, so the app keeps its own.
 - **The window is no wider** than the widest sidebar and the page's column (680 points of
   text): beyond that there would be nothing to show but white. It does not go full screen.
+  Within that the page's column is as wide as the page (`Column::add_wide`), and a row of
+  a list of words keeps to 680 points (`Column::add_within`), so that a word and its
+  number stay together beside a narrow sidebar.
 - **A bookmark** (`history::set_bookmark`) is put on from a word's page.
 - **The bookmarks** are a page of their own (`history::marked`,
   `report_model::bookmarks_page`): a glossary under first letters, three words to a line,
@@ -559,30 +580,29 @@ and forward before the title and, at the trailing edge, the size of the text and
 The window is AppKit's split view controller with a sidebar item, so the sidebar's
 material, its full height under the title bar and the line beside it are the system's in
 every appearance; the list is a table in the source-list style. The title has a subtitle
-that counts the words to work on and names the engine. The page is set as a dictionary sets
+that counts the week's weak words and says which engine scored them ("12 weak words ·
+scored by Pronunciada": an engine's name alone says nothing to someone new). The page is set as a dictionary sets
 an entry: the system's serif face for what is read (the headword heavy, its sounds grey
 beside it, a person's own sentences in italics), the plain face for labels, a hairline
 under each label, and a column no wider than reads well. A word's page has its sounds with
 the one to work on marked, how that sound is made, and the sentences it was said in.
 
-- **A day's page** is the Summary's layout for one day (`report_window::day_page`): the
-  same chart of speech, by the hour, with no choice of how much time and with arrows
-  that go to the day before and after among the days that have a page (the chooser in
-  the sidebar, the menu's Earlier Day and these arrows move one day, `State::day_chosen`).
-  Its rows of words are the report's (`trend::day_words`): the words that came out weak
-  on the day, in the report's order and counted over the report's week of evidence, held
-  against the week before. The sidebar lists the first twenty of the same list, so a
-  word has one place and one number on a day, wherever it is listed; a second ranking
-  by the day alone stood beside the sidebar's once and read as a mistake. Under the
+- **A day** is the Summary on its Day: the chart of speech by the hour, for the day the
+  stretch ends with. Its rows of words are that day's report's
+  (`report_window::day_words_of`, `trend::day_words`): the words that came out weak
+  on the day, counted over the report's week of evidence and held
+  against the week before, set out as the Summary's other lists are. The report is read
+  from the scored words while they are kept, so a day lists its words without a history.
+  Under the
   words come the apps the speech came from (`Db::sources`, a table of icon, name, time
   and clips) and the apps that had the microphone and were not recorded, with the
-  choice. The Summary has the apps of its stretch too, read from the clips: which app a
+  choice (`unrecorded_of`). Every stretch has its apps, read from the clips: which app a
   person spoke in is no part of the history, so a stretch longer than the recordings
   says from which day its apps are (`report_model::sources_note`).
 - **A place with nothing in it** (`report_model::Empty`) is a symbol, a title and a
-  sentence in the middle of the page, alone. The day's page of someone with no report in
-  any language adds what has to be in place for one (`report_model::Setup`, from
-  `nothing_scored_page`): the language, the microphone, the engines, opening at login and a first recording,
+  sentence in the middle of the page, alone. The Summary of someone with nothing scored
+  in any language is what has to be in place for a first report (`report_model::Setup`, from
+  `nothing_scored_page`; `report_window::setup_page`): the language, the microphone, the engines, opening at login and a first recording,
   each with its state and one control. While that page is shown the foot of the sidebar
   says nothing, since the page has the same words and buttons; what went wrong is still
   said there. The window opens by itself at a start of the app while that setup is not
@@ -598,9 +618,10 @@ the one to work on marked, how that sound is made, and the sentences it was said
   sound is 20 to 40 ms and cannot be recognised alone. The two stand by the word because
   hearing one against the other is the word's own business, and not a step of practice.
 - **Everything of the person's own is played at the level of the Mac's voice**
-  (`audio/level.rs`): the speech in it is brought to -20 dBFS, by 20 dB at most, and peaks
+  (`audio/level.rs`): the speech in it is brought to -16 dBFS, where the system's voice was
+  measured, by 26 dB at most, and peaks
   are rounded off. A microphone set for a dictation tool gave clips 5 to 10 dB under the
-  voice. Only what is played is changed, never the clip.
+  voice, and a headset's as low as -42 dBFS. Only what is played is changed, never the clip.
 - **Say it** lists what can be said of the word, each line with a microphone: the word
   alone, then each sentence it was said in. A try (`practice.rs`) records the line, ends
   when it is over, and has it scored at once by an engine process that lives as long as
@@ -619,7 +640,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
 - **A try at a sentence is practice and nothing else.** Reading one's own words back is
   easier than saying them in the middle of something, so the try counts for nothing in
   speech. With a history kept, the day becomes one the word was practised on
-  (`history::note_practice`), which is the dot under it; no rating is kept of it, since
+  (`history::note_practice`), which is the microphone under it; no rating is kept of it, since
   the engine's rating is of the line, and nothing of the line is written anywhere.
 - **A try shows the engine's rating, and has three grades.** The night asks whether a
   listener would take a word at all (a verdict of 0.5), which keeps the morning's list
@@ -639,15 +660,22 @@ the one to work on marked, how that sound is made, and the sentences it was said
   as in the same one, and the name of a sound alone is no direction.
 - **A result opens under its line**, on a plate of its own, and the lines under it move
   down for it: it belongs to the line, and a place kept empty for it under every line
-  would be most of the page. The last try stays there, dimmed, while the next one is
+  would be most of the page. The plate begins with the speaking figure that plays the try
+  back, at the left, under the microphone that was just pressed. The last try stays there,
+  dimmed, while the next one is
   said, with "Listening…" and then "Scoring…" over it.
 - **One symbol for each thing done, wherever it stands** (`parts::Round`): the
   loudspeaker is the Mac's voice, the speaking figure the person's own recording (two plays
   side by side would not say whose voice each is), the microphone a
   try. Beside the headword and at the end of every line stand the speaker and then the
   figure; a line's speaker says what a try of the line is asked to say
-  (`report_model::model_says`). The microphones are filled, in the accent colour, and what
-  there is to hear is a bare symbol in grey, a size down: saying is what the list is for. While one
+  (`report_model::model_says`). Each is a round push button of one size with its symbol
+  in it (`parts::round_button`), so they stand in columns down the lines. The microphones
+  have the accent colour and what there is to hear a push button's plain grey: saying is
+  what the list is for. A button that started a sound shows a stop until the sound ends
+  and stops it (`report_window::playing_from`); the Mac's voice counts as sounding from
+  the moment it is asked, since its synthesizer says it is not speaking until it has
+  begun (`sound::Player::is_busy`). While one
   microphone is open the others wait.
 - **No glass in a page.** Glass is the system's for what floats over a page: the toolbar
   and the sidebar. A button set in a page, or on the sidebar, which is glass itself, is a
@@ -658,7 +686,11 @@ the one to work on marked, how that sound is made, and the sentences it was said
   to the stretch before and after, the stretch's rating set large, and bars on one scale
   whatever the stretch (forty points under a fluent voice to 100), coloured by
   `ScorerKind::grade` from the system's red through orange and yellow to its green, with a
-  dashed line at a fluent voice. The span is a setting; a stretch opens ending with the
+  dashed line at a fluent voice. The window opens on the span that holds what has come
+  since it was last opened (`trend::span_since` over `Settings::last_look`: the day up to
+  a day later, the week up to seven, the month up to thirty-one, else the year), so
+  someone who looks every morning opens on the day and someone back after a week on the
+  week. A stretch opens ending with the
   newest day that has a rating, since today's speech is rated tonight, and is called by
   its first and last day unless it is a month or a year of the calendar. A bar with a rating
   is the way into the stretch it stands for (`trend::inside`: a month of a year, the week
@@ -666,8 +698,10 @@ the one to work on marked, how that sound is made, and the sentences it was said
   (`chart::slot_at`), and the pointer is a hand over it. It does what the choice of span
   and the steps to the period do, which is how the keyboard and VoiceOver get there. Then the words of the
   same stretch (`trend::words`, worded by `report_model::words_part`): every word of the
-  history said in it, by the times it came out weak or by how far it moved, 20 and then
-  20 more. A row is the word, a dot if it was practised in the stretch, an arrow
+  history said in it, by what it cost (the report's ranking, with the stretch's own usual
+  rate) or by how far it moved, 20 and then
+  20 more; ranked by cost, the words shown are set out by the share that came out right,
+  the lowest first. A row is the word, a small microphone if it was practised in the stretch, an arrow
   (`chart::MoveView`) from the share that came out right in the stretch before to the
   share in this one, and that share as a number. The word is a button, for the keyboard
   and VoiceOver; the row around it (`report_window/row.rs`) takes a click anywhere and
@@ -678,17 +712,26 @@ the one to work on marked, how that sound is made, and the sentences it was said
   bookmarks stays under Bookmarks.
 - **A word's page** opens with its history (`Page::history`, under its name): a chart of
   its last 30 days with a slot for every day up to today, a bar where the word was said,
-  as high as the share of the times it came out right (`WordDay::right`), and a dot under
-  each day it was practised on. Then what there is to say of it, and last how the sound to
+  as high as the share of the times it came out right (`WordDay::right`) on a scale
+  written in percent, and a small microphone under
+  each day it was practised on. While the days are twelve or fewer each bar has its
+  count over it and its date under it. Then what there is to say of it, and last how the sound to
   work on is made, which is read once. A word of the history with nothing kept of its
   speech has its name, the chart and the word alone to say.
 - **A chart** (`chart.rs`) is a view that draws plain data: a bar for each day that has a
-  value, and a dot under each day that is marked. It reads without colour: the scale's two
+  value, and a small microphone under each day that is marked. It reads without colour: the scale's two
   ends and the level to reach (dashed) are written as numbers, and VoiceOver gets the
-  chart as a sentence. It is drawn in system colours, so light and dark are AppKit's. A
-  chart names some of its slots (the days of a week) and may colour each bar by its
+  chart as a sentence. A chart of shares has a percent sign on its scale (`Chart::share`):
+  a rating is a number on a scale nobody reaches the top of, a share of 100% is seven
+  times of seven, and the two are not to be taken for one another. It is drawn in system colours, so light and dark are AppKit's. A
+  chart names some of its slots (the days of a week), from the newest back, leaving out
+  a name that would run into the one after it, and may colour each bar by its
   value; a chart of up to twelve bars has each value written over its bar, so the colour
   only repeats a number.
+- **A sound's page** lists the words the sound came out weak in as the bookmarks list
+  theirs: each a button that opens the word's page, with how often the word came out
+  right in the week. A word opened from it is shown with the list still on the sound
+  (`Target::OfSound`).
 
 What the window says is decided in `report_model.rs`, as plain data, and tested there; the
 window lays it out. `school-of-voice window` draws it into a PNG without showing it.
@@ -699,17 +742,26 @@ In the shape of a Mac app's Settings: a toolbar of panes, one shown at a time, t
 titled after it and as tall as it. A pane is a column of rows: a title, a grey line that
 says what the setting does, and a standard control at the trailing edge.
 
-- **General:** the days recordings are kept, a button that shows their folder in the
-  Finder, the time of the nightly run, the scoring engine, whether the app opens at login,
-  whether it is in the Dock, and whether the menu offers to pause. While what the engine chosen needs is not
+A pane is one evenly spaced list, or two under small grey headings (`Form::heading`): a
+wider gap that no heading names reads as a slip.
+
+- **General:** how the app itself behaves. Whether it opens at login, whether it is in
+  the Dock, whether the menu offers to pause, whether opening the window asks for a newer
+  version, and the version with **Check Now**, which asks at once: the one way to ask with
+  the switch off, or with no Dock icon, where the app has no menu of its own.
+- **Recording:** what is recorded. The microphone, whether a person's own
+  side of meetings is recorded, whether where the sound goes now counts as headphones, and
+  a line that says what would happen to a meeting held now.
+- **Apps:** in which apps, each with its switch.
+- **Scoring:** how speech is judged. The language, the scoring engine, and the time of
+  the nightly run. While what the engine chosen needs is not
   installed, a row under it says so and has an Install button; during the install the row
   names each step beside a spinner, and a failure is shown there with its reason. The app
   runs the install (`engines::install_missing`, one at a time whoever asks) and the window
   only shows it.
-- **Audio:** everything about sound in one place. The microphone, whether a person's own
-  side of meetings is recorded, whether where the sound goes now counts as headphones, and
-  a line that says what would happen to a meeting held now.
-- **Progress:** whether a history of words is kept, whether a copy of it
+- **Storage:** what is kept and for how long. Under **Recordings**, the days they are
+  kept and a button that shows their folder in the Finder; under **History**, whether a
+  history of words is kept, whether a copy of it
   goes to iCloud Drive (the row says where the file is, or that iCloud Drive is off, or in
   red why the last copy failed), and a button that clears the history after asking.
 
@@ -750,8 +802,8 @@ window into a PNG without showing it.
   button was pressed; the window posts it as an announcement. Nothing is announced while a
   try is being recorded, since the microphone would hear it.
 - **The keyboard.** What the report window does most, a menu entry does too
-  (`report_window::Command`: search, back and forward, the days, the length of the list,
-  the size of the text, Hear It, Practice, the bookmark), and the entry is offered only
+  (`report_window::Command`: search, back and forward, the Summary's earlier and later
+  stretch, the size of the text, Hear It, Practice, the bookmark), and the entry is offered only
   while the window can do it (`report_window::offer`, through the menu target's
   `validateMenuItem:`). The other buttons are standard controls, reached with Full
   Keyboard Access.
@@ -786,8 +838,9 @@ What is the app's own is when and where:
 
 - **GitHub is asked when the window is opened**, if the person has **Check for updates**
   on, nothing is known yet and a day has passed since the last answer (`updates::asks`;
-  the time is in `.update-checked` in the data folder). The menu's
-  **Check for Updates…** opens the window and asks at once. There is no timer: someone
+  the time is in `.update-checked` in the data folder). **Check for Updates…** in the
+  app's own menu and **Check Now** in Settings open the window and ask at once; the menu
+  bar item's menu keeps to what is used day to day and has neither. There is no timer: someone
   who never opens the window is told nothing, and nothing is asked for them.
 - **It is said in a sheet on the window** (`alert.rs`, Stage Manager's: the standard
   `NSAlert` begun as a sheet, which runs no modal loop, so the capture service goes on
@@ -800,7 +853,7 @@ What is the app's own is when and where:
   one in a folder it may not write, or a build that is not the developer's), **Later**,
   which is also Escape and the window closing, and **Skip This Version**
   (`.update-skipped`: the window's own asking then says nothing of that version or an
-  older one; the menu's still does). Any answer is the day's. Nothing newer, and no
+  older one; asking by hand still does). Any answer is the day's. Nothing newer, and no
   answer from GitHub, are said only to someone who asked. What goes on meanwhile, the
   download and the wait for a recording to end, is a line at the foot of the sidebar
   (`updates::line`).
@@ -832,13 +885,13 @@ menus show. The bundle stays `LSUIElement`, so nothing flashes in the Dock at la
 person who has it off.
 
 The menu is short: what the app is doing, the three pauses (or **Resume** during one),
-anything that is wrong, **Open School of Voice**, **Settings…**, **About School of Voice**
+anything that is wrong, **Open School of Voice**, **Settings…**, out of the Dock **About School of Voice**
 (`about.rs`: AppKit's standard panel, with the version, the build number and the commit
 from the bundle's Info.plist, and two links that a click hands to the browser) and
 **Quit**. The pauses show while `pause_in_menu` is set; **Resume** shows during a pause
 whatever is set, so no pause is left without an end. In the Dock the app's own menus show
-too (the app menu, File, Edit, View, Word and Window), and About is there and not in the
-item's menu. Which entries show is `status_item::items`, a function of the state.
+too (the app menu, File, Edit, View, Word and Window), and About is there, with **Check
+for Updates…**, and not in the item's menu. Which entries show is `status_item::items`, a function of the state.
 
 Four forms in one box, each the ring of the app icon's θ, told apart by the shape inside
 it: three level bars while waiting, a dot while recording, the two bars of a pause button

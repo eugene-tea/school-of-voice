@@ -23,9 +23,9 @@ practice.
   report window with playback and practice, two scoring engines to choose between, a
   history of each word with charts, bookmarks, search, the Settings
   window, a Dock icon if you want one, and the purge after a week.
-- **Not yet:** launch at login, a first-launch setup, and choosing in Settings which apps
-  are recorded. [PLAN.md](PLAN.md) has the order, and what has not been checked by a person
-  yet.
+- **Not yet:** recording a meeting held on speakers, and an install of the engines that
+  needs nothing else on the Mac (today uv has to be there). [PLAN.md](PLAN.md) has the
+  order, and what has not been checked by a person yet.
 
 ## Install
 
@@ -47,49 +47,53 @@ while you are being recorded waits for the recording to end. Every version is al
 
 ## The report
 
-**Open School of Voice** in the menu (or opening the app again) shows the day in the manner
+**Open School of Voice** in the menu (or opening the app again) shows the report in the manner
 of the Dictionary app: a sidebar of words, and a word's page beside it set like a dictionary entry.
 
-The sidebar starts with three rows that stay in sight while the list under them scrolls:
-**Summary** (where you stand over the weeks), **Bookmarks** and the day (Today, Yesterday,
-or its date). The chevrons on the day's row choose another day, as the arrows on the
-day's page do. Under the day is what is that day's: its
-words, the twenty weak most often, and the sounds that are habits. Beside each word is how often it came out right in the week up
-to that day, and a dot after it if you practised it in that week. While clips wait to be scored, a button at the foot of
-the sidebar scores them now (**Score Today's 12 Clips**), without waiting for the night.
+The sidebar starts with two rows that stay in sight while the list under them scrolls:
+**Summary** (where you stand, by the day, the week, the month or the year) and
+**Bookmarks**. Under them are the **words to work on**, twenty at most, and the **sounds**
+that are habits. Both are of the seven days up to the newest day scored, whatever stretch
+the Summary is on, and each heading says which days those are under the pointer. Beside
+each word is how often it came out right in those days, and a small microphone after it if
+you practised it in them. While clips wait to be scored, the foot of the sidebar counts
+them (**12 clips to score**) beside **Score Now**, which scores them without waiting for
+the night.
 
-The day's page shows the day as the Summary shows a week: its score by the hour, with
-arrows to the day before and the day after, then the words that came out weak on it (the
-sidebar's list, whole, in the same order and with the same numbers), and the apps you spoke
-in, each with how long and in how many clips. The Summary lists the apps of its week, month
-or year too, as far back as the recordings are kept: which app you spoke in is not kept
-longer than they are.
+The window opens on the Summary, on what has come since you last looked: the day if that
+was today or yesterday, the week after up to a week away, then the month, then the year.
+Its **Day** shows one day: the score by the hour, the words that came out weak on that
+day, each counted over the week up to it, the apps you spoke in, each with how long and in
+how many clips, and the apps that had the microphone and were not recorded. The week, the
+month and the year list their apps too, as far back as the recordings are kept: which app
+you spoke in is not kept longer than they are.
 
-The toolbar has **back and forward** along the pages you visited, **smaller and larger
-text**, and **search**: type a word or a phrase to find it among the words scored and in
-what was written down of your speech, as far back as recordings are kept. A word that is
-found has a page like any other, with every time you said it; a sentence that is found can
-be played, with the ones around it.
+The toolbar has **back and forward** along the pages you visited and **search**: type a
+word or a phrase to find it among the words scored and in what was written down of your
+speech, as far back as recordings are kept. A word that is found has a page like any
+other, with every time you said it. A sentence that is found is listed from the words
+around what you typed, and its page plays it, with the ones around it.
 
 A day of dictation is thousands of words, and any scoring engine marks some of a fluent
-speaker's words down by chance. So the list is short and sorted by evidence: the words that
-came out weak most often in the last seven days come first, and a word weak a single time
-is as likely the engine's doubt as yours.
+speaker's words down by chance, so a word said often collects weak marks by being said. The
+list is short and chosen by evidence: the words that came out weak more often than your
+words usually do, over the last seven days. Of those, the one that came out right least
+often is first. A word weak a single time is as likely the engine's doubt as yours.
 
 A word's page has what there is to hear beside the word itself, as two small buttons: the
 loudspeaker is the Mac's voice and the speaking figure is yours (the word cut out of your own
 clip), to hear one against the other. The same two stand wherever there is something to
 hear, and a microphone wherever there is something to say. The
-sound to work on is marked in the word's sounds and named under them. Then comes **In
+sound to work on is marked in the word's sounds. Then comes **In
 your speech**: a chart of the last 30 days, a bar for how often the word came out right in
-each day's speech, and a dot under the days you practised it.
+each day's speech, in percent, and a small microphone under the days you practised it.
 
 **Say it** is everything you can say of the word, one line under another: the word alone,
 then each sentence you said it in. A line begins with a microphone, which takes a try of
 it, and ends with what there is to hear: the speaker, where the Mac's voice says the line,
 and the speaking figure, with the best try of the word that is still kept or the sentence as
-you said it. While either sounds, the same button stops it. The result of a try opens
-under its own line.
+you said it. While either sounds, the same button shows a stop and stops it. The result of
+a try opens under its own line, with a speaking figure before it that plays the try back.
 
 - A try at **the word alone** is graded on the spot: a rating out of 100, clean, close or
   not yet, the sounds the try came out weak in, and how each of them is made. They need
@@ -101,7 +105,7 @@ under its own line.
 
 Both are practice. A sentence read back on purpose is easier than the same words in the
 middle of a conversation, so neither counts in your speech: a day you practised on gets
-its dot, and that is all. How the sound to work on is made is at the foot of the page.
+its microphone in the chart, and that is all. How the sound to work on is made is at the foot of the page.
 
 The bookmark beside a word's name puts the word on the **Bookmarks** page: a glossary of
 the words you are keeping an eye on, under their first letters as a dictionary has them,
@@ -120,7 +124,9 @@ their ratings). No recording and no sentence is part of it.
 
 - **Your speech**, the chart the page opens with: how everything you dictated on a day was
   said, as one number out of 100 on the scale of a practice try. It can be looked at by
-  the **week**, the **month** or the **year**, a bar for each day or month, coloured from
+  the **day**, the **week**, the **month** or the **year**, and opens on the one that holds
+  what has come since you last looked. A week, a month and a year have a bar for each day
+  or month, coloured from
   red through yellow to green where a fluent voice is (about 90), with the average of the
   stretch above it. Each is counted back from the newest day that has a score, and is not
   cut by the calendar: the last seven days, the last month, the last twelve months, so
@@ -131,14 +137,16 @@ their ratings). No recording and no sentence is part of it.
   chart goes back as far as you have used the app; the hours of a day go with its
   recordings.
 - **Your words**, for the same stretch as the chart: every word of your history that you
-  said in it, the ones that came out weak most often first, 20 at a time. Each has an
-  arrow from how often it came out right in the stretch before (out of 100) to how often
-  in this one, so a word getting better points right and one getting worse points left.
-  A word said fewer than three times on either side has a ring where it stands and no
-  arrow. A small dot after a word says you practised it in the stretch: where you put
-  your attention, next to what it did. The list can also be ordered by how far the words
-  moved. A click on a word's row opens the word's page. Practice has no number here: a word said well for the microphone is not yet a
-  word said well. A click on a word opens its page.
+  said in it, 20 at a time. The ones put first are those that came out weak more often
+  than your words usually do, and what is shown is set out by how often each came out
+  right, the lowest first. Each has an arrow from how often it came out right in the
+  stretch before (out of 100) to how often in this one, so a word getting better points
+  right and one getting worse points left. A word said fewer than three times on either
+  side has a ring where it stands and no arrow. A small microphone after a word says you
+  practised it in the stretch: where you put your attention, next to what it did. The list
+  can also be ordered by how far the words moved. A click on a word's row opens the word's
+  page. Practice has no number here: a word said well for the microphone is not yet a word
+  said well.
 
 Two things are kept and never mixed. Speech is what the nightly run found: the same words,
 looked for again in what you really said. Practice is a try you made on purpose, rated on
@@ -147,7 +155,7 @@ it, since a word said well for the microphone is not yet a word said well.
 
 Nothing reminds you of any of it. The count is there when you open the report.
 
-The history stays until you clear it (Settings, Progress, **Clear…**), and you can turn it
+The history stays until you clear it (Settings, Storage, **Clear…**), and you can turn it
 off. **Keep a copy in iCloud Drive** writes it as one file, `School of Voice/history.json`,
 so that it outlives the Mac and reaches another; it is off until you turn it on.
 
@@ -246,8 +254,10 @@ verdict and shows in the rating.
   [Progress](#progress): a word, a day, how often said and weak, and practice ratings. Only
   words that gave trouble, that you practised or that you bookmarked are in it. No audio,
   no sentence, no app, no time of day. You can turn it off and clear it.
-- **No recording leaves the Mac.** The app itself goes online for one thing: downloading
-  the engines and their models, once each, when you ask. The nightly run and practice start
+- **No recording leaves the Mac.** The app itself goes online for two things: downloading
+  the engines and their models, once each, when you ask; and asking GitHub whether a newer
+  version is out, which carries nothing of you or the Mac and is turned off in Settings
+  (a newer version is downloaded only on your click). The nightly run and practice start
   the engines told to stay offline: a model that is not on the Mac is an error, never a
   download. The data folder is kept out of Time Machine and other backups. The one thing
   that can leave is the history of words, as a file in your own iCloud Drive, and only
@@ -270,36 +280,40 @@ It has the colour of the items beside it in every state, light or dark by what i
 the menu bar.
 
 The menu says the same in words, and has **Pause for an Hour**, **Pause Until Tomorrow**,
-**Pause** (and **Resume** while paused), **Open School of Voice**, **Settings…**, **Check
-for Updates…**, **About School of Voice** and **Quit School of Voice**. If you never pause, **Show Pause in the
+**Pause** (and **Resume** while paused), **Open School of Voice**, **Settings…**, **About
+School of Voice** and **Quit School of Voice**. If you never pause, **Show Pause in the
 menu** in Settings takes the three pauses out; a pause going on can still be ended there.
 
 With **Show in the Dock** turned on in Settings the app is in the Dock as well: a click on
-its icon opens the window, and **About School of Voice** is in the app's own menu, where
-every app has it. The menu bar item stays either way.
+its icon opens the window, and **About School of Voice** and **Check for Updates…** are in
+the app's own menu, where every app has them. The menu bar item stays either way.
 
 ## Settings
 
 **Settings…** in the menu (⌘, while a window of the app is in front) opens a window of
-three panes.
+five panes.
 
-- **General:** how long recordings are kept (a day to a week, or two or three weeks), when
-  the day's speech is scored, and by which engine. When the engine chosen is not on the
-  Mac, a row under it says so and has **Install**. **Show in Finder** opens the folder of
-  the recordings. **Open at login**, **Show in the Dock** and **Show Pause in the menu**
-  are here too.
-- **Audio:** the microphone (the system's default unless you choose one), **Record my side
-  of meetings**, and whether where the sound goes now counts as headphones. A line under
-  them says what would happen to a meeting held now.
-- **Progress:** **Keep a history of words**, **Keep a copy in iCloud
-  Drive**, and **Clear…**.
+- **General:** **Open at login**, **Show in the Dock**, **Show Pause in the menu** and
+  **Check for updates**. The last row names the version and has **Check Now**, which asks
+  at once.
+- **Recording:** the microphone (the system's default unless you choose one), **Record my
+  side of meetings**, and whether where the sound goes now counts as headphones. A line
+  under them says what would happen to a meeting held now.
+- **Apps:** the apps you are recorded in, each with a switch, and **Add App…**.
+- **Scoring:** the language you practise, the scoring engine, and when the day's speech is
+  scored. When the engine chosen is not on the Mac, a row under it says so and has
+  **Install**.
+- **Storage:** under **Recordings**, how long they are kept (a day to a week, or two or
+  three weeks) and **Show in Finder**, which opens their folder; under **History**, **Keep
+  a history of words**, **Keep a copy in iCloud Drive**, and **Clear…**.
 
 ## Keyboard and accessibility
 
 The report window works from the keyboard: ⌘F searches, ⌘[ and ⌘] go back and forward, ⌥⌘[
-and ⌥⌘] go to the earlier and the later day, ⌘E is
-Hear It, ⌘R is Practice, ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- change the
-size of the text. With the app in the Dock the same commands are in its menus. The other
+and ⌥⌘] take the Summary to the earlier and the later stretch, ⌘E is
+Hear It, ⌘R is Practice, ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- make the
+page's text bigger and smaller. macOS gives an app no text size of the system's to follow,
+so the app keeps its own. With the app in the Dock the same commands are in its menus. The other
 buttons (your own recording of the word, the tries, a line's loudspeaker and speaking figure) are standard ones, reached
 with Full Keyboard Access or VoiceOver.
 
@@ -341,8 +355,9 @@ recorded, without recording anything. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 ## Licences
 
 School of Voice is MIT licensed ([LICENSE](LICENSE)). It is built from Rust crates under
-permissive licences (MIT, Apache-2.0, BSD, Zlib, Unicode-3.0); `cargo metadata` lists each
-crate with its own.
+permissive licences (MIT, Apache-2.0, BSD, Zlib, Unicode-3.0). Their notices go with the
+app: `THIRD-PARTY-LICENSES.txt` in the bundle's `Contents/Resources` lists each crate with
+its licence, written by `scripts/licenses.py` when the app is bundled.
 
 What **Install** downloads is not part of the app and stays under its authors' licences:
 faster-whisper (MIT) with OpenAI's Whisper model (MIT); Pronunciada (Apache-2.0) with its

@@ -1,4 +1,4 @@
-//! A chart of days: a row of bars, with a dot under each day that is marked. And a row of
+//! A chart of days: a row of bars, with a mark under each day that is marked. And a row of
 //! a list of words: where a word stands on a line and where it came from.
 //!
 //! What they show is plain data ([`Chart`], [`Move`]), decided in `report_model.rs`; where
@@ -481,7 +481,7 @@ fn draw(chart: &Chart, width: f64, height: f64) {
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
     }
 
-    // The marked days: a dot under each, in the colour of the days' names.
+    // The marked days: a mark under each, in the colour of the days' names.
     let names_at = if chart.marks.is_empty() { y + h + 5.0 } else { y + h + 5.0 + MARKS };
     // The mark is the microphone a try is made with, as after a practised word in a list.
     let mark = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(crate::report_window::PRACTISED), None)

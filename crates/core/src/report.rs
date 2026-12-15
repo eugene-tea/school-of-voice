@@ -70,7 +70,9 @@ pub struct Report {
     pub accepted: usize,
     /// The level to work on now: the lowest that has a word in it.
     pub level: Option<u8>,
-    /// The day's weak words, the ones weak most often in the days of evidence first.
+    /// The weak words put forward ([`Focus`]): the ones to work on first
+    /// ([`most_to_work_on`]) lead, set out among themselves by how seldom they came out
+    /// right; the rest follow in the order of what they cost.
     pub focus: Vec<FocusWord>,
     /// The sounds that are habits, the strongest habit first.
     pub sounds: Vec<SoundHabit>,

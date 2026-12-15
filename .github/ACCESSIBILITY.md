@@ -6,11 +6,12 @@ where it stands and how to report a barrier.
 ## What works
 
 - **VoiceOver.** The report's sidebar is two tables whose rows read by their words: the
-  three rows that stay in sight, and the list under them that scrolls. A bookmarked word
-  says so, and the day's row has a **Choose the day** menu. On a word's page a button
+  two rows that stay in sight, and the list under them that scrolls. A bookmarked word
+  says so, a heading adds which days its rows are of, and a sentence that a search shows
+  from its middle adds the whole of it. On a word's page a button
   with words on it is called by them and adds what it does, and a round one is called by
   what it does; the microphone, the loudspeaker and the speaking figure
-  of a sentence name the sentence, a microphone says Stop while it records, and a loudspeaker or a figure while it sounds. Each says what it does under the pointer. What a
+  of a sentence name the sentence, a microphone says Stop while it records, and a loudspeaker or a figure while it sounds. The figure before a try's result plays the try back. Each says what it does under the pointer. What a
   try is doing ("Listening…", "Scoring…") and its result are text under its line; a
   sentence try's result names the other weak words, which the page underlines. A word's chart reads as a sentence: over how many days it was said, the
   first and the last value, and on how many days it was practised. A word in the sidebar
@@ -32,19 +33,18 @@ where it stands and how to report a barrier.
   |---|---|
   | ⌘F | Search |
   | ⌘[ and ⌘] | Back and forward |
-  | ⌥⌘[ and ⌥⌘] | The earlier day and the later day |
+  | ⌥⌘[ and ⌥⌘] | The Summary's earlier and later stretch |
   | ⌘E | Hear It |
   | ⌘R | Practice, and Stop |
   | ⌘D | Add or remove the bookmark |
-  | ⌘+ and ⌘- | Larger and smaller text |
+  | ⌘+ and ⌘- | Bigger and smaller text |
   | ⌘0 | The report window |
   | ⌘, | Settings |
 
-  The arrow keys move through the sidebar, from its three fixed rows (Summary, Bookmarks,
-  the day) into the list under
+  The arrow keys move through the sidebar, from its two fixed rows (Summary and
+  Bookmarks) into the list under
   them and back. The windows are built of the system's own controls, which Full Keyboard
-  Access reaches; the control inside the sidebar's rows (the day's chooser) has the menu
-  commands above.
+  Access reaches.
 - **Voice Control.** A button is called by the words on it ("Click Practice").
 - **A newer version** is offered in the system's own alert, as a sheet on the window:
   VoiceOver reads its title and text, Return answers its first button and Escape is
@@ -53,8 +53,8 @@ where it stands and how to report a barrier.
   **Cancel**. An alert with **OK** alone closes on Return and on Escape. **Clear**, which
   takes the history away, is not answered by Return: it takes a click, or with Full
   Keyboard Access Tab to it and Space.
-- **A sound's page** lists your words with the sound as buttons, each of which opens the
-  word's page.
+- **A sound's page** lists your words with the sound as buttons, each of which says the
+  word and how often it came out right, and opens the word's page.
 - **Light and dark.** Every colour is one of the system's, so each window follows the
   appearance of the Mac.
 - **Increase Contrast.** The system's greys darken. A chart's numbers are in the colour of text in
@@ -63,12 +63,13 @@ where it stands and how to report a barrier.
   no other animation of its own.
 - **Without colour.** Nothing is told by colour alone. The four states of the menu bar
   item differ by shape. The sound to work on is heavier and underlined. The
-  red-to-green bars of a chart repeat their own height, a practised day is a dot under
-  its bar, an arrow of the Summary's words points
+  red-to-green bars of a chart repeat their own height, a practised day is a small
+  microphone under its bar and a practised word has one after it, an arrow of the Summary's words points
   the way the word went and is green or red besides, and the
   dot beside a bookmarked word repeats the number after it.
-- **Text size.** The report's page has its own smaller and larger text, from 0.8 to 1.6
-  times the usual size, and keeps what was chosen.
+- **Text size.** The report's page has its own smaller and bigger text, from 0.8 to 1.6
+  times the usual size, changed with **Make Text Bigger** and **Make Text Smaller** in the
+  View menu (⌘+ and ⌘-), and keeps what was chosen.
 
 ## What doesn't yet
 
@@ -76,8 +77,9 @@ where it stands and how to report a barrier.
   Control. The checks so far read what each window hands to VoiceOver
   (`school-of-voice voiceover`); nobody has listened to it. Your report is especially
   welcome.
-- The larger text applies to the page only. The sidebar, Settings and the menus keep their
-  size.
+- The bigger text applies to the page only. The sidebar, Settings and the menus keep their
+  size. The app does not follow the text size set in System Settings: macOS gives that
+  to its own apps and to no other.
 - A word of another language than English is read by VoiceOver in the voice VoiceOver is
   set to, not in the word's language. The speaker on a word's page says it in its language.
 - The headings of the sidebar and the grey explanations are the system's greys, as in the
@@ -88,7 +90,7 @@ where it stands and how to report a barrier.
   number is written over a bar. VoiceOver's sentences do not give every bar either: the
   average, the lowest and the highest of speech, the first and the last of a word.
 - Some controls have no menu command and are reached with Full Keyboard Access or
-  VoiceOver: your own recording of the word, Hear That Try, the best try, and the microphone, the loudspeaker and the speaking figure of a
+  VoiceOver: your own recording of the word, the try played back, the best try, and the microphone, the loudspeaker and the speaking figure of a
   sentence (each called Stop while it sounds),
   the button at the sidebar's foot that scores the clips that wait, and the choices over
   the chart of speech and on the Bookmarks page.

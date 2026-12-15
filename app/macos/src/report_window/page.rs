@@ -465,8 +465,7 @@ fn speech_part(column: &Column, speech: &Speech) {
 }
 
 /// Over the chart of speech: how much time it holds, and the stretch shown with the way to
-/// the one before and the one after. A day's page has no choice of how much time, and its
-/// arrows go from day to day among the days that have a page.
+/// the one before and the one after.
 fn speech_controls(mtm: MainThreadMarker, controller: &Controller, speech: &Speech) -> Retained<NSStackView> {
     let steps = speech_steps(mtm, controller, speech);
     let period = NSTextField::labelWithString(&ns(&speech.period), mtm);

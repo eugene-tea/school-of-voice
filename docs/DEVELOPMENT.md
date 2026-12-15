@@ -54,7 +54,7 @@ cargo run -p school-of-voice -- mic
 | `icon DIR` | Draws the app icon into `DIR` in the sizes of an icon set. `make icon` runs it and makes `packaging/AppIcon.icns`, which is committed and which the bundle carries for systems before macOS 26. |
 | `icon-document DIR` | Writes the app icon into `DIR` as an Icon Composer document: `icon.json` and its layers as SVG. `make icon` runs it into `packaging/AppIcon.icon` and compiles that into `packaging/Assets.car` (needs Xcode 26 or later); both are committed. |
 | `window FILE [ROW [QUERY]] [--dark\|--light] [--height N]` | Draws the report window into `FILE` as a PNG without showing it (`N` points tall, to have a long page whole), on row `ROW` of its list, with `QUERY` searched for, in the appearance named (the Mac's own when none is). The picture holds a person's own words: keep it out of the repository. |
-| `settings FILE [PANE] [--dark\|--light]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general`, `audio` or `progress`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
+| `settings FILE [PANE] [--dark\|--light]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general`, `recording`, `apps`, `scoring` or `storage`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
 | `about FILE [--dark\|--light]` | Draws the About panel into `FILE` as a PNG. Outside a bundle it shows the crate's version and a plain icon. |
 | `alert FILE update\|download\|newest\|unreachable\|failed\|refused\|role\|clear [--dark\|--light]` | Draws an alert into `FILE` as a PNG: one of those about updates, with a made-up newer version, or one of the two questions Settings asks (what a person does in an app, whether to clear the history). In the app each is a sheet on its window. |
 | `alert-keys update\|download\|newest\|unreachable\|failed\|refused\|role\|clear` | Says which button Return and Escape each answer in that alert, tried on the alert as AppKit builds it, and fails when a key answers another than the rule gives it (`alert::keys`). An alert's only button answers both; a button that takes something away is not answered by Return. |
@@ -189,51 +189,63 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
 
 ## Checking the report by hand
 
-- [ ] **Open School of Voice** in the menu shows the newest day; the sidebar is Summary, the day and Bookmarks
-      (each with a symbol), then the day's words, the ones weak most often first, each with
-      its number and a dot if it was practised that week, and the sounds, and can be
-      dragged wider; under the title are the count of words and the
-      engine. Opening the app again from the Finder shows the same window, on the same row.
-- [ ] With a list longer than the window, Summary, the day and Bookmarks stay in sight
-      while the rest scrolls, and the arrow keys go from one part into the other.
-- [ ] The chevrons on the day's row list the days, the one shown ticked; choosing another
-      changes the words under it, twenty at most.
-- [ ] With clips that wait, the button at the sidebar's foot says how many (**Score
-      Today's 3 Clips** when all are today's, **Score 3 Clips** otherwise); pressed, the
-      foot names the clip in hand, and the button is gone when none waits.
-- [ ] The window cannot be dragged wider than its text, and the green button does not take
-      the whole screen.
-- [ ] **Search** (⌘F): typing puts words and sentences in the sidebar; a word never weak
-      still has a page with its sentences; a sentence plays with the ones around it;
-      clearing the field brings the list back.
-- [ ] **Back and forward** (⌘[ and ⌘]) go through the pages visited, across days and
+- [ ] **Open School of Voice** in the menu shows the Summary, on the stretch that has come
+      since the window was last opened (the day the same day or the day after, the week up
+      to a week later). The sidebar is Summary and Bookmarks (each with a symbol), then
+      **Words to work on**, twenty at most, the one that comes out right least often first,
+      each with its percentage and a small microphone if it was practised that week, and
+      **Sounds**, and can be dragged wider; under the title are the count of weak words
+      and "scored by" with the engine. Opening the app again from the Finder shows the
+      same window, on the same row.
+- [ ] With a list longer than the window, Summary and Bookmarks stay in sight while the
+      rest scrolls, and the arrow keys go from one part into the other.
+- [ ] The words and sounds of the sidebar stay as they are while the Summary goes to
+      another stretch. The pointer over **Words to work on** or **Sounds** names the seven
+      days they are of.
+- [ ] With clips that wait, the sidebar's foot counts them (**3 clips to score**) with
+      **Score Now** beside it on one line, under a hairline that runs from edge to edge;
+      pressed, the foot names the clip in hand, and both are gone when none waits. A line
+      too long for that (the engines are not installed) has its button under it.
+- [ ] The window cannot be dragged wider than the widest sidebar and its column of text,
+      and the green button does not take the whole screen. Dragged wider or narrower, the
+      page follows and the sidebar keeps its width; a row of a list of words is no wider
+      than 680 points.
+- [ ] **Search** (⌘F): typing puts words and sentences in the sidebar; a sentence whose
+      match is not among its first words is shown from the word before it, after "…", with
+      the whole sentence under the pointer; a word never weak still has a page with its
+      sentences; a sentence's page names the app and the time once, under its title, and
+      plays it with the ones around it; clearing the field brings the list back.
+- [ ] **Back and forward** (⌘[ and ⌘]) go through the pages visited, across
       searches, and are grey when there is nowhere to go.
-- [ ] **Smaller and larger text** (⌘- and ⌘+) change the page and not the sidebar, and are
-      kept after a quit.
+- [ ] **Make Text Bigger and Smaller** (⌘+ and ⌘-, in the View menu; the toolbar has no
+      control for it) change the page and not the sidebar, and are kept after a quit.
 - [ ] The bookmark beside a word's name fills, the word's row in the sidebar gets the
       mark, and the word is on the **Bookmarks** page under its first letter; a click on it
       there opens its page. Taken off, the mark goes and the word leaves that page.
-- [ ] After a try that is the best of its word, "best try" and its rating appear at the
-      end of the word's line under **Say it**, with a button that plays it; a lesser try
-      leaves it alone and says what the best is.
+- [ ] After a try that is the best of its word, "best try rated" and its rating appear
+      beside the word under **Say it**, with the speaking figure at the line's end playing
+      it; a lesser try leaves it alone and says what the best is.
 - [ ] A word's page: the sound to work on is heavier and underlined; beside the word,
       the loudspeaker says it in the Mac's voice and the speaking figure plays it from the clip;
       under **Say it**, each line ends with the same two, the speaker saying the line and
-      the figure playing the sentence as it was said, and each turns to Stop while it
-      sounds. No button of the page or of the sidebar's foot is glass.
+      the figure playing the sentence as it was said, and each shows a stop from the
+      moment it is pressed until its sound ends, the Mac's voice at its first use too. All
+      are round buttons of one size, the microphones in the accent colour. No button of
+      the page or of the sidebar's foot is glass.
 - [ ] A try at the word alone (the microphone before it, or ⌘R): the microphone turns to
       Stop and the other microphones wait, "Listening…" shows under the line, the try ends
       by itself after the word (or at Stop), "Scoring…" shows, and the verdict opens under
       the line: the engine's name, a rating, a grade, what a fluent voice gets, the sounds
       to work on, and the word's sounds with those marked. Under a try that came out weak
       in a sound the page does not explain: how that sound is made, for two sounds at
-      most. Hear That Try plays it back. Nothing is recorded as a clip meanwhile.
+      most. The speaking figure at the left of the result plays the try back. Nothing is
+      recorded as a clip meanwhile.
 - [ ] A try at a sentence: it ends after a second and a half of silence or at Stop, a
       pause inside the sentence does not end it, and the result opens under the sentence:
       how the word came out, against how it came out in speech, and the line again with
       the word heavier and the other weak words underlined. Of a stretch of several
       sentences only the one around the word is asked for, and the rest is dimmed. The day gets its
-      practice dot in the chart; the word's rating and best try do not change.
+      microphone in the chart; the word's rating and best try do not change.
       `score-line FILE WORD LINE` does the same on a recording.
 - [ ] With an engine chosen that is not installed, Settings shows a row under it with
       Install; pressed, the row names the steps beside a spinner and goes away when the
@@ -245,19 +257,27 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
       carries the other engine's name.
 - [ ] **Summary**, at the top of the sidebar: the chart of speech changes with Day, Week,
       Month and Year, each ending with the newest day that has a score whatever day of
-      the week or the month it is, and goes to the stretch before and after, and **Your words** under it
-      follows: the words said in that stretch, each with its arrow or its ring, a dot
-      after the ones practised in it. **Changed Most** puts the furthest moved first,
-      **Show 20 More** lengthens the list. A row is lit under the pointer; a click
+      the week or the month it is, and goes to the stretch before and after (the arrows,
+      or **Earlier** and **Later** in the View menu), and **Your words** under it
+      follows: the words said in that stretch, the lowest percentage first, each with its
+      arrow or its ring, a small microphone after the ones practised in it. **Changed
+      Most** puts the furthest moved first,
+      **Show 20 More** lengthens the list. On **Day** the words are the ones that came out
+      weak on that day, and under them are the apps the speech came from and the apps
+      that had the microphone and were not recorded. A row is lit under the pointer; a click
       anywhere on it opens the word's page from its top, with Summary still chosen in the
       sidebar, and Back returns to the list where it was left. In dark mode nothing is
       drawn in black on dark.
 - [ ] A word that was said or practised in the last 30 days opens with **In your speech**
-      under its name: a bar for each day it was said and a dot under each day it was
-      practised, today's dot appearing with the first try; a try that beats the word's
-      best says so.
-- [ ] The word out of the clip, a sentence played and Hear That Try are as loud as the
-      Mac's voice.
+      under its name: a bar for each day it was said, on a scale from 0% to 100%, and a
+      small microphone under each day it was practised, today's appearing with the first
+      try; with twelve days or fewer each bar has its count over it and its date under
+      it. A try that beats the word's best says so.
+- [ ] A sound's page lists the words with it, each with its percentage; a click on one
+      opens the word's page with the sound still chosen in the sidebar, and Back returns
+      to the sound.
+- [ ] The word out of the clip, a sentence played and a try played back are as loud as
+      the Mac's voice.
 - [ ] ⌘W closes the window, ⌘Q quits, text on the page can be selected and copied.
 - [ ] With VoiceOver every button says what it does.
 
@@ -268,8 +288,8 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
       height with its top edge where it was.
 - [ ] A switch, a pop-up and the time each keep what they were set to after the window is
       closed and opened again, and after the app is quit and opened again.
-- [ ] A new time for the nightly run: the log says "nightly run scheduled" with it.
-- [ ] A Bluetooth headset put on while the Audio pane shows: the row names the headset,
+- [ ] A new time for the nightly run (Scoring): the log says "nightly run scheduled" with it.
+- [ ] A Bluetooth headset put on while the Recording pane shows: the row names the headset,
       its switch is on, and the line under it says a meeting would be recorded.
 - [ ] The menu bar glyph has the colour of the items beside it in all four forms, over a
       light wallpaper and over a dark one.
@@ -284,7 +304,10 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
       the front.
 - [ ] **Show Pause in the menu** turned off: the three pauses are gone from the menu the
       next time it opens. Turned off during a pause, the menu still has **Resume**.
-- [ ] **Show in Finder** on General opens the folder of the clips.
+- [ ] **Show in Finder** on Storage opens the folder of the clips.
+- [ ] **Check Now** on General opens the School of Voice window, which says what came of
+      it. The menu bar item's menu has no entry for it; with the app in the Dock, the
+      app's own menu has **Check for Updates…**.
 - [ ] **Keep a copy in iCloud Drive**: macOS may ask once for iCloud Drive; then
       `School of Voice/history.json` is there in the Finder. Refused, the row says in red
       where to allow it. **Clear…** asks first, and with a copy kept removes the file too.
@@ -299,7 +322,7 @@ What the tests cannot cover is the real microphone and real dictation. With a si
       `clips` shows it; `export` plays back what was said, without the silence around it.
 - [ ] A Zoom or FaceTime call produces no clips; the menu says "Not recording while … is in
       use" and the glyph is the ring with a slash in it.
-- [ ] With **Record my side of meetings** on (Settings, Meetings) and a Bluetooth headset
+- [ ] With **Record my side of meetings** on (Settings, Recording) and a Bluetooth headset
       on, a meeting in a browser is recorded: the menu says "Recording your side of a
       meeting in …", and the clip has one voice in it.
 - [ ] Taking the headset off in the meeting ends the recording; the menu says "Not
