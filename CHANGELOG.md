@@ -4,7 +4,7 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
-## 0.0.1 — 2026-12-09
+## 0.0.1 — 2026-12-15
 
 The first release: a menu bar app for Macs with Apple silicon and macOS 14.2 or later,
 signed and notarized. It never interrupts: nothing is shown, played or asked while you
