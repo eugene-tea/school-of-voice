@@ -5,8 +5,8 @@
 Rust and the Xcode Command Line Tools. `rust-toolchain.toml` pins the Rust version; rustup
 installs it on the first `cargo` run here. No C toolchain beyond what the Command Line Tools
 bring, no cmake, no Node. The engines (the transcriber and the scorer) are not part of the
-build: `school-of-voice engines install` puts them into the data folder, and needs
-[uv](https://docs.astral.sh/uv/) on the Mac.
+build: `school-of-voice engines install` puts them into the data folder, downloading
+[uv](https://docs.astral.sh/uv/) there first.
 
 ```bash
 make check    # cargo test + clippy -D warnings
@@ -68,7 +68,8 @@ cargo run -p school-of-voice -- mic
   a person's real clips and their iCloud Drive are never touched.
 - `SCHOOL_OF_VOICE_ENGINES=<folder>`: the engines are in `<folder>`, so that a test folder
   need not install 1.9 GB of its own.
-- `SCHOOL_OF_VOICE_UV=<file>`: the uv binary, when it is not on the PATH or in a usual place.
+- `SCHOOL_OF_VOICE_UV=<file>`: the uv binary to install with, in place of the one the app
+  downloads into the engines' folder.
 - `SCHOOL_OF_VOICE_MUTE=1`: everything is played and said at no volume.
 - `SCHOOL_OF_VOICE_NO_PROMPT=1`: the app does not ask for the microphone at launch, and
   does not open its window with the setup.
@@ -299,7 +300,8 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       `score-line FILE WORD LINE` does the same on a recording.
 - [ ] With an engine chosen that is not installed, Settings shows a row under it with
       Install; pressed, the row names the steps beside a spinner and goes away when the
-      engine is there. Without uv the row says so in red and offers Try Again.
+      engine is there. With the Mac offline the row says in red that uv could not be
+      downloaded and offers Try Again.
 - [ ] With the other engine chosen in Settings while the report is open: a day it has not
       scored, the Summary while it has no history and a word it has not rated go on
       showing the first engine's numbers, each with a line that says whose they are; the

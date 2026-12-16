@@ -49,8 +49,8 @@ check for a new version on GitHub, which Settings turns off.
 The transcriber is Whisper. Scoring is done by [Pronunciada](https://github.com/moglearn/Pronunciada)
 or, for English, by [OpenPronounce](https://github.com/OpenPronounce/OpenPronounce) if you
 choose it. None of them is part of the app: **Install** in the app downloads them, about
-1.9 GB, of which Whisper's 1.5 GB is skipped when its model is on the Mac already. That step
-needs [uv](https://docs.astral.sh/uv/).
+1.9 GB, of which Whisper's 1.5 GB is skipped when its model is on the Mac already. Nothing
+has to be on the Mac beforehand.
 
 ## First launch
 
@@ -60,7 +60,7 @@ after that a start shows the menu bar item only.
 ## Building it
 
 Rust (the version in `rust-toolchain.toml`, installed by rustup on the first build) and the
-Xcode Command Line Tools. Installing the engines also needs [uv](https://docs.astral.sh/uv/).
+Xcode Command Line Tools.
 
 ```bash
 make cert   # once: a local signing identity, so macOS remembers the microphone grant

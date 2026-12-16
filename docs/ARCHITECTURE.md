@@ -18,9 +18,9 @@
   with the button that scores the clips that wait.
 - **Delayed review.** All analysis runs at night; practice is optional.
 - **Fully local.** Audio, transcripts and sentences never leave the Mac. The network is for
-  downloading engines and models, on request, and for nothing else: for every run but the
-  install the engine process is told to stay offline, and refuses a model that is not on
-  the disk. (That is the engines' own offline switch, not a block by the system.) The one
+  downloading engines and models (and uv, which installs them), on request, and for
+  nothing else: for every run but the install the engine process is told to stay offline,
+  and refuses a model that is not on the disk. (That is the engines' own offline switch, not a block by the system.) The one
   thing that can leave is the history's copy, a file of words and numbers that the app
   writes into the person's iCloud Drive once they turn that on; the app makes no
   connection for it. The one connection no click of the moment asked for is the check for
@@ -289,6 +289,14 @@ upstream packages as published. `scoring/pyproject.toml` pins one version of eac
 build a Python environment from the lock there (with a Python of its own, so nothing else
 on the Mac can change it), and downloads the two models there. Deleting the folder removes
 all of it.
+
+uv itself is the first thing an install downloads, when the engines' folder has none
+(`uv.rs`): one build from uv's releases on GitHub, named in the app by its version and
+SHA-256, into `engines/uv/<version>/`. An archive with another checksum is never unpacked,
+and a download that fails or stops leaves nothing behind. A newer uv is taken by changing
+the version and the checksum together, and the older copy goes when the new one is in.
+If GitHub cannot be reached and the Mac has a uv of its own, the install goes on with
+that one.
 
 Before an install the app looks for the transcriber's model in the caches other programs
 keep (`engine::find_whisper`): one made for this transcriber, with its weights whole. A

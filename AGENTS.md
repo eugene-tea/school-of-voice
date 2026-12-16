@@ -38,9 +38,10 @@ Notes for anyone changing this code, people and coding agents alike.
   goes in while they are being recorded. What the app says in answer to something done
   in a window is a sheet on that window (`alert.rs`).
 - **Fully local.** The app makes no network connection outside the downloads of engines and
-  models, which a person starts, and the check for a newer version: one request to GitHub
-  that carries nothing of the person or the Mac, made when they open the window, at most
-  once a day, and not at all once they turn it off. A newer version is downloaded only on
+  models (uv, the tool that installs them, among them), which a person starts, and the
+  check for a newer version: one request to GitHub that carries nothing of the person or
+  the Mac, made when they open the window, at most once a day, and not at all once they
+  turn it off. A newer version is downloaded only on
   their click. No recording, transcript or sentence is ever written outside the data
   folder. The one thing that may be is the history's copy
   (`history.json`, numbers and words), into the person's own iCloud Drive, and only while

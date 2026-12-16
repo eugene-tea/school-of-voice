@@ -47,7 +47,7 @@ Looking at what it does:
 The nightly run and the report:
   school-of-voice engines            whether the transcriber and the scoring engines are installed
   school-of-voice engines install    install the transcriber and the first scoring engine into
-                                     the data folder (downloads; needs uv)
+                                     the data folder (downloads)
   school-of-voice engines install openpronounce
                                      install the second scoring engine beside them
   school-of-voice nightly            transcribe and score the clips that are waiting, now
@@ -448,12 +448,6 @@ fn engines(args: &[String]) -> Outcome {
     let describe_second = |installed: &sov_core::engine::InstalledScorer| {
         println!("  OpenPronounce {} (scoring), its model {}", installed.version, megabytes(installed.scorer_bytes));
     };
-    let uv = || {
-        crate::engines::find_uv().ok_or(
-            "uv is needed to install the engines and was not found (https://docs.astral.sh/uv/; \
-             SCHOOL_OF_VOICE_UV names it)",
-        )
-    };
     match args {
         [] => {
             match crate::engines::installed(&settings) {
@@ -477,8 +471,9 @@ fn engines(args: &[String]) -> Outcome {
             Ok(())
         }
         [install] if install == "install" => {
-            let uv = uv()?;
-            println!("Installing into {} with {}", paths.root().display(), uv.display());
+            println!("Installing into {}", paths.root().display());
+            let uv = crate::uv::ready(paths.root(), &mut |step| println!("... {step}"))?;
+            println!("... with {}", uv.display());
             let launch = crate::engines::launch(&settings, false, true);
             let installed =
                 sov_core::engine::install(&paths, &uv, &launch, &mut |step| println!("... {step}")).map_err(text)?;

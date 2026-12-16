@@ -13,7 +13,9 @@ Apple silicon and macOS 14.2 or later.
 The transcriber and the scoring engine are a separate download of about 1.9 GB, started
 with **Install** in the app. Whisper's model is 1.5 GB of that, and is not downloaded again
 when another program has put the same model on the Mac already: the app says so before you
-install. That step needs [uv](https://docs.astral.sh/uv/) on the Mac.
+install. Nothing has to be on the Mac beforehand: the install first downloads
+[uv](https://docs.astral.sh/uv/), the tool that fetches the rest, and keeps it with the
+engines.
 
 When you open the window, the app asks GitHub whether a newer version is out, at most once
 a day. The request says nothing about you or your Mac, and **Check for updates** in
@@ -334,6 +336,9 @@ publishers and stays under their licences:
 - **OpenPronounce** (AGPL-3.0 or later), only when you choose it, with the wav2vec2 model
   it recognises sounds with (Apache-2.0). It is never built into the app or shipped with
   it, and runs as a program of its own.
+
+They are installed by [uv](https://github.com/astral-sh/uv) (Apache-2.0 or MIT), which
+the app downloads from its makers' releases and does not ship either.
 
 The packages each of them depends on come from the Python package index under licences of
 their own; `scoring/uv.lock` and `scoring/openpronounce/uv.lock` name every one. Most are

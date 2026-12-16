@@ -20,21 +20,6 @@ pub fn engine_paths() -> EnginePaths {
     }
 }
 
-/// The uv binary: named by `SCHOOL_OF_VOICE_UV`, on the PATH, or where its installers put
-/// it. (An app started by the Finder has only the system's PATH.)
-pub fn find_uv() -> Option<PathBuf> {
-    if let Some(named) = std::env::var_os("SCHOOL_OF_VOICE_UV") {
-        return Some(PathBuf::from(named)).filter(|path| path.is_file());
-    }
-    let on_path = std::env::var_os("PATH").into_iter().flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>());
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let usual = [home.as_ref().map(|home| home.join(".local/bin")), home.as_ref().map(|home| home.join(".cargo/bin"))]
-        .into_iter()
-        .flatten()
-        .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-    on_path.chain(usual).map(|dir| dir.join("uv")).find(|path| path.is_file())
-}
-
 /// How the engine process is started. `background`: at the priority macOS gives work nobody
 /// is waiting for, on the efficiency cores, so a run in the morning is not felt.
 pub fn launch(settings: &Settings, background: bool, show_output: bool) -> Launch {
@@ -134,10 +119,7 @@ pub fn install_missing(settings: &Settings, show_output: bool, say: &mut dyn FnM
         return Err("An install is already going on.".into());
     };
     let text = |err: sov_core::Error| err.to_string();
-    let uv = find_uv().ok_or(
-        "uv is needed to install the engines and was not found. It is at docs.astral.sh/uv; install it and try again \
-         (SCHOOL_OF_VOICE_UV names it).",
-    )?;
+    let uv = crate::uv::ready(engine_paths().root(), say)?;
     let mut launch = launch(settings, false, show_output);
     launch.whisper_from = found_whisper(settings).map(|found| found.dir);
     install_each(
