@@ -1,0 +1,547 @@
+//! The engines on this Mac: where they are kept, how they are started, and the nightly run
+//! as the app and the subcommands both start it.
+
+use std::cell::RefCell;
+use std::fs::File;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex};
+
+use sov_core::engine::{self, EnginePaths, Installed, Launch, Scored, Scorer, ScorerKind, Sidecar, Transcriber, Transcript};
+use sov_core::nightly::{self, Night, Progress, Summary};
+use sov_core::{DataPaths, Db, Language, Settings, now_ms};
+use sov_platform_macos::data_dir;
+
+/// `SCHOOL_OF_VOICE_ENGINES` moves the engines, so that a test folder need not install its own.
+pub fn engine_paths() -> EnginePaths {
+    match std::env::var_os("SCHOOL_OF_VOICE_ENGINES") {
+        Some(dir) => EnginePaths::new(dir),
+        None => EnginePaths::new(DataPaths::new(data_dir()).engines_dir()),
+    }
+}
+
+/// The uv binary: named by `SCHOOL_OF_VOICE_UV`, on the PATH, or where its installers put
+/// it. (An app started by the Finder has only the system's PATH.)
+pub fn find_uv() -> Option<PathBuf> {
+    if let Some(named) = std::env::var_os("SCHOOL_OF_VOICE_UV") {
+        return Some(PathBuf::from(named)).filter(|path| path.is_file());
+    }
+    let on_path = std::env::var_os("PATH").into_iter().flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>());
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let usual = [home.as_ref().map(|home| home.join(".local/bin")), home.as_ref().map(|home| home.join(".cargo/bin"))]
+        .into_iter()
+        .flatten()
+        .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    on_path.chain(usual).map(|dir| dir.join("uv")).find(|path| path.is_file())
+}
+
+/// How the engine process is started. `background`: at the priority macOS gives work nobody
+/// is waiting for, on the efficiency cores, so a run in the morning is not felt.
+pub fn launch(settings: &Settings, background: bool, show_output: bool) -> Launch {
+    Launch {
+        whisper_model: settings.whisper_model.clone(),
+        wrapper: if background { vec!["/usr/sbin/taskpolicy".into(), "-b".into()] } else { Vec::new() },
+        threads: if background { 4 } else { 0 },
+        online: false,
+        show_output,
+        whisper_from: None,
+    }
+}
+
+/// A copy of the transcriber's model that another program on this Mac downloaded, in the
+/// form the transcriber reads: an install starts from it and has that much less to fetch.
+pub fn found_whisper(settings: &Settings) -> Option<engine::FoundModel> {
+    let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let hubs: Vec<PathBuf> = [
+        env("HF_HUB_CACHE"),
+        env("HF_HOME").map(|home| home.join("hub")),
+        env("HOME").map(|home| home.join(".cache").join("huggingface").join("hub")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    engine::find_whisper(&settings.whisper_model, &hubs)
+}
+
+/// The next time the clock shows `at` (hour, minute), after `now`.
+pub fn next_run(now: chrono::DateTime<chrono::Local>, at: (u32, u32)) -> chrono::DateTime<chrono::Local> {
+    use chrono::{Days, TimeZone};
+    let on = |day: chrono::NaiveDate| {
+        day.and_hms_opt(at.0, at.1, 0).and_then(|time| chrono::Local.from_local_datetime(&time).earliest())
+    };
+    let today = now.date_naive();
+    on(today)
+        .filter(|time| *time > now)
+        .or_else(|| today.checked_add_days(Days::new(1)).and_then(on))
+        // A time the clock skips on the day it changes: a day from now will do.
+        .unwrap_or(now + chrono::Duration::days(1))
+}
+
+pub fn installed(settings: &Settings) -> Option<Installed> {
+    engine_paths().installed(&settings.whisper_model)
+}
+
+/// Whether `kind` can score on this Mac.
+pub fn scorer_installed(kind: ScorerKind, settings: &Settings) -> bool {
+    match kind {
+        ScorerKind::Pronunciada => installed(settings).is_some(),
+        ScorerKind::OpenPronounce => engine_paths().scorer(kind).installed_scorer().is_some(),
+    }
+}
+
+/// What has to be installed before the night's clips can be scored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    /// The transcriber and the first scoring engine: nothing is installed.
+    Engines,
+    /// The engine chosen in Settings, which is a download of its own.
+    Scorer(ScorerKind),
+}
+
+pub fn missing(settings: &Settings) -> Option<Missing> {
+    if installed(settings).is_none() {
+        Some(Missing::Engines)
+    } else if !scorer_installed(settings.scorer, settings) {
+        Some(Missing::Scorer(settings.scorer))
+    } else {
+        None
+    }
+}
+
+/// What the install of `missing` puts on the Mac, with `scorer` as the engine chosen: for the
+/// line under an Install button.
+/// `whisper_found`: a copy of the transcriber's model is on the Mac already ([`found_whisper`]).
+pub fn install_note(missing: Missing, scorer: ScorerKind, whisper_found: bool) -> String {
+    let whisper = if whisper_found { "Whisper, found on this Mac" } else { "Whisper (1.5 GB)" };
+    match (missing, scorer) {
+        (Missing::Scorer(_), _) => "A download of about 2.3 GB. It runs only on this Mac.".to_owned(),
+        (Missing::Engines, ScorerKind::Pronunciada) => {
+            format!("{whisper} writes down what you said, and Pronunciada (0.4 GB) scores it. Both run only on this Mac.")
+        }
+        (Missing::Engines, ScorerKind::OpenPronounce) => format!(
+            "{whisper} writes down what you said; Pronunciada (0.4 GB) and OpenPronounce (2.3 GB) score it. All run only \
+             on this Mac."
+        ),
+    }
+}
+
+/// Installs what [`missing`] names, and then what is still missing after it: on a Mac with
+/// nothing and the second engine chosen, both. `say` gets a line per step.
+pub fn install_missing(settings: &Settings, show_output: bool, say: &mut dyn FnMut(&str)) -> Result<(), String> {
+    // One at a time: the report window and the Settings window can both ask.
+    static INSTALLING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Ok(_one) = INSTALLING.try_lock() else {
+        return Err("An install is already going on.".into());
+    };
+    let text = |err: sov_core::Error| err.to_string();
+    let uv = find_uv().ok_or(
+        "uv is needed to install the engines and was not found. It is at docs.astral.sh/uv; install it and try again \
+         (SCHOOL_OF_VOICE_UV names it).",
+    )?;
+    let mut launch = launch(settings, false, show_output);
+    launch.whisper_from = found_whisper(settings).map(|found| found.dir);
+    install_each(
+        || missing(settings),
+        |missing| match missing {
+            Missing::Engines => engine::install(&engine_paths(), &uv, &launch, say).map(|_| ()).map_err(text),
+            Missing::Scorer(kind) => {
+                say(kind.name());
+                engine::install_scorer(&engine_paths().scorer(kind), &uv, &launch, say).map(|_| ()).map_err(text)
+            }
+        },
+    )
+}
+
+/// Installs what `missing` names, one thing after another, until nothing is. An install
+/// that ended well and left its own thing missing is not tried again: it would be for ever.
+fn install_each(
+    missing: impl Fn() -> Option<Missing>,
+    mut install: impl FnMut(Missing) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut installed = None;
+    while let Some(missing) = missing() {
+        if installed == Some(missing) {
+            let what = match missing {
+                Missing::Engines => "The engines were",
+                Missing::Scorer(kind) => &format!("{} was", kind.name()),
+            };
+            return Err(format!("{what} installed and still cannot be found."));
+        }
+        install(missing)?;
+        installed = Some(missing);
+    }
+    Ok(())
+}
+
+/// The engine a practice try is scored by.
+pub fn judge(settings: &Settings) -> crate::practice::Judge {
+    crate::practice::Judge {
+        scorer: settings.scorer,
+        language: settings.language,
+        engines: engine_paths().scorer(settings.scorer),
+        launch: launch(settings, false, false),
+        history: settings.keep_history,
+    }
+}
+
+/// The clips the next run has work to do on, with `settings.scorer` as the engine.
+pub fn waiting(db: &Db, settings: &Settings) -> i64 {
+    let count = |status: &str| db.count_clips_with_status(status).unwrap_or(0);
+    count("captured") + count("failed") + db.count_clips_to_score(settings.scoring()).unwrap_or(0)
+}
+
+/// Whether every clip that waits was made on `date`, the local day.
+pub fn waiting_is_of(db: &Db, settings: &Settings, date: &str) -> bool {
+    db.count_clips_waiting_from_other_days(settings.scoring(), date).is_ok_and(|others| others == 0)
+}
+
+/// Holds `nightly.lock` for as long as it lives: one run at a time, whoever starts it.
+struct RunLock(#[allow(dead_code)] File);
+
+impl RunLock {
+    fn take(paths: &DataPaths) -> Result<Self, String> {
+        let path = paths.root().join("nightly.lock");
+        let file = sov_core::paths::create_private(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+        // SAFETY: flock on a descriptor this function owns.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err("the recordings are already being processed".into());
+        }
+        Ok(Self(file))
+    }
+}
+
+/// Transcribes and scores every clip that is waiting. Opens the database for itself, so it
+/// can run on any thread, beside the capture service.
+pub fn run_nightly(
+    background: bool,
+    show_output: bool,
+    stop: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Summary, String> {
+    let text = |err: sov_core::Error| err.to_string();
+    let paths = DataPaths::new(data_dir());
+    if !paths.db().exists() {
+        return Err(format!("no data yet in {}", paths.root().display()));
+    }
+    let _lock = RunLock::take(&paths)?;
+    let mut db = Db::open(&paths.db()).map_err(text)?;
+    let settings = db.load_settings().map_err(text)?;
+    match missing(&settings) {
+        Some(Missing::Engines) => return Err("the engines are not installed".into()),
+        Some(Missing::Scorer(kind)) => return Err(format!("{} is chosen in Settings and is not installed", kind.name())),
+        None => {}
+    }
+    if waiting(&db, &settings) == 0 {
+        return Ok(Summary::default());
+    }
+
+    let engines = engine_paths();
+    let launch = launch(&settings, background, show_output);
+    // A process for each role, which loads only the model of its own role, and one of
+    // them at a time.
+    let turns = RefCell::new(Turns::new(|role| {
+        let paths = match role {
+            Role::Transcriber => engines.clone(),
+            Role::Scorer => engines.scorer(settings.scorer),
+        };
+        Sidecar::start(&paths, &launch).map(Running::new)
+    }));
+    nightly::run(
+        Night {
+            db: &mut db,
+            paths: &paths,
+            transcriber: &mut Transcribing(&turns),
+            scorer: &mut Scoring(&turns),
+            settings: &settings,
+            now: now_ms(),
+        },
+        stop,
+        progress,
+    )
+    .map_err(text)
+}
+
+/// Whether the person is being recorded now, and whether a run that waits for them to be
+/// done has been told to go on.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Speaking {
+    now: bool,
+    hurried: bool,
+}
+
+impl Speaking {
+    /// Whether a run that nobody asked for waits before its next clip.
+    fn holds(self) -> bool {
+        self.now && !self.hurried
+    }
+}
+
+static SPEAKING: (Mutex<Speaking>, Condvar) = (Mutex::new(Speaking { now: false, hurried: false }), Condvar::new());
+
+fn speaking(change: impl FnOnce(&mut Speaking)) {
+    let mut speaking = SPEAKING.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    change(&mut speaking);
+    SPEAKING.1.notify_all();
+}
+
+/// The app says whether the person is being recorded: from the capture's status.
+pub fn set_speaking(now: bool) {
+    speaking(|speaking| {
+        speaking.now = now;
+        // Asked once, for the speaking that was going on then.
+        if !now {
+            speaking.hurried = false;
+        }
+    });
+}
+
+/// A person asked for the clips to be scored now: a run that is waiting goes on, for as
+/// long as the speaking that held it lasts.
+pub fn hurry() {
+    speaking(|speaking| speaking.hurried = speaking.now);
+}
+
+/// For the run that starts by itself, between two clips: waits for as long as the person
+/// is being recorded. The run is at the lowest priority and still takes memory
+/// and the efficiency cores; a Mac that slept through the night starts it when it wakes,
+/// which is when its person starts to talk. The clip in hand is finished; the next one,
+/// and an engine process not yet started, wait. Nothing is polled: the status wakes it.
+pub fn wait_while_speaking() {
+    let (lock, woken) = &SPEAKING;
+    let mut speaking = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if speaking.holds() {
+        tracing::info!("the nightly run waits: the microphone is in use");
+        while speaking.holds() {
+            speaking = woken.wait(speaking).unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        tracing::info!("the nightly run goes on");
+    }
+}
+
+/// What an engine process does in a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Transcriber,
+    Scorer,
+}
+
+/// The engine processes of a run, one at a time and each only when it is first asked for
+/// something. A run transcribes every clip that waits before it scores one, so the two
+/// models, more than a gigabyte each, need never be in memory together; and a run with
+/// nothing to transcribe (the clips are waiting for another engine's scores) starts no
+/// transcriber at all.
+struct Turns<P, F> {
+    start: F,
+    running: Option<(Role, P)>,
+}
+
+impl<P, F: FnMut(Role) -> sov_core::Result<P>> Turns<P, F> {
+    fn new(start: F) -> Self {
+        Self { start, running: None }
+    }
+
+    /// The process of `role`, started now if it is not the one running. The other one
+    /// ends first: its model has left memory before this one's is loaded.
+    fn of(&mut self, role: Role) -> sov_core::Result<&mut P> {
+        if self.running.as_ref().is_none_or(|(running, _)| *running != role) {
+            self.running = None;
+            // A process that will not start is an engine that is gone: the run ends, and
+            // the clips are left for the next one.
+            let started = (self.start)(role).map_err(|err| match err {
+                down @ sov_core::Error::EngineDown(_) => down,
+                other => sov_core::Error::EngineDown(other.to_string()),
+            })?;
+            self.running = Some((role, started));
+        }
+        match &mut self.running {
+            Some((_, process)) => Ok(process),
+            None => Err(sov_core::Error::EngineDown("the engine did not start".into())),
+        }
+    }
+}
+
+struct Transcribing<'a, P, F>(&'a RefCell<Turns<P, F>>);
+
+impl<P: Transcriber, F: FnMut(Role) -> sov_core::Result<P>> Transcriber for Transcribing<'_, P, F> {
+    fn transcribe(&mut self, wav: &Path, languages: &[Language]) -> sov_core::Result<Transcript> {
+        self.0.borrow_mut().of(Role::Transcriber)?.transcribe(wav, languages)
+    }
+}
+
+struct Scoring<'a, P, F>(&'a RefCell<Turns<P, F>>);
+
+impl<P: Scorer, F: FnMut(Role) -> sov_core::Result<P>> Scorer for Scoring<'_, P, F> {
+    fn score(&mut self, wav: &Path, text: &str, language: Language) -> sov_core::Result<Scored> {
+        self.0.borrow_mut().of(Role::Scorer)?.score(wav, text, language)
+    }
+}
+
+/// The engine processes that runs have going, by their process IDs: what [`end_runs`]
+/// ends.
+static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// An engine process of a run, known to [`end_runs`] for as long as it lives.
+struct Running(Sidecar);
+
+impl Running {
+    fn new(sidecar: Sidecar) -> Self {
+        RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(sidecar.pid());
+        Self(sidecar)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let pid = self.0.pid();
+        RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|running| *running != pid);
+    }
+}
+
+impl Transcriber for Running {
+    fn transcribe(&mut self, wav: &Path, languages: &[Language]) -> sov_core::Result<Transcript> {
+        self.0.transcribe(wav, languages)
+    }
+}
+
+impl Scorer for Running {
+    fn score(&mut self, wav: &Path, text: &str, language: Language) -> sov_core::Result<Scored> {
+        self.0.score(wav, text, language)
+    }
+}
+
+/// Ends the engine processes of the runs going on, for an app that is quitting. A process
+/// in the middle of a clip would otherwise work on for minutes with nobody to answer to;
+/// its clip is left as it was, for the next run.
+pub fn end_runs() {
+    for pid in RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).drain(..) {
+        let Ok(pid) = libc::pid_t::try_from(pid) else { continue };
+        // SAFETY: a signal to a process this app started and has not yet waited for.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{Local, TimeZone};
+
+    use super::*;
+
+    /// An engine process that notes in a log what it was started as, what it was asked,
+    /// and when it ended.
+    struct Fake<'a>(Role, &'a RefCell<Vec<String>>);
+
+    impl Drop for Fake<'_> {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push(format!("{:?} ends", self.0));
+        }
+    }
+
+    impl Transcriber for Fake<'_> {
+        fn transcribe(&mut self, _wav: &Path, _languages: &[Language]) -> sov_core::Result<Transcript> {
+            self.1.borrow_mut().push("transcribes".into());
+            Err(sov_core::Error::Engine("no speech".into()))
+        }
+    }
+
+    impl Scorer for Fake<'_> {
+        fn score(&mut self, _wav: &Path, _text: &str, _language: Language) -> sov_core::Result<Scored> {
+            self.1.borrow_mut().push("scores".into());
+            Err(sov_core::Error::Engine("no speech".into()))
+        }
+    }
+
+    #[test]
+    fn an_engine_process_starts_when_its_stage_does_and_the_two_are_never_up_together() {
+        let log = RefCell::new(Vec::new());
+        let wav = Path::new("speech.wav");
+        {
+            let turns = RefCell::new(Turns::new(|role| {
+                log.borrow_mut().push(format!("{role:?} starts"));
+                Ok(Fake(role, &log))
+            }));
+            assert!(log.borrow().is_empty(), "a run with nothing to do starts nothing");
+            let (mut transcriber, mut scorer) = (Transcribing(&turns), Scoring(&turns));
+            let _ = transcriber.transcribe(wav, &[Language::English]);
+            let _ = transcriber.transcribe(wav, &[Language::English]);
+            let _ = scorer.score(wav, "so", Language::English);
+            let _ = scorer.score(wav, "so", Language::English);
+        }
+        assert_eq!(
+            log.borrow().as_slice(),
+            ["Transcriber starts", "transcribes", "transcribes", "Transcriber ends", "Scorer starts", "scores", "scores", "Scorer ends"]
+        );
+
+        // Clips that wait for another engine's scores: no transcriber is started at all.
+        log.borrow_mut().clear();
+        {
+            let turns = RefCell::new(Turns::new(|role| {
+                log.borrow_mut().push(format!("{role:?} starts"));
+                Ok(Fake(role, &log))
+            }));
+            let _ = Scoring(&turns).score(wav, "so", Language::English);
+        }
+        assert_eq!(log.borrow().as_slice(), ["Scorer starts", "scores", "Scorer ends"]);
+    }
+
+    #[test]
+    fn a_process_that_will_not_start_ends_the_run_and_marks_no_clip() {
+        let turns: RefCell<Turns<Fake, _>> = RefCell::new(Turns::new(|_| Err(sov_core::Error::Engine("no interpreter".into()))));
+        let failed = Transcribing(&turns).transcribe(Path::new("speech.wav"), &[Language::English]);
+        assert!(matches!(failed, Err(sov_core::Error::EngineDown(_))), "{failed:?}");
+    }
+
+    #[test]
+    fn a_run_nobody_asked_for_waits_while_the_person_is_recorded_until_it_is_asked_for() {
+        let mut speaking = Speaking::default();
+        assert!(!speaking.holds());
+        speaking.now = true;
+        assert!(speaking.holds());
+        // Score Today's Clips, pressed in the middle of a meeting: the run goes on.
+        speaking.hurried = true;
+        assert!(!speaking.holds());
+    }
+
+    #[test]
+    fn an_install_goes_on_to_what_is_still_missing_and_gives_up_on_what_stays_missing() {
+        use std::cell::RefCell;
+        let second = Missing::Scorer(ScorerKind::OpenPronounce);
+        // Nothing on the Mac and the second engine chosen: the engines, then that one.
+        let left = RefCell::new(vec![second, Missing::Engines]);
+        let done = RefCell::new(Vec::new());
+        let result = install_each(
+            || left.borrow().last().copied(),
+            |missing| {
+                done.borrow_mut().push(missing);
+                left.borrow_mut().pop();
+                Ok(())
+            },
+        );
+        assert_eq!((result, done.into_inner()), (Ok(()), vec![Missing::Engines, second]));
+
+        // An install that says it went well and left the engine missing is tried once.
+        let tries = RefCell::new(0);
+        let result = install_each(
+            || Some(second),
+            |_| {
+                *tries.borrow_mut() += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(tries.into_inner(), 1);
+        assert!(result.is_err_and(|why| why.starts_with("OpenPronounce was installed and still cannot be found.")));
+
+        // One that fails says why, and nothing after it is tried.
+        assert_eq!(install_each(|| Some(Missing::Engines), |_| Err("no network".into())), Err("no network".into()));
+        assert_eq!(install_each(|| None, |_| Err("not asked".into())), Ok(()));
+    }
+
+    #[test]
+    fn the_nightly_run_is_at_the_next_time_the_clock_shows_its_hour() {
+        let at = |day, hour, minute| Local.with_ymd_and_hms(2026, 12, day, hour, minute, 0).unwrap();
+        assert_eq!(next_run(at(7, 21, 30), (2, 0)), at(8, 2, 0));
+        assert_eq!(next_run(at(8, 1, 59), (2, 0)), at(8, 2, 0));
+        // At the time itself the run is the next day's: it has just been started.
+        assert_eq!(next_run(at(8, 2, 0), (2, 0)), at(9, 2, 0));
+        assert_eq!(next_run(at(8, 2, 1), (23, 45)), at(8, 23, 45));
+    }
+}

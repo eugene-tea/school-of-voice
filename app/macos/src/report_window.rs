@@ -1,0 +1,1946 @@
+//! The report window, in the manner of the Dictionary app: a sidebar of words, the page of
+//! the chosen one beside it, and a toolbar with back and forward, the size of the text and
+//! a search.
+//!
+//! The list starts with three anchors, each with a symbol and a page of its own: the
+//! summary of the weeks, the day (whose row also chooses the day) and the bookmarks. They
+//! stay in sight; under them scroll the day's words to work on by level (and the button
+//! that lengthens the list), the sounds that are habits, and the words of the history to
+//! practise again. A search puts what it found in the list's place. A word's page says
+//! what to work on in it and how the sound is made, plays the word as the Mac says it and
+//! as the person said it, and takes a practice try.
+//!
+//! What the pages say is decided in `report_model.rs`. Here is the window itself: what it
+//! holds (`State`), what its controls do (`Controller`), and how it gets from one place to
+//! another. Its modules lay things out: `list` the sidebar's two tables, `page` a page in
+//! its column, `parts` the pieces both are built of.
+//!
+//! The window is AppKit's own split view with a sidebar item, so the sidebar's material,
+//! its full height and the line beside it are the system's. Standard controls, system
+//! fonts and system colours only. Main thread only.
+
+mod list;
+mod page;
+mod parts;
+mod row;
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+
+use dispatch2::DispatchQueue;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
+    NSImage,
+    NSControlTextEditingDelegate, NSLayoutAttribute, NSLayoutConstraint, NSPopUpButton, NSScrollView, NSSearchField,
+    NSSearchToolbarItem, NSSegmentedControl, NSSplitViewController, NSSplitViewItem, NSStackView, NSTableColumn,
+    NSTableRowView, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextField, NSToolbar, NSToolbarDelegate,
+    NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSToolbarSidebarTrackingSeparatorItemIdentifier,
+    NSUserInterfaceLayoutOrientation, NSView, NSViewController, NSWindow, NSWindowCollectionBehavior, NSWindowDelegate,
+    NSWindowStyleMask, NSWindowToolbarStyle,
+};
+use objc2_foundation::{
+    MainThreadMarker, NSArray, NSEdgeInsets, NSInteger, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
+    NSString,
+};
+use sov_core::engine::ScorerKind;
+use sov_core::history::{self, Standing};
+use sov_core::nightly::Progress;
+use sov_core::paths::{local_date, local_time};
+use sov_core::policy::Role;
+use sov_core::report::{self, Report};
+use sov_core::tries::{self, BestTry};
+use sov_core::trend::{self, Span};
+use sov_core::{DataPaths, Db, Language, Scoring, Settings, UnixMillis, audio, now_ms, search};
+use sov_platform_macos::data_dir;
+
+use crate::engines;
+use crate::names::app_name;
+use crate::practice::{self, Outcome, Recording, SharedEngine};
+use crate::mic_access::MicAccess;
+use crate::report_model::{self, Engines, FootAction, Lists, Page, Place, Practice, Row, Speech, Spot, StepKind, Target, Trail, Work};
+use crate::sound::{self, Player};
+
+use list::{HEAD, QuietRow, RELOADING, choose, first_row, is_heading, is_place, line, list_table, reload_list, row_view, select};
+use page::{COLUMN, MARGIN, Shown, lay_out};
+pub(crate) use parts::PRACTISED;
+use parts::{activate, announce, button, ns, pair, target, text, tool};
+
+/// The sidebar's width when the window first opens; a person can drag it between the two
+/// others.
+const SIDEBAR: f64 = 230.0;
+const SIDEBAR_NARROWEST: f64 = 190.0;
+const SIDEBAR_WIDEST: f64 = 340.0;
+
+/// The toolbar's own items.
+const NAV_ITEM: &str = "nav";
+const SEARCH_ITEM: &str = "search";
+/// How many words and how many sentences a search lists.
+const FOUND: usize = 30;
+
+/// How a change to the settings reaches their one writer.
+pub type SaveSettings = Box<dyn Fn(Box<dyn FnOnce(&mut Settings) + Send>)>;
+
+#[derive(Clone)]
+struct Views {
+    window: Retained<NSWindow>,
+    /// The anchors, which stay in sight: the list's first rows.
+    head: Retained<NSTableView>,
+    /// How tall the anchors stand, which is by how many there are.
+    head_height: Retained<NSLayoutConstraint>,
+    /// The rest of the list, which scrolls.
+    table: Retained<NSTableView>,
+    /// Back and forward.
+    nav: Retained<NSSegmentedControl>,
+    search: Retained<NSSearchField>,
+    page: Retained<NSStackView>,
+    foot: Retained<NSTextField>,
+    action: Retained<NSButton>,
+    /// What goes on about a newer version: its download, its wait for a recording to end.
+    update: Retained<NSTextField>,
+    /// The hairline over the foot: the list ends at it, where it would look cut off.
+    foot_line: Retained<NSBox>,
+    /// The foot's line and its button: side by side while the line is short, one under
+    /// the other when it is a sentence.
+    foot_row: Retained<NSStackView>,
+}
+
+struct State {
+    paths: DataPaths,
+    /// For reading; what the window writes goes through `save` or a connection of the job's own.
+    db: Option<Db>,
+    settings: Settings,
+    save: SaveSettings,
+    dates: Vec<String>,
+    report: Option<Report>,
+    /// Where the person stands over the weeks, by the engine chosen or, while that one has
+    /// no history, by one that has; renewed after each try.
+    standing: Option<Standing>,
+    /// Where they stand by the other engines that have a history: for a word the first has
+    /// nothing of.
+    elsewhere: Vec<Standing>,
+    /// The bookmarks, the words to practise again and what a search found, as listed. The
+    /// first two are as they were when the day was opened, with new bookmarks added: a word
+    /// does not leave a list under the person who is on its page.
+    lists: Lists,
+    /// The words that are bookmarked now.
+    marked: HashSet<String>,
+    /// What is being searched for; empty when nothing is.
+    query: String,
+    /// The places visited, for back and forward.
+    trail: Trail,
+    /// A word opened from the page of bookmarks or from the Summary's list of words: the
+    /// sidebar stays on that row while the page is the word's.
+    opened: Option<String>,
+    /// How far down that page was when the word was opened from it: coming back from the
+    /// word, the list is where it was left.
+    list_at: Option<f64>,
+    /// The day the stretch the chart of speech shows ends with, and whether the chart has
+    /// been put on a day worth opening on since its span was chosen.
+    speech_anchor: chrono::NaiveDate,
+    speech_settled: bool,
+    /// How many of the Summary's words are shown.
+    words_shown: usize,
+    /// The best try kept of the page's word.
+    best: Option<BestTry>,
+    /// The list, as its two tables show it, and the row of it that is chosen.
+    rows: Vec<Row>,
+    selected: usize,
+    page: Page,
+    /// What goes on behind the window, and what went wrong with the last of it.
+    work: Work,
+    problem: Option<String>,
+    player: Player,
+    /// The button whose sound is playing, and whether its end is being looked for.
+    playing: Option<Playing>,
+    watching: bool,
+    /// The practice of the page's word: the try on its way and the last one that came.
+    practice: Practice<Recording>,
+    /// The process of the engine chosen, once a try has started it.
+    engine: SharedEngine,
+}
+
+struct Open {
+    views: Views,
+    state: State,
+    controller: Retained<Controller>,
+}
+
+thread_local! {
+    static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
+    /// The toolbar's own items, for the moment the toolbar asks for them: that is while the
+    /// window is being built, before it is in `OPEN`.
+    static TOOLS: RefCell<Vec<(&'static str, Retained<NSToolbarItem>)>> = const { RefCell::new(Vec::new()) };
+    /// How many practice tries were started, in every window there was: a try's number
+    /// is its own, so that its result is not taken for another's.
+    static TRIES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Runs `f` with the window's state. `None` when no window is open, or when the state is in
+/// use further up the stack: AppKit asks for rows while a view is being changed.
+fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
+    OPEN.with(|open| open.try_borrow_mut().ok()?.as_mut().map(|open| f(&mut open.state)))
+}
+
+fn views() -> Option<(Views, Retained<Controller>)> {
+    OPEN.with(|open| open.try_borrow().ok()?.as_ref().map(|open| (open.views.clone(), open.controller.clone())))
+}
+
+define_class!(
+    // SAFETY: NSView allows subclassing; the one override has the signature AppKit declares.
+    #[unsafe(super = NSView)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SOVTopDownView"]
+    struct TopDown;
+
+    impl TopDown {
+        /// So that a page longer than the window opens at its top.
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+    }
+);
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements; Controller does not implement Drop.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SOVReportController"]
+    struct Controller;
+
+    // SAFETY: NSObjectProtocol has no safety requirements.
+    unsafe impl NSObjectProtocol for Controller {}
+
+    // SAFETY: the method implemented has the signature the protocol declares.
+    unsafe impl NSTableViewDataSource for Controller {
+        #[unsafe(method(numberOfRowsInTableView:))]
+        fn number_of_rows(&self, table: &NSTableView) -> NSInteger {
+            let head = table.tag() == HEAD;
+            with_state(|state| {
+                let anchors = report_model::anchors(&state.rows);
+                (if head { anchors } else { state.rows.len() - anchors }) as NSInteger
+            })
+            .unwrap_or(0)
+        }
+    }
+
+    // SAFETY: a protocol of optional methods, none implemented; the table's delegate
+    // protocol builds on it.
+    unsafe impl NSControlTextEditingDelegate for Controller {}
+
+    // SAFETY: the methods implemented have the signatures the protocol declares.
+    unsafe impl NSTableViewDelegate for Controller {
+        #[unsafe(method_id(tableView:viewForTableColumn:row:))]
+        fn view_for_row(&self, table: &NSTableView, _column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
+            line(first_row(table) + row).map(|line| row_view(self.mtm(), &line))
+        }
+
+        #[unsafe(method_id(tableView:rowViewForRow:))]
+        fn row_holder(&self, _table: &NSTableView, _row: NSInteger) -> Option<Retained<NSTableRowView>> {
+            let this = QuietRow::alloc(self.mtm()).set_ivars(());
+            // SAFETY: NSTableRowView's designated initializer is `init`.
+            let row: Retained<QuietRow> = unsafe { msg_send![super(this), init] };
+            Some(row.into_super())
+        }
+
+        #[unsafe(method(tableView:isGroupRow:))]
+        fn is_group_row(&self, table: &NSTableView, row: NSInteger) -> bool {
+            is_heading(first_row(table) + row)
+        }
+
+        #[unsafe(method(tableView:shouldSelectRow:))]
+        fn should_select_row(&self, table: &NSTableView, row: NSInteger) -> bool {
+            is_place(first_row(table) + row)
+        }
+
+        #[unsafe(method(tableViewSelectionDidChange:))]
+        fn selection_changed(&self, notification: &NSNotification) {
+            if RELOADING.get() {
+                return;
+            }
+            let Some((views, _)) = views() else { return };
+            let Some(table) = notification.object().and_then(|table| table.downcast::<NSTableView>().ok()) else { return };
+            let Ok(row) = usize::try_from(table.selectedRow()).map(|row| row + first_row(&table) as usize) else {
+                // A click under the rows took the selection off: the place is still the one
+                // it was.
+                if let Some(selected) = with_state(|state| state.selected) {
+                    select(&views, Some(selected));
+                }
+                return;
+            };
+            // One place is chosen in the whole list: the other table lets go of its own.
+            select(&views, Some(row));
+            let changed = with_state(|state| {
+                let changed = state.selected != row;
+                state.selected = row;
+                if changed {
+                    state.opened = None;
+                    state.list_at = None;
+                    state.player.stop();
+                }
+                changed
+            });
+            if changed == Some(true) {
+                show_page(self.mtm());
+                scroll_page(&views, None);
+                visit();
+            }
+        }
+    }
+
+    // SAFETY: the methods implemented have the signatures the protocol declares.
+    unsafe impl NSToolbarDelegate for Controller {
+        #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
+        fn item_for(&self, _toolbar: &NSToolbar, id: &NSString, _inserted: bool) -> Option<Retained<NSToolbarItem>> {
+            toolbar_item(&id.to_string())
+        }
+
+        #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
+        fn default_ids(&self, _toolbar: &NSToolbar) -> Retained<NSArray<NSString>> {
+            toolbar_ids()
+        }
+
+        #[unsafe(method_id(toolbarAllowedItemIdentifiers:))]
+        fn allowed_ids(&self, _toolbar: &NSToolbar) -> Retained<NSArray<NSString>> {
+            toolbar_ids()
+        }
+    }
+
+    // SAFETY: the method implemented has the signature the protocol declares.
+    unsafe impl NSWindowDelegate for Controller {
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, _notification: &NSNotification) {
+            // Sound and practice stop with the window; the window itself is let go once
+            // AppKit is done closing it.
+            let closed = with_state(|state| {
+                state.practice = Practice::default();
+                state.player.stop();
+                (state.settings.clone(), std::mem::take(&mut state.engine))
+            });
+            let Some((settings, engine)) = closed else { return };
+            retire(engine);
+            // What was practised is in the history: its copy follows, when one is kept.
+            crate::history_copy::sync_later(&settings, |_| {});
+            DispatchQueue::main().exec_async(|| {
+                // Unless it was opened again meanwhile: then it is on screen, and in use.
+                let gone = OPEN.with(|open| {
+                    let mut open = open.borrow_mut();
+                    open.take_if(|open| !open.views.window.isVisible())
+                });
+                drop(gone);
+            });
+        }
+    }
+
+    impl Controller {
+        // SAFETY (all methods): action signature `- (void)name:(id)sender`.
+        /// Back (the first segment) and forward.
+        #[unsafe(method(navigate:))]
+        fn navigate(&self, sender: Option<&AnyObject>) {
+            let forward = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).is_some_and(|nav| nav.selectedSegment() == 1);
+            step(self.mtm(), forward);
+        }
+
+        #[unsafe(method(search:))]
+        fn search(&self, sender: Option<&AnyObject>) {
+            let Some(field) = sender.and_then(|sender| sender.downcast_ref::<NSSearchField>()) else { return };
+            look_for(self.mtm(), &field.stringValue().to_string());
+            visit();
+        }
+
+        #[unsafe(method(toggleBookmark:))]
+        fn toggle_bookmark(&self, _sender: Option<&AnyObject>) {
+            toggle_bookmark(self.mtm());
+        }
+
+        /// A click on a row of the list. Choosing a row is the table's own doing; this is
+        /// for the row already chosen: on Bookmarks, with a word open, back to the words.
+        #[unsafe(method(rowClicked:))]
+        fn row_clicked(&self, sender: Option<&AnyObject>) {
+            let Some(table) = sender.and_then(|sender| sender.downcast_ref::<NSTableView>()) else { return };
+            let clicked = usize::try_from(table.clickedRow()).ok().map(|row| row + first_row(table) as usize);
+            let closed = with_state(|state| {
+                let on_its_page = clicked.is_some()
+                    && clicked == Some(state.selected)
+                    && matches!(state.rows.get(state.selected), Some(Row::Bookmarks | Row::Summary));
+                (on_its_page && state.opened.take().is_some()).then(|| state.player.stop())
+            })
+            .flatten();
+            if closed.is_some() {
+                show_page(self.mtm());
+                back_to_the_list();
+                visit();
+            }
+        }
+
+        /// A word of the page of bookmarks or of the Summary's list: the button's tag is
+        /// its place among them.
+        #[unsafe(method(openWord:))]
+        fn open_word(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
+            let opened = with_state(|state| {
+                let at = usize::try_from(tag).ok()?;
+                let word = match (&state.page.glossary, &state.page.words) {
+                    (Some(glossary), _) => glossary.words().nth(at)?.word.clone(),
+                    (None, Some(words)) => words.rows.get(at)?.word.clone(),
+                    (None, None) => state.page.sections.iter().flat_map(|section| section.words.iter()).nth(at)?.word.clone(),
+                };
+                state.opened = Some(word);
+                state.player.stop();
+                Some(())
+            })
+            .flatten();
+            if opened.is_some() {
+                let Some((views, _)) = views() else { return };
+                let left_at = page_offset(&views);
+                with_state(|state| state.list_at = left_at);
+                show_page(self.mtm());
+                scroll_page(&views, None);
+                visit();
+            }
+        }
+
+        /// The order of the bookmarked words: the segment chosen.
+        #[unsafe(method(orderChanged:))]
+        fn order_changed(&self, sender: Option<&AnyObject>) {
+            let Some(chosen) = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).map(|control| control.selectedSegment()) else { return };
+            let Some(order) = usize::try_from(chosen).ok().and_then(|at| history::WordOrder::ALL.get(at).copied()) else { return };
+            with_state(|state| {
+                state.settings.bookmarks_order = order;
+                (state.save)(Box::new(move |settings| settings.bookmarks_order = order));
+            });
+            show_page(self.mtm());
+        }
+
+        /// The order of the Summary's words: the segment chosen.
+        #[unsafe(method(rankChanged:))]
+        fn rank_changed(&self, sender: Option<&AnyObject>) {
+            let Some(chosen) = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).map(|control| control.selectedSegment()) else { return };
+            let Some(rank) = usize::try_from(chosen).ok().and_then(|at| trend::WordRank::ALL.get(at).copied()) else { return };
+            with_state(|state| {
+                state.settings.words_rank = rank;
+                state.words_shown = report_model::WORDS_STEP;
+                (state.save)(Box::new(move |settings| settings.words_rank = rank));
+            });
+            show_page(self.mtm());
+        }
+
+        /// More of the Summary's words.
+        #[unsafe(method(moreWords:))]
+        fn more_words(&self, _sender: Option<&AnyObject>) {
+            with_state(|state| state.words_shown += report_model::WORDS_STEP);
+            // The button asked for a page it is not on: it is let go of once its action is over.
+            after_the_click(show_page);
+        }
+
+        /// How much time the chart of speech holds: the segment chosen.
+        #[unsafe(method(spanChanged:))]
+        fn span_changed(&self, sender: Option<&AnyObject>) {
+            let Some(chosen) = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).map(|control| control.selectedSegment()) else { return };
+            let Some(span) = usize::try_from(chosen).ok().and_then(|at| Span::ALL.get(at).copied()) else { return };
+            with_state(|state| {
+                state.settings.speech_span = span;
+                state.speech_settled = false;
+                state.words_shown = report_model::WORDS_STEP;
+                (state.save)(Box::new(move |settings| settings.speech_span = span));
+            });
+            show_page(self.mtm());
+        }
+
+        /// The stretch before the one the chart of speech shows (the first segment), or after.
+        #[unsafe(method(periodStep:))]
+        fn period_step(&self, sender: Option<&AnyObject>) {
+            let later = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).is_some_and(|step| step.selectedSegment() == 1);
+            step_stretch(self.mtm(), later);
+        }
+
+        #[unsafe(method(hearBest:))]
+        fn hear_best(&self, sender: Option<&AnyObject>) {
+            let button = sender.and_then(|sender| sender.downcast_ref::<NSButton>());
+            with_state(|state| {
+                if stopped_by(state, button) {
+                    return Some(());
+                }
+                let pcm = tries::read(&state.paths, state.best.as_ref()?).ok()?;
+                state.player.play(&pcm);
+                playing_from(state, button);
+                Some(())
+            });
+            watch_playing();
+        }
+
+        /// The tag is the sentence whose line the Mac says; -1 is the page's word.
+        #[unsafe(method(hearIt:))]
+        fn hear_it(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
+            let button = sender.and_then(|sender| sender.downcast_ref::<NSButton>());
+            with_state(|state| {
+                if stopped_by(state, button) {
+                    return Some(());
+                }
+                let text = report_model::model_says(&state.page, usize::try_from(tag).ok())?;
+                state.player.say(&text, state.settings.language);
+                playing_from(state, button);
+                Some(())
+            });
+            watch_playing();
+        }
+
+        /// The tag is the sentence to play; -1 is the word alone, from the first sentence.
+        #[unsafe(method(hearMine:))]
+        fn hear_mine(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
+            let button = sender.and_then(|sender| sender.downcast_ref::<NSButton>());
+            with_state(|state| {
+                if stopped_by(state, button) {
+                    return Some(());
+                }
+                let sentence = state.page.sentences.get(usize::try_from(tag).unwrap_or(0))?;
+                let clip = state.db.as_ref()?.clip(sentence.clip_id).ok()??;
+                let pcm = audio::opus_ogg::read(&state.paths.resolve(&clip.path)).ok()?;
+                let heard = if tag < 0 {
+                    sound::word(&pcm, sentence.word_start_ms, sentence.word_end_ms)
+                } else {
+                    sound::cut(&pcm, sentence.start_ms, sentence.end_ms, 100)
+                };
+                state.player.play(heard);
+                playing_from(state, button);
+                Some(())
+            });
+            watch_playing();
+        }
+
+        #[unsafe(method(hearTry:))]
+        fn hear_try(&self, sender: Option<&AnyObject>) {
+            let button = sender.and_then(|sender| sender.downcast_ref::<NSButton>());
+            with_state(|state| {
+                if stopped_by(state, button) {
+                    return;
+                }
+                let pcm = match state.practice.last() {
+                    Some(Outcome::Scored(attempt)) => attempt.pcm.clone(),
+                    Some(Outcome::Said(said)) => said.pcm.clone(),
+                    _ => return,
+                };
+                state.player.play(&pcm);
+                playing_from(state, button);
+            });
+            watch_playing();
+        }
+
+        /// The tag is the sentence to say again; -1 is the word alone.
+        #[unsafe(method(practice:))]
+        fn practice(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
+            practise(self.mtm(), usize::try_from(tag).map_or(Spot::Word, Spot::Sentence));
+        }
+
+        /// A button beside an app that was not recorded: the tag is twice its row, and one
+        /// more for Never.
+        #[unsafe(method(appChoice:))]
+        fn app_choice(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
+            let Ok(tag) = usize::try_from(tag) else { return };
+            let Some(app) = with_state(|state| state.page.unrecorded.get(tag / 2).cloned()).flatten() else { return };
+            if tag % 2 == 1 {
+                return crate::app::choose_app(app.bundle_id, Role::Never);
+            }
+            let id = app.bundle_id;
+            crate::settings_window::ask_role(self.mtm(), window().as_deref(), "role-report", &app.name, false, move |role| {
+                if let Some(role) = role {
+                    crate::app::choose_app(id.clone(), role);
+                }
+            });
+        }
+
+        /// A button of the first report's setup: the tag is its step.
+        #[unsafe(method(setupAction:))]
+        fn setup_action(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
+            let step = with_state(|state| state.page.setup.as_ref()?.steps.get(usize::try_from(tag).ok()?).map(|step| step.kind)).flatten();
+            match step {
+                Some(StepKind::Microphone) if crate::mic_access::status() == MicAccess::NotAsked => {
+                    crate::mic_access::request(|granted| {
+                        tracing::info!(granted, "microphone access answered");
+                        crate::app::microphone_answered();
+                    });
+                }
+                Some(StepKind::Microphone) => crate::mic_access::open_settings(),
+                Some(StepKind::Engines) => install(),
+                Some(StepKind::Login) => crate::app::open_at_login(),
+                Some(StepKind::Recording) => score_now(),
+                Some(StepKind::Language | StepKind::Transcriber) | None => {}
+            }
+        }
+
+        /// The language chosen in the first report's setup.
+        #[unsafe(method(chooseLanguage:))]
+        fn choose_language(&self, sender: Option<&AnyObject>) {
+            let chosen = sender.and_then(|sender| sender.downcast_ref::<NSPopUpButton>()).map(|popup| popup.indexOfSelectedItem());
+            let Some(language) = chosen.and_then(|at| Language::ALL.get(usize::try_from(at).ok()?).copied()) else { return };
+            let scoring = with_state(|state| {
+                (state.save)(Box::new(move |settings| settings.language = language));
+                Scoring::new(language, state.settings.scorer)
+            });
+            if let Some(scoring) = scoring.filter(|by| by.scorer.scores(by.language)) {
+                set_scoring(self.mtm(), scoring);
+            } else if scoring.is_some() {
+                set_scoring(self.mtm(), Scoring::new(language, ScorerKind::default()));
+            }
+        }
+
+        #[unsafe(method(footAction:))]
+        fn foot_action(&self, _sender: Option<&AnyObject>) {
+            match with_state(|state| foot(state).1).flatten() {
+                Some((_, FootAction::Score)) => score_now(),
+                Some((_, FootAction::Install)) => install(),
+                None => {}
+            }
+        }
+    }
+);
+
+impl Controller {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        // SAFETY: NSObject's init on a freshly allocated instance.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// The button whose sound is playing. While it plays, the button is the way to stop it: a
+/// long sentence would otherwise have to be heard out.
+struct Playing {
+    button: Retained<NSButton>,
+    /// What the button showed and was called before it became a stop.
+    image: Option<Retained<NSImage>>,
+    label: Option<Retained<NSString>>,
+}
+
+/// How often the end of a sound is looked for, while a button shows a stop for it.
+const PLAYING_LOOK: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Whether the click on `button` was on the stop of the sound that button started: then
+/// the sound is stopped.
+fn stopped_by(state: &mut State, button: Option<&NSButton>) -> bool {
+    let same = matches!((&state.playing, button), (Some(playing), Some(button)) if std::ptr::eq(&*playing.button, button));
+    if same && state.player.is_busy() {
+        state.player.stop();
+        play_again(state);
+        true
+    } else {
+        false
+    }
+}
+
+/// `button` started a sound: until the sound ends, a button that is a symbol alone shows
+/// a stop and is called so. One with words on it keeps them, and stops its sound as well.
+fn playing_from(state: &mut State, button: Option<&NSButton>) {
+    play_again(state);
+    let Some(button) = button else { return };
+    let playing = Playing { button: objc2::Message::retain(button), image: button.image(), label: button.accessibilityLabel() };
+    if button.title().is_empty() {
+        if let Some(stop) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(parts::STOP), None) {
+            button.setImage(Some(&stop));
+        }
+        button.setAccessibilityLabel(Some(&ns("Stop")));
+    }
+    state.playing = Some(playing);
+}
+
+/// The button that showed a stop plays again.
+fn play_again(state: &mut State) {
+    if let Some(playing) = state.playing.take() {
+        playing.button.setImage(playing.image.as_deref());
+        playing.button.setAccessibilityLabel(playing.label.as_deref());
+    }
+}
+
+/// Looks for the end of the sound a button shows a stop for, only while one does.
+fn watch_playing() {
+    if with_state(|state| state.playing.is_some() && !std::mem::replace(&mut state.watching, true)) == Some(true) {
+        look_at_playing();
+    }
+}
+
+fn look_at_playing() {
+    let on = with_state(|state| {
+        let on = state.playing.is_some() && state.player.is_busy();
+        if !on {
+            play_again(state);
+            state.watching = false;
+        }
+        on
+    });
+    if on == Some(true) {
+        let when = dispatch2::DispatchTime::try_from(PLAYING_LOOK).unwrap_or(dispatch2::DispatchTime::NOW);
+        if DispatchQueue::main().after(when, look_at_playing).is_err() {
+            with_state(|state| {
+                play_again(state);
+                state.watching = false;
+            });
+        }
+    }
+}
+
+/// A bar of the chart of speech was clicked: the chart shows the stretch inside it, as if
+/// the span were chosen and the period stepped to.
+fn open_bar(slot: usize) {
+    // The chart that was clicked goes with the page that is built again.
+    after_the_click(move |mtm| {
+        let opened = with_state(|state| {
+            let (span, end) = state.page.speech.as_ref()?.opens.get(slot).copied().flatten()?;
+            state.settings.speech_span = span;
+            state.speech_anchor = end;
+            // The stretch is the one clicked, and not the newest that has a rating.
+            state.speech_settled = true;
+            state.words_shown = report_model::WORDS_STEP;
+            (state.save)(Box::new(move |settings| settings.speech_span = span));
+            Some(())
+        });
+        if opened.flatten().is_some() {
+            show_page(mtm);
+        }
+    });
+}
+
+/// Does `then` once the click in hand is done with. For a control in a row of the list
+/// whose action builds the list again: the row's views, the control among them, go with the
+/// old list, and the control is still sending its action.
+fn after_the_click(then: impl FnOnce(MainThreadMarker) + Send + 'static) {
+    DispatchQueue::main().exec_async(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            then(mtm);
+        }
+    });
+}
+
+/// The toolbar from its leading edge: the line that follows the sidebar's edge (what comes
+/// after it starts over the page), back and forward before the title, then, at the
+/// trailing edge, the size of the text and the search.
+fn toolbar_ids() -> Retained<NSArray<NSString>> {
+    // SAFETY: constants of AppKit.
+    let (separator, space) = unsafe { (NSToolbarSidebarTrackingSeparatorItemIdentifier, NSToolbarFlexibleSpaceItemIdentifier) };
+    NSArray::from_retained_slice(&[ns(&separator.to_string()), ns(NAV_ITEM), ns(&space.to_string()), ns(SEARCH_ITEM)])
+}
+
+/// One of the toolbar's own items; the system's (the separator, the space) it makes itself.
+fn toolbar_item(id: &str) -> Option<Retained<NSToolbarItem>> {
+    TOOLS.with(|tools| tools.borrow().iter().find(|(name, _)| *name == id).map(|(_, item)| item.clone()))
+}
+
+/// An hour of the clock as the person's Mac writes the time of day, without its minutes:
+/// "9 AM", or "09".
+fn hour_name(hour: u32) -> String {
+    use chrono::TimeZone;
+    let at = local_time(now_ms()).date_naive().and_hms_opt(hour, 0, 0).and_then(|at| chrono::Local.from_local_datetime(&at).earliest());
+    at.map_or_else(|| hour.to_string(), |at| crate::app::clock(at.timestamp_millis()).replace(":00", ""))
+}
+
+/// A stretch opens ending with the newest day that has a rating: today's speech is rated
+/// tonight, so one that ended today would open with its last bar empty every time, and a
+/// day by the hour with nothing at all. Once, until the span is chosen again: after that
+/// the stretch is the person's to move.
+fn settle_speech(state: &mut State) {
+    if std::mem::replace(&mut state.speech_settled, true) {
+        return;
+    }
+    if let Some(day) = state.standing.as_ref().and_then(|standing| report_model::rated_day(standing, state.speech_anchor)) {
+        state.speech_anchor = day;
+    }
+}
+
+/// Reads where the person stands: by the engine to show, and by the others that have a
+/// history too.
+fn read_standing(state: &mut State) {
+    let today = local_date(now_ms());
+    state.standing = state.db.as_ref().and_then(|db| history::load(db, &state.settings, &today).ok());
+    let shown = state.standing.as_ref().map(|standing| standing.scoring.scorer);
+    state.elsewhere = match &state.db {
+        Some(db) => Scoring::all(state.settings.language)
+            .filter(|by| Some(by.scorer) != shown)
+            .filter_map(|by| history::load_by(db, &state.settings, &today, by).ok())
+            .filter(|standing| !standing.days.is_empty())
+            .collect(),
+        None => Vec::new(),
+    };
+}
+
+/// The engine whose scores the day shown is made of: the one chosen, or while that one has
+/// none of the day, the one that has. The window's title names it.
+fn day_engine(state: &State) -> ScorerKind {
+    state.report.as_ref().map_or(state.settings.scorer, |report| report.engine)
+}
+
+/// Looks for what is being searched for, among that engine's scores.
+fn find(state: &mut State) {
+    state.lists.found = match (&state.db, state.query.is_empty()) {
+        (Some(db), false) => search::search(db, state.settings.scoring().by(day_engine(state)), &state.query, FOUND).ok(),
+        _ => None,
+    };
+}
+
+/// The chart of speech for the stretch the window is on.
+fn speech_of(state: &State, standing: &Standing) -> Option<Speech> {
+    speech_for(state, standing, state.settings.speech_span, state.speech_anchor)
+}
+
+/// The chart of speech for the stretch of `span` that ends with `end`.
+fn speech_for(state: &State, standing: &Standing, span: Span, end: chrono::NaiveDate) -> Option<Speech> {
+    let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
+    let end = end.min(today);
+    let hours = match (span, &state.db) {
+        (Span::Day, Some(db)) => history::hours(db, standing.scoring, &end.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let trend = trend::trend(span, end, today, &standing.days, &hours);
+    let rated_ever = standing.days.iter().any(|day| day.score_words > 0);
+    Some(report_model::speech(&trend, standing.scoring, &hour_name, state.settings.retention_days, rated_ever))
+}
+
+/// The words of the stretch the chart of speech is on. None while no history of words is
+/// kept: then there is no word to follow.
+fn words_of(state: &State, standing: &Standing) -> Option<report_model::WordsPart> {
+    if standing.words.is_empty() {
+        return None;
+    }
+    words_for(state, standing, state.settings.speech_span, state.speech_anchor)
+}
+
+/// The words of the stretch of `span` that ends with `end`, against the stretch before.
+fn words_for(state: &State, standing: &Standing, span: Span, end: chrono::NaiveDate) -> Option<report_model::WordsPart> {
+    let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
+    let words = trend::words(span, end.min(today), &standing.words, &standing.days, state.settings.words_rank);
+    Some(report_model::words_part(&words, span, state.words_shown))
+}
+
+/// A day and a time of day, for a sentence among those of many days.
+fn day_clock(at: UnixMillis) -> String {
+    format!("{}, {}", local_time(at).format("%-d %b"), crate::app::clock(at))
+}
+
+/// The page of `word`, wherever it was chosen: as the day's list has it; else every time it
+/// is still kept; else what the history has of it; else its name and the buttons.
+fn page_of_word(state: &State, word: &str) -> Page {
+    let chosen = state.settings.scorer;
+    let db = state.db.as_ref();
+    let transcript = |clip| db.and_then(|db| db.transcript(clip).ok().flatten());
+    // The word's history by the engine shown, else by another that has one of it.
+    let standings = || state.standing.iter().chain(&state.elsewhere);
+    let history = standings().find_map(|standing| Some((standing.word(word)?, standing.scoring.scorer)));
+    let today = standings().next().map_or_else(|| local_date(now_ms()), |standing| standing.today.clone());
+    let of_the_day = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == word));
+    let said = match of_the_day {
+        Some(focus) => Some(report_model::word_page(focus, state.settings.language, transcript, app_name, crate::app::clock)),
+        None => {
+            let by_the_days = Settings { scorer: day_engine(state), ..state.settings.clone() };
+            db.and_then(|db| report::find_word(db, word, &by_the_days).ok().flatten())
+                .map(|found| report_model::found_word_page(&found, state.settings.language, transcript, app_name, day_clock))
+        }
+    };
+    report_model::word_with_history(word, said, history, Engines { chosen, day: day_engine(state) }, &today)
+}
+
+/// Fills the page on the right from the state.
+fn show_page(mtm: MainThreadMarker) {
+    let Some((views, controller)) = views() else { return };
+    let Some(shown) = with_state(page_shown) else { return };
+    lay_out(mtm, &views.page, &controller, &shown);
+    // The foot of the list says less beside a page that says it all.
+    show_foot();
+}
+
+/// The page of the place chosen, read from what is kept.
+fn page_now(state: &State) -> Page {
+    let scorer = state.settings.scorer;
+    let row = state.rows.get(state.selected).copied();
+    let word = row.and_then(|row| report_model::page_word(state.report.as_ref(), &state.lists, row, state.opened.as_deref()));
+    match (&state.report, row, word) {
+        // A word's page comes before its row's own: one opened from the Summary's list or
+        // from the bookmarks is shown under their row.
+        (_, Some(_), Some(word)) => page_of_word(state, &word),
+        (_, Some(Row::Summary), _) => match &state.standing {
+            Some(standing) => {
+                let kept = standing.scoring.scorer;
+                let mut page = report_model::summary_page(standing, kept, scorer, state.settings.keep_history);
+                if page.empty.is_none() {
+                    page.speech = speech_of(state, standing);
+                    // A day lists the words its own report puts forward, while its
+                    // recordings are kept: it needs no history to do so.
+                    page.words = day_words_of(state, standing).or_else(|| words_of(state, standing));
+                    page.sources = summary_sources(state, standing);
+                    page.unrecorded = unrecorded_of(state, standing);
+                    page
+                } else if state.report.is_none() {
+                    // Nothing is scored yet: what has to be in place for a first report.
+                    setup_page(state)
+                } else {
+                    page
+                }
+            }
+            None => Page::default(),
+        },
+        (_, Some(Row::Bookmarks), _) => {
+            let order = state.settings.bookmarks_order;
+            let marked = state.standing.as_ref().map(|standing| history::marked(standing, order)).unwrap_or_default();
+            report_model::bookmarks_page(&marked, order)
+        }
+        (_, Some(Row::FoundSentence(index)), _) => {
+            let found = state.lists.found.as_ref().and_then(|found| found.sentences.get(index));
+            let transcript = found.and_then(|found| state.db.as_ref()?.transcript(found.clip_id).ok().flatten());
+            let query = state.lists.found.as_ref().map_or("", |found| found.query.as_str());
+            found.map(|found| report_model::found_sentence_page(found, query, transcript.as_ref(), app_name, day_clock)).unwrap_or_default()
+        }
+        (Some(report), Some(Row::Sound(index)), _) => {
+            let week = |word: &str| report.focus.iter().find(|focus| focus.word == word).map(|focus| (focus.said, focus.weak));
+            report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language, &week)).unwrap_or_default()
+        }
+        (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
+        (Some(_), _, _) => Page::default(),
+        (None, _, _) => setup_page(state),
+    }
+}
+
+/// What has to be in place for a first report, for someone who has none yet.
+fn setup_page(state: &State) -> Page {
+    let kept = state.db.as_ref().and_then(|db| history::languages(db).ok()).unwrap_or_default();
+    report_model::nothing_scored_page(&report_model::Ready {
+        language: state.settings.language,
+        kept: &kept,
+        microphone: crate::mic_access::status(),
+        scorer: state.settings.scorer,
+        missing: engines::missing(&state.settings),
+        whisper_found: engines::found_whisper(&state.settings).is_some(),
+        work: &state.work,
+        login: &crate::login_item::status(),
+        clips: state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings)),
+        nightly_at: &state.settings.nightly_at,
+    })
+}
+
+/// The first and the last day of the stretch the Summary is on, as dates are written.
+fn stretch(state: &State, standing: &Standing) -> Option<(String, String)> {
+    let today = chrono::NaiveDate::parse_from_str(&standing.today, "%Y-%m-%d").ok()?;
+    let (first, last) = trend::period(state.settings.speech_span, state.speech_anchor.min(today));
+    let write = |day: chrono::NaiveDate| day.format("%Y-%m-%d").to_string();
+    Some((write(first), write(last)))
+}
+
+/// The words of the day the Summary is on, when it is on a day whose scored words are
+/// still kept: the ones that came out weak on it, each counted over the week up to it.
+fn day_words_of(state: &State, standing: &Standing) -> Option<report_model::WordsPart> {
+    if state.settings.speech_span != Span::Day {
+        return None;
+    }
+    let (_, day) = stretch(state, standing)?;
+    let report = report::load(state.db.as_ref()?, &day, &state.settings).ok()?;
+    report.overall()?;
+    let words = trend::day_words(&report, &standing.words, &standing.days, state.settings.words_rank);
+    Some(report_model::day_words_part(&words, state.words_shown))
+}
+
+/// The apps that had the microphone in the stretch the Summary is on and were not
+/// recorded, for a person to say what each is.
+fn unrecorded_of(state: &State, standing: &Standing) -> Vec<report_model::Unrecorded> {
+    let (Some(db), Some((from, to))) = (&state.db, stretch(state, standing)) else { return Vec::new() };
+    let rules = &state.settings.rules;
+    db.unrecorded(&from, &to)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(id, _)| rules.role(id).is_none())
+        .map(|(id, times)| report_model::Unrecorded { name: app_name(&id), bundle_id: id, times })
+        .collect()
+}
+
+/// The apps the scored speech of the days `from..=to` came from, with `note` under them.
+fn sources_of(state: &State, db: &Db, language: Language, from: &str, to: &str, note: Option<String>) -> Option<report_model::Sources> {
+    let rules = &state.settings.rules;
+    let apps: Vec<(Option<String>, String, bool, u32, i64)> = db
+        .sources(language, from, to)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, clips, ms)| match id {
+            Some(id) => (Some(id.clone()), app_name(&id), rules.is_meeting_place(&id), clips, ms),
+            None => (None, "Another app".to_owned(), false, clips, ms),
+        })
+        .collect();
+    report_model::sources(&apps, note)
+}
+
+/// The apps the speech of the stretch the Summary is on came from, as far back as the
+/// clips go: which app a person spoke in is not kept longer than they are, and a stretch
+/// that has speech from before says from when its apps are.
+fn summary_sources(state: &State, standing: &Standing) -> Option<report_model::Sources> {
+    let db = state.db.as_ref()?;
+    let (from, to) = stretch(state, standing)?;
+    let language = standing.scoring.language;
+    let kept_from = db.sources_from(language, &from, &to).ok().flatten()?;
+    let speech_before = standing.days.iter().any(|day| day.date >= from && day.date < kept_from && day.spoken.is_some());
+    sources_of(state, db, language, &from, &to, report_model::sources_note(&kept_from, speech_before))
+}
+
+/// Makes the place chosen the page shown, and gives what it is laid out from.
+fn page_shown(state: &mut State) -> Shown {
+    settle_speech(state);
+    state.page = page_now(state);
+    let by = state.settings.scoring();
+    state.best = state.page.practice.as_deref().and_then(|word| tries::best(state.db.as_ref()?, &state.paths, word, by).ok().flatten());
+    // A try belongs to the page of its word: on another page it is over, and unheard.
+    state.practice.keep_to(state.page.practice.as_deref());
+    Shown {
+        page: state.page.clone(),
+        marked: state.page.practice.as_ref().map(|word| state.marked.contains(word)),
+        recording: state.practice.awaited().filter(|_| state.practice.is_recording()).and_then(|asked| report_model::spot_of(&state.page, asked)),
+        awaited: state.practice.awaited().and_then(|asked| report_model::spot_of(&state.page, asked)),
+        attempt: state
+            .practice
+            .last_asked()
+            .and_then(|asked| report_model::spot_of(&state.page, asked))
+            .zip(state.practice.last().cloned()),
+        best: state.best.as_ref().map(|best| (best.rating, best.made_at)),
+        scale: report_model::text_scale(state.settings.text_size),
+    }
+}
+
+/// The line at the foot of the list and its button, from what waits and what goes on.
+fn foot(state: &State) -> (String, Option<(String, FootAction)>) {
+    // The first report's setup says what is missing and has the buttons for it: the same
+    // words and the same button beside it would be said twice. What went wrong is said
+    // here alone, so it stays.
+    if state.page.setup.is_some() && state.problem.is_none() {
+        return (String::new(), None);
+    }
+    let waiting = state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings));
+    let today = state.db.as_ref().is_some_and(|db| engines::waiting_is_of(db, &state.settings, &local_date(now_ms())));
+    report_model::footer(&state.work, engines::missing(&state.settings), (waiting, today), state.problem.as_deref())
+}
+
+/// The longest line the foot's button stands beside: "128 clips to score" does, and a
+/// sentence about engines that are missing does not.
+const FOOT_BESIDE: usize = 24;
+
+/// Brings the foot of the list up to date: what is waiting, or going on.
+fn show_foot() {
+    let Some((views, _)) = views() else { return };
+    let Some((line, action)) = with_state(|state| foot(state)) else { return };
+    views.foot.setStringValue(&ns(&line));
+    views.foot.setHidden(line.is_empty());
+    views.action.setHidden(action.is_none());
+    // A few words and their button are one line; a sentence has its button under it.
+    let beside = line.chars().count() <= FOOT_BESIDE;
+    views.foot_row.setOrientation(if beside { NSUserInterfaceLayoutOrientation::Horizontal } else { NSUserInterfaceLayoutOrientation::Vertical });
+    views.foot_row.setAlignment(if beside { NSLayoutAttribute::CenterY } else { NSLayoutAttribute::Leading });
+    if let Some((title, _)) = action {
+        views.action.setTitle(&ns(&title));
+        // Called by the words on it; the line over it, when there is one, is what
+        // VoiceOver adds.
+        views.action.setAccessibilityLabel(Some(&ns(&title)));
+        views.action.setAccessibilityHelp((!line.is_empty()).then(|| ns(&line)).as_deref());
+    }
+    let line = crate::updates::line(&crate::updates::state());
+    views.update.setStringValue(&ns(&line));
+    views.update.setHidden(line.is_empty());
+    views.foot_line.setHidden(views.foot.isHidden() && views.action.isHidden() && views.update.isHidden());
+}
+
+/// What goes on about a newer version changed: an open window says it.
+pub fn update_changed() {
+    show_foot();
+}
+
+/// The window, while there is one: what the app says in answer to something done in it
+/// comes down over it as a sheet.
+pub fn window() -> Option<Retained<NSWindow>> {
+    views().map(|(views, _)| views.window)
+}
+
+/// Builds the list again from what the state holds.
+fn rebuild_rows(state: &mut State) {
+    state.rows = report_model::rows(state.report.as_ref(), &state.lists);
+}
+
+/// Where the window is: the day, what is searched for, and the place chosen.
+fn place_now(state: &State) -> Option<Place> {
+    let row = *state.rows.get(state.selected)?;
+    let target = match (&state.opened, row) {
+        (Some(word), Row::Bookmarks) => Target::Marked(word.clone()),
+        (Some(word), Row::Summary) => Target::Listed(word.clone()),
+        (Some(word), Row::Sound(index)) => {
+            Target::OfSound(state.report.as_ref()?.sounds.get(index)?.ipa.clone(), word.clone())
+        }
+        _ => report_model::target_of(state.report.as_ref(), &state.lists, row)?,
+    };
+    Some(Place { date: state.report.as_ref().map(|report| report.date.clone()), query: state.query.clone(), target })
+}
+
+/// Notes where the window is as a place visited, and brings back and forward up to date.
+fn visit() {
+    with_state(|state| {
+        if let Some(place) = place_now(state) {
+            state.trail.visit(place);
+        }
+    });
+    show_trail();
+}
+
+/// Offers back and forward as far as the places visited go.
+fn show_trail() {
+    let Some((views, _)) = views() else { return };
+    if let Some((back, forward)) = with_state(|state| (state.trail.can_go_back(), state.trail.can_go_forward())) {
+        views.nav.setEnabled_forSegment(back, 0);
+        views.nav.setEnabled_forSegment(forward, 1);
+    }
+}
+
+/// Shows the list and the page as the state has them.
+fn refill(mtm: MainThreadMarker) {
+    let Some((views, _)) = views() else { return };
+    let Some((selected, empty)) = with_state(|state| (state.selected, state.rows.is_empty())) else { return };
+    reload_list(&views, (!empty).then_some(selected));
+    let selected = views.table.selectedRow();
+    if selected >= 0 {
+        views.table.scrollRowToVisible(selected);
+    }
+    show_page(mtm);
+    show_foot();
+}
+
+/// Reads what the list holds, the words and the sounds of the week up to the newest day
+/// that is scored, and shows it, on the place the window was on when that is still there.
+/// The list is where a person stands: it moves as days are scored, and not with the
+/// stretch the Summary is on.
+fn load(mtm: MainThreadMarker) {
+    let Some((views, _)) = views() else { return };
+    let shown = with_state(|state| {
+        let was = place_now(state).map(|place| place.target);
+        state.dates = state.db.as_ref().and_then(|db| report::dates(db, state.settings.language).ok()).unwrap_or_default();
+        state.report = match (&state.db, state.dates.first()) {
+            (Some(db), Some(date)) => report::load_week(db, date, &state.settings).ok(),
+            _ => None,
+        };
+        read_standing(state);
+        let standing = state.standing.as_ref();
+        state.marked = standing.map(|standing| standing.bookmarks.iter().cloned().collect()).unwrap_or_default();
+        state.lists.bookmarks = standing.map(|standing| standing.bookmarks.clone()).unwrap_or_default();
+        find(state);
+        rebuild_rows(state);
+        state.selected = was
+            .and_then(|was| report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &was))
+            .unwrap_or_else(|| report_model::first_choice(&state.rows));
+        let by = state.settings.scoring().by(day_engine(state));
+        (report_model::subtitle(state.report.as_ref(), by), report_model::subtitle_tip(state.report.as_ref(), by))
+    });
+    let Some((subtitle, tip)) = shown else { return };
+    views.window.setSubtitle(&ns(&subtitle));
+    explain_subtitle(subtitle, tip);
+    refill(mtm);
+}
+
+/// Gives the line under the window's title its tooltip. A window has no say in that line
+/// but its words, so the field AppKit shows them in is looked for by those words, once the
+/// title bar has taken them; where none is found the line goes without.
+fn explain_subtitle(subtitle: String, tip: String) {
+    fn field_saying(view: &NSView, words: &str) -> Option<Retained<NSTextField>> {
+        if let Some(field) = view.downcast_ref::<NSTextField>().filter(|field| field.stringValue().to_string() == words) {
+            return Some(objc2::Message::retain(field));
+        }
+        view.subviews().iter().find_map(|inner| field_saying(&inner, words))
+    }
+    DispatchQueue::main().exec_async(move || {
+        // SAFETY: the content view is in a window, whose frame view is its superview.
+        let Some(frame) = window().and_then(|window| window.contentView()).and_then(|content| unsafe { content.superview() }) else { return };
+        if let Some(field) = field_saying(&frame, &subtitle) {
+            field.setToolTip(Some(&ns(&tip)));
+        }
+    });
+}
+
+/// Looks for `query` and puts what is found in the list's place; with nothing to look for,
+/// the list is back.
+fn look_for(mtm: MainThreadMarker, query: &str) {
+    let changed = with_state(|state| {
+        let query = search::normalized(query);
+        if query == state.query {
+            return false;
+        }
+        state.query = query;
+        find(state);
+        rebuild_rows(state);
+        state.selected = report_model::first_choice(&state.rows);
+        state.player.stop();
+        true
+    });
+    if changed == Some(true) {
+        refill(mtm);
+    }
+}
+
+/// Goes to a place visited before: its search, its day, its row.
+fn go(mtm: MainThreadMarker, place: Place) {
+    let Some((views, _)) = views() else { return };
+    let query = with_state(|state| state.query.clone()).unwrap_or_default();
+    if place.query != query {
+        views.search.setStringValue(&ns(&place.query));
+        look_for(mtm, &place.query);
+    }
+    let found = with_state(|state| {
+        let row = report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &place.target)?;
+        let opened = match &place.target {
+            Target::Marked(word) | Target::Listed(word) | Target::OfSound(_, word) => Some(word.clone()),
+            _ => None,
+        };
+        if row != state.selected || opened != state.opened {
+            state.selected = row;
+            state.opened = opened;
+            state.player.stop();
+        }
+        Some(())
+    })
+    .flatten();
+    if found.is_some() {
+        refill(mtm);
+        match place.target {
+            Target::Summary | Target::Bookmarks => back_to_the_list(),
+            _ => scroll_page(&views, None),
+        }
+    }
+}
+
+/// How far down the page is scrolled.
+fn page_offset(views: &Views) -> Option<f64> {
+    Some(views.page.enclosingScrollView()?.contentView().bounds().origin.y)
+}
+
+/// Shows the page from `offset` down, or from its top: a place newly come to is read
+/// from its first line, whatever the page before it was scrolled to.
+fn scroll_page(views: &Views, offset: Option<f64>) {
+    let Some(scroll) = views.page.enclosingScrollView() else { return };
+    // The new page has its height only once it is laid out.
+    views.window.layoutIfNeeded();
+    let clip = scroll.contentView();
+    let mut bounds = clip.bounds();
+    bounds.origin.y = offset.unwrap_or(-scroll.contentInsets().top);
+    clip.scrollToPoint(clip.constrainBoundsRect(bounds).origin);
+    scroll.reflectScrolledClipView(&clip);
+}
+
+/// Shows the Summary's page, or the bookmarks', where it was left for a word's.
+fn back_to_the_list() {
+    let Some((views, _)) = views() else { return };
+    scroll_page(&views, with_state(|state| state.list_at).flatten());
+}
+
+/// Back, or forward, along the places visited.
+fn step(mtm: MainThreadMarker, forward: bool) {
+    let place = with_state(|state| if forward { state.trail.forward() } else { state.trail.back() }).flatten();
+    if let Some(place) = place {
+        go(mtm, place);
+    }
+    // Not a new place: only what back and forward can do has changed.
+    show_trail();
+}
+
+/// Sets the page's text a step larger or smaller, and keeps that.
+fn resize_text(mtm: MainThreadMarker, by: i32) {
+    let step = with_state(|state| {
+        let (smallest, largest) = sov_core::settings::TEXT_SIZES;
+        let step = (state.settings.text_size + by).clamp(smallest, largest);
+        if step != state.settings.text_size {
+            state.settings.text_size = step;
+            (state.save)(Box::new(move |settings| settings.text_size = step));
+        }
+        step
+    });
+    if step.is_none() {
+        return;
+    }
+    show_page(mtm);
+}
+
+/// Puts a bookmark on the page's word, or takes it off. The page of bookmarks has it, or
+/// no longer has it, the next time it is shown; the word's own page stays where it is.
+fn toggle_bookmark(mtm: MainThreadMarker) {
+    let done = with_state(|state| {
+        let word = state.page.practice.clone()?;
+        let marked = !state.marked.contains(&word);
+        // A connection of its own: the window's is for reading.
+        let kept = Db::open(&state.paths.db()).and_then(|db| history::set_bookmark(&db, state.settings.language, &word, marked, now_ms()));
+        if let Err(err) = kept {
+            tracing::warn!("a bookmark could not be kept: {err}");
+            return None;
+        }
+        if marked {
+            state.marked.insert(word);
+        } else {
+            state.marked.remove(&word);
+        }
+        let mut bookmarks: Vec<String> = state.marked.iter().cloned().collect();
+        bookmarks.sort();
+        if let Some(standing) = &mut state.standing {
+            standing.bookmarks = bookmarks.clone();
+        }
+        state.lists.bookmarks = bookmarks;
+        let here = state.rows.get(state.selected).copied();
+        rebuild_rows(state);
+        if let Some(row) = here.and_then(|here| state.rows.iter().position(|row| *row == here)) {
+            state.selected = row;
+        }
+        Some(())
+    })
+    .flatten();
+    if done.is_some() {
+        let Some((views, _)) = views() else { return };
+        let Some(selected) = with_state(|state| state.selected) else { return };
+        reload_list(&views, Some(selected));
+        show_page(mtm);
+    }
+}
+
+/// What the app's menus can ask of an open report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Back,
+    Forward,
+    LargerText,
+    SmallerText,
+    Find,
+    /// The stretch before the one the Summary shows, and the one after: what its arrows do.
+    Earlier,
+    Later,
+    /// The page's word said by the Mac.
+    HearIt,
+    /// Starts a practice try of the page's word, or stops the one going on.
+    Practise,
+    /// Puts a bookmark on the page's word, or takes it off.
+    Bookmark,
+}
+
+impl Command {
+    /// Every command; a menu item names one by its place here.
+    pub const ALL: [Command; 10] = [
+        Command::Back,
+        Command::Forward,
+        Command::LargerText,
+        Command::SmallerText,
+        Command::Find,
+        Command::Earlier,
+        Command::Later,
+        Command::HearIt,
+        Command::Practise,
+        Command::Bookmark,
+    ];
+}
+
+pub fn command(mtm: MainThreadMarker, command: Command) {
+    let Some((views, _)) = views() else { return };
+    match command {
+        Command::Back => step(mtm, false),
+        Command::Forward => step(mtm, true),
+        Command::LargerText => resize_text(mtm, 1),
+        Command::SmallerText => resize_text(mtm, -1),
+        Command::Find => {
+            views.window.makeFirstResponder(Some(&views.search));
+        }
+        Command::Earlier => step_stretch(mtm, false),
+        Command::Later => step_stretch(mtm, true),
+        Command::HearIt => hear_it(),
+        Command::Practise => practise(mtm, Spot::Word),
+        Command::Bookmark => toggle_bookmark(mtm),
+    }
+}
+
+/// Whether a menu can offer `command` now, and what its entry says when that changes with
+/// the page (the bookmark put on or taken off). Nothing is offered with no window open.
+pub fn offer(command: Command) -> (bool, Option<String>) {
+    with_state(|state| {
+        let (smallest, largest) = sov_core::settings::TEXT_SIZES;
+        let word = state.page.practice.as_ref();
+        match command {
+            Command::Back => (state.trail.can_go_back(), None),
+            Command::Forward => (state.trail.can_go_forward(), None),
+            Command::LargerText => (state.settings.text_size < largest, None),
+            Command::SmallerText => (state.settings.text_size > smallest, None),
+            Command::Find => (true, None),
+            Command::Earlier => (state.page.speech.as_ref().is_some_and(|speech| speech.earlier), None),
+            Command::Later => (state.page.speech.as_ref().is_some_and(|speech| speech.later), None),
+            Command::HearIt => (state.page.say.is_some(), None),
+            Command::Practise => (word.is_some(), Some(if state.practice.is_recording() { "Stop" } else { "Practice" }.to_owned())),
+            Command::Bookmark => {
+                let marked = word.is_some_and(|word| state.marked.contains(word));
+                (word.is_some(), Some(if marked { "Remove Bookmark" } else { "Add Bookmark" }.to_owned()))
+            }
+        }
+    })
+    .unwrap_or((false, None))
+}
+
+/// The page's word in the Mac's voice.
+fn hear_it() {
+    with_state(|state| {
+        if let Some(text) = report_model::model_says(&state.page, None) {
+            state.player.say(&text, state.settings.language);
+        }
+    });
+}
+
+/// Moves the Summary to the stretch after the one its chart shows, or to the one before.
+fn step_stretch(mtm: MainThreadMarker, later: bool) {
+    with_state(|state| {
+        let today = local_time(now_ms()).date_naive();
+        state.speech_anchor = trend::step(state.settings.speech_span, state.speech_anchor, if later { 1 } else { -1 }, today);
+        state.words_shown = report_model::WORDS_STEP;
+    });
+    show_page(mtm);
+}
+
+/// Starts a practice try at `spot` of the page (its word alone, or one of its sentences),
+/// or stops the one going on.
+fn practise(mtm: MainThreadMarker, spot: Spot) {
+    // `Some(false)`: the try could not start. `None`: the page is no word's.
+    let started = with_state(|state| {
+        // Stop: the microphone closes, and what was said is scored.
+        if state.practice.stop() {
+            return Some(true);
+        }
+        let asked = report_model::asked_at(&state.page, spot)?;
+        state.player.stop();
+        if !engines::scorer_installed(state.settings.scorer, &state.settings) {
+            let why = format!("{} is not installed", state.settings.scorer.name());
+            state.practice.refuse(asked, Outcome::Failed(why));
+            return Some(false);
+        }
+        let number = TRIES.replace(TRIES.get() + 1);
+        // The last try stays on the page until this one has its result.
+        let recording = practice::start(
+            asked.clone(),
+            state.settings.input_device.clone(),
+            state.paths.clone(),
+            engines::judge(&state.settings),
+            state.engine.clone(),
+            move |outcome| DispatchQueue::main().exec_async(move || tried(number, outcome)),
+        );
+        state.practice.begin(number, asked, recording);
+        Some(true)
+    })
+    .flatten();
+    if started.is_some() {
+        show_page(mtm);
+    }
+    // A try that could not start says why on the page, and to VoiceOver.
+    if started == Some(false) {
+        say_try();
+    }
+}
+
+/// The result of try `number` is here, seconds after the try and on the main thread.
+fn tried(number: u64, outcome: Outcome) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let waited_for = with_state(|state| {
+        let waited_for = state.practice.arrived(number, outcome);
+        // Waited for or not, the try is in the history now: the word's page and the
+        // summary count it.
+        read_standing(state);
+        waited_for
+    });
+    if waited_for.is_none() {
+        return;
+    }
+    show_page(mtm);
+    // VoiceOver says the rating, where otherwise a person would have to go and look for
+    // it. A try the person left behind is not theirs to hear of.
+    if waited_for == Some(true) {
+        say_try();
+    }
+}
+
+/// Has VoiceOver say how the last try came out.
+fn say_try() {
+    let said = with_state(|state| state.practice.last().map(report_model::outcome_text)).flatten();
+    if let (Some(said), Some((views, _))) = (said, views()) {
+        announce(&views.window, &said);
+    }
+}
+
+/// Lets go of the engine's process on a thread of its own: the process is given seconds
+/// to end, and a try that is still being scored holds it until it has its answer.
+fn retire(engine: SharedEngine) {
+    let spawned = std::thread::Builder::new().name("engine-exit".into()).spawn(move || drop(engine));
+    if let Err(err) = spawned {
+        tracing::warn!("the thread that ends the engine did not start: {err}");
+    }
+}
+
+/// Runs `job` on a thread of its own and `after` on the main thread with its result. One
+/// job at a time: the foot of the list shows which.
+fn work<T: Send + 'static>(
+    begin: Work,
+    job: impl FnOnce() -> Result<T, String> + Send + 'static,
+    after: impl FnOnce(MainThreadMarker, Result<T, String>) + Send + 'static,
+) {
+    let free = with_state(|state| {
+        let free = state.work == Work::Idle;
+        if free {
+            state.work = begin;
+            state.problem = None;
+        }
+        free
+    });
+    if free != Some(true) {
+        return;
+    }
+    show_work();
+    let spawned = std::thread::Builder::new().name("report-work".into()).spawn(move || {
+        let result = job();
+        DispatchQueue::main().exec_async(move || {
+            with_state(|state| state.work = Work::Idle);
+            if let Some(mtm) = MainThreadMarker::new() {
+                after(mtm, result);
+            }
+            show_work();
+        });
+    });
+    if spawned.is_err() {
+        with_state(|state| state.work = Work::Idle);
+        show_work();
+    }
+}
+
+fn progress(update: impl FnOnce(&mut Work) + Send + 'static) {
+    DispatchQueue::main().exec_async(move || {
+        with_state(|state| update(&mut state.work));
+        show_work();
+    });
+}
+
+/// Brings what the window says of the work going on up to date: the foot of the list, and
+/// the page too when it is the first report's setup, whose lines say the same.
+fn show_work() {
+    let setup = with_state(|state| state.page.setup.is_some()) == Some(true);
+    match MainThreadMarker::new().filter(|_| setup) {
+        Some(mtm) => show_page(mtm),
+        None => show_foot(),
+    }
+}
+
+/// Has the clips that wait transcribed and scored now, as the night would.
+fn score_now() {
+    // The night's own run, when it is waiting for the person to stop speaking, is the one
+    // that has the clips: asked for now, it goes on.
+    engines::hurry();
+    work(
+        Work::Scoring(None),
+        || {
+            engines::run_nightly(false, false, &|| false, &mut |step: Progress| {
+                progress(move |work| *work = Work::Scoring(Some(step)));
+            })
+        },
+        |mtm, result| {
+            if let Err(why) = &result {
+                tracing::warn!("scoring from the report window: {why}");
+            }
+            with_state(|state| state.problem = result.err());
+            reload(mtm);
+        },
+    );
+}
+
+/// Installs what the engine chosen still needs.
+fn install() {
+    let Some(settings) = with_state(|state| state.settings.clone()) else { return };
+    work(
+        Work::Installing("Python and the engines".into()),
+        move || {
+            engines::install_missing(&settings, false, &mut |step| {
+                let step = step.to_owned();
+                progress(move |work| *work = Work::Installing(step));
+            })
+        },
+        |_, result| {
+            if let Err(why) = &result {
+                tracing::warn!("installing the engines: {why}");
+            }
+            with_state(|state| state.problem = result.err());
+        },
+    );
+}
+
+/// Another language or another engine was chosen in Settings: an open report is read
+/// again as that one's.
+pub fn set_scoring(mtm: MainThreadMarker, by: Scoring) {
+    let changed = with_state(|state| {
+        if state.settings.scoring() == by {
+            return false;
+        }
+        if state.settings.language != by.language {
+            // The word that is open and the places visited are of the language that was.
+            state.opened = None;
+            state.trail = Trail::default();
+        }
+        state.settings.language = by.language;
+        state.settings.scorer = by.scorer;
+        // The process that is running was started for what was chosen before, and so were
+        // the last try and the one on its way. A new place for the next process: a try that
+        // is still being scored keeps the old one, and may start its process there yet.
+        retire(std::mem::take(&mut state.engine));
+        state.practice = Practice::default();
+        state.problem = None;
+        true
+    });
+    if changed == Some(true) {
+        reload(mtm);
+    }
+}
+
+/// A setting the report shows by was changed elsewhere (whether a history is kept), or the
+/// history itself was (it was cleared): an open report is read again.
+pub fn settings_changed(mtm: MainThreadMarker, settings: &Settings) {
+    with_state(|state| {
+        state.settings.rules = settings.rules.clone();
+        state.settings.keep_history = settings.keep_history;
+        state.settings.history_copy = settings.history_copy;
+        state.settings.retention_days = settings.retention_days;
+    });
+    reload(mtm);
+}
+
+/// Another microphone was chosen in Settings: the next practice try is recorded from it.
+pub fn set_microphone(device: Option<String>) {
+    with_state(|state| state.settings.input_device = device);
+}
+
+/// Reads an open report again, on the day it shows and the place it is on: what it is
+/// made of changed behind it (a run scored the clips that waited, a setting it shows by).
+pub fn reload(mtm: MainThreadMarker) {
+    // `None`: no report window is open.
+    if with_state(|_| ()).is_some() {
+        load(mtm);
+    }
+}
+
+/// Something was installed, or is being installed, from elsewhere: the foot of an open
+/// window says what is still needed.
+pub fn engines_changed() {
+    show_work();
+}
+
+/// A clip was kept: a person on the first report's setup sees their first recording
+/// ticked, and the foot of the list counts one more to score.
+pub fn clip_kept() {
+    show_work();
+}
+
+/// Opens the window, or brings it forward.
+pub fn show(mtm: MainThreadMarker, save: SaveSettings) {
+    match views() {
+        Some(_) => reload(mtm),
+        None => open(mtm, save),
+    }
+    visit();
+    let Some((views, _)) = views() else { return };
+    #[allow(deprecated)] // An accessory app is not brought forward by the cooperative call.
+    NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+    views.window.makeKeyAndOrderFront(None);
+}
+
+/// The window built and filled but not shown, on `row` of its list and with `query`
+/// searched for: for a picture of it, or for what it hands to VoiceOver (`look.rs`).
+pub fn prepared(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) -> Option<Retained<NSWindow>> {
+    open(mtm, Box::new(|_| {}));
+    let (views, _) = views()?;
+    if let Some(query) = query {
+        views.search.setStringValue(&ns(query));
+        look_for(mtm, query);
+    }
+    if let Some(row) = row {
+        // The page the window opens on is a place visited, as it is for a person: Back
+        // leads to it from the row.
+        visit();
+        choose(&views, row);
+    }
+    Some(views.window.clone())
+}
+
+/// Builds the window and fills it; does not show it.
+fn open(mtm: MainThreadMarker, save: SaveSettings) {
+    let controller = Controller::new(mtm);
+    // SAFETY: a fresh allocation, a valid frame and style; released only by us.
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(940.0, 620.0)),
+            NSWindowStyleMask::Titled
+                | NSWindowStyleMask::Closable
+                | NSWindowStyleMask::Miniaturizable
+                | NSWindowStyleMask::Resizable
+                // The sidebar runs the full height of the window, under the title bar.
+                | NSWindowStyleMask::FullSizeContentView,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    // SAFETY: the window is owned by OPEN until closed; AppKit must not release it on close.
+    unsafe { window.setReleasedWhenClosed(false) };
+    window.setTitle(&ns("School of Voice"));
+    window.setTabbingMode(objc2_app_kit::NSWindowTabbingMode::Disallowed);
+    // The words on it are a person's own: it never reopens by itself.
+    window.setRestorable(false);
+    window.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
+
+    // The list, in the sidebar's own style, as two tables of one list: the anchors, which
+    // stay where they are, and under them what the day brought, which scrolls.
+    let head = list_table(mtm, &controller, "Summary and bookmarks");
+    head.setTag(HEAD);
+    head.setBackgroundColor(&NSColor::clearColor());
+    // A table outside a scroll view draws a ring round itself while it has the keyboard,
+    // which the one that scrolls does not: the two are one list.
+    head.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
+    let table = list_table(mtm, &controller, "Words and sounds to work on");
+    // The window opens on a word, with the keyboard where it is.
+    window.setInitialFirstResponder(Some(&table));
+    let list = NSScrollView::new(mtm);
+    list.setDocumentView(Some(&table));
+    list.setHasVerticalScroller(true);
+    list.setAutohidesScrollers(true);
+    list.setDrawsBackground(false);
+
+    // The toolbar's own: back and forward before the title and the search at the trailing
+    // edge. The size of the text is the View menu's, as in Safari and Mail: macOS gives an
+    // app no text size of the system's to follow, so the app keeps its own.
+    let nav = pair(mtm, &controller, ["chevron.left", "chevron.right"], ["Back", "Forward"], sel!(navigate:));
+    nav.setEnabled_forSegment(false, 0);
+    nav.setEnabled_forSegment(false, 1);
+    let search_item = NSSearchToolbarItem::initWithItemIdentifier(NSSearchToolbarItem::alloc(mtm), &ns(SEARCH_ITEM));
+    let search = search_item.searchField();
+    search_item.setPreferredWidthForSearchField(220.0);
+    search.setAccessibilityLabel(Some(&ns("Search the words scored and what you said")));
+    // SAFETY: the controller implements the action and outlives the field.
+    unsafe {
+        search.setTarget(target(&controller));
+        search.setAction(Some(sel!(search:)));
+    }
+    let nav_item = tool(mtm, NAV_ITEM, "Back and Forward", &nav);
+    nav_item.setNavigational(true);
+    TOOLS.with(|tools| {
+        *tools.borrow_mut() = vec![
+            (NAV_ITEM, nav_item),
+            (SEARCH_ITEM, Retained::into_super(search_item)),
+        ];
+    });
+
+    // What is waiting or going on, at the foot of the sidebar; it takes no room while
+    // there is nothing to say.
+    let foot = text(mtm, "", 11.0, true);
+    foot.setSelectable(false);
+    let action = button(mtm, &controller, "Score", None, sel!(footAction:), "Score");
+    let below = NSStackView::new(mtm);
+    below.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    below.setAlignment(NSLayoutAttribute::Leading);
+    below.setSpacing(8.0);
+    let foot_row = NSStackView::new(mtm);
+    foot_row.setSpacing(8.0);
+    foot_row.addArrangedSubview(&foot);
+    foot_row.addArrangedSubview(&action);
+    // The line takes the room, so that beside it the button stands at the sidebar's edge.
+    foot.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+    action.setContentHuggingPriority_forOrientation(900.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+    below.addArrangedSubview(&foot_row);
+    activate(&[foot_row.widthAnchor().constraintEqualToAnchor(&below.widthAnchor())]);
+    // A newer version on its way in, under what the app itself has going on.
+    let update = text(mtm, "", 11.0, true);
+    update.setSelectable(false);
+    below.addArrangedSubview(&update);
+    let foot_line = NSBox::new(mtm);
+    foot_line.setBoxType(NSBoxType::Separator);
+    foot_line.setHidden(true);
+
+    // A table gives itself the height of its rows and of the room it keeps round them,
+    // whenever it lays them out. Held to a height by a constraint it takes its own back at
+    // every step of a resize, and its rows jump. So the anchors' table is left to itself,
+    // as a table in a scroll view is, in a view that is held in place for it (`reload_list`
+    // says how tall).
+    let anchors: Retained<TopDown> = {
+        let this = TopDown::alloc(mtm).set_ivars(());
+        // SAFETY: NSView's init on a freshly allocated instance.
+        unsafe { msg_send![super(this), init] }
+    };
+    head.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+    anchors.addSubview(&head);
+
+    let sidebar = NSView::new(mtm);
+    for view in [&**anchors as &NSView, &**list as &NSView, &**foot_line as &NSView, &**below as &NSView] {
+        view.setTranslatesAutoresizingMaskIntoConstraints(false);
+        sidebar.addSubview(view);
+    }
+    let under_bar = sidebar.safeAreaLayoutGuide();
+    let head_height = anchors.heightAnchor().constraintEqualToConstant(0.0);
+    activate(&[
+        anchors.topAnchor().constraintEqualToAnchor(&under_bar.topAnchor()),
+        anchors.leadingAnchor().constraintEqualToAnchor(&sidebar.leadingAnchor()),
+        anchors.trailingAnchor().constraintEqualToAnchor(&sidebar.trailingAnchor()),
+        head_height.clone(),
+        list.topAnchor().constraintEqualToAnchor_constant(&anchors.bottomAnchor(), 2.0),
+        list.leadingAnchor().constraintEqualToAnchor(&sidebar.leadingAnchor()),
+        list.trailingAnchor().constraintEqualToAnchor(&sidebar.trailingAnchor()),
+        list.bottomAnchor().constraintEqualToAnchor(&foot_line.topAnchor()),
+        // From edge to edge of the sidebar: a line that stops short of them reads as a
+        // rule under something, and this one ends the list.
+        foot_line.leadingAnchor().constraintEqualToAnchor(&sidebar.leadingAnchor()),
+        foot_line.trailingAnchor().constraintEqualToAnchor(&sidebar.trailingAnchor()),
+        foot_line.heightAnchor().constraintEqualToConstant(1.0),
+        below.topAnchor().constraintEqualToAnchor_constant(&foot_line.bottomAnchor(), 10.0),
+        below.leadingAnchor().constraintEqualToAnchor_constant(&sidebar.leadingAnchor(), 16.0),
+        below.trailingAnchor().constraintEqualToAnchor_constant(&sidebar.trailingAnchor(), -16.0),
+        below.bottomAnchor().constraintEqualToAnchor_constant(&sidebar.bottomAnchor(), -14.0),
+    ]);
+
+    // The page: white as paper (the text background), under the toolbar too.
+    let page = NSStackView::new(mtm);
+    page.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    page.setAlignment(NSLayoutAttribute::Leading);
+    page.setEdgeInsets(NSEdgeInsets { top: 22.0, left: MARGIN, bottom: MARGIN, right: MARGIN });
+    let document: Retained<TopDown> = {
+        let this = TopDown::alloc(mtm).set_ivars(());
+        // SAFETY: NSView's init on a freshly allocated instance.
+        unsafe { msg_send![super(this), init] }
+    };
+    document.addSubview(&page);
+    let scroll = NSScrollView::new(mtm);
+    scroll.setDocumentView(Some(&document));
+    scroll.setHasVerticalScroller(true);
+    scroll.setAutohidesScrollers(true);
+    scroll.setDrawsBackground(false);
+    let paper = NSBox::new(mtm);
+    paper.setBoxType(NSBoxType::Custom);
+    paper.setBorderWidth(0.0);
+    paper.setFillColor(&NSColor::textBackgroundColor());
+
+    let content = NSView::new(mtm);
+    for view in [&**paper as &NSView, &**scroll as &NSView] {
+        view.setTranslatesAutoresizingMaskIntoConstraints(false);
+        content.addSubview(view);
+    }
+    for view in [&**page as &NSView, &**document as &NSView] {
+        view.setTranslatesAutoresizingMaskIntoConstraints(false);
+    }
+    let clip = scroll.contentView();
+    activate(&[
+        paper.leadingAnchor().constraintEqualToAnchor(&content.leadingAnchor()),
+        paper.trailingAnchor().constraintEqualToAnchor(&content.trailingAnchor()),
+        paper.topAnchor().constraintEqualToAnchor(&content.topAnchor()),
+        paper.bottomAnchor().constraintEqualToAnchor(&content.bottomAnchor()),
+        scroll.leadingAnchor().constraintEqualToAnchor(&content.leadingAnchor()),
+        scroll.trailingAnchor().constraintEqualToAnchor(&content.trailingAnchor()),
+        scroll.topAnchor().constraintEqualToAnchor(&content.safeAreaLayoutGuide().topAnchor()),
+        scroll.bottomAnchor().constraintEqualToAnchor(&content.bottomAnchor()),
+        // The page is as wide as what shows of it and as tall as what it holds.
+        document.leadingAnchor().constraintEqualToAnchor(&clip.leadingAnchor()),
+        document.trailingAnchor().constraintEqualToAnchor(&clip.trailingAnchor()),
+        document.topAnchor().constraintEqualToAnchor(&clip.topAnchor()),
+        page.leadingAnchor().constraintEqualToAnchor(&document.leadingAnchor()),
+        page.trailingAnchor().constraintEqualToAnchor(&document.trailingAnchor()),
+        page.topAnchor().constraintEqualToAnchor(&document.topAnchor()),
+        page.bottomAnchor().constraintEqualToAnchor(&document.bottomAnchor()),
+    ]);
+
+    // AppKit's split view with a sidebar item: the sidebar's material, its full height and
+    // the line beside it are the system's, in light and dark and whatever the version.
+    let holder = |view: &NSView| {
+        let holder = NSViewController::new(mtm);
+        holder.setView(view);
+        holder
+    };
+    let split = NSSplitViewController::new(mtm);
+    let side = NSSplitViewItem::sidebarWithViewController(&holder(&sidebar));
+    side.setMinimumThickness(SIDEBAR_NARROWEST);
+    side.setMaximumThickness(SIDEBAR_WIDEST);
+    side.setCanCollapse(false);
+    split.addSplitViewItem(&side);
+    split.addSplitViewItem(&NSSplitViewItem::splitViewItemWithViewController(&holder(&content)));
+    window.setContentViewController(Some(&split));
+
+    let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), &ns("SchoolOfVoiceReport"));
+    toolbar.setDelegate(Some(ProtocolObject::from_ref(&*controller)));
+    toolbar.setAllowsUserCustomization(false);
+    toolbar.setAutosavesConfiguration(false);
+    toolbar.setDisplayMode(objc2_app_kit::NSToolbarDisplayMode::IconOnly);
+    window.setToolbar(Some(&toolbar));
+    window.setToolbarStyle(NSWindowToolbarStyle::Unified);
+    TOOLS.with(|tools| tools.borrow_mut().clear());
+
+    // A content view controller sizes the window to what it holds: the size is set after it.
+    // No wider than the widest sidebar and the page's column: beyond that there is nothing
+    // to show but white. For the same reason it does not take the whole screen.
+    let widest = SIDEBAR_WIDEST + COLUMN + 2.0 * MARGIN;
+    window.setContentSize(NSSize::new(960.0, 720.0));
+    window.setContentMinSize(NSSize::new(680.0, 420.0));
+    window.setContentMaxSize(NSSize::new(widest, 10_000.0));
+    window.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenNone);
+    split.splitView().setPosition_ofDividerAtIndex(SIDEBAR, 0);
+    window.center();
+    window.setFrameAutosaveName(&ns("Report"));
+    split.splitView().setAutosaveName(Some(&ns("ReportSidebar")));
+
+    let paths = DataPaths::new(data_dir());
+    let db = Db::open(&paths.db()).ok();
+    let mut settings = db.as_ref().and_then(|db| db.load_settings().ok()).unwrap_or_default();
+    // The Summary opens on what has come since the report was last looked at: the day for
+    // someone who looks every morning, the week for someone back after some days.
+    let today = local_time(now_ms()).date_naive();
+    let last_look = settings.last_look.as_deref().and_then(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok());
+    let span = trend::span_since(last_look, today);
+    let looked = today.format("%Y-%m-%d").to_string();
+    settings.speech_span = span;
+    settings.last_look = Some(looked.clone());
+    // Saved a moment later: the window is opened by the app while the app is in hand, and
+    // what is saved goes through the app, which would be passed over while it is.
+    DispatchQueue::main().exec_async(move || {
+        with_state(|state| {
+            (state.save)(Box::new(move |settings| {
+                settings.speech_span = span;
+                settings.last_look = Some(looked);
+            }));
+        });
+    });
+    let views = Views { window: window.clone(), head, head_height, table, nav, search, page, foot, action, update, foot_line, foot_row };
+    let state = State {
+        paths,
+        db,
+        settings,
+        save,
+        dates: Vec::new(),
+        standing: None,
+        elsewhere: Vec::new(),
+        lists: Lists::default(),
+        marked: HashSet::new(),
+        query: String::new(),
+        trail: Trail::default(),
+        opened: None,
+        list_at: None,
+        speech_anchor: local_time(now_ms()).date_naive(),
+        speech_settled: false,
+        words_shown: report_model::WORDS_STEP,
+        best: None,
+        report: None,
+        rows: Vec::new(),
+        selected: 0,
+        page: Page::default(),
+        work: Work::Idle,
+        problem: None,
+        player: Player::new(),
+        playing: None,
+        watching: false,
+        practice: Practice::default(),
+        engine: SharedEngine::default(),
+    };
+    OPEN.with(|open| *open.borrow_mut() = Some(Open { views, state, controller }));
+
+    load(mtm);
+    // A frame kept from before the window had a widest: brought inside it.
+    let size = window.contentLayoutRect().size;
+    if size.width > widest {
+        window.setContentSize(NSSize::new(widest, size.height));
+    }
+}

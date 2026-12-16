@@ -1,0 +1,768 @@
+//! The engines: the transcriber and the pronunciation scorer, as their authors publish
+//! them, in a process of their own.
+//!
+//! Nothing of theirs is copied into this repository. `scoring/` pins the packages
+//! (`uv.lock` holds the version and checksum of each), [`install`] builds a Python
+//! environment from that lock inside the data folder, and [`Sidecar`] runs
+//! `scoring/sidecar.py` in it and talks to it in lines of JSON. The process exists only
+//! during the nightly run and while someone practises.
+//!
+//! There are two scorers to choose between ([`ScorerKind`]). The first comes with the
+//! transcriber, in one environment. The second, OpenPronounce, is under the AGPL: it has an
+//! environment of its own (`scoring/openpronounce/`, [`install_scorer`]), is downloaded only
+//! when a person asks for it, and runs only as a process of its own.
+//!
+//! The rest of the core sees two traits, [`Transcriber`] and [`Scorer`], so another engine,
+//! or one that runs in this process, takes nothing but a new implementation.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{Error, IoContext, Language, Result};
+
+/// The scoring engines a person can choose between. Each keeps its scores under its own
+/// name, so a day can be scored by both and the two compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScorerKind {
+    #[default]
+    Pronunciada,
+    OpenPronounce,
+}
+
+impl ScorerKind {
+    pub const ALL: [ScorerKind; 2] = [ScorerKind::Pronunciada, ScorerKind::OpenPronounce];
+
+    /// The name scores are stored under.
+    pub fn id(self) -> &'static str {
+        match self {
+            ScorerKind::Pronunciada => "pronunciada",
+            ScorerKind::OpenPronounce => "openpronounce",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.id() == id)
+    }
+
+    /// Whether the engine scores speech in `language`. The second engine is measured in
+    /// English alone, and needs a program this app does not install for any other.
+    pub fn scores(self, language: Language) -> bool {
+        match self {
+            ScorerKind::Pronunciada => true,
+            ScorerKind::OpenPronounce => language == Language::English,
+        }
+    }
+
+    /// Every engine, this one first.
+    pub fn first(self) -> impl Iterator<Item = ScorerKind> {
+        std::iter::once(self).chain(Self::ALL.into_iter().filter(move |kind| *kind != self))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ScorerKind::Pronunciada => "Pronunciada",
+            ScorerKind::OpenPronounce => "OpenPronounce",
+        }
+    }
+}
+
+/// The files of one Python environment, compiled into the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Project {
+    pyproject: &'static str,
+    lock: &'static str,
+    sidecar: &'static str,
+    python_version: &'static str,
+}
+
+/// The transcriber and the first scorer.
+const MAIN: Project = Project {
+    pyproject: include_str!("../../../scoring/pyproject.toml"),
+    lock: include_str!("../../../scoring/uv.lock"),
+    sidecar: include_str!("../../../scoring/sidecar.py"),
+    python_version: include_str!("../../../scoring/.python-version"),
+};
+
+const OPENPRONOUNCE: Project = Project {
+    pyproject: include_str!("../../../scoring/openpronounce/pyproject.toml"),
+    lock: include_str!("../../../scoring/openpronounce/uv.lock"),
+    sidecar: include_str!("../../../scoring/openpronounce/sidecar.py"),
+    python_version: include_str!("../../../scoring/openpronounce/.python-version"),
+};
+
+/// What the transcriber heard in a recording.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Transcript {
+    pub model: String,
+    pub language: String,
+    pub language_probability: f64,
+    pub segments: Vec<Segment>,
+}
+
+/// A stretch of speech the transcriber wrote down as one piece, times in seconds from the
+/// start of the recording.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Segment {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    /// The mean log probability of its tokens: 0 is certain, below -1 is a guess.
+    pub avg_logprob: f64,
+    pub no_speech_prob: f64,
+    /// High when the text repeats itself, which a transcriber does when it has lost the thread.
+    pub compression_ratio: f64,
+    #[serde(default)]
+    pub words: Vec<HeardWord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct HeardWord {
+    /// As written, with the punctuation and space around it.
+    pub word: String,
+    pub start: f64,
+    pub end: f64,
+    pub probability: f64,
+}
+
+/// What the scorer said about a recording read against a text.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Scored {
+    pub engine: String,
+    /// How accurately the whole recording was said, 0 to 1, on the scale of the people whose
+    /// ratings the engine learned from. This is the grade; the probabilities below are
+    /// verdicts, and sit near 1 for any word a listener would take.
+    pub rating: Option<f64>,
+    #[serde(default)]
+    pub words: Vec<ScoredWord>,
+    /// Notes of the engine: among them `oov:<word>` for a word it did not know and read by
+    /// spelling rules.
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    pub audio: Option<AudioCheck>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct AudioCheck {
+    /// `clipped`, `too_noisy`, `too_quiet`, `too_short`, `mostly_silence`, `not_heard`.
+    #[serde(default)]
+    pub issues: Vec<String>,
+    /// The engine's own advice not to judge anything from this recording.
+    #[serde(default)]
+    pub retry_recommended: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ScoredWord {
+    pub text: String,
+    /// The probability that a listener would accept the word.
+    pub prob: f64,
+    pub start: f64,
+    pub end: f64,
+    /// The word was not found in the recording at all.
+    #[serde(default)]
+    pub omitted: bool,
+    pub stress_prob: Option<f64>,
+    #[serde(default)]
+    pub phones: Vec<ScoredPhone>,
+    #[serde(default)]
+    pub syllables: Vec<ScoredSyllable>,
+}
+
+impl ScoredWord {
+    /// Whether the word is something to work on, as the night judges one (`report.rs`): a
+    /// listener would not accept it, or one of its sounds came out as another.
+    pub fn is_weak(&self, bar: f64) -> bool {
+        let another = |phone: &ScoredPhone| phone.distinct.is_some_and(|distinct| distinct < bar) || (phone.heard.is_some() && phone.prob < bar);
+        self.prob < bar || self.phones.iter().any(another)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ScoredPhone {
+    pub ipa: String,
+    /// The probability that a listener would accept the sound.
+    pub prob: f64,
+    pub start: f64,
+    pub end: f64,
+    /// For a consonant: the probability that it came out as itself and not as the sound
+    /// nearest to it. The first probability lets a near twin pass ("sink" for "think");
+    /// this one does not.
+    pub distinct: Option<f64>,
+    /// The sound an engine heard in its place, when it names one; empty when it heard none.
+    #[serde(default)]
+    pub heard: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ScoredSyllable {
+    pub stress_expected: Option<i64>,
+    pub stress_prob: Option<f64>,
+}
+
+pub trait Transcriber {
+    /// `wav`: 16 kHz mono. The transcriber says which language it heard, whichever it is,
+    /// and writes the words down only when it is one of `languages`: speech in any other
+    /// is not to be read by anything.
+    fn transcribe(&mut self, wav: &Path, languages: &[Language]) -> Result<Transcript>;
+}
+
+pub trait Scorer {
+    /// `wav`: 16 kHz mono, someone saying `text` in `language`.
+    fn score(&mut self, wav: &Path, text: &str, language: Language) -> Result<Scored>;
+}
+
+/// Where an environment is kept: one folder that can be deleted as a whole.
+#[derive(Debug, Clone)]
+pub struct EnginePaths {
+    root: PathBuf,
+    /// The Python that uv installs, shared by the environments.
+    python: PathBuf,
+    project: Project,
+}
+
+/// What [`install`] left, read back by [`EnginePaths::installed`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Installed {
+    pub python: String,
+    pub pronunciada: String,
+    pub faster_whisper: String,
+    pub whisper_model: String,
+    /// Bytes of the transcriber's and the scorer's model files.
+    pub whisper_bytes: u64,
+    pub scorer_bytes: u64,
+}
+
+/// What [`install_scorer`] left, read back by [`EnginePaths::installed_scorer`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InstalledScorer {
+    pub python: String,
+    /// The engine's version.
+    pub version: String,
+    /// Bytes of its model files.
+    pub scorer_bytes: u64,
+}
+
+impl EnginePaths {
+    /// The environment of the transcriber and the first scorer, in `root`.
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        Self { python: root.join("python"), root, project: MAIN }
+    }
+
+    /// The environment `kind` runs in: this one, or a folder of its own inside it.
+    pub fn scorer(&self, kind: ScorerKind) -> Self {
+        match kind {
+            ScorerKind::Pronunciada => self.clone(),
+            ScorerKind::OpenPronounce => {
+                Self { root: self.root.join(kind.id()), python: self.python.clone(), project: OPENPRONOUNCE }
+            }
+        }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn project(&self) -> PathBuf {
+        self.root.join("scoring")
+    }
+
+    fn venv(&self) -> PathBuf {
+        self.root.join("venv")
+    }
+
+    fn models(&self) -> PathBuf {
+        self.root.join("models")
+    }
+
+    fn marker(&self) -> PathBuf {
+        self.root.join("installed.json")
+    }
+
+    fn interpreter(&self) -> Option<PathBuf> {
+        [self.venv().join("bin").join("python"), self.venv().join("Scripts").join("python.exe")]
+            .into_iter()
+            .find(|path| path.exists())
+    }
+
+    /// The environment on the disk, if it is the one this build pins and its models are
+    /// there. A build with another lock, or another transcriber model, needs [`install`].
+    pub fn installed(&self, whisper_model: &str) -> Option<Installed> {
+        let installed: Installed = self.marked()?;
+        (installed.whisper_model == whisper_model).then_some(installed)
+    }
+
+    /// The same for an environment that holds a scorer alone.
+    pub fn installed_scorer(&self) -> Option<InstalledScorer> {
+        self.marked()
+    }
+
+    /// What the install left, if the environment on the disk is of this build's lock.
+    fn marked<T: serde::de::DeserializeOwned>(&self) -> Option<T> {
+        self.interpreter()?;
+        if std::fs::read_to_string(self.project().join("uv.lock")).ok()? != self.project.lock {
+            return None;
+        }
+        serde_json::from_slice(&std::fs::read(self.marker()).ok()?).ok()
+    }
+
+    /// Leaves word of a finished install, for [`EnginePaths::marked`] to find.
+    fn mark(&self, installed: &impl Serialize) -> Result<()> {
+        let marker = self.marker();
+        std::fs::write(&marker, serde_json::to_vec_pretty(installed)?).at(&marker)
+    }
+
+    /// Writes what uv builds the environment from, and the script.
+    fn write_project(&self) -> Result<()> {
+        let project = self.project();
+        std::fs::create_dir_all(&project).at(&project)?;
+        for (name, text) in [
+            ("pyproject.toml", self.project.pyproject),
+            ("uv.lock", self.project.lock),
+            (".python-version", self.project.python_version),
+        ] {
+            let file = project.join(name);
+            std::fs::write(&file, text).at(&file)?;
+        }
+        self.write_script().map(drop)
+    }
+
+    /// Writes the script this build talks to, and gives where it is. The script alone: the
+    /// lock on the disk says which lock the environment was built from ([`Self::marked`]),
+    /// and only an install may change it.
+    fn write_script(&self) -> Result<PathBuf> {
+        let project = self.project();
+        std::fs::create_dir_all(&project).at(&project)?;
+        let script = project.join("sidecar.py");
+        std::fs::write(&script, self.project.sidecar).at(&script)?;
+        Ok(script)
+    }
+}
+
+/// How the engine process is started.
+#[derive(Debug, Clone, Default)]
+pub struct Launch {
+    /// The transcriber's model.
+    pub whisper_model: String,
+    /// A command to start the process through, for an OS's way of running something at
+    /// background priority (`taskpolicy -b` on macOS). Empty: started directly.
+    pub wrapper: Vec<String>,
+    /// CPU threads the engines may use; 0 leaves it to them.
+    pub threads: u32,
+    /// Lets the process download a model that is missing. Off for every run but [`install`]:
+    /// the nightly run and practice open no connection.
+    pub online: bool,
+    /// Shows what the process prints (download progress), for a run in a terminal.
+    pub show_output: bool,
+    /// For an install: a copy of the transcriber's model found on this machine
+    /// ([`find_whisper`]), to start from in place of downloading it.
+    pub whisper_from: Option<PathBuf>,
+}
+
+/// A copy of the transcriber's model that another program on this machine downloaded, in
+/// the form the transcriber reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundModel {
+    /// The model's folder in that program's cache.
+    pub dir: PathBuf,
+    pub bytes: u64,
+}
+
+/// Looks in `hubs` for the transcriber's model `name`: the caches its library and others
+/// like it keep, a folder for each model, named after where it came from. A model for
+/// another transcriber (whisper.cpp, MLX, Core ML, the original) is another form of the
+/// same weights and cannot be read: only one made for this transcriber counts, and only
+/// when its weights are whole.
+pub fn find_whisper(name: &str, hubs: &[PathBuf]) -> Option<FoundModel> {
+    let wanted = format!("--faster-whisper-{name}");
+    for hub in hubs {
+        let models = std::fs::read_dir(hub).into_iter().flatten().flatten().map(|entry| entry.path());
+        for dir in models.filter(|dir| dir.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("models--") && name.ends_with(&wanted))) {
+            let snapshots = std::fs::read_dir(dir.join("snapshots")).into_iter().flatten().flatten();
+            // The weights by the name the snapshot has them under: a link into the blobs.
+            let whole = snapshots.filter_map(|snapshot| std::fs::metadata(snapshot.path().join("model.bin")).ok()).any(|weights| weights.len() > 0);
+            if whole {
+                let blobs = std::fs::read_dir(dir.join("blobs")).into_iter().flatten().flatten();
+                // A cache may keep a large file elsewhere and link to it: the file's size, not the link's.
+                let bytes = blobs.filter_map(|blob| std::fs::metadata(blob.path()).ok()).map(|blob| blob.len()).sum();
+                return Some(FoundModel { dir, bytes });
+            }
+        }
+    }
+    None
+}
+
+/// Builds the Python environment from the lock and downloads the models, into
+/// [`EnginePaths::root`] and nowhere else. `uv` is the uv binary; `say` gets a line per step.
+/// Safe to run again: what is there and current is kept.
+pub fn install(paths: &EnginePaths, uv: &Path, launch: &Launch, say: &mut dyn FnMut(&str)) -> Result<Installed> {
+    say("Python and the packages of the lock file");
+    sync(paths, uv, launch)?;
+
+    say("the models");
+    let request = json!({"op": "prepare", "whisper_model": launch.whisper_model, "whisper_from": launch.whisper_from});
+    let (prepared, hello) = prepare(paths, launch, request)?;
+    let installed = Installed {
+        python: text(&hello, "python"),
+        pronunciada: text(&hello, "pronunciada"),
+        faster_whisper: text(&hello, "faster_whisper"),
+        whisper_model: launch.whisper_model.clone(),
+        whisper_bytes: prepared["whisper_bytes"].as_u64().unwrap_or(0),
+        scorer_bytes: prepared["scorer_bytes"].as_u64().unwrap_or(0),
+    };
+    paths.mark(&installed)?;
+    Ok(installed)
+}
+
+/// The same for an environment that holds a scorer alone (`paths` from
+/// [`EnginePaths::scorer`]): its packages, then its model.
+pub fn install_scorer(
+    paths: &EnginePaths,
+    uv: &Path,
+    launch: &Launch,
+    say: &mut dyn FnMut(&str),
+) -> Result<InstalledScorer> {
+    say("the packages of the lock file");
+    sync(paths, uv, launch)?;
+
+    say("the model");
+    let (prepared, hello) = prepare(paths, launch, json!({"op": "prepare"}))?;
+    let installed = InstalledScorer {
+        python: text(&hello, "python"),
+        version: text(&hello, "openpronounce"),
+        scorer_bytes: prepared["scorer_bytes"].as_u64().unwrap_or(0),
+    };
+    paths.mark(&installed)?;
+    Ok(installed)
+}
+
+/// Has the engine process download what `request` names, in the one run that may open a
+/// connection, and then say what it is made of. Gives both answers.
+fn prepare(paths: &EnginePaths, launch: &Launch, request: Value) -> Result<(Value, Value)> {
+    let mut sidecar = Sidecar::start(paths, &Launch { online: true, ..launch.clone() })?;
+    let prepared = sidecar.call(request, Duration::from_secs(3 * 3600))?;
+    let hello = sidecar.call(json!({"op": "hello"}), Duration::from_secs(120))?;
+    Ok((prepared, hello))
+}
+
+fn text(answer: &Value, key: &str) -> String {
+    answer[key].as_str().unwrap_or_default().to_owned()
+}
+
+/// Has uv build the environment of `paths` from its lock file.
+fn sync(paths: &EnginePaths, uv: &Path, launch: &Launch) -> Result<()> {
+    std::fs::create_dir_all(paths.root()).at(paths.root())?;
+    // A marker from an earlier install must not vouch for a half-finished new one.
+    let _ = std::fs::remove_file(paths.marker());
+    paths.write_project()?;
+
+    let mut sync = Command::new(uv);
+    sync.args(["sync", "--frozen", "--no-dev", "--no-cache", "--project"])
+        .arg(paths.project())
+        .env("UV_PROJECT_ENVIRONMENT", paths.venv())
+        // A Python of our own, beside the environment, so that nothing else on the machine
+        // can change it or take it away.
+        .env("UV_PYTHON_INSTALL_DIR", &paths.python)
+        .env("UV_PYTHON_PREFERENCE", "only-managed")
+        .env_remove("VIRTUAL_ENV")
+        .stdin(Stdio::null());
+    if !launch.show_output {
+        sync.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    let status = sync.status().at(uv)?;
+    if !status.success() {
+        return Err(Error::Engine(format!("uv sync ended with {status}")));
+    }
+    Ok(())
+}
+
+/// The engine process. Dropping it ends the process.
+pub struct Sidecar {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    answers: mpsc::Receiver<std::io::Result<String>>,
+    whisper_model: String,
+}
+
+/// Transcribing is the slow call: this covers a five-minute clip on a slow machine.
+const CALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+impl Sidecar {
+    /// The engine's process, for whoever has to end it from outside: an app that is
+    /// quitting cannot wait for a clip to be done.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    pub fn start(paths: &EnginePaths, launch: &Launch) -> Result<Self> {
+        let python = paths
+            .interpreter()
+            .ok_or_else(|| Error::EngineDown("the engines are not installed".into()))?;
+        // The script of this build, whatever build made the environment.
+        let script = paths.write_script()?;
+        std::fs::create_dir_all(paths.models()).at(paths.models())?;
+
+        let mut command = match launch.wrapper.split_first() {
+            Some((wrapper, args)) => {
+                let mut command = Command::new(wrapper);
+                command.args(args).arg(&python);
+                command
+            }
+            None => Command::new(&python),
+        };
+        command
+            .arg("-I") // isolated: no site of the user's, no PYTHON* variables, no current folder
+            .arg(&script)
+            .env("SOV_MODELS", paths.models())
+            .env("SOV_THREADS", launch.threads.to_string())
+            .env("SOV_ALLOW_NETWORK", if launch.online { "1" } else { "0" })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(if launch.show_output { Stdio::inherit() } else { Stdio::null() });
+        let mut child = command.spawn().at(&python)?;
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().ok_or_else(|| Error::EngineDown("the engine has no output".into()))?;
+
+        // A reader of its own, so that a call can give up on a process that hangs.
+        let (tx, answers) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("engine-answers".into())
+            .spawn(move || {
+                for line in BufReader::new(stdout).lines() {
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            })
+            .at("engine-answers thread")?;
+
+        Ok(Self { child, stdin, answers, whisper_model: launch.whisper_model.clone() })
+    }
+
+    fn call(&mut self, request: Value, timeout: Duration) -> Result<Value> {
+        let down = |why: String| Err(Error::EngineDown(why));
+        let Some(stdin) = self.stdin.as_mut() else { return down("the engine has ended".into()) };
+        if let Err(err) = writeln!(stdin, "{request}").and_then(|()| stdin.flush()) {
+            return down(format!("the engine has ended ({err})"));
+        }
+        let line = match self.answers.recv_timeout(timeout) {
+            Ok(Ok(line)) => line,
+            Ok(Err(err)) => return down(format!("reading the engine's answer: {err}")),
+            Err(RecvTimeoutError::Timeout) => {
+                let _ = self.child.kill();
+                return down(format!("no answer in {} s", timeout.as_secs()));
+            }
+            Err(RecvTimeoutError::Disconnected) => return down("the engine ended without an answer".into()),
+        };
+        let answer: Value = serde_json::from_str(&line)?;
+        if answer["ok"].as_bool() == Some(true) {
+            return Ok(answer);
+        }
+        let reason = answer["error"].as_str().unwrap_or("the engine gave no reason").to_owned();
+        // "setup": a model or a package is missing. Every later request would fail the same way.
+        if answer["setup"].as_bool() == Some(true) { down(reason) } else { Err(Error::Engine(reason)) }
+    }
+}
+
+impl Transcriber for Sidecar {
+    fn transcribe(&mut self, wav: &Path, languages: &[Language]) -> Result<Transcript> {
+        let request = json!({"op": "transcribe", "wav": wav, "model": self.whisper_model, "languages": languages});
+        let answer = self.call(request, CALL_TIMEOUT)?;
+        Ok(serde_json::from_value(answer)?)
+    }
+}
+
+impl Scorer for Sidecar {
+    fn score(&mut self, wav: &Path, text: &str, language: Language) -> Result<Scored> {
+        let answer = self.call(json!({"op": "score", "wav": wav, "text": text, "language": language}), CALL_TIMEOUT)?;
+        Ok(serde_json::from_value(answer)?)
+    }
+}
+
+impl Drop for Sidecar {
+    fn drop(&mut self) {
+        // The end of its input is its signal to finish.
+        self.stdin = None;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_)) | Err(_)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lock_pins_the_engines_this_code_was_written_against() {
+        for (project, package) in [(MAIN, "pronunciada"), (MAIN, "faster-whisper"), (OPENPRONOUNCE, "openpronounce")] {
+            let pinned = project.pyproject.lines().any(|line| line.trim().starts_with(&format!("\"{package}==")));
+            assert!(pinned, "{package} is not pinned to one version in its pyproject.toml");
+            assert!(project.lock.contains(&format!("name = \"{package}\"")), "{package} is not in its uv.lock");
+            assert!(project.lock.contains("sha256:"), "the lock of {package} holds no checksums");
+        }
+    }
+
+    #[test]
+    fn the_second_engine_is_in_an_environment_of_its_own_and_never_in_the_first() {
+        assert!(!MAIN.lock.contains("openpronounce"), "an AGPL package must not come with the first install");
+        let main = EnginePaths::new("/data/engines");
+        let second = main.scorer(ScorerKind::OpenPronounce);
+        assert_eq!(second.root(), Path::new("/data/engines/openpronounce"));
+        assert_eq!(second.venv(), Path::new("/data/engines/openpronounce/venv"));
+        assert_eq!(second.python, main.python, "one Python for both");
+        assert_eq!(main.scorer(ScorerKind::Pronunciada).root(), main.root());
+    }
+
+    #[test]
+    fn the_second_engine_is_never_asked_for_what_would_leave_the_machine() {
+        // Its reference voice is a service on the network by default, and would be sent the
+        // words that were said.
+        assert!(OPENPRONOUNCE.sidecar.contains("acoustic=False"));
+        assert!(OPENPRONOUNCE.sidecar.contains(r#"os.environ["HF_HUB_OFFLINE"] = "1""#));
+    }
+
+    #[test]
+    fn each_engine_has_a_name_of_its_own_to_keep_scores_under() {
+        for kind in ScorerKind::ALL {
+            assert_eq!(ScorerKind::from_id(kind.id()), Some(kind));
+        }
+        assert_eq!(ScorerKind::from_id("another"), None);
+        assert_eq!(serde_json::to_string(&ScorerKind::OpenPronounce).unwrap(), "\"openpronounce\"");
+    }
+
+    #[test]
+    fn nothing_is_installed_in_an_empty_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EnginePaths::new(dir.path());
+        assert_eq!(paths.installed("small"), None);
+        let started = Sidecar::start(&paths, &Launch::default());
+        assert!(matches!(started, Err(Error::EngineDown(_))));
+    }
+
+    #[test]
+    fn an_environment_of_another_lock_or_model_does_not_count_as_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EnginePaths::new(dir.path());
+        paths.write_project().unwrap();
+        std::fs::create_dir_all(paths.venv().join("bin")).unwrap();
+        std::fs::write(paths.venv().join("bin").join("python"), "").unwrap();
+        let installed = Installed {
+            python: "3.12.0".into(),
+            pronunciada: "1.3.0".into(),
+            faster_whisper: "1.2.1".into(),
+            whisper_model: "small".into(),
+            whisper_bytes: 1,
+            scorer_bytes: 1,
+        };
+        std::fs::write(paths.marker(), serde_json::to_vec(&installed).unwrap()).unwrap();
+        assert_eq!(paths.installed("small"), Some(installed));
+        assert_eq!(paths.installed("large-v3-turbo"), None);
+
+        std::fs::write(paths.project().join("uv.lock"), "another lock").unwrap();
+        assert_eq!(paths.installed("small"), None);
+        // Starting the engine brings its script up to date and vouches for nothing.
+        assert!(Sidecar::start(&paths, &Launch::default()).is_err(), "the interpreter here is an empty file");
+        assert_eq!(std::fs::read_to_string(paths.project().join("sidecar.py")).unwrap(), MAIN.sidecar);
+        assert_eq!(paths.installed("small"), None, "the environment is still of another lock");
+    }
+
+    #[test]
+    fn the_second_engine_counts_as_installed_only_with_its_own_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        let second = EnginePaths::new(dir.path()).scorer(ScorerKind::OpenPronounce);
+        assert_eq!(second.installed_scorer(), None);
+
+        second.write_project().unwrap();
+        std::fs::create_dir_all(second.venv().join("bin")).unwrap();
+        std::fs::write(second.venv().join("bin").join("python"), "").unwrap();
+        assert_eq!(second.installed_scorer(), None, "an install that did not finish left no marker");
+        let installed = InstalledScorer { python: "3.12.0".into(), version: "1.1.0".into(), scorer_bytes: 1 };
+        std::fs::write(second.marker(), serde_json::to_vec(&installed).unwrap()).unwrap();
+        assert_eq!(second.installed_scorer(), Some(installed));
+        assert_eq!(EnginePaths::new(dir.path()).installed("small"), None, "and says nothing of the first");
+    }
+
+    #[test]
+    fn what_the_engines_answer_is_read_as_they_write_it() {
+        let transcript: Transcript = serde_json::from_value(json!({
+            "ok": true, "model": "small", "language": "en", "language_probability": 0.98,
+            "segments": [{"start": 0.2, "end": 1.4, "text": " I think so.", "avg_logprob": -0.21,
+                "no_speech_prob": 0.01, "compression_ratio": 0.7,
+                "words": [{"word": " I", "start": 0.2, "end": 0.3, "probability": 0.99}]}]
+        }))
+        .unwrap();
+        assert_eq!(transcript.segments[0].words[0].word, " I");
+
+        let scored: Scored = serde_json::from_value(json!({
+            "ok": true, "engine": "pronunciada 1.3.0", "lang": "en", "text": "I think so", "prob": 0.7,
+            "rating": 0.78, "strictness": 0.5, "fluency": 0.8, "completeness": 1.0, "nativeness": null, "scores": {},
+            "warnings": ["oov:frobnicate"],
+            "audio": {"issues": ["too_noisy"], "retry_recommended": true, "snr_db": 9.0},
+            "words": [{"text": "think", "prob": 0.2, "start": 0.42, "end": 0.8, "omitted": false,
+                "present_prob": 0.99, "sounds_prob": 0.2, "stress_prob": null, "score": 0.4,
+                "phones": [{"ipa": "θ", "prob": 0.1, "start": 0.42, "end": 0.5, "score": 0.3,
+                            "length_expected": null, "length_prob": null, "distinct": 0.03},
+                           {"ipa": "ɪ", "prob": 0.9, "start": 0.5, "end": 0.6}],
+                "syllables": [{"text": "think", "start": 0.42, "end": 0.8, "stress_expected": 1,
+                               "stress_prob": 0.9, "tone_expected": null}]}]
+        }))
+        .unwrap();
+        assert_eq!(scored.words[0].phones[0].ipa, "θ");
+        assert_eq!(scored.words[0].phones[0].distinct, Some(0.03));
+        assert_eq!(scored.words[0].phones[1].distinct, None, "a vowel has no such answer");
+        assert_eq!(scored.rating, Some(0.78));
+        assert!(scored.audio.unwrap().retry_recommended);
+
+        // The second engine: fewer fields, and the sound it heard in place of one.
+        let scored: Scored = serde_json::from_value(json!({
+            "ok": true, "engine": "openpronounce 1.1.0", "text": "those", "rating": 0.52, "scores": {"accuracy": 52.0},
+            "warnings": [], "audio": {"issues": [], "retry_recommended": false},
+            "words": [{"text": "those", "prob": 0.4, "start": 0.2, "end": 0.46, "omitted": false,
+                "phones": [{"ipa": "ð", "prob": 0.47, "start": 0.2, "end": 0.22, "heard": "d"},
+                           {"ipa": "oʊ", "prob": 0.9, "start": 0.26, "end": 0.28},
+                           {"ipa": "z", "prob": 0.07, "start": 0.44, "end": 0.46, "heard": ""}]}]
+        }))
+        .unwrap();
+        let heard: Vec<_> = scored.words[0].phones.iter().map(|phone| phone.heard.as_deref()).collect();
+        assert_eq!(heard, [Some("d"), None, Some("")]);
+        assert_eq!(scored.words[0].stress_prob, None);
+    }
+
+    #[test]
+    fn a_model_another_program_downloaded_is_found_only_in_the_form_the_transcriber_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = dir.path().join("hub");
+        let model = |folder: &str, weights: &[u8]| {
+            let at = hub.join(folder);
+            std::fs::create_dir_all(at.join("snapshots").join("abc")).unwrap();
+            std::fs::create_dir_all(at.join("blobs")).unwrap();
+            std::fs::write(at.join("blobs").join("b1"), weights).unwrap();
+            std::fs::write(at.join("snapshots").join("abc").join("model.bin"), weights).unwrap();
+            at
+        };
+        // The same weights for another transcriber, and a download of ours that was cut short.
+        model("models--mlx-community--whisper-large-v3-turbo", b"weights");
+        model("models--someone--faster-whisper-small", b"");
+        let hubs = [dir.path().join("no such folder"), hub.clone()];
+        assert_eq!(find_whisper("large-v3-turbo", &hubs), None);
+        assert_eq!(find_whisper("small", &hubs), None, "weights that are not whole are no model");
+
+        let ours = model("models--mobiuslabsgmbh--faster-whisper-large-v3-turbo", b"weights");
+        assert_eq!(find_whisper("large-v3-turbo", &hubs), Some(FoundModel { dir: ours, bytes: 7 }));
+        assert_eq!(find_whisper("large-v3", &hubs), None, "another size is another model");
+    }
+}

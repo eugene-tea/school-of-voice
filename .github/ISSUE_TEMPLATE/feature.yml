@@ -1,0 +1,19 @@
+name: Feature request
+description: Something School of Voice could do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        The app stays out of the way during the day and keeps everything on the Mac, so a
+        request that needs a prompt while you work or a service on the network is unlikely
+        to be taken.
+        [PLAN](https://github.com/eugene-tea/school-of-voice/blob/HEAD/PLAN.md) lists what
+        is planned already.
+  - type: textarea
+    id: want
+    attributes:
+      label: What you would like
+      description: What you want to do, and what gets in the way today.
+    validations:
+      required: true

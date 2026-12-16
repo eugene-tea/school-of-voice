@@ -1,0 +1,86 @@
+<p align="center"><img src="docs/assets/app-icon.png" alt="" width="128" height="128"></p>
+
+<h1 align="center">School of Voice</h1>
+
+<p align="center">
+  <a href="https://github.com/eugene-tea/school-of-voice/releases/latest"><img src="https://img.shields.io/github/v/release/eugene-tea/school-of-voice?logo=github&label=release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-14.2%2B-lightgrey?logo=apple" alt="macOS 14.2 or later">
+</p>
+
+<p align="center"><a href="https://github.com/eugene-tea/school-of-voice/releases/latest/download/School-of-Voice.dmg"><b>Download for Mac</b></a>
+· free and open source · signed and notarized · Apple silicon, macOS 14.2 or later</p>
+
+## What it is
+
+School of Voice is a pronunciation coach for the speech you already do at your computer:
+dictation in a code editor, in a terminal, to an assistant, and your own side of meetings.
+During the day it keeps a recording of what you say. At night it writes it down and scores
+how each word and each sound came out. In the morning it lists the words worth practising.
+
+- **The words to work on**, from your last seven days, the one that comes out right least
+  often first, and the sounds that keep coming back.
+- **A page for each word**, set like a dictionary entry: its sounds, how to make the one
+  that came out weak, and the sentences you said it in.
+- **Hear and say.** Your own recording beside a model voice, and a microphone button that
+  rates a try at once.
+- **Whether practice shows.** A chart for each word of how often it came out right in your
+  speech, day by day, with the days you practised marked. What counts is your real speech,
+  not the practice.
+- **Seven languages**, one at a time: English, Spanish, French, German, Italian,
+  Portuguese and Russian. English is the furthest along.
+
+It never interrupts. Nothing is shown, played or asked while you work.
+
+## What is recorded
+
+- Only while another app is using the microphone: the app never opens it by itself, except
+  for a practice try you start.
+- Never the other side of a call. A meeting is recorded from your microphone alone, and
+  only while the sound is on headphones. Private calls are never recorded.
+- Recordings are deleted after a week (three at most, if you choose). What stays longer is
+  numbers: a word, a day, how often it was said and how often it came out weak.
+- Everything is scored on the Mac. No recording, transcript or sentence leaves it.
+
+The app goes online for two things: the engines' download, which you start, and a daily
+check for a new version on GitHub, which Settings turns off.
+
+## The engines
+
+The transcriber is Whisper. Scoring is done by [Pronunciada](https://github.com/moglearn/Pronunciada)
+or, for English, by [OpenPronounce](https://github.com/OpenPronounce/OpenPronounce) if you
+choose it. None of them is part of the app: **Install** in the app downloads them, about
+1.9 GB, of which Whisper's 1.5 GB is skipped when its model is on the Mac already. That step
+needs [uv](https://docs.astral.sh/uv/).
+
+## First launch
+
+macOS asks once for the **microphone**. The window then shows what is left to set up, and
+after that a start shows the menu bar item only.
+
+## Building it
+
+Rust (the version in `rust-toolchain.toml`, installed by rustup on the first build) and the
+Xcode Command Line Tools. Installing the engines also needs [uv](https://docs.astral.sh/uv/).
+
+```bash
+make cert   # once: a local signing identity, so macOS remembers the microphone grant
+make run    # build, sign, launch, and show the log; Ctrl-C quits
+make check  # the tests and clippy
+```
+
+`school-of-voice mic` shows which apps have the microphone and whether each moment would be
+recorded, without recording anything. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) has the rest.
+
+## Learn more
+
+- [Info page](https://eugene-tea.github.io/school-of-voice/)
+- [The guide](docs/GUIDE.md): install, the report, practice, what is recorded, Settings, the licences of the engines
+- [Accessibility](.github/ACCESSIBILITY.md): VoiceOver, the keyboard, and what is missing
+- [How it is built](docs/ARCHITECTURE.md): the parts, the threads, and the rules the code keeps
+- [Development](docs/DEVELOPMENT.md): build, test, the subcommands, checking it by hand
+- [Notes for people and coding agents changing the code](AGENTS.md)
+- [Releasing](docs/RELEASING.md) · [Plan](PLAN.md) · [Changelog](CHANGELOG.md)
+
+The code is MIT licensed ([LICENSE](LICENSE)). The crates it is built from are under
+permissive licences, and their notices go with the app. The engines and their models stay
+under their authors' licences, which [the guide](docs/GUIDE.md#licences) lists.

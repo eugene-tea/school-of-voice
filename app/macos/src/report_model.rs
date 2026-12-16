@@ -1,0 +1,3440 @@
+//! What the report window shows, as plain data and plain words. No AppKit here: the window
+//! (`report_window.rs`) only lays these out.
+
+use chrono::NaiveDate;
+use sov_core::{Language, Scoring, UnixMillis};
+use sov_core::db::{StoredSegment, StoredTranscript};
+use sov_core::engine::ScorerKind;
+use sov_core::history::{self, Marked, Standing, WordOrder, WordStanding};
+use sov_core::nightly::{Progress, Stage, word_key};
+use sov_core::report::{FocusWord, Occurrence, Report, STRESS, SoundHabit, Trouble};
+use sov_core::search::{Found, FoundSentence};
+use sov_core::sounds;
+use sov_core::trend::{self, Span, Trend, WordRank};
+
+use crate::chart::Chart;
+use crate::engines::Missing;
+use crate::login_item::Login;
+use crate::mic_access::MicAccess;
+use crate::practice::{Asked, Attempt, Grade, Line, LineTry, Outcome, Verdict};
+
+/// One line of the list on the left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    /// Where the person stands over the weeks: the page the window is anchored on.
+    Summary,
+    /// "Words to work on": not selectable.
+    WordsHeading,
+    /// A word, by its place in the report's focus list.
+    Word(usize),
+    /// "Sounds": not selectable.
+    SoundsHeading,
+    /// A sound that is a habit, by its place in the report's list.
+    Sound(usize),
+    /// The bookmarked words, as a page of their own: always there, under the Summary.
+    Bookmarks,
+    /// What a search found: "Words", a word, "Said", a sentence.
+    FoundWordsHeading,
+    FoundWord(usize),
+    FoundSentencesHeading,
+    FoundSentence(usize),
+}
+
+impl Row {
+    pub fn is_heading(self) -> bool {
+        matches!(
+            self,
+            Row::WordsHeading | Row::SoundsHeading | Row::FoundWordsHeading | Row::FoundSentencesHeading
+        )
+    }
+
+    /// Whether choosing the row shows a page.
+    pub fn is_place(self) -> bool {
+        !self.is_heading()
+    }
+
+    /// Whether the row is one of the anchors: the pages that are always there, which the
+    /// list keeps in sight over the rows that scroll.
+    pub fn is_anchor(self) -> bool {
+        matches!(self, Row::Summary | Row::Bookmarks)
+    }
+
+    /// Whether the row is something of the person's own speech (a word, a sound, a
+    /// sentence), which the list sets in the page's serif face; the rest is the app's.
+    pub fn is_content(self) -> bool {
+        matches!(self, Row::Word(_) | Row::Sound(_) | Row::FoundWord(_) | Row::FoundSentence(_))
+    }
+
+    /// The symbol before an anchor row (SF Symbols, all on macOS 14): the rows that are
+    /// always there, set apart from the lists that change with the day.
+    pub fn symbol(self) -> Option<&'static str> {
+        match self {
+            Row::Summary => Some("chart.bar.xaxis"),
+            Row::Bookmarks => Some("bookmark"),
+            _ => None,
+        }
+    }
+}
+
+/// A word of the day as the sidebar shows it beside its name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordSpeech {
+    /// How often it came out right in the week up to the day: "57%".
+    pub value: String,
+    /// It was practised in that week.
+    pub practised: bool,
+    /// The row in words, for VoiceOver.
+    pub spoken: String,
+}
+
+pub fn word_speech(word: &FocusWord, practised: bool) -> WordSpeech {
+    let right = history::right(word.said, word.weak).map_or(0, hundred);
+    WordSpeech {
+        value: format!("{right}%"),
+        practised,
+        spoken: format!("{}, right {right} of 100 times this week{}", word.word, if practised { ", practised" } else { "" }),
+    }
+}
+
+/// What the lists of the sidebar hold besides the day's report.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Lists {
+    /// The bookmarked words.
+    pub bookmarks: Vec<String>,
+    /// What a search found, while one is on.
+    pub found: Option<Found>,
+}
+
+/// The list. With a search on, what it found. Else: the summary and the bookmarks (the
+/// anchors, each a page of its own), and under them what the week's report puts forward:
+/// its words to work on, then the sounds. Empty only when a search found nothing.
+pub fn rows(report: Option<&Report>, lists: &Lists) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if let Some(found) = &lists.found {
+        if !found.words.is_empty() {
+            rows.push(Row::FoundWordsHeading);
+            rows.extend((0..found.words.len()).map(Row::FoundWord));
+        }
+        if !found.sentences.is_empty() {
+            rows.push(Row::FoundSentencesHeading);
+            rows.extend((0..found.sentences.len()).map(Row::FoundSentence));
+        }
+        return rows;
+    }
+    // The two places are there from the first day, each saying what it will hold: a
+    // list with nothing in it reads as a window that failed to load. Under them, the words
+    // and the sounds to work on: the week's, whatever stretch the Summary is on.
+    rows.extend([Row::Summary, Row::Bookmarks]);
+    if let Some(report) = report {
+        if !report.focus.is_empty() {
+            rows.push(Row::WordsHeading);
+        }
+        rows.extend((0..report.top().len()).map(Row::Word));
+        if !report.sounds.is_empty() {
+            rows.push(Row::SoundsHeading);
+            rows.extend((0..report.sounds.len()).map(Row::Sound));
+        }
+    }
+    rows
+}
+
+/// How many of the list's first rows are anchors.
+pub fn anchors(rows: &[Row]) -> usize {
+    rows.iter().take_while(|row| row.is_anchor()).count()
+}
+
+/// Where an arrow key takes the selection out of one of the list's two tables into the
+/// other, from row `chosen` of the list: down from the last anchor to the first place
+/// under the anchors, and up from that place to the last anchor. `None`: the key stays in
+/// its table.
+pub fn crossing(rows: &[Row], chosen: usize, down: bool) -> Option<usize> {
+    let anchors = anchors(rows);
+    let below = (anchors..rows.len()).find(|row| rows[*row].is_place())?;
+    match down {
+        true if chosen + 1 == anchors => Some(below),
+        false if anchors > 0 && chosen == below => Some(anchors - 1),
+        _ => None,
+    }
+}
+
+/// The row to open on: what a search found first, else the Summary, the first place there is.
+pub fn first_choice(rows: &[Row]) -> usize {
+    let first = |wanted: fn(&Row) -> bool| rows.iter().position(wanted);
+    // The Summary before any word: it says how the speech went and how much there is to
+    // work on, and a person with no report yet opens on the same row. What a search found
+    // is the first of what was looked for.
+    first(|row| matches!(row, Row::FoundWord(_))).or_else(|| first(|row| row.is_place())).unwrap_or(0)
+}
+
+/// What a heading of the list says under the pointer: which days its rows are of, and in
+/// what order. The list does not move with the stretch the Summary is on, and says so here.
+pub fn heading_tip(report: Option<&Report>, row: Row) -> Option<String> {
+    let report = report?;
+    let days = week_days(report)?;
+    match row {
+        Row::WordsHeading => Some(format!(
+            "Your speech of {days}, the seven days up to the newest one scored: the words that cost you most, the one that comes out right least often first."
+        )),
+        Row::SoundsHeading => Some(format!("Your speech of {days}: the sounds that came out weak often, across all your words.")),
+        _ => None,
+    }
+}
+
+/// The seven days a report is of, as a person writes them: "9 – 15 December".
+fn week_days(report: &Report) -> Option<String> {
+    let last = parse_day(&report.date)?;
+    let first = parse_day(&sov_core::report::window_start(&report.date))?;
+    Some(if first.format("%Y-%m").to_string() == last.format("%Y-%m").to_string() {
+        format!("{} – {}", first.format("%-d"), last.format("%-d %B"))
+    } else {
+        format!("{} – {}", first.format("%-d %B"), last.format("%-d %B"))
+    })
+}
+
+/// What the line under the window's title says under the pointer: what its count is a
+/// count of, and what the name after it is. The count alone can read as a verdict (some
+/// hundreds of weak words in a week), where it is every word that came out weak even once.
+pub fn subtitle_tip(report: Option<&Report>, by: Scoring) -> String {
+    let engine = format!("{} is the engine that scores your speech, chosen in Settings.", by.scorer.name());
+    let Some((report, days)) = report.and_then(|report| Some((report, week_days(report)?))) else { return engine };
+    let counted = match report.focus.len() {
+        0 => format!("No word came out weak in your speech of {days}, the seven days up to the newest one scored."),
+        count => {
+            let words = if count == 1 { "1 word".to_owned() } else { format!("{count} different words") };
+            let listed = if count > sov_core::report::TOP_WORDS {
+                format!(" The list has the {} to work on first.", sov_core::report::TOP_WORDS)
+            } else {
+                String::new()
+            };
+            format!(
+                "{words} came out weak at least once in your speech of {days}, the seven days up to the newest one \
+                 scored.{listed}"
+            )
+        }
+    };
+    format!("{counted} {engine}")
+}
+
+pub fn row_title(report: Option<&Report>, lists: &Lists, row: Row) -> String {
+    let word = |index: usize| report.and_then(|report| report.focus.get(index)).map(|word| word.word.clone());
+    let sound = |index: usize| report.and_then(|report| report.sounds.get(index)).map(|sound| sound_name(report.map_or(Language::English, |report| report.language), &sound.ipa));
+    match row {
+        Row::Summary => "Summary".into(),
+        Row::WordsHeading => "Words to work on".into(),
+        Row::SoundsHeading => "Sounds".into(),
+        Row::Bookmarks => "Bookmarks".into(),
+        Row::FoundWordsHeading => "Words".into(),
+        Row::FoundSentencesHeading => "Said".into(),
+        Row::Word(index) => word(index).unwrap_or_default(),
+        Row::Sound(index) => sound(index).unwrap_or_default(),
+        Row::FoundWord(index) => {
+            lists.found.as_ref().and_then(|found| found.words.get(index)).map(|word| word.word.clone()).unwrap_or_default()
+        }
+        Row::FoundSentence(index) => {
+            lists.found.as_ref().and_then(|found| found.sentences.get(index)).map(|sentence| sentence.text.clone()).unwrap_or_default()
+        }
+    }
+}
+
+/// The word a row is of, when it is a word's.
+pub fn row_word(report: Option<&Report>, lists: &Lists, row: Row) -> Option<String> {
+    match row {
+        Row::Word(_) | Row::FoundWord(_) => Some(row_title(report, lists, row)),
+        _ => None,
+    }
+}
+
+/// The word whose page is shown while `row` is chosen: the row's own when it is a word's,
+/// or the one opened from the list of words that the Summary, the bookmarks and a sound's
+/// page each have, which stays under their row. Wherever a word is listed it opens.
+pub fn page_word(report: Option<&Report>, lists: &Lists, row: Row, opened: Option<&str>) -> Option<String> {
+    row_word(report, lists, row).or_else(|| opened.filter(|_| matches!(row, Row::Summary | Row::Bookmarks | Row::Sound(_))).map(str::to_owned))
+}
+
+/// A place the window can show and come back to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    Summary,
+    Word(String),
+    Sound(String),
+    /// The page of bookmarked words.
+    Bookmarks,
+    /// A word opened from that page: the list stays on the bookmarks.
+    Marked(String),
+    /// A word opened from the Summary's list of words: the list stays on the Summary.
+    Listed(String),
+    /// A word opened from the page of a sound, by the sound and the word: the list stays
+    /// on the sound.
+    OfSound(String, String),
+    FoundWord(String),
+    /// A sentence, by its clip and its place in it.
+    FoundSentence(i64, usize),
+}
+
+/// The place a row is, by what it holds and not by where it stands in the list.
+pub fn target_of(report: Option<&Report>, lists: &Lists, row: Row) -> Option<Target> {
+    let word = || row_word(report, lists, row);
+    Some(match row {
+        Row::Summary => Target::Summary,
+        Row::Word(_) => Target::Word(word()?),
+        Row::Bookmarks => Target::Bookmarks,
+        Row::FoundWord(_) => Target::FoundWord(word()?),
+        Row::Sound(index) => Target::Sound(report?.sounds.get(index)?.ipa.clone()),
+        Row::FoundSentence(index) => {
+            let sentence = lists.found.as_ref()?.sentences.get(index)?;
+            Target::FoundSentence(sentence.clip_id, sentence.segment)
+        }
+        _ => return None,
+    })
+}
+
+/// The row of `target` among `rows`. A word that left the list it was in is found in
+/// another list that has it; a word opened from the bookmarks is under the bookmarks.
+pub fn row_of(report: Option<&Report>, lists: &Lists, rows: &[Row], target: &Target) -> Option<usize> {
+    match target {
+        Target::Marked(_) => return rows.iter().position(|row| *row == Row::Bookmarks),
+        Target::Listed(_) => return rows.iter().position(|row| *row == Row::Summary),
+        Target::OfSound(ipa, _) => {
+            let is = |index: usize| report.and_then(|report| report.sounds.get(index)).is_some_and(|sound| sound.ipa == *ipa);
+            return rows.iter().position(|row| matches!(row, Row::Sound(index) if is(*index)));
+        }
+        _ => {}
+    }
+    let exact = rows.iter().position(|row| target_of(report, lists, *row).as_ref() == Some(target));
+    exact.or_else(|| {
+        let word = match target {
+            Target::Word(word) | Target::FoundWord(word) => word,
+            _ => return None,
+        };
+        rows.iter().position(|row| row_word(report, lists, *row).as_ref() == Some(word))
+    })
+}
+
+/// Where the window was, to come back to: the day shown, what was searched for, and the place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub date: Option<String>,
+    pub query: String,
+    pub target: Target,
+}
+
+/// The places visited, as a browser keeps them: back and forward along them, and a new
+/// place after going back drops what was ahead.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Trail {
+    places: Vec<Place>,
+    at: usize,
+}
+
+impl Trail {
+    /// How many places are kept: the oldest go first.
+    const LONGEST: usize = 100;
+
+    pub fn visit(&mut self, place: Place) {
+        if self.places.get(self.at) == Some(&place) {
+            return;
+        }
+        self.places.truncate(self.at + 1);
+        self.places.push(place);
+        if self.places.len() > Self::LONGEST {
+            self.places.remove(0);
+        }
+        self.at = self.places.len() - 1;
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.at > 0
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.at + 1 < self.places.len()
+    }
+
+    pub fn back(&mut self) -> Option<Place> {
+        self.can_go_back().then(|| {
+            self.at -= 1;
+            self.places[self.at].clone()
+        })
+    }
+
+    pub fn forward(&mut self) -> Option<Place> {
+        self.can_go_forward().then(|| {
+            self.at += 1;
+            self.places[self.at].clone()
+        })
+    }
+}
+
+/// How much larger than it comes a page's text is set at `step` of the setting.
+pub fn text_scale(step: i32) -> f64 {
+    1.0 + 0.1 * f64::from(step)
+}
+
+/// A sound of `language` for someone who does not read phonetic symbols: "th as in think".
+/// A language whose sounds have no such names yet gets the symbol.
+pub fn sound_name(language: Language, ipa: &str) -> String {
+    if ipa == STRESS { "word stress".into() } else { sounds::label(language, ipa) }
+}
+
+/// The page on the right.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Page {
+    /// A place with nothing in it yet: this is shown in the middle of the page, alone.
+    pub empty: Option<Empty>,
+    /// Under that, for someone who has no report yet: what has to be in place for one.
+    pub setup: Option<Setup>,
+    /// The apps that had the microphone on the page's day and were not recorded, each with
+    /// the choice to record it from now on or never.
+    pub unrecorded: Vec<Unrecorded>,
+    pub title: String,
+    /// The word's sounds between slashes, and where in that text (in UTF-16 units, as
+    /// AppKit counts) the sound to work on is.
+    pub sounds: Option<(String, Vec<(usize, usize)>)>,
+    pub summary: String,
+    /// What "Hear It" says aloud.
+    pub say: Option<String>,
+    /// The word "Practice" records, when the page is a word's.
+    pub practice: Option<String>,
+    /// Whether "Hear Yourself" plays the word out of the first sentence: a word's page.
+    pub hear_word: bool,
+    /// How the person's speech was said over time: the chart the Summary opens with.
+    pub speech: Option<Speech>,
+    /// The bookmarked words, as a glossary: the Bookmarks page.
+    pub glossary: Option<Glossary>,
+    /// The words of the stretch the chart of speech shows: the Summary's second part.
+    pub words: Option<WordsPart>,
+    /// How the page's word comes out in speech over the weeks, from the history: what a
+    /// word's page opens with, over the buttons.
+    pub history: Option<Section>,
+    /// Headed sections of text, in order.
+    pub sections: Vec<Section>,
+    /// The apps the speech of the page's day or stretch came from.
+    pub sources: Option<Sources>,
+    /// Where the word was said on the day, each with what there is to hear of it.
+    pub sentences: Vec<Sentence>,
+}
+
+/// What a place with nothing in it says, as the Mac's own apps say it: a symbol, what is
+/// missing, and a sentence on when it comes or what to do.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Empty {
+    /// The name of a system symbol.
+    pub symbol: &'static str,
+    pub title: String,
+    pub text: String,
+}
+
+/// What has to be in place before there is a first report, each with whether it is: a
+/// person who comes back the next morning to an empty window has no way to tell which of
+/// them was missing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Setup {
+    /// The language practised, which the first step chooses.
+    pub language: Language,
+    pub steps: Vec<Step>,
+    /// When the report comes.
+    pub closing: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepKind {
+    Language,
+    Microphone,
+    /// The transcriber: installed with the scoring engine, and listed apart from it.
+    Transcriber,
+    Engines,
+    Login,
+    Recording,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    pub kind: StepKind,
+    /// A choice has no state of done; a thing to do has.
+    pub done: Option<bool>,
+    pub title: String,
+    pub detail: String,
+    /// The one thing to press, where there is one.
+    pub button: Option<String>,
+    /// Being done now: a spinner stands in for the button.
+    pub busy: bool,
+}
+
+/// What the app knows of whether a first report can come.
+#[derive(Debug, Clone, Copy)]
+pub struct Ready<'a> {
+    pub language: Language,
+    /// The languages that have a history.
+    pub kept: &'a [Language],
+    pub microphone: MicAccess,
+    /// The scoring engine chosen in Settings.
+    pub scorer: ScorerKind,
+    pub missing: Option<Missing>,
+    /// Whether a copy of the transcriber's model is on this Mac already: an install starts
+    /// from it, and has that much less to download.
+    pub whisper_found: bool,
+    pub work: &'a Work,
+    /// Whether macOS opens the app at login.
+    pub login: &'a Login,
+    /// Clips recorded and not scored yet.
+    pub clips: i64,
+    /// When the nightly run starts, as the settings have it.
+    pub nightly_at: &'a str,
+}
+
+/// An app that had the microphone and was not recorded: no list names it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unrecorded {
+    pub bundle_id: String,
+    pub name: String,
+    pub times: u32,
+}
+
+impl Unrecorded {
+    /// What its row says after its name.
+    pub fn detail(&self) -> String {
+        if self.times == 1 { "once".to_owned() } else { format!("{} times", self.times) }
+    }
+}
+
+/// Where a stretch's speech came from: the apps, the one spoken in longest first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sources {
+    pub rows: Vec<Source>,
+    /// Under them, small, where the stretch is longer than what the rows are of.
+    pub note: Option<String>,
+}
+
+/// One app a stretch's speech came from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Source {
+    /// The app, for its icon. None where the capture could name none.
+    pub bundle_id: Option<String>,
+    pub name: String,
+    /// It is a place of meetings: what was recorded in it is the person's side of calls.
+    pub meeting: bool,
+    /// How long the person spoke in it: "12 min", "1 h 5 min".
+    pub time: String,
+    /// "5 clips"
+    pub clips: String,
+    /// The whole row in words, for VoiceOver.
+    pub spoken: String,
+}
+
+/// How long someone spoke, as a table says it: whole minutes, at least one.
+fn spoken_time(ms: i64) -> String {
+    let minutes = (ms as f64 / 60_000.0).round().max(1.0) as i64;
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
+/// Where a stretch's speech came from. `apps` are an app's bundle ID, its name, whether
+/// it is a meeting place, its clips and their length together, the longest first.
+pub fn sources(apps: &[(Option<String>, String, bool, u32, i64)], note: Option<String>) -> Option<Sources> {
+    if apps.is_empty() {
+        return None;
+    }
+    let rows = apps
+        .iter()
+        .map(|(bundle_id, name, meeting, clips, ms)| {
+            let minutes = (*ms as f64 / 60_000.0).round().max(1.0) as usize;
+            let clips = count(*clips as usize, "clip", "clips");
+            Source {
+                bundle_id: bundle_id.clone(),
+                name: name.clone(),
+                meeting: *meeting,
+                time: spoken_time(*ms),
+                spoken: format!("{name}{}: {} in {clips}", if *meeting { ", in meetings" } else { "" }, count(minutes, "minute", "minutes")),
+                clips,
+            }
+        })
+        .collect();
+    Some(Sources { rows, note })
+}
+
+/// What is said under the apps of a stretch that reaches back further than the clips
+/// do: `kept_from` is the first day the apps are of, `speech_before` whether the stretch
+/// has speech before that day. Which app someone spoke in goes with the recordings.
+pub fn sources_note(kept_from: &str, speech_before: bool) -> Option<String> {
+    speech_before.then(|| format!("Since {}: the apps are kept only as long as the recordings.", long_day(kept_from)))
+}
+
+impl Empty {
+    fn page(title: &str, symbol: &'static str, heading: impl Into<String>, text: impl Into<String>) -> Page {
+        Page { title: title.to_owned(), empty: Some(Empty { symbol, title: heading.into(), text: text.into() }), ..Page::default() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Section {
+    pub heading: String,
+    /// A line set apart above the text: the name of what the text is about.
+    pub lead: Option<String>,
+    /// A chart between the heading and the text.
+    pub chart: Option<Chart>,
+    /// Under the chart, small: what its marks are.
+    pub note: Option<String>,
+    pub text: String,
+    /// Words the part lists, each of which opens its page: set as the bookmarks' are, with
+    /// how often each came out right.
+    pub words: Vec<GlossaryWord>,
+}
+
+/// The chart of speech, with what stands around it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Speech {
+    pub span: Span,
+    /// The stretch shown: "7 – 13 December 2026".
+    pub period: String,
+    /// Its rating, set large: "84", or a dash when nothing in it was rated.
+    pub value: String,
+    /// Where that rating stands between poor and fluent, 0 to 1, for its colour.
+    pub grade: Option<f64>,
+    /// "average of the week · 1,240 words on 5 days"
+    pub detail: String,
+    pub chart: Chart,
+    /// Under the chart: what the number is, and what cannot be shown.
+    pub note: String,
+    /// Whether there is an earlier stretch to go to, and a later one.
+    pub earlier: bool,
+    pub later: bool,
+    /// For each bar, the narrower stretch a click on it opens: how much time, and the day
+    /// it ends with. None for a bar with nothing rated, and for the hours of a day.
+    pub opens: Vec<Option<(Span, NaiveDate)>>,
+}
+
+/// What a span is called on its button.
+pub fn span_name(span: Span) -> &'static str {
+    match span {
+        Span::Day => "Day",
+        Span::Week => "Week",
+        Span::Month => "Month",
+        Span::Year => "Year",
+    }
+}
+
+fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// The stretch a trend covers, as a person writes it. A month or a year that is the
+/// calendar's own is called by its name: a month lies within one of the calendar's only
+/// when it is that month, and twelve months within one year only when they are that year
+/// (`trend::period`). Any other stretch is called by its first and last day or month.
+fn period_name(trend: &Trend) -> String {
+    let (Some(start), Some(end)) = (parse_day(&trend.start), parse_day(&trend.end)) else { return trend.start.clone() };
+    let same = |part: &str| start.format(part).to_string() == end.format(part).to_string();
+    match trend.span {
+        Span::Day => start.format("%A, %-d %B %Y").to_string(),
+        Span::Month if same("%Y-%m") => start.format("%B %Y").to_string(),
+        Span::Year if same("%Y") => start.format("%Y").to_string(),
+        Span::Year => format!("{} – {}", start.format("%B %Y"), end.format("%B %Y")),
+        Span::Week | Span::Month if same("%Y-%m") => format!("{} – {}", start.format("%-d"), end.format("%-d %B %Y")),
+        Span::Week | Span::Month if same("%Y") => format!("{} – {}", start.format("%-d %B"), end.format("%-d %B %Y")),
+        Span::Week | Span::Month => format!("{} – {}", start.format("%-d %B %Y"), end.format("%-d %B %Y")),
+    }
+}
+
+/// What a bar stands for, in words: "9 AM", "Tuesday", "8 December", "March".
+fn bar_name(span: Span, key: &str, hour_name: &dyn Fn(u32) -> String) -> String {
+    match span {
+        Span::Day => key.parse().map_or_else(|_| key.to_owned(), hour_name),
+        Span::Week => parse_day(key).map_or_else(|| key.to_owned(), |day| day.format("%A").to_string()),
+        Span::Month => parse_day(key).map_or_else(|| key.to_owned(), |day| day.format("%-d %B").to_string()),
+        Span::Year => parse_day(&format!("{key}-01")).map_or_else(|| key.to_owned(), |day| day.format("%B").to_string()),
+    }
+}
+
+/// The chart of speech for a stretch of time. `hour_name` writes an hour of the clock as
+/// the person's Mac does ("9 AM"); `kept_days` is how long recordings are kept, which is
+/// how long a day's hours can be shown; `rated_ever` is whether any day has a rating yet.
+pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kept_days: u32, rated_ever: bool) -> Speech {
+    let fluent = by.fluent_rating();
+    let values: Vec<Option<f64>> = trend.bars.iter().map(|bar| bar.score).collect();
+    let ticks: Vec<(usize, String)> = match trend.span {
+        Span::Day => [0, 6, 12, 18].into_iter().map(|hour| (hour as usize, hour_name(hour))).collect(),
+        Span::Week => trend
+            .bars
+            .iter()
+            .enumerate()
+            .filter_map(|(index, bar)| Some((index, parse_day(&bar.key)?.format("%a").to_string())))
+            .collect(),
+        Span::Month => {
+            // A month that runs from one of the calendar's into the next says which at the
+            // first day marked of each: "15 Nov", "22", "29", "6 Dec", "13".
+            let crosses = trend.start.get(..7) != trend.end.get(..7);
+            let mut named = None;
+            trend
+                .bars
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| index.is_multiple_of(7))
+                .filter_map(|(index, bar)| {
+                    let day = parse_day(&bar.key)?;
+                    let month = day.format("%m").to_string();
+                    let new = crosses && named.replace(month.clone()) != Some(month);
+                    Some((index, day.format(if new { "%-d %b" } else { "%-d" }).to_string()))
+                })
+                .collect()
+        }
+        Span::Year => trend
+            .bars
+            .iter()
+            .enumerate()
+            .filter_map(|(index, bar)| Some((index, parse_day(&format!("{}-01", bar.key))?.format("%b").to_string())))
+            .collect(),
+    };
+    let period = period_name(trend);
+    let (one, many, whole) = match trend.span {
+        Span::Day => ("hour", "hours", "day"),
+        Span::Week => ("day", "days", "week"),
+        Span::Month => ("day", "days", "month"),
+        Span::Year => ("month", "months", "year"),
+    };
+    let rated: Vec<(&sov_core::trend::Bar, f64)> = trend.bars.iter().filter_map(|bar| Some((bar, bar.score?))).collect();
+    let name = |bar: &sov_core::trend::Bar| bar_name(trend.span, &bar.key, hour_name);
+    let spoken = match (trend.average, rated.iter().min_by(|a, b| a.1.total_cmp(&b.1)), rated.iter().max_by(|a, b| a.1.total_cmp(&b.1))) {
+        (Some(average), Some(lowest), Some(highest)) if rated.len() > 1 => format!(
+            "Your speech, {period}: {} on average over {}. Lowest {} ({}), highest {} ({}).",
+            hundred(average),
+            count(rated.len(), one, many),
+            hundred(lowest.1),
+            name(lowest.0),
+            hundred(highest.1),
+            name(highest.0)
+        ),
+        (Some(average), ..) => format!("Your speech, {period}: {}.", hundred(average)),
+        _ => format!("Your speech, {period}: nothing rated."),
+    };
+    // What a bar is, the chart's own axis says, and whose rating, the window's title.
+    let mut note = format!("The dashed line is a fluent voice ({}); nobody gets 100.", hundred(fluent));
+    if trend.span == Span::Day && rated.is_empty() && trend.average.is_some() {
+        note.push_str(&format!(
+            " The hours of a day go with its recordings, after {}; the day's own rating stays.",
+            count(kept_days as usize, "day", "days")
+        ));
+    }
+    if !rated_ever {
+        note.push_str(
+            " Nothing is rated yet: the recordings still kept are rated at tonight's run, or at once with the Score \
+             button under the list.",
+        );
+    }
+    Speech {
+        span: trend.span,
+        value: trend.average.map_or_else(|| "–".to_owned(), |average| hundred(average).to_string()),
+        grade: trend.average.map(|average| by.grade(average)),
+        detail: match (trend.average, trend.span) {
+            (None, Span::Day) => "Nothing rated on this day".to_owned(),
+            (None, _) => format!("Nothing rated in this {whole}"),
+            (Some(_), Span::Day) => format!("average of the day · {} words", thousands(trend.words)),
+            (Some(_), _) => format!("average of the {whole} · {} words on {}", thousands(trend.words), count(trend.days as usize, "day", "days")),
+        },
+        chart: Chart {
+            // One scale for every stretch, so that a week and a year read alike.
+            low: fluent - 0.4,
+            high: 1.0,
+            mark: Some(fluent),
+            ticks,
+            graded: Some((fluent - 0.3, fluent)),
+            tall: true,
+            spoken,
+            values,
+            ..Chart::default()
+        },
+        note,
+        period,
+        earlier: trend.earlier,
+        later: trend.later,
+        opens: trend.bars.iter().map(|bar| trend::inside(trend.span, bar)).collect(),
+    }
+}
+
+/// The bookmarked words as a glossary.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Glossary {
+    pub order: WordOrder,
+    pub groups: Vec<GlossaryGroup>,
+}
+
+impl Glossary {
+    /// Every word, in the order shown: a word's button names it by its place here.
+    pub fn words(&self) -> impl Iterator<Item = &GlossaryWord> {
+        self.groups.iter().flat_map(|group| group.words.iter())
+    }
+}
+
+/// The words under one letter; all of them under no letter when they are listed by how
+/// they come out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlossaryGroup {
+    pub letter: Option<String>,
+    pub words: Vec<GlossaryWord>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlossaryWord {
+    pub word: String,
+    /// How often the word came out right in speech, out of 100; none for a word not said
+    /// in what is kept.
+    pub score: Option<String>,
+    /// The same as a share, 0 to 1, for its colour.
+    pub grade: Option<f64>,
+    /// The word and how it comes out in words, for VoiceOver.
+    pub spoken: String,
+}
+
+/// What an order is called on its button.
+pub fn order_name(order: WordOrder) -> &'static str {
+    match order {
+        WordOrder::Alphabet => "A to Z",
+        WordOrder::Lowest => "Lowest First",
+        WordOrder::Highest => "Highest First",
+    }
+}
+
+/// The page of bookmarked words: under their first letters as a dictionary has them, or in
+/// one run by how often they come out right in speech.
+pub fn bookmarks_page(marked: &[Marked], order: WordOrder) -> Page {
+    let mut page = Page { title: "Bookmarks".into(), ..Page::default() };
+    if marked.is_empty() {
+        return Empty::page("Bookmarks", "bookmark", "No Bookmarks", "The bookmark beside a word's name puts it here.");
+    }
+    // What the percentage beside a word is, the word says under the pointer.
+    // A label under a title has no full stop: only a sentence, or more than one, has.
+    page.summary = count(marked.len(), "word", "words");
+    let entry = |word: &Marked| GlossaryWord {
+        word: word.word.clone(),
+        score: word.right().map(|right| format!("{}%", hundred(right))),
+        grade: word.right(),
+        spoken: match word.right() {
+            Some(right) => format!("{}, right {} of 100 times, said {}", word.word, hundred(right), count(word.said as usize, "time", "times")),
+            None => format!("{}, not said in what is kept", word.word),
+        },
+    };
+    let mut groups: Vec<GlossaryGroup> = Vec::new();
+    for word in marked {
+        let letter = (order == WordOrder::Alphabet).then(|| {
+            word.word.chars().next().filter(|first| first.is_alphabetic()).map_or_else(|| "#".to_owned(), |first| first.to_uppercase().collect())
+        });
+        match groups.last_mut() {
+            Some(group) if group.letter == letter => group.words.push(entry(word)),
+            _ => groups.push(GlossaryGroup { letter, words: vec![entry(word)] }),
+        }
+    }
+    page.glossary = Some(Glossary { order, groups });
+    page
+}
+
+fn section(heading: &str, text: impl Into<String>) -> Section {
+    Section { heading: heading.to_owned(), lead: None, chart: None, note: None, text: text.into(), words: Vec::new() }
+}
+
+/// The words of a stretch of days, by how they came out in speech.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordsPart {
+    pub rank: WordRank,
+    /// The stretch as a whole: "87 of every 100 words came out right in the week, 81 in the
+    /// week before."
+    pub detail: String,
+    /// The words shown, in the order of `rank`.
+    pub rows: Vec<WordRow>,
+    /// How many more words the stretch has than are shown.
+    pub more: usize,
+    /// Under the list, small: what the marks are.
+    pub note: String,
+}
+
+/// One word of a stretch: where it stands in speech and where it stood before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordRow {
+    pub word: String,
+    /// The share of the times it came out right, and the same in the stretch before when
+    /// there is enough on both sides to compare.
+    pub now: f64,
+    pub before: Option<f64>,
+    /// `now` as written: "67%".
+    pub value: String,
+    /// It was practised in the stretch: where the person put their attention.
+    pub practised: bool,
+    /// The whole row in words, with what the share is of: for VoiceOver, and under the
+    /// pointer.
+    pub spoken: String,
+}
+
+/// How many words the Summary lists, and how many more each time more are asked for.
+pub const WORDS_STEP: usize = 20;
+
+pub fn rank_name(rank: WordRank) -> &'static str {
+    match rank {
+        WordRank::Weakest => "To Work On First",
+        WordRank::Changed => "Changed Most",
+    }
+}
+
+/// The words of a stretch as the Summary lists them, the first `shown` of them.
+pub fn words_part(words: &trend::Words, span: Span, shown: usize) -> WordsPart {
+    let unit = match span {
+        Span::Day => "day",
+        Span::Week => "week",
+        Span::Month => "month",
+        Span::Year => "year",
+    };
+    // A day is held against the seven days before it (`trend::words`).
+    let earlier = if span == Span::Day { "seven days before".to_owned() } else { format!("{unit} before") };
+    WordsPart {
+        rank: words.rank,
+        detail: words_detail(words, unit, &earlier).unwrap_or_else(|| format!("No speech of this {unit} is scored yet.")),
+        rows: word_rows(words, shown, "", &earlier, unit),
+        more: words.words.len().saturating_sub(shown),
+        note: format!("Arrow: from the {earlier} to the {unit}. Ring: too little said to compare. Microphone: practised."),
+    }
+}
+
+/// The words of a day's page (`trend::day_words`): the ones that came out weak on the
+/// day, each counted over the week up to it, as the list beside the page counts them.
+pub fn day_words_part(words: &trend::Words, shown: usize) -> WordsPart {
+    // That the words are counted over the week up to the day is the legend's to say.
+    let detail = match (words_detail(words, "day", "seven days before"), words.words.is_empty()) {
+        (Some(day), _) => day,
+        (None, false) => String::new(),
+        (None, true) => "No speech of this day is scored yet.".to_owned(),
+    };
+    WordsPart {
+        rank: words.rank,
+        detail,
+        rows: word_rows(words, shown, " in the week up to the day", "week before", "week"),
+        more: words.words.len().saturating_sub(shown),
+        note: "Arrow: from the week before to the week up to the day. Ring: too little said to compare. Microphone: practised.".to_owned(),
+    }
+}
+
+/// A stretch as a whole, in a sentence: "87 of every 100 words came out right in the week,
+/// 81 in the week before." None while nothing of it is scored.
+fn words_detail(words: &trend::Words, unit: &str, earlier: &str) -> Option<String> {
+    let share = |accepted: u32, counted: u32| (f64::from(accepted) * 100.0 / f64::from(counted)).round() as i64;
+    match (words.counted, words.before_counted) {
+        (0, _) => None,
+        (counted, 0) => Some(format!("{} of every 100 words came out right in the {unit}.", share(words.accepted, counted))),
+        (counted, before) => Some(format!(
+            "{} of every 100 words came out right in the {unit}, {} in the {earlier}.",
+            share(words.accepted, counted),
+            share(words.before_accepted, before)
+        )),
+    }
+}
+
+/// The first `shown` words as rows. `counted_in` says after the count where it was made,
+/// when that is not the stretch the list is headed with; `earlier` is what a word is held
+/// against, and `practised_in` the stretch a practice mark is of.
+fn word_rows(words: &trend::Words, shown: usize, counted_in: &str, earlier: &str, practised_in: &str) -> Vec<WordRow> {
+    // Which words are shown is settled by the list's order, what they cost first. Those are
+    // set out by the share beside them, the lowest first, as the list beside the page is:
+    // an order the number does not explain reads as no order.
+    let mut listed: Vec<&trend::WordTrend> = words.words.iter().take(shown).collect();
+    if words.rank == WordRank::Weakest {
+        listed.sort_by(|a, b| a.right().total_cmp(&b.right()).then(b.weak.cmp(&a.weak)).then(a.word.cmp(&b.word)));
+    }
+    listed
+        .into_iter()
+        .map(|word| {
+            let (now, before) = (word.right(), word.before());
+            let moved = match before {
+                Some(before) if hundred(now) > hundred(before) => format!(", up from {} in the {earlier}", hundred(before)),
+                Some(before) if hundred(now) < hundred(before) => format!(", down from {} in the {earlier}", hundred(before)),
+                Some(_) => format!(", as in the {earlier}"),
+                None if word.before_said == 0 => format!(", not said in the {earlier}"),
+                None => ", said too little to compare".to_owned(),
+            };
+            WordRow {
+                word: word.word.clone(),
+                now,
+                before,
+                value: format!("{}%", hundred(now)),
+                practised: word.practised,
+                spoken: format!(
+                    "{}: right {} of {}{counted_in}, {} of 100{moved}{}",
+                    word.word,
+                    word.said - word.weak.min(word.said),
+                    count(word.said as usize, "time", "times"),
+                    hundred(now),
+                    if word.practised { format!("; practised in the {practised_in}") } else { String::new() }
+                ),
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sentence {
+    pub text: String,
+    /// Where the page's word is in `text`, in UTF-16 units: a place and a length.
+    pub mark: Option<(usize, usize)>,
+    /// "Claude · 20:48".
+    pub source: String,
+    pub clip_id: i64,
+    /// The sentence in its clip, to play.
+    pub start_ms: i64,
+    pub end_ms: i64,
+    /// The word in its clip.
+    pub word_start_ms: i64,
+    pub word_end_ms: i64,
+    /// Whether the word came out weak here, in speech.
+    pub weak: bool,
+    /// The part of `text` to say again in a practice try, in UTF-16 units (a place and a
+    /// length): the whole of a short sentence. `None`: the word is not found in the text,
+    /// so there is nothing a try could say of it.
+    pub line: Option<(usize, usize)>,
+}
+
+/// A line to say again has this many words at the most: what is said in one breath.
+pub const LINE_WORDS: usize = 15;
+
+/// The part of `text` to say again for the word at `mark` (UTF-16 units): its sentence;
+/// of a sentence longer than [`LINE_WORDS`], that many words around the word, begun and
+/// ended at a comma where one is near. In UTF-16 units, a place and a length.
+pub fn line_of(text: &str, mark: (usize, usize)) -> (usize, usize) {
+    let byte = |units: usize| {
+        let mut counted = 0;
+        text.char_indices().find(|(_, c)| {
+            let here = counted >= units;
+            counted += c.len_utf16();
+            here
+        })
+        .map_or(text.len(), |(at, _)| at)
+    };
+    let (word_from, word_to) = (byte(mark.0), byte(mark.0 + mark.1));
+    let ends = |c: char| matches!(c, '.' | '!' | '?' | '\u{2026}');
+    // The sentence: from after the last full stop before the word that a space follows, to
+    // the first one after it.
+    let from = text[..word_from]
+        .char_indices()
+        .rfind(|(at, c)| ends(*c) && text[at + c.len_utf8()..].starts_with(char::is_whitespace))
+        .map_or(0, |(at, c)| at + c.len_utf8());
+    let to = text[word_to..]
+        .char_indices()
+        .find(|(at, c)| ends(*c) && (text[word_to + at + c.len_utf8()..].starts_with(char::is_whitespace) || word_to + at + c.len_utf8() == text.len()))
+        .map_or(text.len(), |(at, c)| word_to + at + c.len_utf8());
+    // Its words, each with where it begins and ends.
+    let mut words: Vec<(usize, usize)> = Vec::new();
+    let mut begun = None;
+    for (at, c) in text[from..to].char_indices().chain([(to - from, ' ')]) {
+        match (begun, c.is_whitespace()) {
+            (None, false) => begun = Some(from + at),
+            (Some(start), true) => {
+                words.push((start, from + at));
+                begun = None;
+            }
+            _ => {}
+        }
+    }
+    let Some(at) = words.iter().position(|(start, end)| *start <= word_from && word_from < *end) else {
+        return (text[..from].encode_utf16().count(), text[from..to].encode_utf16().count());
+    };
+    let (mut first, mut last) = (0, words.len() - 1);
+    if words.len() > LINE_WORDS {
+        first = at.saturating_sub(LINE_WORDS / 2).min(words.len() - LINE_WORDS);
+        last = first + LINE_WORDS - 1;
+        // A line reads better from one part of the sentence to another: up to three words
+        // are given up at either end to begin after a comma, or to end at one.
+        let parts = |word: usize| text[words[word].0..words[word].1].ends_with([',', ';', ':', '\u{2014}']);
+        if let Some(part) = (first..at.min(first + 3)).rev().find(|word| *word > 0 && parts(word - 1)).filter(|_| first > 0) {
+            first = part;
+        }
+        if let Some(part) = (at.max(last.saturating_sub(3))..last).find(|word| parts(*word)).filter(|_| last + 1 < words.len()) {
+            last = part;
+        }
+    }
+    let (start, end) = (words[first].0, words[last].1);
+    (text[..start].encode_utf16().count(), text[start..end].encode_utf16().count())
+}
+
+/// The part of `text` that is `length` UTF-16 units from `place`.
+pub fn part_of(text: &str, (place, length): (usize, usize)) -> String {
+    String::from_utf16_lossy(&text.encode_utf16().skip(place).take(length).collect::<Vec<u16>>())
+}
+
+/// Where on a word's page a try is made: at the word alone, or at one of its sentences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    Word,
+    Sentence(usize),
+}
+
+/// What the Mac's voice says as the model: the page's word, or of a sentence the part a
+/// try of it would be asked to say, and the whole of one that has no such part.
+pub fn model_says(page: &Page, sentence: Option<usize>) -> Option<String> {
+    let Some(index) = sentence else { return page.say.clone() };
+    let sentence = page.sentences.get(index)?;
+    Some(sentence.line.map_or_else(|| sentence.text.clone(), |line| part_of(&sentence.text, line)))
+}
+
+/// What a try at `spot` of `page` asks for. `None`: the page is no word's, or the
+/// sentence has nothing to say again.
+pub fn asked_at(page: &Page, spot: Spot) -> Option<Asked> {
+    let word = page.practice.clone()?;
+    let line = match spot {
+        Spot::Word => None,
+        Spot::Sentence(index) => {
+            let sentence = page.sentences.get(index)?;
+            let (place, length) = sentence.line?;
+            let mark = sentence.mark.filter(|mark| mark.0 >= place && mark.0 + mark.1 <= place + length).map(|mark| (mark.0 - place, mark.1));
+            Some(Line {
+                text: part_of(&sentence.text, (place, length)),
+                mark,
+                clip_id: sentence.clip_id,
+                at_ms: sentence.word_start_ms,
+                was_weak: sentence.weak,
+            })
+        }
+    };
+    Some(Asked { word, line })
+}
+
+/// Where on `page` a try of `asked` shows: `None` when it is of a sentence the page no
+/// longer has.
+pub fn spot_of(page: &Page, asked: &Asked) -> Option<Spot> {
+    match &asked.line {
+        None => Some(Spot::Word),
+        Some(line) => page
+            .sentences
+            .iter()
+            .position(|sentence| sentence.clip_id == line.clip_id && sentence.word_start_ms == line.at_ms)
+            .map(Spot::Sentence),
+    }
+}
+
+/// The day the chart of speech opens ending with: the newest one up to `end` that has a
+/// rating. Today's speech is rated tonight, so today would open empty every time.
+pub fn rated_day(standing: &Standing, end: NaiveDate) -> Option<NaiveDate> {
+    let end = end.format("%Y-%m-%d").to_string();
+    standing.days.iter().rev().find(|day| day.score_words > 0 && day.date <= end).and_then(|day| parse_day(&day.date))
+}
+
+/// The line under the window's title: how much there is to work on, and whose judgment it
+/// is. With nothing to show it names the language too: someone who chose another one a
+/// moment ago is to see that what they had is the other language's, and not gone.
+pub fn subtitle(report: Option<&Report>, by: Scoring) -> String {
+    let scorer = by.scorer;
+    let count = match report.map(|report| report.focus.len()) {
+        None => return format!("No {} yet · scored by {}", by.language.name(), scorer.name()),
+        // Short enough to stand whole beside the toolbar's controls in a window of the
+        // size it opens at, with the engine's name after it.
+        Some(0) => "No weak words".to_owned(),
+        Some(1) => "1 weak word".to_owned(),
+        Some(count) => format!("{count} weak words"),
+    };
+    // An engine's name alone says nothing to someone new: what it does is said with it.
+    format!("{count} · scored by {}", scorer.name())
+}
+
+/// What numbers that are another engine's than the one chosen are of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Borrowed {
+    /// Where the person stands over the weeks.
+    History,
+    /// One word's history.
+    Word,
+}
+
+/// The sentence a page adds where the numbers on it are `shown`'s and another engine is
+/// chosen: whose they are, and why the chosen one's are not there. Its scale is not the
+/// other's, so a number is never left without the name of the engine that gave it.
+fn borrowed(what: Borrowed, shown: ScorerKind, chosen: ScorerKind) -> Option<String> {
+    (shown != chosen).then(|| match what {
+        Borrowed::History => format!("{}, chosen in Settings, has no history yet: this is {}'s.", chosen.name(), shown.name()),
+        Borrowed::Word => format!("Rated by {}: {} has not rated this word yet.", shown.name(), chosen.name()),
+    })
+}
+
+/// Which engines the numbers on a page can be of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Engines {
+    /// The engine chosen in Settings: the one that scores tonight, and a practice try now.
+    pub chosen: ScorerKind,
+    /// The engine whose scores the day shown is made of: the one the window's title names.
+    pub day: ScorerKind,
+}
+
+/// The sentence after a word's history where it is not plain whose ratings those are:
+/// another engine's than the one chosen, or the chosen one's on a page whose day another
+/// engine scored.
+fn rated_by(rated: ScorerKind, engines: Engines) -> Option<String> {
+    borrowed(Borrowed::Word, rated, engines.chosen)
+        .or_else(|| (rated != engines.day).then(|| format!("Rated by {}.", rated.name())))
+}
+
+/// `text` with the sentence that says whose its numbers are, when there is one.
+fn with_whose(text: &str, whose: Option<String>) -> String {
+    match whose {
+        Some(whose) => format!("{text} {whose}").trim().to_owned(),
+        None => text.to_owned(),
+    }
+}
+
+/// What to work on in a word.
+fn advice(word: &FocusWord, language: Language) -> Section {
+    match &word.trouble {
+        Trouble::Sound { ipa, .. } => Section {
+            // A practice try can come out weak in another sound, and says so beside its
+            // result: this one is the habit.
+            heading: "The sound to work on in this word".into(),
+            lead: Some(sound_name(language, ipa)),
+            chart: None,
+            note: None,
+            text: sounds::lookup(language, ipa).map(|sound| sound.how).unwrap_or("Listen to it, then to yourself.").to_owned(),
+            words: Vec::new(),
+        },
+        Trouble::Stress => section(
+            "The stress",
+            "The stress is on the wrong part of the word. Listen for the part that is longest and loudest, and say \
+             it the same way.",
+        ),
+        Trouble::Whole => section(
+            "The word as a whole",
+            "No single sound stands out. Listen to it, then to yourself, and say it again a little slower.",
+        ),
+    }
+}
+
+fn word_summary(word: &FocusWord, language: Language) -> String {
+    let evidence = if word.said == 1 {
+        "Weak the one time it was said this week".to_owned()
+    } else {
+        format!("Right {} of {} times this week", word.said - word.weak.min(word.said), word.said)
+    };
+    // What to work on has a part of the page to itself, and is marked in the word's
+    // sounds. Here only what that part does not say: what was heard in the sound's place.
+    let heard = match (&word.trouble, &word.heard) {
+        (Trouble::Sound { ipa, .. }, Some(heard)) => {
+            format!(". In place of the {}, the engine heard {}.", sound_name(language, ipa), heard_name(language, heard))
+        }
+        _ => String::new(),
+    };
+    format!("{evidence}{heard}")
+}
+
+/// A sound an engine says it heard in place of another: its name, or "nothing".
+pub fn heard_name(language: Language, heard: &str) -> String {
+    if heard.is_empty() { "nothing".into() } else { sound_name(language, heard) }
+}
+
+/// A word's sounds between slashes, and where the `marked` one is in UTF-16 units.
+pub fn sounds_text(phones: &[String], marked: &[usize]) -> (String, Vec<(usize, usize)>) {
+    let mut text = String::from("/");
+    let mut mark = Vec::new();
+    for (index, phone) in phones.iter().enumerate() {
+        if index > 0 {
+            text.push(' ');
+        }
+        if marked.contains(&index) {
+            mark.push((text.encode_utf16().count(), phone.encode_utf16().count()));
+        }
+        text.push_str(phone);
+    }
+    text.push('/');
+    (text, mark)
+}
+
+/// A word's page. `transcript` finds a clip's transcript, `name_of` an app's name, `clock` a
+/// time of day.
+pub fn word_page(
+    word: &FocusWord,
+    language: Language,
+    transcript: impl Fn(i64) -> Option<StoredTranscript>,
+    name_of: impl Fn(&str) -> String,
+    clock: impl Fn(UnixMillis) -> String,
+) -> Page {
+    let marked: Vec<usize> = match &word.trouble {
+        Trouble::Sound { index, .. } => vec![*index],
+        _ => Vec::new(),
+    };
+    let weak = word.occurrences.iter().filter(|occurrence| occurrence.weak);
+    let sentences = each_once(weak.filter_map(|occurrence| sentence(&word.word, occurrence, &transcript, &name_of, &clock)), 5);
+    Page {
+        empty: None,
+        setup: None,
+        unrecorded: Vec::new(),
+        title: word.word.clone(),
+        sounds: Some(sounds_text(&word.phones, &marked)),
+        summary: word_summary(word, language),
+        say: Some(word.word.clone()),
+        practice: Some(word.word.clone()),
+        hear_word: true,
+        speech: None,
+        glossary: None,
+        words: None,
+        history: None,
+        sections: vec![advice(word, language)],
+        sources: None,
+        sentences,
+    }
+}
+
+/// The sentences to list, `most` of them at most, each wording once: a line said twice in
+/// the same words is one line to practise, and the first of them is the one listed.
+fn each_once(sentences: impl Iterator<Item = Sentence>, most: usize) -> Vec<Sentence> {
+    let wording = |text: &str| -> String { text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() };
+    let mut listed = std::collections::HashSet::new();
+    sentences.filter(|sentence| listed.insert(wording(&sentence.text))).take(most).collect()
+}
+
+/// Where `word` is in a sentence, in UTF-16 units: a place and a length. A sentence that
+/// has it more than once has it marked where it was said at `at_ms`.
+fn place_of(word: &str, segment: &StoredSegment, at_ms: i64) -> Option<(usize, usize)> {
+    let key = word_key(word);
+    let text = segment.text.as_str();
+    let inside = |c: char| c.is_alphanumeric() || c == '\'' || c == '\u{2019}';
+    let mut written: Vec<(usize, usize)> = Vec::new();
+    let mut start = None;
+    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        match (start, inside(c)) {
+            (None, true) => start = Some(at),
+            (Some(from), false) => {
+                if word_key(&text[from..at]) == key {
+                    written.push((from, at));
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    let said: Vec<i64> = segment.words.iter().filter(|heard| word_key(&heard.word) == key).map(|heard| heard.start_ms).collect();
+    let nearest = if said.len() == written.len() {
+        (0..said.len()).min_by_key(|&index| (said[index] - at_ms).abs())
+    } else {
+        // The transcriber cut its words otherwise than they are written: the one as far
+        // into the text as the word was into the time.
+        let along = (at_ms - segment.start_ms) as f64 / (segment.end_ms - segment.start_ms).max(1) as f64;
+        let off = |index: usize| (written[index].0 as f64 / text.len().max(1) as f64 - along).abs();
+        (0..written.len()).min_by(|&a, &b| off(a).total_cmp(&off(b)))
+    };
+    let (from, to) = written[nearest?];
+    Some((text[..from].encode_utf16().count(), text[from..to].encode_utf16().count()))
+}
+
+fn sentence(
+    word: &str,
+    occurrence: &Occurrence,
+    transcript: &impl Fn(i64) -> Option<StoredTranscript>,
+    name_of: &impl Fn(&str) -> String,
+    clock: &impl Fn(UnixMillis) -> String,
+) -> Option<Sentence> {
+    let transcript = transcript(occurrence.clip_id)?;
+    let segment = transcript.segments.get(usize::try_from(occurrence.segment).ok()?)?;
+    let time = clock(occurrence.clip_started_at + occurrence.start_ms);
+    let source = match occurrence.bundle_id.as_deref() {
+        Some(app) => format!("{} · {time}", name_of(app)),
+        None => time,
+    };
+    let mark = place_of(word, segment, occurrence.start_ms);
+    Some(Sentence {
+        text: segment.text.clone(),
+        mark,
+        weak: occurrence.weak,
+        line: mark.map(|mark| line_of(&segment.text, mark)),
+        source,
+        clip_id: occurrence.clip_id,
+        start_ms: segment.start_ms,
+        end_ms: segment.end_ms,
+        word_start_ms: occurrence.start_ms,
+        word_end_ms: occurrence.end_ms,
+    })
+}
+
+/// The page of a sound that is a habit. `week` gives how often a word of it was said in
+/// the week and how often it came out weak, for the words the list beside the page has.
+pub fn sound_page(habit: &SoundHabit, language: Language, week: &dyn Fn(&str) -> Option<(u32, u32)>) -> Page {
+    let known = sounds::lookup(language, &habit.ipa);
+    let mut sections = Vec::new();
+    match known {
+        Some(sound) => sections.push(section("How it is made", sound.how)),
+        None if habit.ipa == STRESS => {
+            let name = language.name();
+            let article = if name.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
+            sections.push(section(
+                "What to listen for",
+                format!(
+                    "In {article} {name} word one part is longer and louder than the rest. When it is the wrong part, \
+                     the word is hard to recognise even with every sound right."
+                ),
+            ));
+        }
+        None => {}
+    }
+    if !habit.words.is_empty() {
+        // A word wherever it is listed: its name, how it came out, and the way to its page.
+        let words = habit
+            .words
+            .iter()
+            .map(|word| {
+                let right = week(word).filter(|(said, _)| *said > 0).map(|(said, weak)| f64::from(said - weak.min(said)) / f64::from(said));
+                GlossaryWord {
+                    word: word.clone(),
+                    score: right.map(|right| format!("{}%", hundred(right))),
+                    grade: right,
+                    spoken: match right {
+                        Some(right) => format!("{word}, right {} of 100 times this week", hundred(right)),
+                        None => word.clone(),
+                    },
+                }
+            })
+            .collect();
+        sections.push(Section { words, ..section("Your words with it", "") });
+    }
+    if !habit.heard.is_empty() {
+        let heard: Vec<String> = habit
+            .heard
+            .iter()
+            .map(|(heard, count)| format!("{}, {}", heard_name(language, heard), if *count == 1 { "once".into() } else { format!("{count} times") }))
+            .collect();
+        sections.push(section(
+            "What the engine heard in its place",
+            format!(
+                "{}. This is the engine's hearing: by its authors' count it mishears about one sound in ten, of a \
+                 fluent speaker too.",
+                heard.join("; ")
+            ),
+        ));
+    }
+    Page {
+        empty: None,
+        setup: None,
+        unrecorded: Vec::new(),
+        title: sound_name(language, &habit.ipa),
+        sounds: known.map(|sound| (format!("/{}/", sound.ipa), Vec::new())),
+        summary: format!(
+            "Weak {} of {} times this week",
+            habit.weak,
+            habit.said
+        ),
+        say: known.map(|sound| sound.example.to_owned()),
+        practice: None,
+        hear_word: false,
+        speech: None,
+        glossary: None,
+        words: None,
+        history: None,
+        sections,
+        sources: None,
+        sentences: Vec::new(),
+    }
+}
+
+/// Whether the window opens by itself when the app starts: while the app cannot do its
+/// work (the microphone is not allowed, or an engine is missing) and nothing is scored
+/// yet. A menu-bar app shows nothing at its start otherwise, so someone who has just
+/// opened it would have no sign of what is left to do. Once anything is scored the
+/// window holds a person's own words and is opened only by them.
+pub fn opens_at_launch(microphone: MicAccess, missing: Option<Missing>, scored: bool) -> bool {
+    !scored && (microphone != MicAccess::Allowed || missing.is_some())
+}
+
+/// The day's page before anything is scored in the language practised. Someone who chose
+/// another language a moment ago is told that what they had is kept. Someone with no report
+/// yet gets what has to be in place for one, each with whether it is and the control that
+/// puts it right, and when to come back.
+pub fn nothing_scored_page(ready: &Ready) -> Page {
+    let language = ready.language;
+    let kept: Vec<&str> = ready.kept.iter().filter(|other| **other != language).map(|other| other.name()).collect();
+    if !kept.is_empty() {
+        return Empty::page(
+            "Today",
+            "waveform",
+            format!("No {} Scored Yet", language.name()),
+            format!(
+                "Your {} history is kept: choose that language in Settings to see it.",
+                kept.join(" and ")
+            ),
+        );
+    }
+
+    let installed = ready.missing.is_none();
+    let idle = *ready.work == Work::Idle;
+    let microphone = match ready.microphone {
+        MicAccess::Allowed => Step {
+            kind: StepKind::Microphone,
+            done: Some(true),
+            title: "Microphone".into(),
+            detail: "Allowed. It uses the Mac's own input unless Settings names another.".into(),
+            button: None,
+            busy: false,
+        },
+        MicAccess::NotAsked => Step {
+            kind: StepKind::Microphone,
+            done: Some(false),
+            title: "Microphone".into(),
+            detail: "Not allowed yet. Without it nothing is recorded.".into(),
+            button: Some("Allow…".into()),
+            busy: false,
+        },
+        MicAccess::Denied => Step {
+            kind: StepKind::Microphone,
+            done: Some(false),
+            title: "Microphone".into(),
+            detail: "Turned off for School of Voice, so nothing is recorded.".into(),
+            button: Some("Open System Settings".into()),
+            busy: false,
+        },
+    };
+    // Two things are installed in one go, and are two things to a person: what writes down
+    // their speech, which may be on the Mac already, and what scores it.
+    let whisper = {
+        let (done, detail) = match (ready.missing, ready.whisper_found) {
+            (Some(Missing::Engines), true) => (false, "Writes down what you said. Found on this Mac: nothing to download."),
+            (Some(Missing::Engines), false) => (false, "Writes down what you said. A download of 1.5 GB."),
+            _ => (true, "Installed. It writes down what you said."),
+        };
+        Step { kind: StepKind::Transcriber, done: Some(done), title: "Whisper".into(), detail: detail.into(), button: None, busy: false }
+    };
+    let scorer = |done: bool, name: &str, detail: String, button: Option<&str>, busy: bool| Step {
+        kind: StepKind::Engines,
+        done: Some(done),
+        title: name.to_owned(),
+        detail,
+        button: button.map(str::to_owned),
+        busy,
+    };
+    let first = ScorerKind::Pronunciada.name();
+    let engines = match (ready.work, ready.missing) {
+        (Work::Installing(step), missing) => {
+            let name = if let Some(Missing::Scorer(kind)) = missing { kind.name() } else { first };
+            scorer(false, name, format!("Installing: {step}…"), None, true)
+        }
+        (_, None) => scorer(true, ready.scorer.name(), "Installed. It scores how you said it, on this Mac.".into(), None, false),
+        // The engine to start with comes with the transcriber. The other is a second
+        // download on top of it, so it is offered where it is chosen, in Settings.
+        (_, Some(Missing::Engines)) => scorer(
+            false,
+            first,
+            "Scores how you said it, on this Mac. A download of 0.4 GB. Settings has a second engine.".into(),
+            Some(if ready.whisper_found { "Install" } else { "Install Both" }),
+            false,
+        ),
+        (_, Some(Missing::Scorer(kind))) => {
+            scorer(false, kind.name(), "Chosen in Settings and not installed. A download of 2.3 GB.".into(), Some("Install"), false)
+        }
+    };
+    // The app records only while it runs, and nothing on the day says that it is not running.
+    let login = {
+        let (done, detail, button) = match ready.login {
+            Login::On => (true, "On.".to_owned(), None),
+            Login::Off => (
+                false,
+                "It records only while it is running.".to_owned(),
+                Some("Open at Login"),
+            ),
+            Login::Waiting => (
+                false,
+                "Allow it first: System Settings, General, Login Items & Extensions.".to_owned(),
+                None,
+            ),
+            Login::Problem(why) => (false, format!("macOS would not open School of Voice at login: {why}"), Some("Try Again")),
+        };
+        Step { kind: StepKind::Login, done: Some(done), title: "Open at login".into(), detail, button: button.map(str::to_owned), busy: false }
+    };
+    let recording = match ready.clips {
+        0 => Step {
+            kind: StepKind::Recording,
+            done: Some(false),
+            title: "Your first recording".into(),
+            // Meetings are recorded from the first day, so the first day says so.
+            detail: "Dictate as usual, or talk in a meeting with headphones on. The menu bar icon shows a dot while \
+                     your voice is recorded."
+                .into(),
+            button: None,
+            busy: false,
+        },
+        clips => Step {
+            kind: StepKind::Recording,
+            done: Some(true),
+            title: "Your first recording".into(),
+            detail: format!("{} waiting to be scored.", count(clips as usize, "clip", "clips")),
+            button: (installed && idle).then(|| "Score Now".to_owned()),
+            busy: matches!(ready.work, Work::Scoring(_)),
+        },
+    };
+    let steps = vec![
+        Step {
+            kind: StepKind::Language,
+            done: None,
+            title: "Language".into(),
+            detail: "Speech in any other language is left out.".into(),
+            button: None,
+            busy: false,
+        },
+        microphone,
+        whisper,
+        engines,
+        login,
+        recording,
+    ];
+    let mut page = Empty::page(
+        "Today",
+        "waveform",
+        "Before Your First Report",
+        "Six things make sure there is a report tomorrow.",
+    );
+    page.setup = Some(Setup {
+        language,
+        steps,
+        closing: format!(
+            "Scored each night at {}. Come back in the morning.",
+            ready.nightly_at
+        ),
+    });
+    page
+}
+
+/// The verdict on a practice try, in words: the engine, the score out of 100, the grade,
+/// the sounds to work on, and the try before it and the best one to measure against.
+pub fn attempt_text(attempt: &Attempt) -> String {
+    let score = |rating: f64| (rating * 100.0).round() as i64;
+    let mut text = format!("{}: ", attempt.scorer.name());
+    text.push_str(&match attempt.grade {
+        Grade::Clean => format!("✓ Rated {}. Clean.", score(attempt.score)),
+        Grade::Close => format!("≈ Rated {}. Close: a listener would follow, but it is not clean yet.", score(attempt.score)),
+        Grade::NotYet => format!("✗ Rated {}. Not yet: a listener would not take it for the word.", score(attempt.score)),
+    });
+    // The scale has no 100 on it for anyone: without this, 80 reads as a fifth missing.
+    if attempt.grade != Grade::Clean {
+        text.push_str(&format!(" A fluent voice gets about {}.", score(Scoring::new(attempt.language, attempt.scorer).fluent_rating())));
+    }
+    let mut names: Vec<String> = Vec::new();
+    for sound in attempt.sounds.iter().filter(|sound| sound.weak) {
+        let name = match sound.heard.as_deref() {
+            Some(heard) => {
+                format!("{} (the engine heard {})", sound_name(attempt.language, &sound.ipa), heard_name(attempt.language, heard))
+            }
+            None => sound_name(attempt.language, &sound.ipa),
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if !names.is_empty() {
+        text.push_str(&format!(" Work on: {}.", names.join(", ")));
+    }
+    if let Some(doubt) = &attempt.doubt {
+        text.push_str(&format!(" The engine is not sure of this recording ({doubt}): try once more."));
+    }
+    if let Some(previous) = attempt.previous {
+        text.push_str(&format!(" The try before: {}.", score(previous)));
+    }
+    // Said only when it shows in the number: 84.2 after 83.8 is the same 84.
+    match attempt.best_before {
+        Some(best) if score(attempt.score) > score(best) => text.push_str(" Your best yet for this word."),
+        Some(best) => text.push_str(&format!(" Your best: {}.", score(best))),
+        None => {}
+    }
+    text
+}
+
+/// How the page's word came out in a line said again, in a sentence: the verdict, how
+/// that stands against the same line in speech, and the other words that came out weak.
+pub fn said_text(said: &LineTry) -> String {
+    let word = &said.word;
+    let mut text = format!("{}: ", said.scorer.name());
+    text.push_str(&match (said.verdict, said.was_weak) {
+        (Verdict::Right, true) => format!("✓ “{word}” came out right. In your speech it was weak in this line."),
+        (Verdict::Right, false) => format!("✓ “{word}” came out right, as it did in your speech."),
+        (Verdict::Weak, true) => format!("✗ “{word}” came out weak, as it did in your speech."),
+        (Verdict::Weak, false) => format!("✗ “{word}” came out weak. In your speech it was right in this line."),
+        (Verdict::Missed, _) => format!("“{word}” was not heard in this try. Say the whole line once more."),
+    });
+    if !said.weak.is_empty() {
+        let others: Vec<&str> = said.weak.iter().map(|(_, word)| word.as_str()).collect();
+        text.push_str(&format!(" Also weak: {}.", others.join(", ")));
+    }
+    if let Some(doubt) = &said.doubt {
+        text.push_str(&format!(" The engine is not sure of this recording ({doubt}): try once more."));
+    }
+    text
+}
+
+/// How a practice try came out, in a sentence: on the page, and to VoiceOver.
+pub fn outcome_text(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Scored(attempt) => attempt_text(attempt),
+        Outcome::Said(said) => said_text(said),
+        Outcome::NothingHeard => "Nothing was heard. Try again, a little closer to the microphone.".into(),
+        Outcome::Failed(why) => format!("That try could not be scored: {why}"),
+    }
+}
+
+/// Whether one of `page`'s sections is about the sound of this name.
+fn explains(page: &Page, name: &str) -> bool {
+    page.sections.iter().any(|section| section.lead.as_deref() == Some(name))
+}
+
+/// How many of a try's sounds are explained under it: what one more try can hold in mind.
+const TRY_ADVICE: usize = 2;
+
+/// How to make the sounds a practice try came out weak in, in the word's order: each
+/// sound's name and how it is made. A try goes wrong in a sound the day's speech did not
+/// as often as in the same one, and the name alone is no direction. A sound `page` already
+/// explains is left to the page.
+pub fn attempt_advice(attempt: &Attempt, page: &Page) -> Vec<(String, String)> {
+    let mut advice: Vec<(String, String)> = Vec::new();
+    for sound in attempt.sounds.iter().filter(|sound| sound.weak) {
+        let name = sound_name(attempt.language, &sound.ipa);
+        if explains(page, &name) || advice.iter().any(|(known, _)| *known == name) {
+            continue;
+        }
+        if let Some(known) = sounds::lookup(attempt.language, &sound.ipa) {
+            advice.push((name, known.how.to_owned()));
+        }
+    }
+    advice.truncate(TRY_ADVICE);
+    advice
+}
+
+/// The sounds of a practice try as one line, with the ranges of the ones to work on.
+pub fn attempt_sounds(attempt: &Attempt) -> (String, Vec<(usize, usize)>) {
+    let phones: Vec<String> = attempt.sounds.iter().map(|sound| sound.ipa.clone()).collect();
+    let marked: Vec<usize> = attempt.sounds.iter().enumerate().filter(|(_, sound)| sound.weak).map(|(index, _)| index).collect();
+    sounds_text(&phones, &marked)
+}
+
+fn hundred(rating: f64) -> i64 {
+    (rating * 100.0).round() as i64
+}
+
+fn parse_day(date: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()
+}
+
+/// A day as written under a chart and in a list: "9 Dec".
+pub fn short_day(date: &str) -> String {
+    parse_day(date).map_or_else(|| date.to_owned(), |day| day.format("%-d %b").to_string())
+}
+
+fn long_day(date: &str) -> String {
+    parse_day(date).map_or_else(|| date.to_owned(), |day| day.format("%A, %-d %B").to_string())
+}
+
+fn count(n: usize, one: &str, many: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
+}
+
+/// A chart in words: how many days have a value, and the first and the newest of them.
+fn spoken(name: &str, dates: &[&str], values: &[Option<f64>]) -> String {
+    let with: Vec<(&str, f64)> = dates.iter().zip(values).filter_map(|(date, value)| Some((*date, (*value)?))).collect();
+    match (with.first(), with.last()) {
+        (Some(first), Some(last)) if with.len() > 1 => format!(
+            "{name}: {} with a value, from {} on {} to {} on {}.",
+            count(with.len(), "day", "days"),
+            hundred(first.1),
+            short_day(first.0),
+            hundred(last.1),
+            short_day(last.0)
+        ),
+        (Some(only), _) => format!("{name}: {} on {}.", hundred(only.1), short_day(only.0)),
+        _ => format!("{name}: nothing yet."),
+    }
+}
+
+/// The Summary: how the person's speech goes over the weeks, by `scorer`'s numbers. The
+/// window adds the chart of speech and the words of its stretch (`speech`, `words_part`).
+/// `chosen` is the engine chosen in Settings: another one's history says whose it is.
+/// `keeping`: whether a history of words is kept.
+pub fn summary_page(standing: &Standing, scorer: ScorerKind, chosen: ScorerKind, keeping: bool) -> Page {
+    let mut page = Page { title: "Summary".into(), ..Page::default() };
+    let Some(first) = standing.days.first() else {
+        return Empty::page(
+            "Summary",
+            "chart.bar",
+            "No History Yet",
+            format!(
+                "Nothing is kept of your {} yet. It starts with tonight's run, or with a word you practise.",
+                standing.scoring.language.name()
+            ),
+        );
+    };
+    // Whose ratings these are, the window's title says, and how far back they go, the chart.
+    let _ = first;
+    if !keeping {
+        page.summary.push_str("A history of words is turned off in Settings, so no word is followed from here on.");
+    }
+    page.summary = with_whose(&page.summary, borrowed(Borrowed::History, scorer, chosen));
+
+    page
+}
+
+/// How a word comes out in speech over the weeks, for its page: the days as a chart, and
+/// what they come to in a line. That it was practised is said, and how well is not: a try
+/// is rated where it is made, and says nothing of the word in speech.
+fn history_section(word: &WordStanding, today: &str, week_said: bool) -> Section {
+    // Under the word, the page of a word said this week says how it came out this week. A
+    // history no older than that would say the same count again.
+    let older = word.days.first().is_some_and(|first| first.date < sov_core::report::window_start(today));
+    let _ = (week_said, older);
+    let chart = word_chart(word, today);
+    // The chart says how the word came out and on which days it was practised. In words,
+    // only what no chart shows: that there is nothing to chart yet, and practice then.
+    let mut parts: Vec<String> = Vec::new();
+    if history::right(word.said, word.weak).is_none() {
+        parts.push("Not counted in your speech yet.".to_owned());
+    }
+    if chart.is_none() {
+        match (word.practised_days, &word.last_practised) {
+            (1, Some(date)) => parts.push(format!("Practised on {}.", long_day(date))),
+            (days @ 2.., Some(date)) => parts.push(format!("Practised on {days} days, the last on {}.", long_day(date))),
+            _ => {}
+        }
+    }
+    let text = parts.join(" ");
+    let note = chart.as_ref().map(|chart| {
+        let mut note = "Over a bar: times right of times said that day.".to_owned();
+        if chart.marks.contains(&true) {
+            note.push_str(" Microphone: practised that day.");
+        }
+        note
+    });
+    Section { heading: "In your speech".into(), lead: None, chart, note, text, words: Vec::new() }
+}
+
+/// A word's chart goes back this many days: the days it is being worked on.
+const WORD_CHART_DAYS: i64 = 30;
+
+/// A word by the day, in the manner of the Summary's chart of speech: a bar for each day
+/// it was said, as high as the share of the times it came out right. A day it was
+/// practised on has a dot under it, and no more: where the person put their attention,
+/// beside what their speech did. Every day up to `today` has a slot. `None` when the word
+/// has nothing in the days shown.
+fn word_chart(word: &WordStanding, today: &str) -> Option<Chart> {
+    let today = parse_day(today)?;
+    let first = word.days.iter().filter_map(|day| parse_day(&day.date)).min()?;
+    let from = first.max(today - chrono::Duration::days(WORD_CHART_DAYS - 1));
+    let dates: Vec<String> = from.iter_days().take_while(|day| *day <= today).map(|day| day.format("%Y-%m-%d").to_string()).collect();
+    let on = |date: &str| word.days.iter().find(|day| day.date == date);
+    let right: Vec<Option<f64>> = dates.iter().map(|date| on(date).and_then(history::WordDay::right)).collect();
+    let practised: Vec<bool> = dates.iter().map(|date| on(date).is_some_and(|day| day.tries > 0)).collect();
+    if right.iter().all(Option::is_none) && !practised.contains(&true) {
+        return None;
+    }
+    // A share alone hides how much it rests on: none of seven and one of one both stand
+    // at an end of the scale. So the counts are written, and the chart leaves out the ones
+    // it has no room for.
+    let counts: Vec<Option<String>> = dates
+        .iter()
+        .map(|date| on(date).filter(|day| day.said > 0).map(|day| format!("{} of {}", day.said - day.weak.min(day.said), day.said)))
+        .collect();
+    // A name under every day while the days are few (the chart leaves out the ones a
+    // narrow window has no room for); under a longer stretch, under today and each day a
+    // whole number of weeks before it.
+    let last = dates.len() - 1;
+    let ticks = (0..dates.len())
+        .filter(|slot| dates.len() <= crate::chart::WRITTEN || (last - slot).is_multiple_of(7))
+        .map(|slot| (slot, short_day(&dates[slot])))
+        .collect();
+    let names: Vec<&str> = dates.iter().map(String::as_str).collect();
+    let days = practised.iter().filter(|practised| **practised).count();
+    Some(Chart {
+        low: 0.0,
+        high: 1.0,
+        ticks,
+        graded: Some((0.0, 1.0)),
+        share: true,
+        spoken: format!(
+            "{}{}",
+            spoken("Right in your speech, out of 100", &names, &right),
+            if days > 0 { format!(" Practised on {}.", count(days, "day", "days")) } else { String::new() }
+        ),
+        values: right,
+        marks: practised,
+        written: counts,
+        ..Chart::default()
+    })
+}
+
+/// The page of a bookmarked word that has no history and is not in the day's list.
+fn plain_word_page(word: &str) -> Page {
+    Page {
+        title: word.to_owned(),
+        summary: "Not said weak in what is kept, and not practised yet".into(),
+        say: Some(word.to_owned()),
+        practice: Some(word.to_owned()),
+        ..Page::default()
+    }
+}
+
+/// The page of a word that was looked for: every time it is still kept, the weak ones
+/// first. `clock` writes the day as well as the time, since they are of many days.
+pub fn found_word_page(
+    word: &FocusWord,
+    language: Language,
+    transcript: impl Fn(i64) -> Option<StoredTranscript>,
+    name_of: impl Fn(&str) -> String,
+    clock: impl Fn(UnixMillis) -> String,
+) -> Page {
+    let times = |n: u32| if n == 1 { "once".to_owned() } else { format!("{n} times") };
+    let marked: Vec<usize> = match &word.trouble {
+        Trouble::Sound { index, .. } if word.weak > 0 => vec![*index],
+        _ => Vec::new(),
+    };
+    let sentences = each_once(word.occurrences.iter().filter_map(|occurrence| sentence(&word.word, occurrence, &transcript, &name_of, &clock)), 8);
+    Page {
+        title: word.word.clone(),
+        sounds: Some(sounds_text(&word.phones, &marked)),
+        summary: match word.weak {
+            0 => format!("Said {} in what is kept, and never weak", times(word.said)),
+            weak => format!("Said {} in what is kept, and weak {}", times(word.said), times(weak)),
+        },
+        say: Some(word.word.clone()),
+        practice: Some(word.word.clone()),
+        hear_word: true,
+        sections: if word.weak > 0 { vec![advice(word, language)] } else { Vec::new() },
+        sentences,
+        ..Page::default()
+    }
+}
+
+/// Where `query` (in lower case, as a search matches) is first found in `text`, as a
+/// start and a length in UTF-16 units, which is how a sentence's marks are counted.
+fn found_at(text: &str, query: &str) -> Option<(usize, usize)> {
+    if query.is_empty() {
+        return None;
+    }
+    text.char_indices().find_map(|(at, _)| {
+        // The match is as long as the letters of `text` whose lower case spells the query.
+        let mut spelled = String::new();
+        let mut end = at;
+        for letter in text[at..].chars() {
+            if spelled.len() >= query.len() {
+                break;
+            }
+            spelled.extend(letter.to_lowercase());
+            end += letter.len_utf8();
+        }
+        (spelled == query).then(|| (text[..at].encode_utf16().count(), text[at..end].encode_utf16().count()))
+    })
+}
+
+/// A sentence that was found, as a narrow row of the list shows it: from the word before
+/// the one that holds what was looked for, so that the row shows why it is there. A row
+/// that began with the sentence showed its first words and cut off before the match. One
+/// that has the match among its first words is shown from its start.
+pub fn found_excerpt(text: &str, query: &str) -> String {
+    let Some((start, _)) = found_at(text, query) else { return text.to_owned() };
+    // `found_at` counts as AppKit does; the cut is made where Rust counts.
+    let mut units = 0;
+    let at = text
+        .char_indices()
+        .find(|(_, letter)| {
+            let before = units;
+            units += letter.len_utf16();
+            before >= start
+        })
+        .map_or(text.len(), |(at, _)| at);
+    let word_start = |end: usize| text[..end].char_indices().rev().find(|(_, letter)| letter.is_whitespace()).map_or(0, |(space, letter)| space + letter.len_utf8());
+    let word = word_start(at);
+    let from = word_start(text[..word].trim_end().len());
+    // A match the row shows anyway, from the sentence's start, is left where it is.
+    if text[..from].chars().count() <= EXCERPT_KEEPS { text.to_owned() } else { format!("…{}", &text[from..]) }
+}
+
+/// A found sentence is shown from its start when no more than this many letters come
+/// before the word ahead of the match: about half of what a row of the list has room for.
+const EXCERPT_KEEPS: usize = 12;
+
+/// The page of a sentence that was found: the sentence, with what was looked for heavier
+/// in it, and the one before it and the one after it standing back in grey as what was
+/// said around it; each can be played. Where and when it was said is under the title,
+/// once: the three are of one recording, moments apart.
+pub fn found_sentence_page(
+    found: &FoundSentence,
+    query: &str,
+    transcript: Option<&StoredTranscript>,
+    name_of: impl Fn(&str) -> String,
+    clock: impl Fn(UnixMillis) -> String,
+) -> Page {
+    let when = clock(found.clip_started_at + found.start_ms);
+    let source = match found.bundle_id.as_deref() {
+        Some(app) => format!("{} · {when}", name_of(app)),
+        None => when,
+    };
+    let around: Vec<Sentence> = match transcript {
+        Some(transcript) => {
+            let first = found.segment.saturating_sub(1);
+            transcript
+                .segments
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take(found.segment - first + 2)
+                .map(|(index, segment)| (index == found.segment, segment))
+                .map(|(hit, segment)| Sentence {
+                    text: segment.text.trim().to_owned(),
+                    mark: if hit { found_at(segment.text.trim(), query) } else { None },
+                    source: String::new(),
+                    clip_id: found.clip_id,
+                    start_ms: segment.start_ms,
+                    end_ms: segment.end_ms,
+                    word_start_ms: segment.start_ms,
+                    word_end_ms: segment.end_ms,
+                    weak: false,
+                    // Nothing of a sentence around the one found is the one: all of it stands back.
+                    line: if hit { None } else { Some((0, 0)) },
+                })
+                .collect()
+        }
+        None => Vec::new(),
+    };
+    Page { title: "As you said it".into(), summary: source, sentences: around, ..Page::default() }
+}
+
+/// When a search finds nothing.
+pub fn nothing_found_page(query: &str, days: u32) -> Page {
+    Empty::page(
+        "Nothing found",
+        "magnifyingglass",
+        format!("No Results for “{query}”"),
+        format!(
+            "It is not among the words scored or in what was written down of your speech. What is kept goes back {}.",
+            if days == 1 { "one day".to_owned() } else { format!("{days} days") }
+        ),
+    )
+}
+
+/// The page of a word nothing is kept of but its history: it is not in the day's list, and
+/// no recording of it is left.
+fn kept_word_page(word: &WordStanding) -> Page {
+    Page {
+        title: word.word.clone(),
+        summary: "Nothing you said of it is kept any more: its recordings went with their week.".into(),
+        say: Some(word.word.clone()),
+        practice: Some(word.word.clone()),
+        ..Page::default()
+    }
+}
+
+/// A word's page, from whatever is known of the word. `said` is its page from what is kept
+/// of its speech (the day's list, or every time it is still kept), when anything is;
+/// `history` is what the history has of it, and whose numbers those are. A word of the
+/// history alone gets its name, the buttons and its history, and a word nothing is known
+/// of its name and the buttons. `today` is where the history's chart ends.
+pub fn word_with_history(
+    word: &str,
+    said: Option<Page>,
+    history: Option<(&WordStanding, ScorerKind)>,
+    engines: Engines,
+    today: &str,
+) -> Page {
+    let Some((history, rated)) = history else { return said.unwrap_or_else(|| plain_word_page(word)) };
+    let mut section = history_section(history, today, said.is_some());
+    section.text = with_whose(&section.text, rated_by(rated, engines));
+    Page { history: Some(section), ..said.unwrap_or_else(|| kept_word_page(history)) }
+}
+
+/// The practice of the page's word: the try that is on its way, and the last one that has
+/// its result. `R` is the open microphone, which closes when it is let go of.
+///
+/// A try's result comes seconds after its recording ended, on another thread's word, and
+/// the page may be another's by then, or a later try may be on its way: a result is taken
+/// only from the try that is waited for.
+#[derive(Debug)]
+pub struct Practice<R> {
+    /// The try on its way: which of the tries it is, its word, and the microphone while it
+    /// is open. After that the try is being scored.
+    pending: Option<(u64, Asked, Option<R>)>,
+    /// The last try that has its result, and what it was of.
+    last: Option<(Asked, Outcome)>,
+}
+
+impl<R> Default for Practice<R> {
+    fn default() -> Self {
+        Self { pending: None, last: None }
+    }
+}
+
+impl<R> Practice<R> {
+    /// A try has begun: the one before it, if its result is still out, is no longer
+    /// waited for.
+    pub fn begin(&mut self, number: u64, asked: Asked, recording: R) {
+        self.pending = Some((number, asked, Some(recording)));
+    }
+
+    /// Closes the microphone of the try being recorded; its result is still waited for.
+    /// `false` when nothing was being recorded.
+    pub fn stop(&mut self) -> bool {
+        self.pending.as_mut().and_then(|(_, _, recording)| recording.take()).is_some()
+    }
+
+    /// A try could not begin, and why is what there is to show of it.
+    pub fn refuse(&mut self, asked: Asked, why: Outcome) {
+        self.pending = None;
+        self.last = Some((asked, why));
+    }
+
+    /// The result of try `number` is here. `false`: nobody waits for it, and it is dropped.
+    pub fn arrived(&mut self, number: u64, outcome: Outcome) -> bool {
+        match self.pending.take_if(|(waited, _, _)| *waited == number) {
+            Some((_, asked, _)) => {
+                self.last = Some((asked, outcome));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The page is `word`'s now, or no word's: a try of another word goes, its microphone
+    /// closed and its result not waited for.
+    pub fn keep_to(&mut self, word: Option<&str>) {
+        self.pending.take_if(|(_, tried, _)| Some(tried.word.as_str()) != word);
+        self.last.take_if(|(tried, _)| Some(tried.word.as_str()) != word);
+    }
+
+    /// Whether the microphone is open.
+    pub fn is_recording(&self) -> bool {
+        matches!(self.pending, Some((_, _, Some(_))))
+    }
+
+    /// The last try that has its result.
+    pub fn last(&self) -> Option<&Outcome> {
+        self.last.as_ref().map(|(_, outcome)| outcome)
+    }
+
+    /// What the last try that has its result was of.
+    pub fn last_asked(&self) -> Option<&Asked> {
+        self.last.as_ref().map(|(asked, _)| asked)
+    }
+
+    /// What the try on its way is of.
+    pub fn awaited(&self) -> Option<&Asked> {
+        self.pending.as_ref().map(|(_, asked, _)| asked)
+    }
+}
+
+/// What the app is doing behind the window, or needs before it can do anything.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Work {
+    #[default]
+    Idle,
+    Installing(String),
+    Scoring(Option<Progress>),
+}
+
+/// What the button at the foot of the list does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FootAction {
+    /// Installs what the engine chosen still needs.
+    Install,
+    /// Has the clips that wait scored now.
+    Score,
+}
+
+/// The line at the foot of the list, and the button under it when one shows: its title and
+/// what it does. Clips that wait are said in the line, short, and the button under it
+/// scores them. `waiting`: how many, and whether all of them are today's.
+pub fn footer(
+    work: &Work,
+    missing: Option<Missing>,
+    waiting: (i64, bool),
+    problem: Option<&str>,
+) -> (String, Option<(String, FootAction)>) {
+    let installed = missing.is_none();
+    let (waiting, _today) = waiting;
+    let score = || (waiting > 0).then_some(("Score Now".to_owned(), FootAction::Score));
+    let waits = match waiting {
+        0 => String::new(),
+        1 => "1 clip to score".to_owned(),
+        n => format!("{n} clips to score"),
+    };
+    let install = || Some(("Install".to_owned(), FootAction::Install));
+    match work {
+        Work::Installing(step) => (format!("Installing: {step}…"), None),
+        Work::Scoring(None) => ("Starting the engines…".into(), None),
+        Work::Scoring(Some(progress)) => {
+            let what = if progress.stage == Stage::Transcribing { "Transcribing" } else { "Scoring" };
+            (format!("{what} clip {} of {}…", progress.done + 1, progress.of), None)
+        }
+        Work::Idle => match (problem, installed, waiting) {
+            (Some(problem), false, _) => (problem.to_owned(), install()),
+            (Some(problem), true, _) => (problem.to_owned(), score()),
+            (None, false, _) => (
+                // Reached only by someone whose engines went missing after their first
+                // report, or who chose an engine and did not install it: said in a line,
+                // since nothing new is scored until then. The sizes are in Settings.
+                match missing {
+                    Some(Missing::Scorer(kind)) => format!("{} is not installed, so nothing new is scored.", kind.name()),
+                    _ => "The engines are not installed, so nothing new is scored.".into(),
+                },
+                install(),
+            ),
+            (None, true, _) => (waits, score()),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_opens_by_itself_only_while_the_setup_is_not_done() {
+        // The first start: macOS has not asked about the microphone and nothing is installed.
+        assert!(opens_at_launch(MicAccess::NotAsked, Some(Missing::Engines), false));
+        // One of the two is enough to leave the app unable to work.
+        assert!(opens_at_launch(MicAccess::Denied, None, false));
+        assert!(opens_at_launch(MicAccess::Allowed, Some(Missing::Engines), false));
+        assert!(opens_at_launch(MicAccess::Allowed, Some(Missing::Scorer(ScorerKind::OpenPronounce)), false));
+        // Set up, with the first night still to come: the menu bar alone.
+        assert!(!opens_at_launch(MicAccess::Allowed, None, false));
+        // With anything scored the window shows a person's words, and stays shut whatever
+        // has gone missing since.
+        assert!(!opens_at_launch(MicAccess::Denied, Some(Missing::Engines), true));
+    }
+    use sov_core::Scoring;
+
+    const ENGLISH: Language = Language::English;
+    use crate::practice::TriedSound;
+    use sov_core::db::{StoredSegment, StoredWord};
+    use sov_core::report::ACCEPT;
+
+    fn occurrence(score: f64) -> Occurrence {
+        Occurrence {
+            clip_id: 7,
+            position: 2,
+            segment: 1,
+            start_ms: 2_400,
+            end_ms: 2_900,
+            weak: score < ACCEPT,
+            score,
+            bundle_id: Some("com.anthropic.claudefordesktop".into()),
+            clip_started_at: 1_000_000,
+        }
+    }
+
+    fn focus(word: &str, level: u8, trouble: Trouble) -> FocusWord {
+        FocusWord {
+            word: word.into(),
+            level,
+            said: 7,
+            weak: 5,
+            said_today: 2,
+            weak_today: 1,
+            phones: ["θ", "ɪ", "ŋ", "k"].map(String::from).to_vec(),
+            weak_phones: vec![5, 0, 0, 0],
+            heard: None,
+            trouble,
+            occurrences: vec![occurrence(0.2), occurrence(0.9)],
+        }
+    }
+
+    fn th() -> Trouble {
+        Trouble::Sound { index: 0, ipa: "θ".into() }
+    }
+
+    fn report(focus: Vec<FocusWord>, sounds: Vec<SoundHabit>) -> Report {
+        Report {
+            language: ENGLISH,
+            engine: ScorerKind::Pronunciada,
+            date: "2026-12-07".into(),
+            clips: 4,
+            words: 34,
+            accepted: 28,
+            level: focus.first().map(|word| word.level),
+            focus,
+            sounds,
+        }
+    }
+
+    fn habit() -> SoundHabit {
+        SoundHabit {
+            ipa: "θ".into(),
+            level: 1,
+            said: 40,
+            weak: 30,
+            words: vec!["think".into(), "method".into()],
+            heard: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_word_opened_from_the_summary_or_the_bookmarks_has_its_page_under_their_row() {
+        let none = Lists::default();
+        for row in [Row::Summary, Row::Bookmarks] {
+            assert_eq!(page_word(None, &none, row, Some("kind")).as_deref(), Some("kind"), "{row:?}");
+            assert_eq!(page_word(None, &none, row, None), None, "{row:?}: nothing opened, the row's own page");
+        }
+        assert_eq!(page_word(None, &none, Row::Sound(0), Some("kind")).as_deref(), Some("kind"), "nor does one opened from a sound's words leave the sound");
+        assert_eq!(page_word(None, &none, Row::WordsHeading, Some("kind")), None);
+    }
+
+    fn lists(bookmarks: &[&str]) -> Lists {
+        Lists { bookmarks: bookmarks.iter().map(|word| (*word).to_owned()).collect(), found: None }
+    }
+
+    #[test]
+    fn the_list_is_the_two_places_then_the_words_to_work_on_then_the_sounds() {
+        let report = report(
+            vec![focus("think", 1, th()), focus("method", 1, th()), focus("already", 4, Trouble::Whole)],
+            vec![habit()],
+        );
+        use Row::*;
+        let (day, none) = (Some(&report), Lists::default());
+        assert_eq!(rows(day, &none), [Summary, Bookmarks, WordsHeading, Word(0), Word(1), Word(2), SoundsHeading, Sound(0)]);
+        assert_eq!(first_choice(&rows(day, &none)), 0, "the Summary, not the first word");
+
+        let title = |row| row_title(day, &none, row);
+        assert_eq!(title(WordsHeading), "Words to work on");
+        assert_eq!(title(Word(1)), "method");
+        assert_eq!(title(Sound(0)), "th as in think");
+
+        let quiet = self::report(vec![], vec![]);
+        assert_eq!(rows(Some(&quiet), &none), [Summary, Bookmarks]);
+        assert_eq!(first_choice(&rows(Some(&quiet), &none)), 0);
+    }
+
+    #[test]
+    fn the_line_under_the_title_says_under_the_pointer_what_it_counts() {
+        let by = Scoring::new(ENGLISH, ScorerKind::Pronunciada);
+        let engine = "Pronunciada is the engine that scores your speech, chosen in Settings.";
+        assert_eq!(subtitle_tip(None, by), engine);
+        let one = report(vec![focus("think", 1, th())], vec![]);
+        assert_eq!(
+            subtitle_tip(Some(&one), by),
+            format!("1 word came out weak at least once in your speech of 1 – 7 December, the seven days up to the newest one scored. {engine}")
+        );
+        // More than the list holds: the count is of all of them, and the list of the first.
+        let many = report((0..25).map(|index| focus(&format!("word{index}"), 4, Trouble::Whole)).collect(), vec![]);
+        let said = subtitle_tip(Some(&many), by);
+        assert!(said.starts_with("25 different words came out weak at least once"), "{said}");
+        assert!(said.contains("The list has the 20 to work on first."), "{said}");
+        let none = subtitle_tip(Some(&report(vec![], vec![])), by);
+        assert!(none.starts_with("No word came out weak in your speech of 1 – 7 December"), "{none}");
+    }
+
+    #[test]
+    fn a_heading_of_the_list_says_which_days_its_rows_are_of() {
+        // The report of the tests is of 7 December: the week up to it began in November.
+        let week = report(vec![focus("think", 1, th())], vec![habit()]);
+        let words = heading_tip(Some(&week), Row::WordsHeading).unwrap();
+        assert!(words.starts_with("Your speech of 1 – 7 December, the seven days up to the newest one scored"), "{words}");
+        let sounds = heading_tip(Some(&week), Row::SoundsHeading).unwrap();
+        assert!(sounds.starts_with("Your speech of 1 – 7 December:"), "{sounds}");
+        // A week that began in another month names both.
+        let early = Report { date: "2026-12-03".into(), ..week.clone() };
+        assert!(heading_tip(Some(&early), Row::WordsHeading).unwrap().starts_with("Your speech of 27 November – 3 December,"));
+        // Only a heading has one, and only with a report to be of.
+        assert_eq!(heading_tip(Some(&week), Row::Word(0)), None);
+        assert_eq!(heading_tip(None, Row::WordsHeading), None);
+    }
+
+    #[test]
+    fn a_row_is_an_anchor_a_heading_a_button_or_something_of_the_persons_own() {
+        use Row::*;
+        // The anchors have symbols, are places, and lead the list; a search has none.
+        for row in [Summary, Bookmarks] {
+            assert!(row.is_anchor() && row.symbol().is_some() && row.is_place() && !row.is_heading() && !row.is_content(), "{row:?}");
+        }
+        assert_eq!(anchors(&[Summary, Bookmarks, WordsHeading, Word(0)]), 2);
+        assert_eq!(anchors(&[Bookmarks, SoundsHeading, Sound(0)]), 1);
+        assert_eq!(anchors(&[FoundWordsHeading, FoundWord(0)]), 0);
+        // What is the person's own is set in the page's face, and is a place.
+        for row in [Word(0), Sound(0), FoundWord(0), FoundSentence(0)] {
+            assert!(row.is_content() && row.is_place() && row.symbol().is_none() && !row.is_anchor() && !row.is_heading(), "{row:?}");
+        }
+        // A heading is no place.
+        for row in [WordsHeading, SoundsHeading, FoundWordsHeading, FoundSentencesHeading] {
+            assert!(row.is_heading() && !row.is_place() && !row.is_content() && !row.is_anchor(), "{row:?}");
+        }
+    }
+
+    #[test]
+    fn the_arrow_keys_cross_between_the_anchors_and_the_first_place_under_them() {
+        use Row::*;
+        let list = [Summary, Bookmarks, WordsHeading, Word(0), Word(1)];
+        assert_eq!(crossing(&list, 1, true), Some(3), "down from the last anchor, past the heading");
+        assert_eq!(crossing(&list, 3, false), Some(1), "and up again");
+        // Every other key stays in the table it was pressed in.
+        for (chosen, down) in [(0, true), (0, false), (1, false), (3, true), (4, false), (4, true)] {
+            assert_eq!(crossing(&list, chosen, down), None, "{chosen} {down}");
+        }
+        // Nothing under the anchors, or no anchors over what a search found: nowhere to cross to.
+        assert_eq!(crossing(&[Summary, Bookmarks], 1, true), None);
+        assert_eq!(crossing(&[Bookmarks, SoundsHeading], 0, true), None);
+        assert_eq!(crossing(&[FoundWordsHeading, FoundWord(0)], 1, false), None);
+        assert_eq!(crossing(&[], 0, true), None);
+    }
+
+    #[test]
+    fn a_long_day_lists_its_first_twenty_words_and_no_more() {
+        let words: Vec<FocusWord> = (0..25).map(|index| focus(&format!("word{index}"), 4, Trouble::Whole)).collect();
+        let long = report(words, vec![]);
+        // The two places, the heading and twenty words: one list of one length.
+        assert_eq!(rows(Some(&long), &Lists::default()).len(), 2 + 1 + 20);
+    }
+
+    #[test]
+    fn the_places_visited_are_gone_back_and_forward_along() {
+        let place = |word: &str| Place { date: Some("2026-12-08".into()), query: String::new(), target: Target::Word(word.into()) };
+        let mut trail = Trail::default();
+        assert!(!trail.can_go_back() && !trail.can_go_forward() && trail.back().is_none());
+        for word in ["think", "method", "method", "already"] {
+            trail.visit(place(word));
+        }
+        assert_eq!(trail.back(), Some(place("method")), "the same place twice is one place");
+        assert_eq!(trail.back(), Some(place("think")));
+        assert!(!trail.can_go_back() && trail.can_go_forward());
+        assert_eq!(trail.forward(), Some(place("method")));
+        // Somewhere new from the middle: what was ahead is dropped.
+        trail.visit(place("three"));
+        assert!(!trail.can_go_forward());
+        assert_eq!(trail.back(), Some(place("method")));
+        // Arriving by going back is not a visit.
+        trail.visit(place("method"));
+        assert!(trail.can_go_forward());
+    }
+
+    #[test]
+    fn a_place_is_found_again_by_what_it_holds() {
+        let day = report(vec![focus("think", 1, th()), focus("method", 1, th())], vec![habit()]);
+        let lists = lists(&["method", "thorough"]);
+        let rows = rows(Some(&day), &lists);
+        use Row::*;
+        assert_eq!(rows, [Summary, Bookmarks, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
+        let target = |row| target_of(Some(&day), &lists, row);
+        assert_eq!(target(Word(1)), Some(Target::Word("method".into())));
+        assert_eq!(target(Bookmarks), Some(Target::Bookmarks));
+        assert_eq!(target(Sound(0)), Some(Target::Sound("θ".into())));
+        assert_eq!(target(WordsHeading), None);
+        let find = |target: Target| row_of(Some(&day), &lists, &rows, &target);
+        assert_eq!(find(Target::Bookmarks), Some(1));
+        assert_eq!(find(Target::Marked("method".into())), Some(1), "a word opened from the bookmarks is under them, though the day lists it too");
+        assert_eq!(find(Target::FoundWord("method".into())), Some(4), "a word a search found, when the search is over: in the week's list");
+        assert_eq!(find(Target::OfSound("θ".into(), "method".into())), Some(6), "a word opened from a sound's page is under the sound");
+        assert_eq!(find(Target::Summary), Some(0));
+        assert_eq!(find(Target::Word("gone".into())), None);
+    }
+
+    /// The second sentence of clip 7, as a search finds it.
+    fn found_sentence() -> FoundSentence {
+        FoundSentence {
+            clip_id: 7,
+            segment: 1,
+            text: "I think the method works.".into(),
+            start_ms: 2_000,
+            end_ms: 3_800,
+            clip_started_at: 1_000_000,
+            bundle_id: Some("com.anthropic.claudefordesktop".into()),
+        }
+    }
+
+    #[test]
+    fn a_search_shows_what_it_found_in_place_of_the_list() {
+        use sov_core::search::{Found, FoundWord};
+        let found = Found { query: "think".into(), words: vec![FoundWord { word: "think".into(), said: 3 }], sentences: vec![found_sentence()] };
+        let lists = Lists { found: Some(found), ..lists(&["method"]) };
+        let day = report(vec![focus("think", 1, th())], vec![habit()]);
+        use Row::*;
+        let rows = rows(Some(&day), &lists);
+        assert_eq!(rows, [FoundWordsHeading, FoundWord(0), FoundSentencesHeading, FoundSentence(0)]);
+        assert_eq!(first_choice(&rows), 1);
+        assert_eq!(row_title(Some(&day), &lists, FoundSentence(0)), "I think the method works.");
+        assert_eq!(target_of(Some(&day), &lists, FoundSentence(0)), Some(Target::FoundSentence(7, 1)));
+
+        let nothing = Lists { found: Some(Found::default()), ..Lists::default() };
+        assert!(self::rows(Some(&day), &nothing).is_empty());
+        let said = nothing_found_page("xyz", 7).empty.unwrap();
+        assert_eq!((said.symbol, said.title.as_str()), ("magnifyingglass", "No Results for “xyz”"));
+        assert!(said.text.ends_with("goes back 7 days."), "{}", said.text);
+        assert!(nothing_found_page("xyz", 1).empty.unwrap().text.ends_with("goes back one day."));
+    }
+
+    #[test]
+    fn a_sentence_that_was_found_is_shown_with_the_one_before_it_and_the_one_after() {
+        let sentence = found_sentence();
+        let segment = |text: &str, start_ms| StoredSegment { start_ms, end_ms: start_ms + 1_800, text: text.into(), confidence: 0.9, words: Vec::<StoredWord>::new() };
+        let transcript = StoredTranscript {
+            language: ENGLISH,
+            clip_id: 7,
+            text: String::new(),
+            segments: vec![segment("First.", 0), segment("I think the method works.", 2_000), segment("Third.", 4_000), segment("Fourth.", 6_000)],
+            confidence: 0.9,
+            model: "test".into(),
+        };
+        let page = found_sentence_page(&sentence, "th", Some(&transcript), |_| "Claude".into(), |at| format!("t{at}"));
+        assert_eq!(page.summary, "Claude · t1002000");
+        let texts: Vec<&str> = page.sentences.iter().map(|sentence| sentence.text.as_str()).collect();
+        assert_eq!(texts, ["First.", "I think the method works.", "Third."]);
+        assert_eq!((page.sentences[1].start_ms, page.sentences[1].end_ms, page.hear_word), (2_000, 3_800, false));
+        assert!(page.practice.is_none());
+        // Where and when is said once, under the title: the three are of one recording.
+        assert!(page.sentences.iter().all(|sentence| sentence.source.is_empty()));
+        // In the list's narrow row the sentence is shown from the word before the match.
+        assert_eq!(found_excerpt("The tide comes in under any circumstances at noon", "stance"), "…any circumstances at noon");
+        assert_eq!(found_excerpt("His stance is clear", "stance"), "His stance is clear", "among the first words: from the start");
+        assert_eq!(found_excerpt("Stance matters", "stance"), "Stance matters");
+        assert_eq!(found_excerpt("Always verify the checksum", "the"), "Always verify the checksum", "the row shows the match anyway");
+        assert_eq!(found_excerpt("né très bien, the method works", "meth"), "…the method works", "counted as AppKit counts, cut as Rust does");
+        assert_eq!(found_excerpt("nothing of it here", "xyz"), "nothing of it here");
+        // What was looked for is heavier in the one found, and the ones around it stand back whole.
+        let marks: Vec<_> = page.sentences.iter().map(|sentence| (sentence.mark, sentence.line)).collect();
+        assert_eq!(marks, [(None, Some((0, 0))), (Some((2, 2)), None), (None, Some((0, 0)))]);
+        // Found whatever its case, counted as the sentence's marks are, and only where it is.
+        assert_eq!(found_at("Thé method", "th"), Some((0, 2)));
+        assert_eq!(found_at("né method", "meth"), Some((3, 4)));
+        assert_eq!((found_at("First.", "th"), found_at("First.", "")), (None, None));
+        // The first sentence of a clip has none before it, and a clip whose transcript went has none at all.
+        let first = FoundSentence { segment: 0, ..sentence.clone() };
+        assert_eq!(found_sentence_page(&first, "th", Some(&transcript), |_| "Claude".into(), |at| format!("t{at}")).sentences.len(), 2);
+        assert!(found_sentence_page(&sentence, "th", None, |_| "Claude".into(), |at| format!("t{at}")).sentences.is_empty());
+    }
+
+    #[test]
+    fn a_word_looked_for_shows_every_time_it_is_kept_and_says_so_when_it_was_never_weak() {
+        let transcript = |_| None;
+        let never = FocusWord { weak: 0, weak_today: 0, said: 4, weak_phones: vec![0, 0, 0, 0], trouble: Trouble::Whole, ..focus("think", 4, Trouble::Whole) };
+        let page = found_word_page(&never, ENGLISH, transcript, |_| String::new(), |_| String::new());
+        assert_eq!(page.summary, "Said 4 times in what is kept, and never weak");
+        assert!(page.sections.is_empty() && page.hear_word);
+        assert_eq!(page.sounds, Some(("/θ ɪ ŋ k/".into(), vec![])), "nothing to mark");
+        assert_eq!((page.practice.as_deref(), page.say.as_deref()), (Some("think"), Some("think")));
+
+        let weak = found_word_page(&focus("think", 1, th()), ENGLISH, transcript, |_| String::new(), |_| String::new());
+        assert_eq!(weak.summary, "Said 7 times in what is kept, and weak 5 times");
+        assert_eq!(weak.sections.len(), 1);
+        assert_eq!(plain_word_page("morning").practice.as_deref(), Some("morning"));
+    }
+
+    /// A day's practice of a word: every try, in the order made.
+    fn tried(date: &str, word: &str, ratings: &[f64]) -> history::WordDay {
+        history::WordDay {
+            date: date.into(),
+            scoring: Scoring::default(),
+            word: word.into(),
+            said: 0,
+            weak: 0,
+            tries: ratings.len() as u32,
+            rating_sum: ratings.iter().sum(),
+            best: ratings.iter().copied().reduce(f64::max),
+            last: ratings.last().copied(),
+        }
+    }
+
+    fn spoken_on(date: &str, word: &str, said: u32, weak: u32) -> history::WordDay {
+        history::WordDay { said, weak, ..tried(date, word, &[]) }
+    }
+
+    fn standing(rows: &[history::WordDay]) -> Standing {
+        let totals = [
+            history::DayTotal { date: "2026-12-08".into(), scoring: Scoring::default(), words: 200, accepted: 150, rating_sum: 164.0, rated: 200 },
+            history::DayTotal { date: "2026-12-10".into(), scoring: Scoring::default(), words: 100, accepted: 81, rating_sum: 88.0, rated: 100 },
+        ];
+        history::standing(Scoring::default(), rows, &totals, "2026-12-11")
+    }
+
+    fn weeks() -> Vec<history::WordDay> {
+        vec![
+            tried("2026-12-09", "report", &[0.70, 0.72]),
+            tried("2026-12-10", "report", &[0.80, 0.88]),
+            tried("2026-12-09", "version", &[0.87]),
+            tried("2026-12-10", "version", &[0.80]),
+            tried("2026-12-09", "never", &[0.86]),
+            tried("2026-12-10", "never", &[0.90]),
+            spoken_on("2026-12-10", "thorough", 4, 3),
+            tried("2026-12-11", "right", &[0.76, 0.80]),
+        ]
+    }
+
+    #[test]
+    fn the_two_places_are_listed_from_the_first_day_and_each_says_what_it_will_hold() {
+        use Row::*;
+        // With nothing at all the list is not empty: an empty one reads as a window that failed.
+        let rows = rows(None, &Lists::default());
+        assert_eq!(rows, [Summary, Bookmarks]);
+        assert_eq!(first_choice(&rows), 0, "the Summary");
+
+        // A person who has just installed the app: what has to be in place, and whether it is.
+        let (idle, off, on) = (Work::Idle, Login::Off, Login::On);
+        let new = Ready {
+            language: ENGLISH,
+            kept: &[],
+            microphone: MicAccess::NotAsked,
+            scorer: ScorerKind::Pronunciada,
+            missing: Some(Missing::Engines),
+            whisper_found: false,
+            work: &idle,
+            login: &off,
+            clips: 0,
+            nightly_at: "02:00",
+        };
+        let page = nothing_scored_page(&new);
+        assert_eq!(page.empty.as_ref().unwrap().title, "Before Your First Report");
+        let setup = page.setup.unwrap();
+        let kinds: Vec<StepKind> = setup.steps.iter().map(|step| step.kind).collect();
+        assert_eq!(
+            kinds,
+            [StepKind::Language, StepKind::Microphone, StepKind::Transcriber, StepKind::Engines, StepKind::Login, StepKind::Recording]
+        );
+        let state = |setup: &Setup| -> Vec<(Option<bool>, Option<String>)> { setup.steps.iter().map(|step| (step.done, step.button.clone())).collect() };
+        assert_eq!(
+            state(&setup),
+            [
+                (None, None),
+                (Some(false), Some("Allow…".into())),
+                (Some(false), None),
+                (Some(false), Some("Install Both".into())),
+                (Some(false), Some("Open at Login".into())),
+                (Some(false), None)
+            ],
+            "a language is a choice, and the rest are still to do"
+        );
+        // What writes the speech down and what scores it are two things, each with its size;
+        // the engine to start with is named, and the other is pointed to, not put as a choice.
+        assert_eq!((setup.steps[2].title.as_str(), setup.steps[3].title.as_str()), ("Whisper", "Pronunciada"));
+        assert!(setup.steps[2].detail.ends_with("A download of 1.5 GB."), "{}", setup.steps[2].detail);
+        assert!(setup.steps[3].detail.contains("0.4 GB") && setup.steps[3].detail.ends_with("Settings has a second engine."), "{}", setup.steps[3].detail);
+        // A copy of the transcriber's model on the Mac already: nothing of it to download.
+        let found = nothing_scored_page(&Ready { whisper_found: true, ..new }).setup.unwrap();
+        assert!(found.steps[2].detail.ends_with("Found on this Mac: nothing to download."), "{}", found.steps[2].detail);
+        assert_eq!(found.steps[3].button.as_deref(), Some("Install"));
+        let second = Ready { scorer: ScorerKind::OpenPronounce, missing: Some(Missing::Scorer(ScorerKind::OpenPronounce)), ..new };
+        let second = nothing_scored_page(&second).setup.unwrap();
+        assert_eq!((second.steps[2].done, second.steps[3].title.as_str(), second.steps[3].button.as_deref()), (Some(true), "OpenPronounce", Some("Install")));
+        assert_eq!(setup.closing, "Scored each night at 02:00. Come back in the morning.");
+
+        // Refused access is put right in System Settings; an install going on has no button.
+        let installing = Work::Installing("the models".into());
+        let refused = nothing_scored_page(&Ready { microphone: MicAccess::Denied, work: &installing, ..new }).setup.unwrap();
+        assert_eq!(refused.steps[1].button.as_deref(), Some("Open System Settings"));
+        assert_eq!((refused.steps[3].busy, refused.steps[3].button.as_deref(), refused.steps[3].detail.as_str()), (true, None, "Installing: the models…"));
+
+        // Everything in place and something said: it can be scored now, without the night.
+        let ready = Ready { microphone: MicAccess::Allowed, missing: None, login: &on, clips: 3, ..new };
+        let done = nothing_scored_page(&ready).setup.unwrap();
+        assert_eq!(
+            state(&done),
+            [(None, None), (Some(true), None), (Some(true), None), (Some(true), None), (Some(true), None), (Some(true), Some("Score Now".into()))]
+        );
+        assert_eq!(done.steps[5].detail, "3 clips waiting to be scored.");
+        // macOS may want the person's word in System Settings before it opens the app at login.
+        let asked = nothing_scored_page(&Ready { login: &Login::Waiting, ..ready }).setup.unwrap();
+        assert_eq!((asked.steps[4].done, asked.steps[4].button.as_deref()), (Some(false), None));
+        assert!(asked.steps[4].detail.contains("Login Items"), "{}", asked.steps[4].detail);
+        // Clips with no engines yet wait for the install, and say so by having no button.
+        let waiting = nothing_scored_page(&Ready { clips: 1, ..new }).setup.unwrap();
+        assert_eq!((waiting.steps[5].done, waiting.steps[5].button.as_deref()), (Some(true), None));
+
+        // One who chose another language is told that what they had is kept, and is not set up again.
+        let switched = nothing_scored_page(&Ready { language: Language::Russian, kept: &[ENGLISH, Language::Russian], ..ready });
+        assert!(switched.setup.is_none());
+        let said = switched.empty.unwrap();
+        assert_eq!(said.title, "No Russian Scored Yet");
+        assert!(said.text.contains("Your English history is kept"), "{}", said.text);
+        let two = nothing_scored_page(&Ready { language: Language::Russian, kept: &[ENGLISH, Language::German], ..ready }).empty.unwrap();
+        assert!(two.text.contains("Your English and German history is kept"), "{}", two.text);
+
+        let day = report(vec![focus("thorough", 1, th())], vec![habit()]);
+        let rows = self::rows(Some(&day), &Lists::default());
+        assert_eq!(rows, [Summary, Bookmarks, WordsHeading, Word(0), SoundsHeading, Sound(0)]);
+        assert_eq!(first_choice(&rows), 0, "the Summary");
+        let title = |row| row_title(Some(&day), &Lists::default(), row);
+        assert_eq!((title(Summary), title(Bookmarks)), ("Summary".to_owned(), "Bookmarks".to_owned()));
+    }
+
+    #[test]
+    fn the_summary_says_in_words_only_what_its_chart_and_the_windows_title_do_not() {
+        let page = summary_page(&standing(&weeks()), ScorerKind::Pronunciada, ScorerKind::Pronunciada, true);
+        assert_eq!(page.title, "Summary");
+        // The engine is in the window's title and the days are the chart's.
+        assert_eq!(page.summary, "");
+        assert!(page.sections.is_empty(), "the page is the chart of speech and the words of its stretch");
+
+        let nothing = history::standing(Scoring::default(), &[], &[], "2026-12-11");
+        let page = summary_page(&nothing, ScorerKind::Pronunciada, ScorerKind::Pronunciada, true);
+        let said = page.empty.as_ref().unwrap();
+        assert_eq!((said.symbol, said.title.as_str()), ("chart.bar", "No History Yet"));
+        assert!(said.text.starts_with("Nothing is kept of your English yet."), "{}", said.text);
+        assert!(page.words.is_none() && page.sections.is_empty() && page.summary.is_empty());
+
+        let off = summary_page(&standing(&weeks()), ScorerKind::Pronunciada, ScorerKind::Pronunciada, false);
+        assert!(off.summary.ends_with("turned off in Settings, so no word is followed from here on."), "{}", off.summary);
+        // Another engine's history than the chosen one's says whose it is, after all else.
+        let other = summary_page(&standing(&weeks()), ScorerKind::Pronunciada, ScorerKind::OpenPronounce, true);
+        assert_eq!(
+            other.summary,
+            "OpenPronounce, chosen in Settings, has no history yet: this is Pronunciada's."
+        );
+    }
+
+    #[test]
+    fn the_summarys_words_are_worded_by_speech_with_practice_as_a_mark() {
+        let listed = |word: &str, said, weak, before_said, before_weak, practised| trend::WordTrend {
+            word: word.into(),
+            said,
+            weak,
+            before_said,
+            before_weak,
+            practised,
+        };
+        let words = trend::Words {
+            rank: WordRank::Weakest,
+            words: vec![listed("kind", 9, 3, 105, 48, true), listed("like", 21, 5, 114, 17, false), listed("settings", 4, 3, 0, 0, false)],
+            counted: 890,
+            accepted: 772,
+            before_counted: 4069,
+            before_accepted: 3310,
+        };
+        let part = words_part(&words, Span::Day, 2);
+        assert_eq!(part.detail, "87 of every 100 words came out right in the day, 81 in the seven days before.");
+        assert_eq!((part.rows.len(), part.more), (2, 1), "as many as asked for, and how many are left");
+        let kind = &part.rows[0];
+        assert_eq!((kind.value.as_str(), kind.practised), ("67%", true));
+        assert_eq!(kind.before.map(hundred), Some(54));
+        assert_eq!(kind.spoken, "kind: right 6 of 9 times, 67 of 100, up from 54 in the seven days before; practised in the day");
+        assert_eq!(part.rows[1].spoken, "like: right 16 of 21 times, 76 of 100, down from 85 in the seven days before");
+        assert_eq!(part.note, "Arrow: from the seven days before to the day. Ring: too little said to compare. Microphone: practised.");
+
+        let all = words_part(&words, Span::Week, 20);
+        assert_eq!((all.rows.len(), all.more), (3, 0));
+        // The words chosen are set out by the number beside them, the lowest first.
+        let order: Vec<&str> = all.rows.iter().map(|row| row.word.as_str()).collect();
+        assert_eq!(order, ["settings", "kind", "like"]);
+        assert_eq!(all.rows[0].before, None);
+        assert_eq!(all.rows[0].spoken, "settings: right 1 of 4 times, 25 of 100, not said in the week before");
+        assert_eq!((rank_name(WordRank::Weakest), rank_name(WordRank::Changed)), ("To Work On First", "Changed Most"));
+
+        let nothing = trend::Words { words: Vec::new(), counted: 0, accepted: 0, before_counted: 0, before_accepted: 0, ..words };
+        let part = words_part(&nothing, Span::Week, 20);
+        assert_eq!((part.detail.as_str(), part.rows.len()), ("No speech of this week is scored yet.", 0));
+    }
+
+    #[test]
+    fn a_days_words_say_that_they_are_counted_over_the_week_up_to_it() {
+        let listed = |word: &str, said, weak, before_said, before_weak, practised| trend::WordTrend {
+            word: word.into(),
+            said,
+            weak,
+            before_said,
+            before_weak,
+            practised,
+        };
+        let words = trend::Words {
+            rank: WordRank::Weakest,
+            words: vec![listed("kind", 9, 3, 10, 6, true), listed("settings", 4, 3, 0, 0, false)],
+            counted: 100,
+            accepted: 94,
+            before_counted: 700,
+            before_accepted: 630,
+        };
+        let part = day_words_part(&words, 1);
+        assert_eq!(
+            part.detail,
+            "94 of every 100 words came out right in the day, 90 in the seven days before."
+        );
+        assert_eq!((part.rows.len(), part.more), (1, 1));
+        let kind = &part.rows[0];
+        // The number the list beside the page has for the same word.
+        let beside = word_speech(&FocusWord { said: 9, weak: 3, ..focus("kind", 1, th()) }, true);
+        assert_eq!((kind.value.as_str(), beside.value.as_str()), ("67%", "67%"));
+        assert_eq!(kind.spoken, "kind: right 6 of 9 times in the week up to the day, 67 of 100, up from 40 in the week before; practised in the week");
+        assert_eq!(part.note, "Arrow: from the week before to the week up to the day. Ring: too little said to compare. Microphone: practised.");
+
+        // No history of the day's counts (it is kept by another engine, or not yet): the words still say what they are.
+        let alone = day_words_part(&trend::Words { counted: 0, accepted: 0, ..words.clone() }, 20);
+        assert_eq!(alone.detail, "", "what they are counted over is the legend's to say");
+        let quiet = day_words_part(&trend::Words { words: Vec::new(), ..words }, 20);
+        assert_eq!(quiet.detail, "94 of every 100 words came out right in the day, 90 in the seven days before.");
+    }
+
+    #[test]
+    fn the_apps_a_stretch_came_from_are_rows_with_their_time_and_clips() {
+        let apps = [
+            (Some("us.zoom.xos".to_owned()), "Zoom".to_owned(), true, 2, 3_900_000),
+            (Some("com.anthropic.claudefordesktop".to_owned()), "Claude".to_owned(), false, 5, 725_000),
+            (None, "Another app".to_owned(), false, 1, 4_000),
+        ];
+        let shown = sources(&apps, None).expect("apps");
+        let row = |at: usize| (shown.rows[at].name.as_str(), shown.rows[at].time.as_str(), shown.rows[at].clips.as_str());
+        assert_eq!(row(0), ("Zoom", "1 h 5 min", "2 clips"));
+        assert_eq!(row(1), ("Claude", "12 min", "5 clips"));
+        assert_eq!(row(2), ("Another app", "1 min", "1 clip"), "never less than a minute");
+        assert_eq!(shown.rows[0].spoken, "Zoom, in meetings: 65 minutes in 2 clips");
+        assert_eq!(shown.rows[2].spoken, "Another app: 1 minute in 1 clip");
+        assert_eq!(spoken_time(7_200_000), "2 h");
+        assert_eq!(sources(&[], None), None);
+
+        assert_eq!(sources_note("2026-12-07", false), None, "the apps are of the whole stretch");
+        assert_eq!(
+            sources_note("2026-12-07", true).as_deref(),
+            Some("Since Monday, 7 December: the apps are kept only as long as the recordings.")
+        );
+    }
+
+    #[test]
+    fn a_word_of_the_day_carries_how_it_came_out_and_whether_it_was_practised() {
+        let word = FocusWord { said: 7, weak: 5, ..focus("think", 1, th()) };
+        let shown = word_speech(&word, true);
+        assert_eq!((shown.value.as_str(), shown.practised), ("29%", true));
+        assert_eq!(shown.spoken, "think, right 29 of 100 times this week, practised");
+        assert_eq!(word_speech(&word, false).spoken, "think, right 29 of 100 times this week");
+    }
+
+    #[test]
+    fn a_word_opened_from_the_summary_is_under_the_summary() {
+        use Row::*;
+        let rows = [Summary, Bookmarks];
+        let lists = Lists::default();
+        assert_eq!(row_of(None, &lists, &rows, &Target::Listed("kind".into())), Some(0));
+        assert_eq!(row_of(None, &lists, &rows, &Target::Marked("kind".into())), Some(1));
+        assert_eq!(page_word(None, &lists, Row::Summary, Some("kind")).as_deref(), Some("kind"));
+    }
+
+    fn day(text: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
+    }
+
+    fn hour(hour: u32) -> String {
+        format!("{hour}h")
+    }
+
+    #[test]
+    fn the_chart_of_speech_names_its_stretch_its_average_and_its_bars() {
+        // Rated 82 on the 8th (200 words) and 88 on the 10th (100 words); today is the 11th.
+        let standing = standing(&[]);
+        let scorer = Scoring::default();
+        let week = sov_core::trend::trend(Span::Week, day("2026-12-11"), day("2026-12-11"), &standing.days, &[]);
+        let shown = speech(&week, scorer, &hour, 7, true);
+        assert_eq!((shown.period.as_str(), shown.value.as_str()), ("5 – 11 December 2026", "84"));
+        assert_eq!(shown.detail, "average of the week · 300 words on 2 days");
+        assert_eq!(shown.chart.values, [None, None, None, Some(0.82), None, Some(0.88), None]);
+        let names: Vec<&str> = shown.chart.ticks.iter().map(|(_, name)| name.as_str()).collect();
+        assert_eq!(names, ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"], "the days up to the last, whatever day that is");
+        // One scale whatever the stretch; red thirty points under a fluent voice, green at it.
+        assert_eq!((shown.chart.low, shown.chart.high, shown.chart.mark), (0.5, 1.0, Some(0.9)));
+        let (red, green) = shown.chart.graded.unwrap();
+        assert!((red - 0.6).abs() < 1e-9 && (green - 0.9).abs() < 1e-9);
+        assert!(shown.chart.tall && shown.chart.marks.is_empty());
+        assert_eq!(shown.chart.spoken, "Your speech, 5 – 11 December 2026: 84 on average over 2 days. Lowest 82 (Tuesday), highest 88 (Thursday).");
+        assert!((shown.grade.unwrap() - 0.8).abs() < 1e-9);
+        assert!(!shown.earlier && !shown.later);
+
+        // A stretch is called by its first and last day, and a month or a year that is the
+        // calendar's own by its name.
+        let of = |span, end: &str, today: &str| speech(&sov_core::trend::trend(span, day(end), day(today), &standing.days, &[]), scorer, &hour, 7, true);
+        let ticks = |shown: &Speech| shown.chart.ticks.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>();
+        let year = of(Span::Year, "2026-12-11", "2026-12-11");
+        assert_eq!((year.period.as_str(), year.chart.ticks.len(), year.chart.ticks[11].1.as_str()), ("2026", 12, "Dec"));
+        assert_eq!(year.detail, "average of the year · 300 words on 2 days");
+        let turned = of(Span::Year, "2027-01-02", "2027-01-02");
+        assert_eq!((turned.period.as_str(), turned.chart.ticks[0].1.as_str(), turned.chart.ticks[11].1.as_str()), ("February 2026 – January 2027", "Feb", "Jan"));
+        assert_eq!(turned.detail, "average of the year · 300 words on 2 days", "the year's first days still have a year behind them");
+        let month = of(Span::Month, "2026-12-11", "2026-12-11");
+        assert_eq!((month.period.as_str(), ticks(&month)), ("12 November – 11 December 2026", vec!["12 Nov".to_owned(), "19".into(), "26".into(), "3 Dec".into(), "10".into()]));
+        let november = of(Span::Month, "2026-11-30", "2026-12-11");
+        assert_eq!((november.period.as_str(), ticks(&november)), ("November 2026", vec!["1".to_owned(), "8".into(), "15".into(), "22".into(), "29".into()]));
+        assert_eq!(of(Span::Month, "2027-01-10", "2027-01-10").period, "11 December 2026 – 10 January 2027");
+        assert_eq!(of(Span::Week, "2026-12-03", "2026-12-11").period, "27 November – 3 December 2026");
+        assert_eq!(of(Span::Week, "2027-01-02", "2027-01-02").period, "27 December 2026 – 2 January 2027");
+        // A bar opens the stretch that ends with it: the month's 8th, the week up to the 8th.
+        assert_eq!(month.opens[26], Some((Span::Week, day("2026-12-08"))));
+        assert_eq!(year.opens[11], Some((Span::Month, day("2026-12-31"))), "the month that is not over, which is shown up to today");
+    }
+
+    #[test]
+    fn a_day_is_shown_by_the_hour_and_says_so_when_its_hours_are_gone() {
+        let standing = standing(&[]);
+        let scorer = Scoring::default();
+        let hours = [
+            history::HourPoint { hour: 9, score_sum: 90.0, score_words: 100 },
+            history::HourPoint { hour: 21, score_sum: 70.0, score_words: 100 },
+        ];
+        let kept = sov_core::trend::trend(Span::Day, day("2026-12-10"), day("2026-12-11"), &standing.days, &hours);
+        let shown = speech(&kept, scorer, &hour, 7, true);
+        assert_eq!((shown.period.as_str(), shown.detail.as_str()), ("Thursday, 10 December 2026", "average of the day · 100 words"));
+        assert_eq!(shown.chart.values.len(), 24);
+        assert_eq!(shown.chart.ticks, [(0, "0h".to_owned()), (6, "6h".to_owned()), (12, "12h".to_owned()), (18, "18h".to_owned())]);
+        assert!(shown.chart.spoken.ends_with("Lowest 70 (21h), highest 90 (9h)."), "{}", shown.chart.spoken);
+        assert!(!shown.note.contains("go with its recordings"));
+        assert!(shown.later);
+
+        // A day by the hour opens on the newest day that has a rating: today's comes tonight.
+        assert_eq!(rated_day(&standing, day("2026-12-11")), Some(day("2026-12-10")));
+        assert_eq!(rated_day(&standing, day("2026-12-09")), Some(day("2026-12-08")));
+        assert_eq!(rated_day(&standing, day("2026-12-07")), None, "nothing rated that early: the day asked for");
+
+        let gone = sov_core::trend::trend(Span::Day, day("2026-12-08"), day("2026-12-11"), &standing.days, &[]);
+        let shown = speech(&gone, scorer, &hour, 7, true);
+        assert_eq!(shown.value, "82");
+        assert!(shown.note.ends_with("The hours of a day go with its recordings, after 7 days; the day's own rating stays."), "{}", shown.note);
+
+        let empty = sov_core::trend::trend(Span::Week, day("2026-11-02"), day("2026-12-11"), &standing.days, &[]);
+        let shown = speech(&empty, scorer, &hour, 7, false);
+        assert_eq!((shown.value.as_str(), shown.detail.as_str(), shown.grade), ("–", "Nothing rated in this week", None));
+        assert!(shown.note.ends_with("Nothing is rated yet: the recordings still kept are rated at tonight's run, or at once with the Score button under the list."), "{}", shown.note);
+    }
+
+    #[test]
+    fn the_bookmarks_are_a_glossary_by_letter_or_one_run_by_how_they_come_out() {
+        let mut rows = weeks();
+        rows.push(spoken_on("2026-12-08", "report", 4, 3));
+        rows.push(spoken_on("2026-12-10", "right", 10, 1));
+        let mut marked = standing(&rows);
+        marked.bookmarks = vec!["morning".into(), "report".into(), "right".into(), "Never".into(), "42".into()];
+        let by_letter = bookmarks_page(&history::marked(&marked, WordOrder::Alphabet), WordOrder::Alphabet);
+        assert_eq!(by_letter.title, "Bookmarks");
+        assert_eq!(by_letter.summary, "5 words");
+        let glossary = by_letter.glossary.unwrap();
+        let groups: Vec<(Option<&str>, Vec<&str>)> = glossary
+            .groups
+            .iter()
+            .map(|group| (group.letter.as_deref(), group.words.iter().map(|word| word.word.as_str()).collect()))
+            .collect();
+        assert_eq!(groups, [(Some("#"), vec!["42"]), (Some("M"), vec!["morning"]), (Some("N"), vec!["Never"]), (Some("R"), vec!["report", "right"])]);
+        let report = glossary.words().nth(3).unwrap();
+        assert_eq!((report.score.as_deref(), report.grade, report.spoken.as_str()), (Some("25%"), Some(0.25), "report, right 25 of 100 times, said 4 times"));
+        assert_eq!(glossary.words().next().unwrap().spoken, "42, not said in what is kept");
+
+        let lowest = bookmarks_page(&history::marked(&marked, WordOrder::Lowest), WordOrder::Lowest).glossary.unwrap();
+        assert_eq!(lowest.groups.len(), 1, "one run, under no letter");
+        assert_eq!(lowest.groups[0].letter, None);
+        let words: Vec<&str> = lowest.words().map(|word| word.word.as_str()).collect();
+        assert_eq!(words, ["report", "right", "42", "morning", "Never"]);
+
+        let none = bookmarks_page(&[], WordOrder::Alphabet);
+        let said = none.empty.as_ref().unwrap();
+        assert_eq!((said.symbol, said.title.as_str(), none.title.as_str()), ("bookmark", "No Bookmarks", "Bookmarks"));
+        assert!(none.glossary.is_none() && said.text.starts_with("The bookmark beside a word's name"));
+    }
+
+    #[test]
+    fn a_words_history_is_its_speech_by_the_day_with_a_dot_where_it_was_practised() {
+        let mut rows = weeks();
+        rows.push(spoken_on("2026-12-08", "report", 3, 2));
+        rows.push(spoken_on("2026-12-11", "report", 2, 0));
+        let standing = standing(&rows);
+        let report = standing.word("report").unwrap();
+        let section = history_section(report, "2026-12-11", false);
+        assert_eq!((section.heading.as_str(), section.lead.as_deref()), ("In your speech", None));
+        // The chart says how it came out and when it was practised: no sentence says it again.
+        assert_eq!(section.text, "");
+        // Every day from the word's first to today has a slot: a bar where it was said, as
+        // high as the share that came out right, and a dot where it was practised.
+        let chart = section.chart.unwrap();
+        assert_eq!(chart.values, [Some(1.0 / 3.0), None, None, Some(1.0)]);
+        assert_eq!(chart.marks, [false, true, true, false]);
+        // Over each bar, the times it came out right of the times it was said.
+        assert_eq!(chart.written, [Some("1 of 3".to_owned()), None, None, Some("2 of 2".to_owned())]);
+        assert_eq!((chart.low, chart.high, chart.mark), (0.0, 1.0, None), "no level to reach: practice has no number here");
+        let names: Vec<&str> = chart.ticks.iter().map(|(_, name)| name.as_str()).collect();
+        assert_eq!(names, ["8 Dec", "9 Dec", "10 Dec", "11 Dec"]);
+        assert_eq!(
+            chart.spoken,
+            "Right in your speech, out of 100: 2 days with a value, from 33 on 8 Dec to 100 on 11 Dec. Practised on 2 days."
+        );
+        assert_eq!(
+            section.note.as_deref(),
+            Some("Over a bar: times right of times said that day. Microphone: practised that day.")
+        );
+
+        // Practised and never said: a dot and no bar.
+        let once = history_section(standing.word("right").unwrap(), "2026-12-11", false);
+        assert_eq!(once.text, "Not counted in your speech yet.");
+        let chart = once.chart.unwrap();
+        assert_eq!((&chart.values, &chart.marks), (&vec![None], &vec![true]));
+
+        // Said and never practised: bars alone, and the note says nothing of dots.
+        let thorough = history_section(standing.word("thorough").unwrap(), "2026-12-11", false);
+        assert_eq!(thorough.text, "");
+        let chart = thorough.chart.as_ref().unwrap();
+        assert_eq!((&chart.values, &chart.marks), (&vec![Some(0.25), None], &vec![false, false]));
+        assert_eq!(chart.written, [Some("1 of 4".to_owned()), None]);
+        assert_eq!(
+            thorough.note.as_deref(),
+            Some("Over a bar: times right of times said that day.")
+        );
+    }
+
+    #[test]
+    fn a_words_chart_goes_back_thirty_days_and_names_a_day_a_week() {
+        let rows = vec![spoken_on("2026-10-01", "report", 2, 2), spoken_on("2026-11-20", "report", 4, 1), tried("2026-12-11", "report", &[0.9])];
+        let standing = standing(&rows);
+        let chart = word_chart(standing.word("report").unwrap(), "2026-12-11").unwrap();
+        assert_eq!(chart.values.len(), 30, "12 November to 11 December");
+        assert_eq!((chart.values[8], chart.marks[29]), (Some(0.75), true));
+        assert_eq!(chart.values.iter().flatten().count(), 1, "the day in October is further back than the chart goes");
+        let names: Vec<(usize, &str)> = chart.ticks.iter().map(|(slot, name)| (*slot, name.as_str())).collect();
+        assert_eq!(names, [(1, "13 Nov"), (8, "20 Nov"), (15, "27 Nov"), (22, "4 Dec"), (29, "11 Dec")]);
+
+        // Nothing in the days shown: no chart, and the text says what there is.
+        let old = vec![spoken_on("2026-10-01", "report", 2, 2)];
+        let standing = self::standing(&old);
+        assert_eq!(word_chart(standing.word("report").unwrap(), "2026-12-11"), None);
+    }
+
+    #[test]
+    fn a_words_page_says_whose_its_history_is_where_that_is_not_plain() {
+        let standing = standing(&weeks());
+        let (first, second) = (ScorerKind::Pronunciada, ScorerKind::OpenPronounce);
+        let history = Some((standing.word("report").unwrap(), first));
+        let said = || word_page(&focus("report", 1, th()), ENGLISH, |_| None, |_| String::new(), |_| String::new());
+        let history_of = |page: &Page| page.history.as_ref().map(|section| section.text.clone()).unwrap_or_default();
+        let practised = "Not counted in your speech yet.";
+
+        // One engine for everything on the page: the window's title has named it.
+        let plain = word_with_history("report", Some(said()), history, Engines { chosen: first, day: first }, "2026-12-11");
+        assert_eq!((plain.sections.len(), history_of(&plain).as_str()), (1, practised), "the history over the buttons, what to work on under them");
+        // The history of another engine than the one chosen.
+        let borrowed = word_with_history("report", Some(said()), history, Engines { chosen: second, day: first }, "2026-12-11");
+        assert_eq!(history_of(&borrowed), format!("{practised} Rated by Pronunciada: OpenPronounce has not rated this word yet."));
+        // The chosen engine's history under a day the other one scored: two scales on one page.
+        let mixed = word_with_history("report", Some(said()), history, Engines { chosen: first, day: second }, "2026-12-11");
+        assert_eq!(history_of(&mixed), format!("{practised} Rated by Pronunciada."));
+
+        // A word of the history alone has its name, the buttons and its history, and says the same.
+        let kept = word_with_history("report", None, history, Engines { chosen: second, day: second }, "2026-12-11");
+        assert_eq!(kept.summary, "Nothing you said of it is kept any more: its recordings went with their week.");
+        assert_eq!((kept.sections.len(), kept.sounds.as_ref(), kept.practice.as_deref()), (0, None, Some("report")));
+        assert!(history_of(&kept).ends_with("OpenPronounce has not rated this word yet."), "{}", history_of(&kept));
+        // Without a history the page is what speech gave, and without that a name and the buttons.
+        let engines = Engines { chosen: first, day: first };
+        assert_eq!(word_with_history("report", Some(said()), None, engines, "2026-12-11"), said());
+        assert_eq!(word_with_history("morning", None, None, engines, "2026-12-11"), plain_word_page("morning"));
+    }
+
+    #[test]
+    fn the_sound_to_work_on_is_found_in_the_text_as_appkit_counts_it() {
+        let phones: Vec<String> = ["b", "ɜ˞", "θ", "d", "eɪ"].map(String::from).to_vec();
+        let (text, mark) = sounds_text(&phones, &[2]);
+        assert_eq!(text, "/b ɜ˞ θ d eɪ/");
+        // "/b ɜ˞ " is six UTF-16 units; θ is one.
+        assert_eq!(mark, [(6, 1)]);
+        assert_eq!(sounds_text(&phones, &[1]).1, [(3, 2)], "a sound of two code points is marked whole");
+        assert_eq!(sounds_text(&phones, &[0, 2]).1.len(), 2);
+        assert!(sounds_text(&phones, &[]).1.is_empty());
+    }
+
+    #[test]
+    fn a_line_said_twice_in_the_same_words_is_listed_once() {
+        let line = |text: &str, clip_id| Sentence {
+            text: text.into(),
+            mark: None,
+            source: String::new(),
+            clip_id,
+            start_ms: 0,
+            end_ms: 0,
+            word_start_ms: 0,
+            word_end_ms: 0,
+            weak: true,
+            line: None,
+        };
+        let said = [line("Check the version.", 1), line("check the version", 2), line("This version works.", 3), line("A third version.", 4)];
+        let listed: Vec<i64> = each_once(said.into_iter(), 2).iter().map(|sentence| sentence.clip_id).collect();
+        assert_eq!(listed, [1, 3], "the first of a wording, and as many wordings as there is room for");
+    }
+
+    #[test]
+    fn a_long_chart_of_a_word_has_its_counts_too() {
+        let standing = standing(&[spoken_on("2026-11-20", "report", 4, 1), spoken_on("2026-12-11", "report", 2, 0)]);
+        let chart = history_section(standing.word("report").unwrap(), "2026-12-11", false).chart.unwrap();
+        assert!(chart.values.len() > crate::chart::WRITTEN, "{} days", chart.values.len());
+        // The chart writes the ones it has room for (`chart::draw`).
+        assert_eq!(chart.written.first(), Some(&Some("3 of 4".to_owned())));
+        assert_eq!(chart.written.last(), Some(&Some("2 of 2".to_owned())));
+        let names: Vec<&str> = chart.ticks.iter().map(|(_, name)| name.as_str()).collect();
+        assert_eq!(names, ["20 Nov", "27 Nov", "4 Dec", "11 Dec"], "a name a week");
+    }
+
+    #[test]
+    fn a_word_is_marked_where_it_was_said_in_its_sentence() {
+        let heard = |word: &str, start_ms: i64| StoredWord { word: word.into(), start_ms, end_ms: start_ms + 300, confidence: 0.9 };
+        let mut segment = StoredSegment {
+            start_ms: 10_000,
+            end_ms: 14_000,
+            text: " Desktop they do switch, but in the same desktop they don\u{2019}t".into(),
+            confidence: 0.9,
+            words: vec![heard(" Desktop", 10_000), heard(" they", 10_600), heard(" desktop", 12_800), heard(" don\u{2019}t", 13_700)],
+        };
+        // Written twice: the one that was said then, whatever its capital.
+        assert_eq!(place_of("desktop", &segment, 10_050), Some((1, 7)));
+        assert_eq!(place_of("desktop", &segment, 12_700), Some((41, 7)));
+        // An apostrophe is part of a word, and a comma is not.
+        assert_eq!(place_of("don't", &segment, 13_700), Some((54, 5)));
+        assert_eq!(place_of("switch", &segment, 11_500), Some((17, 6)));
+        // No part of a longer word, and nothing where the word is not written.
+        assert_eq!(place_of("desk", &segment, 10_000), None);
+
+        // Without the transcriber's words: the one as far into the text as into the time.
+        segment.words.clear();
+        assert_eq!(place_of("desktop", &segment, 10_100), Some((1, 7)));
+        assert_eq!(place_of("desktop", &segment, 12_900), Some((41, 7)));
+
+        // Counted as the window counts: in UTF-16 units.
+        segment.text = "\u{1F600} na\u{EF}ve desktop".into();
+        assert_eq!(place_of("desktop", &segment, 10_000), Some((9, 7)));
+    }
+
+    #[test]
+    fn a_words_page_says_what_to_work_on_and_where_it_was_said() {
+        let transcript = |clip_id: i64| {
+            let segment = |start_ms: i64, text: &str| StoredSegment {
+                start_ms,
+                end_ms: start_ms + 1_500,
+                text: text.into(),
+                confidence: 0.9,
+                words: Vec::<StoredWord>::new(),
+            };
+            Some(StoredTranscript {
+                language: ENGLISH,
+                clip_id,
+                text: String::new(),
+                segments: vec![segment(0, "Okay."), segment(2_000, "I think so.")],
+                confidence: 0.9,
+                model: "m".into(),
+            })
+        };
+        let page = word_page(&focus("think", 1, th()), ENGLISH, transcript, |_| "Claude".into(), |at| format!("@{at}"));
+
+        assert_eq!(page.title, "think");
+        assert_eq!(page.sounds, Some(("/θ ɪ ŋ k/".into(), vec![(1, 1)])));
+        assert_eq!(page.summary, "Right 2 of 7 times this week");
+        assert_eq!(page.say.as_deref(), Some("think"));
+        assert_eq!(page.practice.as_deref(), Some("think"));
+        assert_eq!(page.sections[0].heading, "The sound to work on in this word");
+        assert_eq!(page.sections[0].lead.as_deref(), Some("th as in think"));
+        assert!(page.sections[0].text.starts_with("Put the tip of your tongue"));
+        // Only where it came out weak, with the sentence, the app and the time.
+        assert_eq!(page.sentences.len(), 1);
+        let sentence = &page.sentences[0];
+        assert_eq!((sentence.text.as_str(), sentence.source.as_str()), ("I think so.", "Claude · @1002400"));
+        assert_eq!((sentence.start_ms, sentence.end_ms), (2_000, 3_500));
+        assert_eq!((sentence.word_start_ms, sentence.word_end_ms), (2_400, 2_900));
+        assert_eq!(sentence.mark, Some((2, 5)), "the word is marked in its sentence");
+        assert_eq!((sentence.weak, sentence.line), (true, Some((0, 11))), "a short sentence is said again whole");
+
+        // A try at the word alone asks for the word; one at the sentence, for its line,
+        // with the word marked where it is in the line. Each shows where it was made.
+        assert_eq!(asked_at(&page, Spot::Word), Some(Asked::word("think")));
+        let asked = asked_at(&page, Spot::Sentence(0)).unwrap();
+        let line = asked.line.as_ref().unwrap();
+        assert_eq!((line.text.as_str(), line.mark, line.was_weak), ("I think so.", Some((2, 5)), true));
+        assert_eq!((spot_of(&page, &asked), spot_of(&page, &Asked::word("think"))), (Some(Spot::Sentence(0)), Some(Spot::Word)));
+        assert_eq!(asked_at(&page, Spot::Sentence(1)), None, "the page has no such sentence");
+
+        // The Mac's voice says the word beside the word, and beside a sentence what a try
+        // of it is asked to say: its part, or the whole of one with nothing to say again.
+        assert_eq!(model_says(&page, None).as_deref(), Some("think"));
+        assert_eq!(model_says(&page, Some(0)).as_deref(), Some("I think so."));
+        let mut long = page.clone();
+        long.sentences[0].line = Some((2, 5));
+        assert_eq!(model_says(&long, Some(0)).as_deref(), Some("think"));
+        long.sentences[0].line = None;
+        assert_eq!(model_says(&long, Some(0)).as_deref(), Some("I think so."));
+        assert_eq!(model_says(&page, Some(1)), None, "the page has no such sentence");
+        let gone = Asked { line: Some(Line { clip_id: 99, ..line.clone() }), ..asked.clone() };
+        assert_eq!(spot_of(&page, &gone), None, "a try of a sentence the page no longer has shows nowhere");
+
+        // The second engine's hearing of the sound to work on is part of the summary.
+        let heard = FocusWord { heard: Some("s".into()), ..focus("think", 1, th()) };
+        let page = word_page(&heard, ENGLISH, |_| None, |_| String::new(), |_| String::new());
+        assert_eq!(
+            page.summary,
+            "Right 2 of 7 times this week. In place of the th as in think, the engine heard s as in see."
+        );
+
+        let once = FocusWord { said: 1, weak: 1, level: 4, ..focus("already", 4, Trouble::Whole) };
+        let page = word_page(&once, ENGLISH, |_| None, |_| String::new(), |_| String::new());
+        assert_eq!(page.summary, "Weak the one time it was said this week");
+        assert_eq!(page.sections[0].heading, "The word as a whole");
+        assert!(page.sentences.is_empty(), "a clip whose transcript is gone has no sentence to show");
+        let stressed = word_page(&focus("record", 2, Trouble::Stress), ENGLISH, |_| None, |_| String::new(), |_| String::new());
+        assert_eq!(stressed.sections[0].heading, "The stress");
+        assert_eq!(stressed.summary, "Right 2 of 7 times this week", "what to work on has a part of the page to itself");
+    }
+
+    #[test]
+    fn the_line_to_say_again_is_the_words_sentence_and_of_a_long_one_the_part_around_the_word() {
+        let said = |text: &str, word: &str| {
+            let at = text.find(word).unwrap();
+            let mark = (text[..at].encode_utf16().count(), word.encode_utf16().count());
+            part_of(text, line_of(text, mark))
+        };
+        // One sentence of a stretch of several, with its own full stop.
+        let stretch = "It still looks off. Look at the other app, it is so aligned. I see why, but it is really good.";
+        assert_eq!(said(stretch, "really"), "I see why, but it is really good.");
+        assert_eq!(said(stretch, "aligned"), "Look at the other app, it is so aligned.");
+        assert_eq!(said(stretch, "still"), "It still looks off.");
+        assert_eq!(said("no stop at its end really", "really"), "no stop at its end really");
+        // A point inside a number or an abbreviation ends nothing.
+        assert_eq!(said("It is 2.5 times really", "really"), "It is 2.5 times really");
+
+        // A sentence too long for one breath: fifteen words around the word, begun after
+        // a comma and ended at one where they are near.
+        let long = "so what I was trying to say before we got cut off, I think the second option is really close to what we want, and the first one is not worth the time we would spend on it";
+        let line = said(long, "really");
+        assert_eq!(line, "I think the second option is really close to what we want,");
+        assert!(line.split_whitespace().count() <= LINE_WORDS);
+        let flat = "one two three four five six seven eight nine ten eleven really thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty";
+        assert_eq!(said(flat, "really").split_whitespace().count(), LINE_WORDS);
+        assert_eq!(said(flat, "one").split_whitespace().next(), Some("one"), "a word at the start has the start");
+        assert_eq!(said(flat, "twenty").split_whitespace().last(), Some("twenty"));
+
+        // Counted as the window counts: in UTF-16 units.
+        let marked = "\u{1F600} done. Na\u{EF}ve, really.";
+        assert_eq!(said(marked, "really"), "Na\u{EF}ve, really.");
+        assert_eq!(line_of(marked, (16, 6)), (9, 14));
+    }
+
+    #[test]
+    fn a_line_said_again_says_how_the_word_came_out_against_how_it_was_in_speech() {
+        let said = |verdict: Verdict, was_weak: bool| LineTry {
+            scorer: ScorerKind::Pronunciada,
+            word: "really".into(),
+            text: "It is really close.".into(),
+            mark: Some((6, 6)),
+            verdict,
+            was_weak,
+            weak: Vec::new(),
+            doubt: None,
+            pcm: Vec::new(),
+        };
+        assert_eq!(said_text(&said(Verdict::Right, true)), "Pronunciada: ✓ “really” came out right. In your speech it was weak in this line.");
+        assert_eq!(said_text(&said(Verdict::Weak, true)), "Pronunciada: ✗ “really” came out weak, as it did in your speech.");
+        assert_eq!(said_text(&said(Verdict::Right, false)), "Pronunciada: ✓ “really” came out right, as it did in your speech.");
+        assert!(said_text(&said(Verdict::Missed, true)).contains("was not heard in this try"));
+        let more = LineTry { weak: vec![((12, 5), "close".into())], doubt: Some("clipping".into()), ..said(Verdict::Weak, false) };
+        assert_eq!(
+            outcome_text(&Outcome::Said(more)),
+            "Pronunciada: ✗ “really” came out weak. In your speech it was right in this line. Also weak: close. The engine is \
+             not sure of this recording (clipping): try once more."
+        );
+    }
+
+    #[test]
+    fn a_sounds_page_says_how_it_is_made_and_in_which_words() {
+        // How each of its words came out in the week: one said, one no longer in what is kept.
+        let week = |word: &str| (word == "think").then_some((7, 5));
+        let none = |_: &str| None;
+        let page = sound_page(&habit(), ENGLISH, &week);
+        assert_eq!(page.title, "th as in think");
+        assert_eq!(page.sounds, Some(("/θ/".into(), vec![])));
+        assert_eq!(page.summary, "Weak 30 of 40 times this week");
+        assert_eq!(page.say.as_deref(), Some("think"));
+        assert_eq!(page.practice, None);
+        // A word is listed as the bookmarks list one: its name, how often it came out right, and its page.
+        let think = GlossaryWord {
+            word: "think".into(),
+            score: Some("29%".into()),
+            grade: Some(2.0 / 7.0),
+            spoken: "think, right 29 of 100 times this week".into(),
+        };
+        let method = GlossaryWord { word: "method".into(), score: None, grade: None, spoken: "method".into() };
+        assert_eq!(page.sections[1], Section { words: vec![think, method], ..section("Your words with it", "") });
+        assert_eq!(page.sections.len(), 2, "the first engine names nothing in its place");
+
+        // The second engine's symbol for a sound is read as the sound, and what it heard is listed.
+        let z = SoundHabit { ipa: "ɚ".into(), heard: vec![("a".into(), 12), (String::new(), 1)], ..habit() };
+        let page = sound_page(&z, ENGLISH, &none);
+        assert_eq!(page.title, "er as in bird");
+        assert_eq!(page.sections[2].heading, "What the engine heard in its place");
+        assert!(page.sections[2].text.starts_with("/a/, 12 times; nothing, once. This is the engine's hearing"), "{}", page.sections[2].text);
+
+        let stress = sound_page(&SoundHabit { ipa: STRESS.into(), words: vec![], ..habit() }, ENGLISH, &none);
+        let german = sound_page(&SoundHabit { ipa: STRESS.into(), words: vec![], ..habit() }, Language::German, &none);
+        assert!(german.sections[0].text.starts_with("In a German word one part"), "{}", german.sections[0].text);
+        assert!(stress.sections[0].text.starts_with("In an English word one part"), "{}", stress.sections[0].text);
+        assert_eq!(stress.title, "word stress");
+        assert_eq!((stress.sounds, stress.say), (None, None));
+        assert_eq!(stress.sections.len(), 1);
+    }
+
+    /// A try by the first engine: its rating, its grade, and each sound with whether it is
+    /// one to work on.
+    fn a_try(score: f64, grade: Grade, sounds: &[(&str, bool)], previous: Option<f64>) -> Attempt {
+        Attempt {
+            language: ENGLISH,
+            scorer: ScorerKind::Pronunciada,
+            score,
+            grade,
+            doubt: None,
+            sounds: sounds.iter().map(|(ipa, weak)| TriedSound { ipa: (*ipa).into(), weak: *weak, heard: None }).collect(),
+            previous,
+            best_before: None,
+            pcm: Vec::new(),
+        }
+    }
+
+    /// A page with a section about one sound.
+    fn page_about(ipa: &str) -> Page {
+        Page { sections: vec![Section { lead: Some(sound_name(ENGLISH, ipa)), ..section("", "") }], ..Page::default() }
+    }
+
+    #[test]
+    fn a_try_is_judged_against_the_bar_and_not_against_the_last_try() {
+        let clean = a_try(0.915, Grade::Clean, &[("θ", false), ("ɪ", false)], None);
+        assert_eq!(attempt_text(&clean), "Pronunciada: ✓ Rated 92. Clean.");
+
+        let close = a_try(0.77, Grade::Close, &[("θ", true), ("ɪ", false), ("θ", true)], Some(0.915));
+        assert_eq!(
+            attempt_text(&close),
+            "Pronunciada: ≈ Rated 77. Close: a listener would follow, but it is not clean yet. A fluent voice gets \
+             about 90. Work on: th as in think. The try before: 92."
+        );
+        assert_eq!(attempt_sounds(&close), ("/θ ɪ θ/".into(), vec![(1, 1), (5, 1)]));
+
+        // A best is said when it shows in the number, and a first try is not a best.
+        let best = Attempt { best_before: Some(0.80), ..a_try(0.86, Grade::Clean, &[("θ", false)], Some(0.80)) };
+        assert_eq!(attempt_text(&best), "Pronunciada: ✓ Rated 86. Clean. The try before: 80. Your best yet for this word.");
+        let same = Attempt { best_before: Some(0.858), ..best.clone() };
+        assert!(attempt_text(&same).ends_with("The try before: 80. Your best: 86."), "86 after 86 is no news: {}", attempt_text(&same));
+
+        let not_yet = a_try(0.45, Grade::NotYet, &[("θ", true), ("ɪ", true)], None);
+        assert_eq!(
+            attempt_text(&not_yet),
+            "Pronunciada: ✗ Rated 45. Not yet: a listener would not take it for the word. A fluent voice gets about \
+             90. Work on: th as in think, i as in sit."
+        );
+
+        // A try with no verdict says why in the verdict's place.
+        assert_eq!(outcome_text(&Outcome::Scored(not_yet.clone())), attempt_text(&not_yet));
+        assert_eq!(outcome_text(&Outcome::NothingHeard), "Nothing was heard. Try again, a little closer to the microphone.");
+        assert_eq!(outcome_text(&Outcome::Failed("no engine".into())), "That try could not be scored: no engine");
+    }
+
+    #[test]
+    fn under_a_try_is_how_to_make_the_sounds_it_came_out_weak_in() {
+        // Not the sound the page explains already, nor a sound twice.
+        let other = a_try(0.87, Grade::Close, &[("dʒ", false), ("ŋ", true), ("ŋ", true), ("z", true)], None);
+        let advice = attempt_advice(&other, &page_about("z"));
+        assert_eq!(advice.len(), 1);
+        assert_eq!(advice[0].0, "ng as in sing");
+        assert!(advice[0].1.starts_with("The back of the tongue"), "{}", advice[0].1);
+        // No more than a try can hold in mind, and nothing for a sound that has no known making.
+        let many = a_try(0.5, Grade::NotYet, &[("θ", true), ("ɪ", true), ("ŋ", true), ("?", true)], None);
+        let names: Vec<String> = attempt_advice(&many, &Page::default()).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["th as in think", "i as in sit"]);
+        let unknown = a_try(0.5, Grade::NotYet, &[("?", true)], None);
+        assert!(attempt_advice(&unknown, &Page::default()).is_empty());
+        // A clean try has nothing under it.
+        let clean = a_try(0.915, Grade::Clean, &[("θ", false), ("ɪ", false)], None);
+        assert!(attempt_advice(&clean, &page_about("z")).is_empty());
+    }
+
+    #[test]
+    fn a_result_is_taken_only_from_the_try_that_is_waited_for() {
+        use std::rc::Rc;
+        // The microphone is open for as long as someone holds it.
+        let microphone = Rc::new(());
+        let open = |microphone: &Rc<()>| Rc::strong_count(microphone) > 1;
+        let mut practice: Practice<Rc<()>> = Practice::default();
+        assert!(!practice.awaited().is_some() && !practice.stop() && practice.last().is_none());
+
+        practice.begin(1, Asked::word("think"), microphone.clone());
+        assert!(practice.is_recording() && practice.awaited().is_some() && open(&microphone));
+        // Stop closes the microphone; what was said is still being scored.
+        assert!(practice.stop());
+        assert!(!practice.is_recording() && practice.awaited().is_some() && !open(&microphone));
+        assert!(!practice.stop(), "a second Stop finds nothing to stop, and starts nothing");
+
+        // The next try begins before that result is here: the result is nobody's, and the
+        // try being said goes on.
+        practice.begin(2, Asked::word("think"), microphone.clone());
+        assert!(!practice.arrived(1, Outcome::Failed("late".into())));
+        assert!(practice.is_recording() && open(&microphone) && practice.last().is_none());
+        assert!(practice.arrived(2, Outcome::NothingHeard));
+        assert_eq!((practice.last(), practice.awaited().is_some(), open(&microphone)), (Some(&Outcome::NothingHeard), false, false));
+
+        // The page shown again keeps its try; another word's page ends it and is not told
+        // how it came out.
+        practice.begin(3, Asked::word("think"), microphone.clone());
+        practice.keep_to(Some("think"));
+        assert!(practice.is_recording() && practice.last().is_some());
+        practice.keep_to(Some("method"));
+        assert!(!practice.awaited().is_some() && practice.last().is_none() && !open(&microphone));
+        assert!(!practice.arrived(3, Outcome::NothingHeard));
+        assert!(practice.last().is_none());
+
+        // A try that could not begin says why where a result would be, on its word's page.
+        practice.refuse(Asked::word("method"), Outcome::Failed("no engine".into()));
+        assert_eq!(practice.last(), Some(&Outcome::Failed("no engine".into())));
+        practice.keep_to(None);
+        assert!(practice.last().is_none());
+    }
+
+    #[test]
+    fn the_second_engine_says_what_it_heard_and_when_it_doubts_the_recording() {
+        let heard = |ipa: &str, heard: Option<&str>| TriedSound { ipa: ipa.into(), weak: heard.is_some(), heard: heard.map(str::to_owned) };
+        let doze = Attempt {
+            language: ENGLISH,
+            scorer: ScorerKind::OpenPronounce,
+            score: 0.62,
+            grade: Grade::Close,
+            doubt: Some("recording too short".into()),
+            sounds: vec![heard("ð", Some("d")), heard("oʊ", None), heard("z", Some(""))],
+            previous: None,
+            best_before: None,
+            pcm: Vec::new(),
+        };
+        assert_eq!(
+            attempt_text(&doze),
+            "OpenPronounce: ≈ Rated 62. Close: a listener would follow, but it is not clean yet. A fluent voice gets \
+             about 80. Work on: th as in this (the engine heard d as in day), z as in zoo (the engine heard \
+             nothing). The engine is not sure of this recording (recording too short): try once more."
+        );
+    }
+
+    #[test]
+    fn the_line_under_the_title_counts_the_words_and_names_the_engine() {
+        let by = |scorer| Scoring::new(ENGLISH, scorer);
+        assert_eq!(subtitle(None, by(ScorerKind::OpenPronounce)), "No English yet · scored by OpenPronounce");
+        let german = Scoring::new(Language::German, ScorerKind::Pronunciada);
+        assert_eq!(subtitle(None, german), "No German yet · scored by Pronunciada");
+        // A sound of another language has no words of English put on it.
+        assert_eq!((sound_name(Language::German, "ʃ"), sound_name(ENGLISH, "ʃ")), ("/ʃ/".to_owned(), "sh as in she".to_owned()));
+        assert_eq!(sound_name(Language::German, STRESS), "word stress");
+        let day = |words: Vec<FocusWord>| report(words, vec![]);
+        assert_eq!(subtitle(Some(&day(vec![])), by(ScorerKind::Pronunciada)), "No weak words · scored by Pronunciada");
+        assert_eq!(subtitle(Some(&day(vec![focus("think", 1, th())])), by(ScorerKind::Pronunciada)), "1 weak word · scored by Pronunciada");
+        let two = day(vec![focus("think", 1, th()), focus("three", 2, th())]);
+        assert_eq!(subtitle(Some(&two), by(ScorerKind::OpenPronounce)), "2 weak words · scored by OpenPronounce");
+    }
+
+    #[test]
+    fn the_foot_of_the_list_says_what_is_needed_or_going_on() {
+        use FootAction::{Install, Score};
+        let idle = Work::Idle;
+        let button = |title: &str, does: FootAction| Some((title.to_owned(), does));
+        // Clips that wait are counted in the line, short, beside the button that scores them.
+        assert_eq!(footer(&idle, None, (0, false), None), (String::new(), None));
+        assert_eq!(footer(&idle, None, (1, false), None), ("1 clip to score".into(), button("Score Now", Score)));
+        assert_eq!(footer(&idle, None, (12, false), None), ("12 clips to score".into(), button("Score Now", Score)));
+        assert_eq!(footer(&idle, None, (33, true), None), ("33 clips to score".into(), button("Score Now", Score)));
+
+        // Nothing can be scored before what is missing is installed.
+        let nothing = footer(&idle, Some(Missing::Engines), (12, false), None);
+        assert_eq!(nothing.0, "The engines are not installed, so nothing new is scored.");
+        assert_eq!(nothing.1, button("Install", Install));
+        let second = footer(&idle, Some(Missing::Scorer(ScorerKind::OpenPronounce)), (12, false), None);
+        assert_eq!(second.0, "OpenPronounce is not installed, so nothing new is scored.");
+        assert_eq!(second.1, button("Install", Install));
+
+        // What went wrong is said over the button that tries again.
+        assert_eq!(footer(&idle, None, (3, false), Some("It stopped.")), ("It stopped.".into(), button("Score Now", Score)));
+        assert_eq!(footer(&idle, None, (0, false), Some("It stopped.")), ("It stopped.".into(), None));
+        assert_eq!(footer(&idle, Some(Missing::Engines), (3, false), Some("No uv.")), ("No uv.".into(), button("Install", Install)));
+
+        // While something goes on the line says what, and there is nothing to press.
+        assert_eq!(
+            footer(&Work::Installing("the models".into()), Some(Missing::Engines), (0, false), None),
+            ("Installing: the models…".into(), None)
+        );
+        let progress = |stage| Progress { stage, done: 2, of: 12 };
+        assert_eq!(footer(&Work::Scoring(Some(progress(Stage::Scoring))), None, (12, false), None), ("Scoring clip 3 of 12…".into(), None));
+        assert_eq!(footer(&Work::Scoring(Some(progress(Stage::Transcribing))), None, (12, false), None).0, "Transcribing clip 3 of 12…");
+        assert_eq!(footer(&Work::Scoring(None), None, (12, false), None), ("Starting the engines…".into(), None));
+    }
+}

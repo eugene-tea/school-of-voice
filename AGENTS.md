@@ -1,0 +1,97 @@
+# Working on School of Voice
+
+Notes for anyone changing this code, people and coding agents alike.
+
+## Where things are
+
+- [README.md](README.md) is the short page a visitor reads first;
+  [docs/GUIDE.md](docs/GUIDE.md) says what the app does in full, for someone using it. What
+  a person can notice is described in the guide, and in the README only if it belongs in
+  its few paragraphs.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the app is built and the rules the code
+  keeps (the parts, the threads, how capture decides, storage and retention, the one call
+  outside the SDK).
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): build, the subcommands, the tests, checking
+  capture by hand.
+- [PLAN.md](PLAN.md): what is still to do, and the open questions.
+  [CHANGELOG.md](CHANGELOG.md): what is done.
+- [docs/RELEASING.md](docs/RELEASING.md): signing, notarizing and publishing a release.
+
+## Branches
+
+- **`dev`** holds all the work, a commit at a time. Pull requests go to `dev`. CI
+  (`make check`) runs on every push to it and on every pull request.
+- **`master`** is for releases, and the branch GitHub shows first: one commit per release, with dev's files at that release
+  and its CHANGELOG section as the message, tagged `vX.Y.Z` (annotated) with a GitHub
+  release and the DMG. It shares no history with `dev`; `scripts/master-commit.sh` writes
+  its commits, and between releases can give it a change to the repository's own pages
+  (`.github`). Nothing reaches `master`, a tag or a release except on the maintainer's
+  word, after they have read the release notes.
+- Versions: a change users can notice bumps the minor; a patch is for fixes that change no
+  behaviour.
+
+## Rules
+
+- **Zero interference.** Nothing new may show, play or ask anything during the day, and
+  nothing may run while no dictation is going on. No polling while idle. A newer version
+  is said in a sheet on the window a person opened, never over anything else, and never
+  goes in while they are being recorded. What the app says in answer to something done
+  in a window is a sheet on that window (`alert.rs`).
+- **Fully local.** The app makes no network connection outside the downloads of engines and
+  models, which a person starts, and the check for a newer version: one request to GitHub
+  that carries nothing of the person or the Mac, made when they open the window, at most
+  once a day, and not at all once they turn it off. A newer version is downloaded only on
+  their click. No recording, transcript or sentence is ever written outside the data
+  folder. The one thing that may be is the history's copy
+  (`history.json`, numbers and words), into the person's own iCloud Drive, and only while
+  they have turned it on.
+- **A week, three at most.** Anything derived from what someone said gets a row in the purge
+  (`crates/core/src/retention.rs`) and a test there, in the same change that adds it. It
+  goes after a week unless the person chose otherwise, and never stays longer than three
+  (`MAX_RETENTION_DAYS`). The history (`crates/core/src/history.rs`) is the one exception,
+  and stays one: a word, its language, a day and numbers, never audio, a sentence, an app or a time of
+  day; only for words that gave trouble, were practised or were bookmarked; only while the
+  person keeps a history; and cleared by them whole. (The bookmarks are the person's own
+  list and are theirs to take off.) A day's own numbers, its counts and its one rating,
+  name no word and no hour and are kept whatever is set. The hours of a day are made of
+  its clips' ratings and go with the clips: no hour outlives the retention, as an average
+  or otherwise. Anything new that is to outlive the week goes through the history, with a
+  test that clearing takes it.
+- **Other UIs will follow.** Where a person stands (the report, the history's `Standing`)
+  is worked out in `crates/core` as plain data that can be written as JSON; a UI words it
+  and lays it out, and decides nothing.
+- **A number names its language and its engine.** Everything scored or kept is keyed by
+  both (`Scoring`, `crates/core/src/language.rs`), and nothing of one language is counted
+  into another. What differs between languages (the words of grammar, a fluent voice's
+  rating, the voice that models a word) is asked of `Language` or `Scoring`, and never
+  written for English where it is used. A new table or query of scores takes a `Scoring`,
+  with a test that another language's rows stay out.
+- **Other people are not recorded.** A change to the lists or to the verdict
+  (`crates/core/src/policy.rs`) comes with a test for the call case.
+- **The core stays portable.** `crates/core` reaches the OS only through the traits of
+  `crates/platform`. No `cfg(target_os)` in the core.
+- **Upstream engines, not forks.** Scoring logic is never ported or copied into this repo.
+- **The AGPL engine stays outside.** OpenPronounce is never bundled, linked, or put into the
+  first install (`scoring/uv.lock`). It has its own project (`scoring/openpronounce/`), is
+  downloaded only when a person asks, and runs only as its own process. It is never asked
+  for anything that would send speech or text off the machine.
+- **`make check` is clean** before every commit: unit tests and clippy.
+- **Nothing private in the repo:** no clips, transcripts, logs or screenshots of someone's
+  screen. The log says what the app did, never what was said. Test runs use
+  `SCHOOL_OF_VOICE_HOME`, never a person's real data folder.
+- **Accessibility:** anything new on screen gets a name for VoiceOver, a way to reach it
+  from the keyboard, reads without colour, and follows Reduce Motion. After a change to a
+  window, `school-of-voice voiceover` lists what VoiceOver is given and fails on a control
+  without a name; [.github/ACCESSIBILITY.md](.github/ACCESSIBILITY.md) says what works and
+  is kept true.
+- **Standard look:** standard controls, system fonts and dynamic system colours only, laid
+  out as the Mac's own apps lay them out (the Dictionary, Mail's sidebar). Glass is the
+  system's, on what floats over a page (the toolbar, the sidebar): no button set in a page
+  or on the sidebar is given it. A page of the
+  report is set as a dictionary sets an entry: what is read on it is in the system's serif
+  face (the page's title, a word, a sound, a sentence, how a sound is made, what a try
+  came to), and its labels, controls, numbers and notes are in the system's plain face, as
+  is every other window.
+- **Comments say why, not what,** and never what things used to be.
+- **CHANGELOG** gets a line under Unreleased for every change a user would notice, in plain
+  words.

@@ -1,0 +1,400 @@
+# Development
+
+## Build
+
+Rust and the Xcode Command Line Tools. `rust-toolchain.toml` pins the Rust version; rustup
+installs it on the first `cargo` run here. No C toolchain beyond what the Command Line Tools
+bring, no cmake, no Node. The engines (the transcriber and the scorer) are not part of the
+build: `school-of-voice engines install` puts them into the data folder, and needs
+[uv](https://docs.astral.sh/uv/) on the Mac.
+
+```bash
+make check    # cargo test + clippy -D warnings
+make cert     # once: the local signing identity (login keychain)
+make run      # build, bundle, sign, launch through LaunchServices, stream the log
+make install  # copy the signed app to ~/Applications
+```
+
+`make run` launches the bundle through LaunchServices on purpose: macOS then checks the
+microphone grant against School of Voice, not against the terminal. The signing identity is
+a stable self-signed one ("School of Voice Local Signing"), never ad-hoc: an ad-hoc
+signature changes with every build and macOS forgets the grant. The first signing asks to
+use the key once: Always Allow.
+
+A Mac that already has such an identity for another app can use it instead: a `local.mk`
+beside the Makefile (not in the repo) with `CERT_NAME := <its name>`.
+
+## The subcommands
+
+The binary is the app when run with no arguments, and a tool otherwise
+(`school-of-voice help`). From a build:
+
+```bash
+cargo run -p school-of-voice -- mic
+```
+
+| | |
+|---|---|
+| `mic` | Who has the microphone now and on every change, the app in front, where the sound goes, and whether that moment would be recorded and why. Records nothing, needs no permission. |
+| `sound [SECONDS]` | Which apps have sound going out, watched for `SECONDS` (30): each change, then how much of the time each had a stream open. A stream that carries silence counts. Records nothing, needs no permission. |
+| `capture` | Runs the capture service in the terminal and prints what it does. Records under the terminal's microphone permission. |
+| `clips [N]` | The newest clips: ID, start, length, status, app, file. |
+| `export ID FILE` | A clip as a WAV file. |
+| `import FILE WHEN [APP] [DAYS]` | Puts a recording (16 kHz mono WAV) into a test data folder as a clip begun at `WHEN` (`2026-12-07T10:15`, local) in `APP` (a bundle ID), to be scored by `nightly`; `DAYS` sets how long that folder keeps its recordings. Refused without `SCHOOL_OF_VOICE_HOME`: nothing that was never said goes among a person's own clips. |
+| `purge` | Removes what is older than the retention, now. |
+| `devices` | The input devices, and where the sound goes: its name, its ID (what the settings keep when a person says it is headphones) and whether it counts as headphones. |
+| `paths` | Where the data and the logs are. |
+| `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. |
+| `nightly` | Transcribes and scores the clips that are waiting, now. `nightly --again` forgets every transcript and score first and does all the clips again: for after the model or an engine changed. |
+| `report [DATE]` | What to work on, for the newest day with scores or `DATE`. |
+| `progress [ENGINE] [LANGUAGE] [--json]` | Where the person stands over the weeks in the language practised or named, from the history: how the speech of the week, the month and the year was said, and each word by its speech (the ones weak most often first) with the days it was practised on. `--json` prints the whole model (`history::Standing`), the same data the Summary page is laid out from. |
+| `practice WORD [ENGINE] [LANGUAGE]` | Says `WORD`, records you saying it, prints the verdict and plays the try back. `ENGINE` (`pronunciada`, `openpronounce`) and `LANGUAGE` (`en`, `es`, `fr`, `de`, `it`, `pt`, `ru`) name another than the one chosen in Settings, for this try, in either order. The second engine scores English alone. |
+| `score-line FILE WORD LINE [ENGINE] [LANGUAGE]` | Scores a recording as `LINE` said again and prints how `WORD` came out in it, with the other words that came out weak: what a try at a sentence of a word's page does. Nothing is kept. |
+| `score FILE WORD [ENGINE] [LANGUAGE]` | Scores a recording (a 16 kHz mono WAV, the kind `export` writes) as a try of `WORD` and prints the verdict. Nothing is kept. Run once for each engine, it puts the same recording before both. |
+| `glyph DIR` | Draws the menu bar glyph's four forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
+| `icon DIR` | Draws the app icon into `DIR` in the sizes of an icon set. `make icon` runs it and makes `packaging/AppIcon.icns`, which is committed and which the bundle carries for systems before macOS 26. |
+| `icon-document DIR` | Writes the app icon into `DIR` as an Icon Composer document: `icon.json` and its layers as SVG. `make icon` runs it into `packaging/AppIcon.icon` and compiles that into `packaging/Assets.car` (needs Xcode 26 or later); both are committed. |
+| `window FILE [ROW [QUERY]] [--dark\|--light] [--height N]` | Draws the report window into `FILE` as a PNG without showing it (`N` points tall, to have a long page whole), on row `ROW` of its list, with `QUERY` searched for, in the appearance named (the Mac's own when none is). The picture holds a person's own words: keep it out of the repository. |
+| `settings FILE [PANE] [--dark\|--light]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general`, `recording`, `apps`, `scoring` or `storage`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
+| `about FILE [--dark\|--light]` | Draws the About panel into `FILE` as a PNG. Outside a bundle it shows the crate's version and a plain icon. |
+| `alert FILE update\|download\|newest\|unreachable\|failed\|refused\|role\|clear [--dark\|--light]` | Draws an alert into `FILE` as a PNG: one of those about updates, with a made-up newer version, or one of the two questions Settings asks (what a person does in an app, whether to clear the history). In the app each is a sheet on its window. |
+| `alert-keys update\|download\|newest\|unreachable\|failed\|refused\|role\|clear` | Says which button Return and Escape each answer in that alert, tried on the alert as AppKit builds it, and fails when a key answers another than the rule gives it (`alert::keys`). An alert's only button answers both; a button that takes something away is not answered by Return. |
+| `voiceover report [ROW [QUERY]]`, `voiceover settings [PANE]`, `voiceover about` | Prints what the window hands to VoiceOver, a line for each thing it stops on: the kind, the name in double quotes, what it holds in single quotes, the help in brackets. A control without a name is marked `NO NAME` and the command fails. Run it after a change to a window. The output holds a person's own words. |
+
+## Environment
+
+- `SCHOOL_OF_VOICE_HOME=<folder>`: data in `<folder>`, logs in `<folder>/logs`, and the
+  history's copy in `<folder>/copy` in place of iCloud Drive. Use it for every test run, so
+  a person's real clips and their iCloud Drive are never touched.
+- `SCHOOL_OF_VOICE_ENGINES=<folder>`: the engines are in `<folder>`, so that a test folder
+  need not install 1.9 GB of its own.
+- `SCHOOL_OF_VOICE_UV=<file>`: the uv binary, when it is not on the PATH or in a usual place.
+- `SCHOOL_OF_VOICE_MUTE=1`: everything is played and said at no volume.
+- `SCHOOL_OF_VOICE_NO_PROMPT=1`: the app does not ask for the microphone at launch, and
+  does not open its window with the setup.
+- `SCHOOL_OF_VOICE_UPDATE_VERSION=<version>` and `SCHOOL_OF_VOICE_UPDATE_DMG=<file>`, read
+  only by a build with `--features update-test`: the check offers that version without
+  asking GitHub, and the install takes that disk image in place of the download.
+- `RUST_LOG=debug`: more in the log.
+
+## Tests
+
+`make check` runs everything that needs no microphone:
+
+- **core**: the schema and its migration, settings, the rules (`policy.rs`), the purge, the
+  resampler (level, alignment, what would fold back), the speech detector, Opus round trips,
+  and the capture service driven step by step with a fake microphone (`capture.rs`:
+  dictation becomes a clip with its details, a call produces none, pauses, long recordings,
+  a failing device). The nightly run with a scripted transcriber and scorer (`nightly.rs`:
+  a language that is not practised, one that is, an unsure transcript, a poor recording, a long dictation, an engine that
+  is gone, a clip that cannot be read), and the report's levels (`report.rs`). No test
+  starts Python or needs the engines.
+- **platform-macos**: reads the real audio system's process list (no microphone is opened)
+  and traces processes back to apps.
+- **app**: the menu's contents and wording for every state, the glyph's geometry, what the
+  report window's list and pages say (`report_model.rs`), when a practice word is over, and
+  the Settings window: what each control changes in the settings, the microphone list, when
+  its rows are built again, and where a row's parts go (`form.rs`).
+
+## A live test without a voice
+
+```bash
+make test-capture
+```
+
+`scripts/test-capture.sh` checks the whole path through the real audio system with nobody
+speaking and nothing heard in the room. Synthetic speech (`say`) goes into a loopback device
+(BlackHole 2ch); a process of the shell (`sox`) holds that device's input the way a
+dictation tool holds a microphone; the capture service, in a folder of its own and set to
+record from the loopback only, records alongside it. The test passes when one clip is kept
+and it is the sentence that was spoken: the same length of speech, the same loudness
+contour, 200 ms of silence kept before it.
+
+Then the same tool stands in for a meeting, twice. The test folder's settings make every
+app a place for meetings and say what the output in use counts as: as headphones the
+meeting has to become a clip, as speakers it must not. The Mac's sound is not touched.
+
+It needs BlackHole and sox (`brew install blackhole-2ch sox`), and a terminal that has
+microphone access and is on the allow list. It refuses to run while the app is running: the
+app would take the test's "tool" for dictation and record the room.
+
+Two things it taught, worth knowing when testing by hand:
+
+- **A program that only plays can count as using the microphone.** Core Audio marks a
+  process as recording when it runs input on a device, and a player that opens a device with
+  both outputs and inputs for both directions (sox does) is marked too. `say` and most apps
+  play through an output-only path and are not.
+- **A tool run from a shell belongs to the app the shell runs in.** `sox` started from
+  Claude Code's shell was a holder of `com.anthropic.claude-code`.
+
+## The nightly run and practice, without a voice
+
+With the engines installed, both can be run on the Mac's own voice through the loopback
+device, in a folder of their own and muted:
+
+- **Practice:** a folder whose settings name the loopback as the input, then
+  `SCHOOL_OF_VOICE_HOME=<folder> SCHOOL_OF_VOICE_ENGINES=<the real engines folder>
+  SCHOOL_OF_VOICE_MUTE=1 school-of-voice practice think`, and `say -a "BlackHole 2ch" think`
+  two and a half seconds later. "think" is clean; "sink" is only close, and the th is named.
+  "directory" is clean; "tirectory", "directly" and "dilectoly" are not.
+- **A word from a file,** with no microphone and no loopback: `say -o sink.wav
+  --data-format=LEI16@16000 sink`, then `school-of-voice score sink.wav think pronunciada`
+  and the same with `openpronounce`. The first says close and names the th; the second
+  says close, names the th and that it heard an s.
+- **The nightly run** works on whatever clips the folder has: `nightly`, then `report`.
+- **Changing the engine:** in a folder that has scored clips, set `"scorer"` in its
+  settings to the other engine and run `nightly` again. Nothing is transcribed, every clip
+  is scored once more, `report` is the other engine's, and a third `nightly` finds nothing
+  to do.
+
+- **Another language:** set `"language"` in the folder's settings (`"de"`), make clips with
+  a voice of that language (`say -v Anna`), and run `nightly`. The German clips are scored
+  and an English one is dropped as "another language (en)"; `report` and `progress` are
+  German's, and `progress en` still has what English had. A word from a file: `school-of-voice
+  score sprechen.wav sprechen de`.
+
+What this taught on 12-07, on the first four real clips:
+
+- **The small Whisper model is not enough.** It heard "Opus" as "operas" and "directory" as
+  "director", and those then scored as weak words. large-v3-turbo heard both.
+- **Full precision beats 8-bit weights on Apple silicon:** 2.4 times real time against 1.4,
+  and a word right that the 8-bit model got wrong.
+- **faster-whisper 1.2.1 cannot decode with PyAV 19** (an argument PyAV dropped), so the
+  sidecar reads the WAV itself and hands over samples.
+- **The engine's main score lets a near twin pass.** "sink" for "think" scored 0.89. Its
+  second question (`contrast`) gave 0.03. The second question is asked of every consonant.
+
+And on 12-12, with the Mac's voices in eight languages, 40 single words each:
+
+- **A language has a scale of its own.** The middle rating of a native voice was 0.92 in
+  English and 0.84 to 0.88 in Spanish, French, German, Italian, Portuguese and Russian; the
+  lowest tenth began at 0.88 in English and at 0.78 to 0.82 in the others. What a fluent
+  voice gets and from where a try is clean are set for each language
+  (`Scoring::fluent_rating`, `Scoring::clean_rating`).
+- **A word judged in the wrong language is judged wrong.** The German voice's "sprechen"
+  was 91 as German and 75 as English, with three English sounds named to work on.
+- **The voice matters for a single word.** The compact Spanish, Italian and Portuguese
+  voices had 6 or 7 words of 40 rejected, each at a p, t or k that begins the word; a
+  better Spanish voice had none, and the same words inside a sentence had one or none.
+  Korean had 16 of 40 rejected the same way, with one voice to try, and is not offered.
+- **A model cache links to its large files.** The cache of the transcriber's library
+  keeps a file of over a gigabyte in a folder of its own beside the models and puts a link
+  in the model's folder. A copy of the model's folder alone has a link to nowhere, and the
+  library then downloads the file again without a word: on a fast line that takes
+  thirteen seconds and looks like a copy that worked. Whether a copy is whole is checked
+  with the network off.
+- **A voice of one language reading another is heard as its own.** German read by the
+  French, Italian, Russian and Korean voices was taken for those languages and dropped. A
+  person's accent is far milder than that, but how strong an accent can be before a clip
+  is taken for the speaker's first language has not been measured.
+
+## Made-up speech, for pictures and demonstrations
+
+A picture of the app shows what was said, so pictures for the README, the info page or a
+demonstration are made of a data folder of made-up speech, never of a person's own:
+
+```sh
+cargo build -p school-of-voice
+scripts/demo-data.py target/demo-home
+SCHOOL_OF_VOICE_HOME="$PWD/target/demo-home" \
+  SCHOOL_OF_VOICE_ENGINES="$HOME/Library/Application Support/School of Voice/engines" make run
+```
+
+`scripts/demo-data.py` has one of the Mac's English voices say three weeks of dictation,
+with a learner's usual slips written into some words ("sink" for "think"), fewer from week
+to week; puts each recording in with `import`; and has the real engines transcribe and
+score all of it with `nightly`. What the windows then show is what the engines made of
+that speech, but for three things it writes by hand, as the app would have written them:
+days of practice and bookmarks for a few words, and a last weekend rated lower than it
+was scored (a voice made by a program is rated the same every day, and a chart of that
+shows nothing). It leaves some clips of today waiting. It needs the engines installed,
+takes some minutes, and empties only a folder it made itself.
+
+The recordings in that folder are of a system voice. Apple's licence for macOS (2F) lets
+the system voices be used while running macOS and for a person's own, non-commercial
+projects, and for nothing else: a picture of the folder can be shown, and its sound, like
+that of the Mac's voice saying a word, is left out of anything published. For a
+demonstration that is heard, `--speaker` has a command say the lines in a voice that may
+be published, a person's own or one whose licence allows it:
+
+```sh
+scripts/demo-data.py target/demo-home --speaker 'my-voice -f {lines} --lines -o {folder}'
+```
+
+The pictures that are published are taken by `scripts/picture.sh`, which opens a copy of
+the app as an app with a place in the Dock, so that the window has the keyboard (a window
+behind others has grey buttons and no glass on its toolbar), and photographs it with
+`screencapture`:
+
+```sh
+make sign
+export SCHOOL_OF_VOICE_HOME="$PWD/target/demo-home"
+export SCHOOL_OF_VOICE_ENGINES="$HOME/Library/Application Support/School of Voice/engines"
+scripts/picture.sh docs/assets/summary.png window 0 --light --height 976
+scripts/picture.sh docs/assets/word.png window 13 --light --height 760
+```
+
+The terminal it is run from needs the permission to record the screen. The pictures of
+the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
+
+## Checking the report by hand
+
+- [ ] **Open School of Voice** in the menu shows the Summary, on the stretch that has come
+      since the window was last opened (the day the same day or the day after, the week up
+      to a week later). The sidebar is Summary and Bookmarks (each with a symbol), then
+      **Words to work on**, twenty at most, the one that comes out right least often first,
+      each with its percentage and a small microphone if it was practised that week, and
+      **Sounds**, and can be dragged wider; under the title are the count of weak words
+      and "scored by" with the engine. Opening the app again from the Finder shows the
+      same window, on the same row.
+- [ ] With a list longer than the window, Summary and Bookmarks stay in sight while the
+      rest scrolls, and the arrow keys go from one part into the other.
+- [ ] The words and sounds of the sidebar stay as they are while the Summary goes to
+      another stretch. The pointer over **Words to work on** or **Sounds** names the seven
+      days they are of.
+- [ ] With clips that wait, the sidebar's foot counts them (**3 clips to score**) with
+      **Score Now** beside it on one line, under a hairline that runs from edge to edge;
+      pressed, the foot names the clip in hand, and both are gone when none waits. A line
+      too long for that (the engines are not installed) has its button under it.
+- [ ] The window cannot be dragged wider than the widest sidebar and its column of text,
+      and the green button does not take the whole screen. Dragged wider or narrower, the
+      page follows and the sidebar keeps its width; a row of a list of words is no wider
+      than 680 points.
+- [ ] **Search** (⌘F): typing puts words and sentences in the sidebar; a sentence whose
+      match is not among its first words is shown from the word before it, after "…", with
+      the whole sentence under the pointer; a word never weak still has a page with its
+      sentences; a sentence's page names the app and the time once, under its title, and
+      plays it with the ones around it; clearing the field brings the list back.
+- [ ] **Back and forward** (⌘[ and ⌘]) go through the pages visited, across
+      searches, and are grey when there is nowhere to go.
+- [ ] **Make Text Bigger and Smaller** (⌘+ and ⌘-, in the View menu; the toolbar has no
+      control for it) change the page and not the sidebar, and are kept after a quit.
+- [ ] The bookmark beside a word's name fills, the word's row in the sidebar gets the
+      mark, and the word is on the **Bookmarks** page under its first letter; a click on it
+      there opens its page. Taken off, the mark goes and the word leaves that page.
+- [ ] After a try that is the best of its word, "best try rated" and its rating appear
+      beside the word under **Say it**, with the speaking figure at the line's end playing
+      it; a lesser try leaves it alone and says what the best is.
+- [ ] A word's page: the sound to work on is heavier and underlined; beside the word,
+      the loudspeaker says it in the Mac's voice and the speaking figure plays it from the clip;
+      under **Say it**, each line ends with the same two, the speaker saying the line and
+      the figure playing the sentence as it was said, and each shows a stop from the
+      moment it is pressed until its sound ends, the Mac's voice at its first use too. All
+      are round buttons of one size, the microphones in the accent colour. No button of
+      the page or of the sidebar's foot is glass.
+- [ ] A try at the word alone (the microphone before it, or ⌘R): the microphone turns to
+      Stop and the other microphones wait, "Listening…" shows under the line, the try ends
+      by itself after the word (or at Stop), "Scoring…" shows, and the verdict opens under
+      the line: the engine's name, a rating, a grade, what a fluent voice gets, the sounds
+      to work on, and the word's sounds with those marked. Under a try that came out weak
+      in a sound the page does not explain: how that sound is made, for two sounds at
+      most. The speaking figure at the left of the result plays the try back. Nothing is
+      recorded as a clip meanwhile.
+- [ ] A try at a sentence: it ends after a second and a half of silence or at Stop, a
+      pause inside the sentence does not end it, and the result opens under the sentence:
+      how the word came out, against how it came out in speech, and the line again with
+      the word heavier and the other weak words underlined. Of a stretch of several
+      sentences only the one around the word is asked for, and the rest is dimmed. The day gets its
+      microphone in the chart; the word's rating and best try do not change.
+      `score-line FILE WORD LINE` does the same on a recording.
+- [ ] With an engine chosen that is not installed, Settings shows a row under it with
+      Install; pressed, the row names the steps beside a spinner and goes away when the
+      engine is there. Without uv the row says so in red and offers Try Again.
+- [ ] With the other engine chosen in Settings while the report is open: a day it has not
+      scored, the Summary while it has no history and a word it has not rated go on
+      showing the first engine's numbers, each with a line that says whose they are; the
+      foot offers Install or to score the clips that wait, and the next practice try
+      carries the other engine's name.
+- [ ] **Summary**, at the top of the sidebar: the chart of speech changes with Day, Week,
+      Month and Year, each ending with the newest day that has a score whatever day of
+      the week or the month it is, and goes to the stretch before and after (the arrows,
+      or **Earlier** and **Later** in the View menu), and **Your words** under it
+      follows: the words said in that stretch, the lowest percentage first, each with its
+      arrow or its ring, a small microphone after the ones practised in it. **Changed
+      Most** puts the furthest moved first,
+      **Show 20 More** lengthens the list. On **Day** the words are the ones that came out
+      weak on that day, and under them are the apps the speech came from and the apps
+      that had the microphone and were not recorded. A row is lit under the pointer; a click
+      anywhere on it opens the word's page from its top, with Summary still chosen in the
+      sidebar, and Back returns to the list where it was left. In dark mode nothing is
+      drawn in black on dark.
+- [ ] A word that was said or practised in the last 30 days opens with **In your speech**
+      under its name: a bar for each day it was said, on a scale from 0% to 100%, and a
+      small microphone under each day it was practised, today's appearing with the first
+      try; with twelve days or fewer each bar has its count over it and its date under
+      it. A try that beats the word's best says so.
+- [ ] A sound's page lists the words with it, each with its percentage; a click on one
+      opens the word's page with the sound still chosen in the sidebar, and Back returns
+      to the sound.
+- [ ] The word out of the clip, a sentence played and a try played back are as loud as
+      the Mac's voice.
+- [ ] ⌘W closes the window, ⌘Q quits, text on the page can be selected and copied.
+- [ ] With VoiceOver every button says what it does.
+
+## Checking Settings by hand
+
+- [ ] **Settings…** in the menu opens the window on General; ⌘, does the same while the
+      report is in front. The toolbar changes panes, and the window takes each pane's
+      height with its top edge where it was.
+- [ ] A switch, a pop-up and the time each keep what they were set to after the window is
+      closed and opened again, and after the app is quit and opened again.
+- [ ] A new time for the nightly run (Scoring): the log says "nightly run scheduled" with it.
+- [ ] A Bluetooth headset put on while the Recording pane shows: the row names the headset,
+      its switch is on, and the line under it says a meeting would be recorded.
+- [ ] The menu bar glyph has the colour of the items beside it in all four forms, over a
+      light wallpaper and over a dark one.
+- [ ] **Show in the Dock**: the icon appears at once and the Settings window stays in
+      front; a click on the icon opens the report; turned off, the icon goes and the
+      Settings window is still in front. After a quit and a launch the Dock is as it was set.
+      In the Dock, About is in the app's menu and not in the menu bar item's; out of it,
+      it is in the item's menu.
+- [ ] **Open at login** turned on: School of Voice is listed in System Settings, General,
+      Login Items & Extensions, and after logging out and in the menu bar item is there
+      with no window. Turned off there, the switch is off the next time Settings comes to
+      the front.
+- [ ] **Show Pause in the menu** turned off: the three pauses are gone from the menu the
+      next time it opens. Turned off during a pause, the menu still has **Resume**.
+- [ ] **Show in Finder** on Storage opens the folder of the clips.
+- [ ] **Check Now** on General opens the School of Voice window, which says what came of
+      it. The menu bar item's menu has no entry for it; with the app in the Dock, the
+      app's own menu has **Check for Updates…**.
+- [ ] **Keep a copy in iCloud Drive**: macOS may ask once for iCloud Drive; then
+      `School of Voice/history.json` is there in the Finder. Refused, the row says in red
+      where to allow it. **Clear…** asks first, and with a copy kept removes the file too.
+- [ ] With VoiceOver each control reads its row's title, and the row's grey line as help.
+
+## Checking capture by hand
+
+What the tests cannot cover is the real microphone and real dictation. With a signed build
+(`make run`), or `capture` in a terminal:
+
+- [ ] Pressing Dictate in an allow-listed app starts a clip; stopping dictation ends it.
+      `clips` shows it; `export` plays back what was said, without the silence around it.
+- [ ] A Zoom or FaceTime call produces no clips; the menu says "Not recording while … is in
+      use" and the glyph is the ring with a slash in it.
+- [ ] With **Record my side of meetings** on (Settings, Recording) and a Bluetooth headset
+      on, a meeting in a browser is recorded: the menu says "Recording your side of a
+      meeting in …", and the clip has one voice in it.
+- [ ] Taking the headset off in the meeting ends the recording; the menu says "Not
+      recording in … while the sound is on speakers". Putting it back on starts the next.
+- [ ] Headphones in the Mac's own jack are not known by themselves: **Treat “…” as
+      headphones** is off until it is turned on, stays on when they are plugged in again,
+      and does not turn on for the Mac's speakers.
+- [ ] A FaceTime call is not recorded with meetings on and the headset on.
+- [ ] In a meeting that is being recorded, bringing Telegram (or another call app) to the
+      front does not end the recording. Dictating into Telegram is not recorded ("Not
+      recording while Telegram is in use"), and going to Notes with the dictation tool
+      still listening starts a recording there without the tool being started again.
+- [ ] Each clip row has its file, start, length and bundle ID.
+- [ ] `purge` deletes a clip file dated more than the retention back (`touch -t`).
+- [ ] CPU time does not grow while the microphone is unused (`ps -o time -p <pid>`).
+- [ ] The microphone question names School of Voice, and no Python process runs.
+
+`mic` is the first thing to run when a tool is not picked up: it shows the process that
+holds the microphone for that tool, which is the ID the lists need. The system's dictation
+runs in a process of its own that has changed between macOS versions; the defaults in
+`policy.rs` are to be checked against what `mic` shows.
+
+## Layout
+
+See [ARCHITECTURE.md](ARCHITECTURE.md), "The parts".

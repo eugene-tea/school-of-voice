@@ -1,0 +1,1424 @@
+//! The history: what stays of a person's words after their week, and what it says.
+//!
+//! Everything else about a day's speech goes with the retention, a week unless a person
+//! chose otherwise. Getting better at a word takes longer than that, so three things are
+//! kept until the person clears them, as numbers only (no audio, no sentence, no app, no
+//! time of day):
+//!
+//! - **a word on a day** (`word_days`): how often it was said in that day's speech and how
+//!   often it came out weak, and how its practice went (the tries, their average rating,
+//!   the best, the last). Only for words that gave trouble or were practised; a word that
+//!   never did either is never listed. Only while the person keeps a history.
+//! - **a day's speech** (`day_totals`): the words that counted and how many of them a
+//!   listener would accept. It names no word.
+//! - the averages by sound, which the report keeps (`progress_stats`).
+//!
+//! A person can also **bookmark** a word. A bookmarked word is theirs to list and to take
+//! off the list, and is followed from then on whether or not it gives trouble.
+//!
+//! Two measures are kept and never mixed. **Speech** is what the nightly run found: weak 2
+//! of 5 times. **Practice** is the engine's rating of a try, on its raters' scale.
+//!
+//! Speech is the measure of a word. From the rows comes where a person stands
+//! ([`Standing`]): each word with its days and how often it came out right, and the days
+//! as points for a chart. Practice stays beside it as the days a word was practised on,
+//! where the person put their attention, and is never turned into a judgement of the
+//! word: a word said well for the microphone is not yet a word said well.
+//!
+//! Each engine has its own history: their ratings are on different scales. So has each
+//! language: a word of one is not a word of another. [`load`] shows the history of the
+//! language practised by the chosen engine, or while it has none by another, under that
+//! engine's name.
+//!
+//! A copy of the history can be kept as one file in a folder that something else keeps
+//! safe (iCloud Drive on a Mac): [`sync`] takes in what the file has and the database has
+//! not, and writes the file again. The app makes no connection for it.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use chrono::NaiveDate;
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use crate::db::WordRow;
+use crate::{Db, IoContext, Language, Result, Scoring, Settings, UnixMillis, report};
+
+/// The file a copy of the history is kept in.
+pub const COPY_FILE: &str = "history.json";
+const COPY_FORMAT: u32 = 2;
+
+/// A word on a day, by one engine, in one language.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WordDay {
+    pub date: String,
+    #[serde(flatten)]
+    pub scoring: Scoring,
+    pub word: String,
+    /// In the day's speech: times said and counted, and times weak.
+    pub said: u32,
+    pub weak: u32,
+    /// In the day's practice.
+    pub tries: u32,
+    pub rating_sum: f64,
+    pub best: Option<f64>,
+    pub last: Option<f64>,
+}
+
+impl WordDay {
+    /// The day's speech of the word: the share of the times it was said that it came out
+    /// right. A verdict counted, where the practice's is a rating.
+    pub fn right(&self) -> Option<f64> {
+        right(self.said, self.weak)
+    }
+
+}
+
+/// A day's speech: the words that counted, and how many a listener would accept.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DayTotal {
+    pub date: String,
+    #[serde(flatten)]
+    pub scoring: Scoring,
+    pub words: u32,
+    pub accepted: u32,
+    /// How the day's speech was said: the sum over its clips of rating times words, and
+    /// those words. Both are 0 for a day none of whose clips an engine rated.
+    pub rating_sum: f64,
+    pub rated: u32,
+}
+
+impl DayTotal {
+    /// The day's rating: every stretch of speech weighed by its words.
+    pub fn score(&self) -> Option<f64> {
+        (self.rated > 0).then(|| self.rating_sum / f64::from(self.rated))
+    }
+}
+
+/// What the history has of one word.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WordStanding {
+    pub word: String,
+    /// Every day kept of the word, the oldest first.
+    pub days: Vec<WordDay>,
+    /// Speech, over every day kept: the times said and counted, and the times weak.
+    pub said: u32,
+    pub weak: u32,
+    /// Practice: on how many days, and the last of them. Where the person put their
+    /// attention; it says nothing of how the word is said.
+    pub practised_days: u32,
+    pub last_practised: Option<String>,
+}
+
+impl WordStanding {
+    /// Speech on the days from `since` on: the times said and the times weak.
+    pub fn spoken_since(&self, since: &str) -> (u32, u32) {
+        self.days.iter().filter(|day| day.date.as_str() >= since).fold((0, 0), |(said, weak), day| (said + day.said, weak + day.weak))
+    }
+}
+
+/// The share of `said` times that were not among the `weak`: how often a word came out
+/// right. `None` for a word not said.
+pub fn right(said: u32, weak: u32) -> Option<f64> {
+    (said > 0).then(|| f64::from(said - weak.min(said)) / f64::from(said))
+}
+
+/// One calendar day.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DayPoint {
+    pub date: String,
+    /// Speech: the words that counted and how many were accepted, when the day was scored.
+    pub spoken: Option<(u32, u32)>,
+    /// Speech: the day's rating, as the sum of rating times words and those words.
+    pub score_sum: f64,
+    pub score_words: u32,
+}
+
+impl DayPoint {
+    /// How the day's speech was said, on the scale of a practice try.
+    pub fn score(&self) -> Option<f64> {
+        (self.score_words > 0).then(|| self.score_sum / f64::from(self.score_words))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Standing {
+    #[serde(flatten)]
+    pub scoring: Scoring,
+    pub today: String,
+    /// Every day from the first one kept to today, the oldest first. Empty with no history.
+    pub days: Vec<DayPoint>,
+    /// By word.
+    pub words: Vec<WordStanding>,
+    /// The words the person bookmarked, by word.
+    pub bookmarks: Vec<String>,
+}
+
+impl Standing {
+    pub fn today(&self) -> Option<&DayPoint> {
+        self.days.last()
+    }
+
+    pub fn word(&self, word: &str) -> Option<&WordStanding> {
+        self.words.binary_search_by(|standing| standing.word.as_str().cmp(word)).ok().map(|index| &self.words[index])
+    }
+}
+
+/// The order a list of words is put in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WordOrder {
+    /// By the word, as a dictionary has them.
+    #[default]
+    Alphabet,
+    /// By how often the word came out right in speech, the least often first.
+    Lowest,
+    /// The same, the most often first.
+    Highest,
+}
+
+impl WordOrder {
+    pub const ALL: [WordOrder; 3] = [WordOrder::Alphabet, WordOrder::Lowest, WordOrder::Highest];
+}
+
+/// A bookmarked word and how it comes out in speech.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Marked {
+    pub word: String,
+    /// Over every day kept: the times said and counted, and the times weak. Both 0 for a
+    /// word the history has nothing of.
+    pub said: u32,
+    pub weak: u32,
+}
+
+impl Marked {
+    pub fn right(&self) -> Option<f64> {
+        right(self.said, self.weak)
+    }
+}
+
+/// The bookmarked words in `order`. A word not said in what is kept has nothing to be
+/// placed by: it comes after the others, by the word.
+pub fn marked(standing: &Standing, order: WordOrder) -> Vec<Marked> {
+    let mut words: Vec<Marked> = standing
+        .bookmarks
+        .iter()
+        .map(|word| {
+            let known = standing.word(word);
+            Marked { word: word.clone(), said: known.map_or(0, |known| known.said), weak: known.map_or(0, |known| known.weak) }
+        })
+        .collect();
+    let by_word = |a: &Marked, b: &Marked| a.word.to_lowercase().cmp(&b.word.to_lowercase());
+    match order {
+        WordOrder::Alphabet => words.sort_by(by_word),
+        WordOrder::Lowest | WordOrder::Highest => words.sort_by(|a, b| match (a.right(), b.right()) {
+            (Some(x), Some(y)) if order == WordOrder::Lowest => x.total_cmp(&y).then_with(|| by_word(a, b)),
+            (Some(x), Some(y)) => y.total_cmp(&x).then_with(|| by_word(a, b)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => by_word(a, b),
+        }),
+    }
+    words
+}
+
+fn day(date: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()
+}
+
+fn stand(days: Vec<WordDay>) -> WordStanding {
+    let practised: Vec<&WordDay> = days.iter().filter(|day| day.tries > 0).collect();
+    WordStanding {
+        word: days.first().map(|day| day.word.clone()).unwrap_or_default(),
+        said: days.iter().map(|day| day.said).sum(),
+        weak: days.iter().map(|day| day.weak).sum(),
+        practised_days: practised.len() as u32,
+        last_practised: practised.last().map(|day| day.date.clone()),
+        days,
+    }
+}
+
+/// The days, from the first one kept to `today` with none left out: a day with nothing in
+/// it is a gap in a chart.
+fn day_points(rows: &[WordDay], totals: &[DayTotal], today: &str) -> Vec<DayPoint> {
+    let spoken: BTreeMap<&str, &DayTotal> = totals.iter().map(|total| (total.date.as_str(), total)).collect();
+    let first = rows.iter().map(|row| row.date.as_str()).chain(spoken.keys().copied()).min().and_then(day);
+    let (Some(first), Some(last)) = (first, day(today)) else { return Vec::new() };
+    first
+        .iter_days()
+        .take_while(|at| *at <= last)
+        .map(|at| {
+            let date = at.format("%Y-%m-%d").to_string();
+            let said = spoken.get(date.as_str());
+            DayPoint {
+                spoken: said.filter(|total| total.words > 0).map(|total| (total.words, total.accepted)),
+                score_sum: said.map_or(0.0, |total| total.rating_sum),
+                score_words: said.map_or(0, |total| total.rated),
+                date,
+            }
+        })
+        .collect()
+}
+
+/// Where a person stands, from the rows of one engine in one language.
+pub fn standing(by: Scoring, rows: &[WordDay], totals: &[DayTotal], today: &str) -> Standing {
+    let mut by_word: BTreeMap<&str, Vec<WordDay>> = BTreeMap::new();
+    for row in rows {
+        by_word.entry(row.word.as_str()).or_default().push(row.clone());
+    }
+    let words: Vec<WordStanding> = by_word
+        .into_values()
+        .map(|mut days| {
+            days.sort_by(|a, b| a.date.cmp(&b.date));
+            stand(days)
+        })
+        .collect();
+    Standing {
+        scoring: by,
+        today: today.to_owned(),
+        days: day_points(rows, totals, today),
+        words,
+        bookmarks: Vec::new(),
+    }
+}
+
+/// Where a person stands in the language they practise, from what is kept: with the engine
+/// chosen when it has a history, else with another that has (the standing names its
+/// engine), else with the one chosen and nothing to show. An engine that was chosen a
+/// moment ago has no history yet, and the one the person has is not to seem lost.
+pub fn load(db: &Db, settings: &Settings, today: &str) -> Result<Standing> {
+    let chosen = load_by(db, settings, today, settings.scoring())?;
+    if !chosen.days.is_empty() {
+        return Ok(chosen);
+    }
+    for by in settings.scoring().first().skip(1) {
+        let other = load_by(db, settings, today, by)?;
+        if !other.days.is_empty() {
+            return Ok(other);
+        }
+    }
+    Ok(chosen)
+}
+
+/// Where a person stands by `by`'s numbers alone. The words they asked to have left out
+/// are left out here too.
+pub fn load_by(db: &Db, settings: &Settings, today: &str, by: Scoring) -> Result<Standing> {
+    let mut rows = word_days(db, by)?;
+    rows.retain(|row| !settings.ignores(&row.word));
+    let totals = day_totals(db, by)?;
+    let mut standing = standing(by, &rows, &totals, today);
+    standing.bookmarks = bookmarks(db, by.language)?;
+    Ok(standing)
+}
+
+/// The words of a language that are bookmarked, by word.
+pub fn bookmarks(db: &Db, language: Language) -> Result<Vec<String>> {
+    let mut stmt = db.conn().prepare("SELECT word FROM bookmarks WHERE language = ?1 AND marked = 1 ORDER BY word")?;
+    let rows = stmt.query_map([language.id()], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Puts a bookmark on a word of a language, or takes it off.
+pub fn set_bookmark(db: &Db, language: Language, word: &str, marked: bool, now: UnixMillis) -> Result<()> {
+    db.conn().execute(
+        "INSERT INTO bookmarks (language, word, marked, changed_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (language, word) DO UPDATE SET marked = excluded.marked, changed_at = excluded.changed_at",
+        params![language.id(), word, marked, now],
+    )?;
+    Ok(())
+}
+
+/// Where a person stands as JSON: the whole model, for a UI that is not this program.
+pub fn to_json(standing: &Standing) -> Result<String> {
+    Ok(serde_json::to_string_pretty(standing)?)
+}
+
+/// The rows kept of one engine in one language, by word and day.
+pub fn word_days(db: &Db, by: Scoring) -> Result<Vec<WordDay>> {
+    let mut stmt = db.conn().prepare(
+        "SELECT date, word, said, weak, tries, rating_sum, best, last FROM word_days
+         WHERE language = ?1 AND engine = ?2 ORDER BY word, date",
+    )?;
+    let rows = stmt.query_map([by.language.id(), by.engine()], |row| {
+        Ok(WordDay {
+            date: row.get(0)?,
+            scoring: by,
+            word: row.get(1)?,
+            said: row.get(2)?,
+            weak: row.get(3)?,
+            tries: row.get(4)?,
+            rating_sum: row.get(5)?,
+            best: row.get(6)?,
+            last: row.get(7)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub fn day_totals(db: &Db, by: Scoring) -> Result<Vec<DayTotal>> {
+    let mut stmt = db.conn().prepare(
+        "SELECT date, words, accepted, rating_sum, rated FROM day_totals
+         WHERE language = ?1 AND engine = ?2 ORDER BY date",
+    )?;
+    let rows = stmt.query_map([by.language.id(), by.engine()], |row| {
+        Ok(DayTotal {
+            date: row.get(0)?,
+            scoring: by,
+            words: row.get(1)?,
+            accepted: row.get(2)?,
+            rating_sum: row.get(3)?,
+            rated: row.get(4)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Keeps what a day's speech came to: its two counts, and, when a history of words is
+/// kept, each word that was weak that day, has a history already or is bookmarked, as
+/// `(word, said, weak)`. Doing it again for the same day replaces what the day's speech had.
+pub fn record_speech(
+    db: &mut Db,
+    date: &str,
+    by: Scoring,
+    words: &[(String, u32, u32)],
+    counted: u32,
+    accepted: u32,
+    keep_words: bool,
+) -> Result<()> {
+    let (language, engine) = (by.language.id(), by.engine());
+    let tx = db.conn_mut().transaction()?;
+    tx.execute(
+        "INSERT INTO day_totals (date, language, engine, words, accepted) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (date, language, engine) DO UPDATE SET words = excluded.words, accepted = excluded.accepted",
+        params![date, language, engine, counted, accepted],
+    )?;
+    if keep_words {
+        tx.execute(
+            "DELETE FROM word_days WHERE date = ?1 AND language = ?2 AND engine = ?3 AND tries = 0",
+            params![date, language, engine],
+        )?;
+        tx.execute(
+            "UPDATE word_days SET said = 0, weak = 0 WHERE date = ?1 AND language = ?2 AND engine = ?3",
+            params![date, language, engine],
+        )?;
+        let mut insert = tx.prepare(
+            "INSERT INTO word_days (date, language, engine, word, said, weak)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6
+              WHERE ?6 > 0 OR EXISTS (SELECT 1 FROM word_days WHERE language = ?2 AND engine = ?3 AND word = ?4)
+                 OR EXISTS (SELECT 1 FROM bookmarks WHERE language = ?2 AND word = ?4 AND marked = 1)
+             ON CONFLICT (date, language, engine, word) DO UPDATE SET said = excluded.said, weak = excluded.weak",
+        )?;
+        for (word, said, weak) in words {
+            insert.execute(params![date, language, engine, word, said, weak])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Keeps a day's speech from the words scored on it.
+pub fn record_day(db: &mut Db, date: &str, by: Scoring, settings: &Settings) -> Result<()> {
+    let rows = db.scored_words(by, date, date)?;
+    record_words(db, date, by, &rows, settings)
+}
+
+/// Keeps a day's speech from the words an engine scored, already read: those of `date`
+/// among `rows` are counted the way the report counts them.
+pub(crate) fn record_words(db: &mut Db, date: &str, by: Scoring, rows: &[WordRow], settings: &Settings) -> Result<()> {
+    // A day from before the history was cleared is not kept again, whoever scores it now.
+    if cleared_on(db)?.is_some_and(|cleared| date < cleared.as_str()) {
+        return Ok(());
+    }
+    let tally = report::tally(rows, date, by.language, settings);
+    record_speech(db, date, by, &tally.words, tally.counted, tally.accepted, settings.keep_history)?;
+    record_rating(db, date, by)?;
+    if settings.keep_history {
+        take_in_kept_days(db, by, settings)?;
+    }
+    Ok(())
+}
+
+/// The words the history follows, in `by`'s language: those it has a day of from `by`'s
+/// engine, and the bookmarked ones.
+fn words_followed(db: &Db, by: Scoring) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = db.conn().prepare(
+        "SELECT word FROM word_days WHERE language = ?1 AND engine = ?2
+         UNION SELECT word FROM bookmarks WHERE language = ?1 AND marked = 1",
+    )?;
+    let rows = stmt.query_map([by.language.id(), by.engine()], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Gives each word the history follows the days it was said on, among those the history
+/// has taken in and whose recordings are still kept: a word that came out right six times
+/// and then weak once came out right six times of seven that week, and not none of one.
+/// The same goes for a word that is followed since it was practised, bookmarked or brought
+/// by a copy. Only a day the word has no speech on is written: what a day's row holds was
+/// counted when more of the day was kept, since a day's clips go a few at a time.
+fn take_in_kept_days(db: &mut Db, by: Scoring, settings: &Settings) -> Result<()> {
+    let words = words_followed(db, by)?;
+    if words.is_empty() {
+        return Ok(());
+    }
+    let cleared = cleared_on(db)?;
+    let mut days = Vec::new();
+    for day in db.scored_dates(by)? {
+        let known: Option<i64> = db
+            .conn()
+            .query_row(
+                "SELECT 1 FROM day_totals WHERE date = ?1 AND language = ?2 AND engine = ?3",
+                params![day, by.language.id(), by.engine()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        // A day not taken in yet is taken whole when its turn comes, these words with it.
+        if known.is_some() && cleared.as_deref().is_none_or(|cleared| day.as_str() >= cleared) {
+            days.push(day);
+        }
+    }
+    let (Some(first), Some(last)) = (days.iter().min().cloned(), days.iter().max().cloned()) else { return Ok(()) };
+    let rows = db.scored_words(by, &first, &last)?;
+    let tx = db.conn_mut().transaction()?;
+    {
+        let mut insert = tx.prepare(
+            "INSERT INTO word_days (date, language, engine, word, said, weak) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (date, language, engine, word) DO UPDATE SET said = excluded.said, weak = excluded.weak
+             WHERE word_days.said = 0",
+        )?;
+        for day in &days {
+            let tally = report::tally(&rows, day, by.language, settings);
+            for (word, said, weak) in tally.words.iter().filter(|(word, _, _)| words.contains(word)) {
+                insert.execute(params![day, by.language.id(), by.engine(), word, said, weak])?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Keeps how a day's speech was said: the ratings of its clips, added up. It is the one
+/// number of a day meant to be looked at years later, so a day's rating is never replaced
+/// by one made of fewer words (the day's clips go a few at a time once they are a week old).
+pub fn record_rating(db: &Db, date: &str, by: Scoring) -> Result<()> {
+    let (language, engine) = (by.language.id(), by.engine());
+    let (sum, words): (f64, u32) = db.conn().query_row(
+        "SELECT COALESCE(SUM(r.rating_sum), 0.0), COALESCE(SUM(r.words), 0) FROM clip_ratings r
+           JOIN clips c ON c.id = r.clip_id WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3",
+        params![date, language, engine],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if words > 0 {
+        db.conn().execute(
+            "INSERT INTO day_totals (date, language, engine, words, accepted, rating_sum, rated) VALUES (?1, ?2, ?3, 0, 0, ?4, ?5)
+             ON CONFLICT (date, language, engine) DO UPDATE SET rating_sum = excluded.rating_sum, rated = excluded.rated
+             WHERE excluded.rated >= rated",
+            params![date, language, engine, sum, words],
+        )?;
+    }
+    Ok(())
+}
+
+/// An hour of a day's speech: the hour on the clock (0 to 23) and its rating, as the sum
+/// of rating times words and those words.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct HourPoint {
+    pub hour: u32,
+    pub score_sum: f64,
+    pub score_words: u32,
+}
+
+/// A day's speech by the hour, from the clips of the day that are still kept: the hours
+/// go with the recordings, and only the day's own rating stays.
+pub fn hours(db: &Db, by: Scoring, date: &str) -> Result<Vec<HourPoint>> {
+    let mut stmt = db.conn().prepare(
+        "SELECT c.started_at, r.rating_sum, r.words FROM clip_ratings r JOIN clips c ON c.id = r.clip_id
+          WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND r.words > 0",
+    )?;
+    let clips = stmt.query_map(params![date, by.language.id(), by.engine()], |row| Ok((row.get::<_, UnixMillis>(0)?, row.get::<_, f64>(1)?, row.get::<_, u32>(2)?)))?;
+    let mut by_hour: BTreeMap<u32, (f64, u32)> = BTreeMap::new();
+    for clip in clips {
+        let (started_at, sum, words) = clip?;
+        let hour = by_hour.entry(chrono::Timelike::hour(&crate::paths::local_time(started_at))).or_default();
+        hour.0 += sum;
+        hour.1 += words;
+    }
+    Ok(by_hour.into_iter().map(|(hour, (score_sum, score_words))| HourPoint { hour, score_sum, score_words }).collect())
+}
+
+/// Brings the history up to date with what is scored, for each engine in each language.
+/// Every scored day that has no totals yet is kept, the oldest first: the days scored
+/// before there was a history. Then each word the history follows gets the kept days it
+/// was said on, which a word practised, bookmarked or brought by a copy since the last
+/// scoring does not have yet. Gives how many days it took in.
+pub fn catch_up(db: &mut Db, settings: &Settings) -> Result<usize> {
+    let mut taken = 0;
+    // What was scored up to the day the history was cleared is what was cleared: its
+    // recordings are still kept for their week, and it is not history again for that.
+    let cleared = cleared_on(db)?;
+    for by in Language::ALL.into_iter().flat_map(Scoring::all) {
+        let mut dates = db.scored_dates(by)?;
+        dates.reverse();
+        dates.retain(|date| cleared.as_deref().is_none_or(|cleared| date.as_str() > cleared));
+        for date in dates {
+            let known: Option<i64> = db
+                .conn()
+                .query_row(
+                    "SELECT 1 FROM day_totals WHERE date = ?1 AND language = ?2 AND engine = ?3",
+                    params![date, by.language.id(), by.engine()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if known.is_none() {
+                record_day(db, &date, by, settings)?;
+                taken += 1;
+            }
+        }
+        if settings.keep_history {
+            take_in_kept_days(db, by, settings)?;
+        }
+    }
+    Ok(taken)
+}
+
+/// Adds a practice try to its day, and gives the best try of the word before this one.
+pub fn record_try(db: &Db, date: &str, by: Scoring, word: &str, rating: f64) -> Result<Option<f64>> {
+    let (language, engine) = (by.language.id(), by.engine());
+    let best: Option<f64> = db.conn().query_row(
+        "SELECT MAX(best) FROM word_days WHERE language = ?1 AND engine = ?2 AND word = ?3",
+        params![language, engine, word],
+        |row| row.get(0),
+    )?;
+    db.conn().execute(
+        "INSERT INTO word_days (date, language, engine, word, tries, rating_sum, best, last) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5, ?5)
+         ON CONFLICT (date, language, engine, word) DO UPDATE SET tries = tries + 1, rating_sum = rating_sum + ?5,
+             best = MAX(COALESCE(best, ?5), ?5), last = ?5",
+        params![date, language, engine, word, rating],
+    )?;
+    Ok(best)
+}
+
+/// Notes that a word was practised on a day without a rating of its own: said in a line of
+/// the person's speech, where the engine rates the line and gives the word a verdict. The
+/// day counts as one the word was practised on; the ratings of its tries stay as they are.
+pub fn note_practice(db: &Db, date: &str, by: Scoring, word: &str) -> Result<()> {
+    db.conn().execute(
+        "INSERT INTO word_days (date, language, engine, word, tries, rating_sum) VALUES (?1, ?2, ?3, ?4, 1, 0.0)
+         ON CONFLICT (date, language, engine, word) DO UPDATE SET tries = tries + 1",
+        params![date, by.language.id(), by.engine(), word],
+    )?;
+    Ok(())
+}
+
+/// The languages that have a history, in the order of the list: what a person has, in
+/// whichever language they practise now.
+pub fn languages(db: &Db) -> Result<Vec<Language>> {
+    let mut stmt = db.conn().prepare("SELECT language FROM day_totals UNION SELECT language FROM word_days")?;
+    let kept: Vec<String> = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(Language::ALL.into_iter().filter(|language| kept.iter().any(|code| code == language.id())).collect())
+}
+
+/// Forgets the history: every word's days, the days' counts and the averages by sound.
+/// Gives how many rows went. The bookmarks stay: a person put each one there, and takes
+/// each one off.
+pub fn clear(db: &mut Db, today: &str) -> Result<usize> {
+    let tx = db.conn_mut().transaction()?;
+    let mut gone = tx.execute("DELETE FROM word_days", [])?;
+    gone += tx.execute("DELETE FROM day_totals", [])?;
+    gone += tx.execute("DELETE FROM progress_stats", [])?;
+    // Kept with the clearing: what was cleared would else come back from the recordings
+    // still kept ([`catch_up`]) and from a copy written before ([`merge`]).
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![CLEARED_KEY, today],
+    )?;
+    tx.commit()?;
+    Ok(gone)
+}
+
+/// Under this key, beside the settings, is the day the history was last cleared.
+const CLEARED_KEY: &str = "history_cleared";
+
+/// The day the history was last cleared, if it ever was. Nothing of that day or of the
+/// days before it comes back into the history: not from the recordings still kept, and
+/// not from a copy.
+pub fn cleared_on(db: &Db) -> Result<Option<String>> {
+    Ok(db.conn().query_row("SELECT value FROM settings WHERE key = ?1", [CLEARED_KEY], |row| row.get(0)).optional()?)
+}
+
+/// A word's day as the copy writes it: `[date, engine, word, said, weak, tries, rating_sum,
+/// best, last]`.
+pub type CopiedWordDay = (String, String, String, u32, u32, u32, f64, Option<f64>, Option<f64>);
+
+/// The history as one value: what the copy holds, a part for each language. Rows are
+/// lists, in the order of the structs' fields, to keep a year of them small.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Copy {
+    pub format: u32,
+    pub written_at: UnixMillis,
+    /// By the language's code.
+    #[serde(default)]
+    pub languages: BTreeMap<String, CopiedLanguage>,
+}
+
+/// What the copy holds of one language.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CopiedLanguage {
+    pub word_days: Vec<CopiedWordDay>,
+    /// `[date, engine, words, accepted]`
+    pub day_totals: Vec<(String, String, u32, u32)>,
+    /// `[date, engine, sound, average, count]`
+    pub sounds: Vec<(String, String, String, f64, i64)>,
+    /// `[word, marked, changed_at]`: a bookmark, or one taken off and when.
+    pub bookmarks: Vec<(String, bool, UnixMillis)>,
+    /// `[date, engine, rating_sum, rated]`: how a day's speech was said.
+    pub day_ratings: Vec<(String, String, f64, u32)>,
+}
+
+impl Copy {
+    /// Reads a copy as a file holds it. One of format 1 has the rows of a single language,
+    /// English, where a later one has its languages.
+    pub fn from_json(bytes: &[u8]) -> Result<Copy> {
+        let mut value: serde_json::Value = serde_json::from_slice(bytes)?;
+        if value["format"] == 1 {
+            let english: serde_json::Map<String, serde_json::Value> = ["word_days", "day_totals", "sounds", "bookmarks", "day_ratings"]
+                .into_iter()
+                .filter_map(|rows| Some((rows.to_owned(), value.get_mut(rows)?.take())))
+                .collect();
+            value["languages"] = serde_json::json!({ Language::English.id(): english });
+        }
+        Ok(serde_json::from_value(value)?)
+    }
+}
+
+pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
+    // Every row as it is kept, whatever its language or engine: a copy written by this
+    // build must not lose what a newer one put into the database.
+    let mut copy = Copy { format: COPY_FORMAT, written_at: now, languages: BTreeMap::new() };
+    let conn = db.conn();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT language, date, engine, word, said, weak, tries, rating_sum, best, last FROM word_days
+              ORDER BY language, engine, word, date",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let day = (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?);
+            copy.languages.entry(row.get(0)?).or_default().word_days.push(day);
+        }
+    }
+    {
+        let mut stmt = conn
+            .prepare("SELECT language, date, engine, words, accepted, rating_sum, rated FROM day_totals ORDER BY language, engine, date")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let (date, engine, rated): (String, String, u32) = (row.get(1)?, row.get(2)?, row.get(6)?);
+            let language = copy.languages.entry(row.get(0)?).or_default();
+            if rated > 0 {
+                language.day_ratings.push((date.clone(), engine.clone(), row.get(5)?, rated));
+            }
+            language.day_totals.push((date, engine, row.get(3)?, row.get(4)?));
+        }
+    }
+    {
+        let mut stmt = conn.prepare(
+            "SELECT language, date, engine, key, avg_score, count FROM progress_stats WHERE kind = 'sound'
+              ORDER BY language, date, engine, key",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let sound = (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?);
+            copy.languages.entry(row.get(0)?).or_default().sounds.push(sound);
+        }
+    }
+    {
+        let mut stmt = conn.prepare("SELECT language, word, marked, changed_at FROM bookmarks ORDER BY language, word")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let bookmark = (row.get(1)?, row.get(2)?, row.get(3)?);
+            copy.languages.entry(row.get(0)?).or_default().bookmarks.push(bookmark);
+        }
+    }
+    Ok(copy)
+}
+
+/// Takes in what `copy` has and the database has not. Where both have the same word on
+/// the same day, the row with more behind it stays (more times said and tried): two Macs
+/// that both heard a day cannot be added up, since neither knows what the other counted.
+/// A bookmark is as it was last changed, on whichever side. A language or an engine this
+/// build does not know is passed over. Gives how many rows were taken.
+pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
+    if copy.format > COPY_FORMAT {
+        return Err(crate::Error::Invalid(format!(
+            "the copy of the history is format {}, newer than this build knows ({COPY_FORMAT})",
+            copy.format
+        )));
+    }
+    // A copy written before the history was cleared, or by another Mac that still has
+    // those days, does not bring them back to this one.
+    let cleared = cleared_on(db)?;
+    let tx = db.conn_mut().transaction()?;
+    let mut taken = 0;
+    {
+        let mut word = tx.prepare(
+            "INSERT INTO word_days (date, language, engine, word, said, weak, tries, rating_sum, best, last)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT (date, language, engine, word) DO UPDATE SET said = excluded.said, weak = excluded.weak,
+                 tries = excluded.tries, rating_sum = excluded.rating_sum, best = excluded.best, last = excluded.last
+             WHERE excluded.said + excluded.tries > said + tries",
+        )?;
+        let mut total = tx.prepare(
+            "INSERT INTO day_totals (date, language, engine, words, accepted) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (date, language, engine) DO UPDATE SET words = excluded.words, accepted = excluded.accepted
+             WHERE excluded.words > words",
+        )?;
+        let mut rating = tx.prepare(
+            "INSERT INTO day_totals (date, language, engine, words, accepted, rating_sum, rated) VALUES (?1, ?2, ?3, 0, 0, ?4, ?5)
+             ON CONFLICT (date, language, engine) DO UPDATE SET rating_sum = excluded.rating_sum, rated = excluded.rated
+             WHERE excluded.rated > rated",
+        )?;
+        let mut sound = tx.prepare(
+            "INSERT INTO progress_stats (date, kind, key, language, engine, avg_score, count) VALUES (?1, 'sound', ?4, ?2, ?3, ?5, ?6)
+             ON CONFLICT (date, kind, key, language, engine) DO UPDATE SET avg_score = excluded.avg_score, count = excluded.count
+             WHERE excluded.count > count",
+        )?;
+        let mut bookmark = tx.prepare(
+            "INSERT INTO bookmarks (language, word, marked, changed_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (language, word) DO UPDATE SET marked = excluded.marked, changed_at = excluded.changed_at
+             WHERE excluded.changed_at > changed_at",
+        )?;
+        for (language, rows) in &copy.languages {
+            if Language::from_id(language).is_none() {
+                continue;
+            }
+            let known = |date: &str, engine: &str| {
+                day(date).is_some() && Scoring::from_ids(language, engine).is_some() && cleared.as_deref().is_none_or(|cleared| date > cleared)
+            };
+            for (date, engine, name, said, weak, tries, rating_sum, best, last) in &rows.word_days {
+                // A row with nothing behind it, or with a date that is none, is not history.
+                if said + tries > 0 && known(date, engine) {
+                    taken += word.execute(params![date, language, engine, name, said, (*weak).min(*said), tries, rating_sum, best, last])?;
+                }
+            }
+            for (date, engine, words, accepted) in &rows.day_totals {
+                if known(date, engine) {
+                    taken += total.execute(params![date, language, engine, words, (*accepted).min(*words)])?;
+                }
+            }
+            for (date, engine, sum, rated) in &rows.day_ratings {
+                let whole = sum.is_finite() && *sum >= 0.0 && *sum <= f64::from(*rated) && *rated > 0;
+                if whole && known(date, engine) {
+                    taken += rating.execute(params![date, language, engine, sum, rated])?;
+                }
+            }
+            for (date, engine, key, average, count) in &rows.sounds {
+                if known(date, engine) {
+                    taken += sound.execute(params![date, language, engine, key, average, count])?;
+                }
+            }
+            for (name, marked, changed_at) in &rows.bookmarks {
+                if !name.is_empty() {
+                    taken += bookmark.execute(params![language, name, marked, changed_at])?;
+                }
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(taken)
+}
+
+fn copy_path(folder: &Path) -> PathBuf {
+    folder.join(COPY_FILE)
+}
+
+/// The copy in `folder`, if there is one.
+pub fn read_copy(folder: &Path) -> Result<Option<Copy>> {
+    let path = copy_path(folder);
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(Some(Copy::from_json(&bytes)?)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err).at(&path),
+    }
+}
+
+/// Writes the copy into `folder` (made if it is not there), whole or not at all.
+pub fn write_copy(db: &Db, folder: &Path, now: UnixMillis) -> Result<()> {
+    std::fs::create_dir_all(folder).at(folder)?;
+    let path = copy_path(folder);
+    let partial = folder.join(format!(".{COPY_FILE}.partial"));
+    std::fs::write(&partial, serde_json::to_vec(&export(db, now)?)?).at(&partial)?;
+    std::fs::rename(&partial, &path).at(&path)
+}
+
+/// Brings the database and the copy in `folder` to the same state: takes in what the copy
+/// has, then writes the copy. Gives how many rows came from the copy.
+pub fn sync(db: &mut Db, folder: &Path, now: UnixMillis) -> Result<usize> {
+    let taken = match read_copy(folder)? {
+        Some(copy) => merge(db, &copy)?,
+        None => 0,
+    };
+    write_copy(db, folder, now)?;
+    Ok(taken)
+}
+
+/// Removes the copy from `folder`: with it there, a cleared history would come back.
+pub fn remove_copy(folder: &Path) -> Result<()> {
+    let path = copy_path(folder);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err).at(&path),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::engine::ScorerKind;
+
+    const ENGINE: Scoring = Scoring::new(Language::English, ScorerKind::Pronunciada);
+    const SECOND: Scoring = Scoring::new(Language::English, ScorerKind::OpenPronounce);
+    const GERMAN: Scoring = Scoring::new(Language::German, ScorerKind::Pronunciada);
+    const ENGLISH: Language = Language::English;
+
+    /// Every row kept, whatever its language and engine.
+    fn all_word_days(db: &Db) -> Vec<WordDay> {
+        Language::ALL.into_iter().flat_map(Scoring::all).flat_map(|by| word_days(db, by).unwrap()).collect()
+    }
+
+    fn all_day_totals(db: &Db) -> Vec<DayTotal> {
+        Language::ALL.into_iter().flat_map(Scoring::all).flat_map(|by| day_totals(db, by).unwrap()).collect()
+    }
+
+    fn spoken(date: &str, word: &str, said: u32, weak: u32) -> WordDay {
+        WordDay {
+            date: date.into(),
+            scoring: ENGINE,
+            word: word.into(),
+            said,
+            weak,
+            tries: 0,
+            rating_sum: 0.0,
+            best: None,
+            last: None,
+        }
+    }
+
+    /// A day's practice of a word: every try, in the order made.
+    fn tried(date: &str, word: &str, ratings: &[f64]) -> WordDay {
+        WordDay {
+            tries: ratings.len() as u32,
+            rating_sum: ratings.iter().sum(),
+            best: ratings.iter().copied().reduce(f64::max),
+            last: ratings.last().copied(),
+            ..spoken(date, word, 0, 0)
+        }
+    }
+
+    #[test]
+    fn a_days_speech_of_a_word_is_the_share_that_came_out_right() {
+        assert_eq!(spoken("2026-12-09", "never", 4, 1).right(), Some(0.75));
+        assert_eq!(spoken("2026-12-09", "never", 2, 2).right(), Some(0.0), "weak every time is a day with a value");
+        assert_eq!(tried("2026-12-09", "never", &[0.9]).right(), None, "not said that day");
+    }
+
+    #[test]
+    fn a_word_stands_by_its_speech_and_practice_is_only_the_days_it_was_practised_on() {
+        let rows = [
+            spoken("2026-12-08", "never", 3, 2),
+            tried("2026-12-09", "never", &[0.70, 0.80]),
+            tried("2026-12-11", "never", &[0.80, 0.84, 0.91]),
+            spoken("2026-12-12", "never", 2, 0),
+        ];
+        let word = &standing(ENGINE, &rows, &[], "2026-12-12").words[0];
+        assert_eq!((word.said, word.weak, word.practised_days, word.last_practised.as_deref()), (5, 2, 2, Some("2026-12-11")));
+        assert_eq!(word.spoken_since("2026-12-09"), (2, 0), "what it did after the practice began");
+        assert_eq!((right(5, 2), right(0, 0), right(2, 3)), (Some(0.6), None, Some(0.0)));
+    }
+
+    #[test]
+    fn the_days_run_from_the_first_kept_to_today_with_none_left_out() {
+        let rows = [tried("2026-12-09", "never", &[0.8]), tried("2026-12-12", "never", &[0.8])];
+        let totals = [DayTotal { date: "2026-12-08".into(), scoring: ENGINE, words: 200, accepted: 150, rating_sum: 164.0, rated: 200 }];
+        let standing = standing(ENGINE, &rows, &totals, "2026-12-12");
+        let dates: Vec<&str> = standing.days.iter().map(|day| day.date.as_str()).collect();
+        assert_eq!(dates, ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"]);
+        assert_eq!(standing.days[0].spoken, Some((200, 150)));
+        assert!((standing.days[0].score().unwrap() - 0.82).abs() < 1e-9);
+        assert_eq!((standing.days[1].spoken, standing.days[1].score()), (None, None), "practised, and nothing scored");
+        assert_eq!(standing.word("nothing"), None);
+        assert!(self::standing(ENGINE, &[], &[], "2026-12-12").days.is_empty());
+    }
+
+    #[test]
+    fn a_days_speech_keeps_the_troubled_words_and_those_with_a_history() {
+        let mut db = Db::open_in_memory().unwrap();
+        record_try(&db, "2026-12-09", ENGINE, "report", 0.78).unwrap();
+        let words = [("never".to_owned(), 3, 2), ("report".to_owned(), 2, 0), ("morning".to_owned(), 5, 0)];
+        record_speech(&mut db, "2026-12-10", ENGINE, &words, 40, 30, true).unwrap();
+
+        let kept = word_days(&db, ENGINE).unwrap();
+        let listed: Vec<(&str, &str, u32, u32)> =
+            kept.iter().map(|day| (day.word.as_str(), day.date.as_str(), day.said, day.weak)).collect();
+        assert_eq!(
+            listed,
+            [("never", "2026-12-10", 3, 2), ("report", "2026-12-09", 0, 0), ("report", "2026-12-10", 2, 0)],
+            "a word that gave no trouble and was never practised is not listed"
+        );
+        assert_eq!(day_totals(&db, ENGINE).unwrap()[0].accepted, 30);
+
+        // Scored again, the day's speech is replaced and its practice stays.
+        record_try(&db, "2026-12-10", ENGINE, "never", 0.7).unwrap();
+        record_speech(&mut db, "2026-12-10", ENGINE, &[("never".to_owned(), 1, 0), ("report".to_owned(), 2, 1)], 20, 19, true).unwrap();
+        let kept = word_days(&db, ENGINE).unwrap();
+        let never = kept.iter().find(|day| day.word == "never").unwrap();
+        assert_eq!((never.said, never.weak, never.tries), (1, 0, 1));
+        assert_eq!(kept.iter().filter(|day| day.word == "report" && day.weak == 1).count(), 1);
+        assert_eq!(day_totals(&db, ENGINE).unwrap().len(), 1);
+
+        // With no history kept, the day's counts stay and no word does.
+        record_speech(&mut db, "2026-12-11", ENGINE, &[("thorough".to_owned(), 2, 2)], 10, 8, false).unwrap();
+        assert!(word_days(&db, ENGINE).unwrap().iter().all(|day| day.word != "thorough"));
+        assert_eq!(day_totals(&db, ENGINE).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn an_engine_without_a_history_shows_the_one_another_engine_has() {
+        let mut db = Db::open_in_memory().unwrap();
+        let other = Settings { scorer: ScorerKind::OpenPronounce, ..Settings::default() };
+        assert_eq!(load(&db, &other, "2026-12-10").unwrap().scoring, SECOND, "nobody has one: the one chosen, empty");
+
+        record_speech(&mut db, "2026-12-09", ENGINE, &[("thorough".to_owned(), 3, 2)], 20, 15, true).unwrap();
+        let shown = load(&db, &other, "2026-12-10").unwrap();
+        assert_eq!(shown.scoring, ENGINE, "the standing says whose numbers it is");
+        assert!(shown.word("thorough").is_some() && !shown.days.is_empty());
+        assert!(load_by(&db, &other, "2026-12-10", SECOND).unwrap().days.is_empty());
+
+        // The chosen engine's first number makes the standing its own.
+        record_try(&db, "2026-12-10", SECOND, "thorough", 0.7).unwrap();
+        let own = load(&db, &other, "2026-12-10").unwrap();
+        assert_eq!(own.scoring, SECOND);
+        assert_eq!(load(&db, &Settings::default(), "2026-12-10").unwrap().scoring, ENGINE);
+    }
+
+    #[test]
+    fn each_language_has_a_history_of_its_own() {
+        let mut db = Db::open_in_memory().unwrap();
+        record_speech(&mut db, "2026-12-09", ENGINE, &[("die".to_owned(), 3, 2)], 20, 15, true).unwrap();
+        record_speech(&mut db, "2026-12-09", GERMAN, &[("die".to_owned(), 9, 1), ("sprechen".to_owned(), 2, 2)], 30, 27, true).unwrap();
+        record_try(&db, "2026-12-09", GERMAN, "sprechen", 0.8).unwrap();
+        set_bookmark(&db, Language::German, "sprechen", true, 1).unwrap();
+
+        let english = load(&db, &Settings::default(), "2026-12-10").unwrap();
+        assert_eq!((english.scoring, english.words.len(), english.word("die").unwrap().said), (ENGINE, 1, 3));
+        assert_eq!(english.days[0].spoken, Some((20, 15)));
+        assert!(english.bookmarks.is_empty(), "a bookmark is a word of one language");
+
+        let german = Settings { language: Language::German, ..Settings::default() };
+        let german = load(&db, &german, "2026-12-10").unwrap();
+        assert_eq!((german.scoring, german.words.len(), german.word("die").unwrap().said), (GERMAN, 2, 9));
+        assert_eq!((german.days[0].spoken, german.bookmarks.as_slice()), (Some((30, 27)), ["sprechen".to_owned()].as_slice()));
+        assert_eq!(record_try(&db, "2026-12-10", ENGINE, "sprechen", 0.5).unwrap(), None, "a try in one is no try in the other");
+
+        // The language is in what a UI that is not this program reads.
+        let json: serde_json::Value = serde_json::from_str(&to_json(&german).unwrap()).unwrap();
+        assert_eq!((json["language"].as_str(), json["engine"].as_str()), (Some("de"), Some("pronunciada")));
+
+        // A copy carries each language apart, and brings both to another Mac.
+        let copy = export(&db, 1).unwrap();
+        assert_eq!(copy.languages.keys().collect::<Vec<_>>(), ["de", "en"]);
+        let mut other = Db::open_in_memory().unwrap();
+        merge(&mut other, &copy).unwrap();
+        assert_eq!(all_word_days(&other), all_word_days(&db));
+        assert_eq!(bookmarks(&other, Language::German).unwrap(), ["sprechen"]);
+
+        assert_eq!(languages(&db).unwrap(), [Language::English, Language::German]);
+
+        // Clearing takes every language's.
+        clear(&mut db, "2026-01-01").unwrap();
+        assert!(languages(&db).unwrap().is_empty());
+        assert!(all_word_days(&db).is_empty() && all_day_totals(&db).is_empty());
+    }
+
+    #[test]
+    fn a_bookmarked_word_is_followed_whether_or_not_it_gives_trouble() {
+        let mut db = Db::open_in_memory().unwrap();
+        set_bookmark(&db, ENGLISH, "morning", true, 1).unwrap();
+        set_bookmark(&db, ENGLISH, "evening", true, 2).unwrap();
+        set_bookmark(&db, ENGLISH, "evening", false, 3).unwrap();
+        assert_eq!(bookmarks(&db, ENGLISH).unwrap(), ["morning"]);
+
+        let words = [("morning".to_owned(), 5, 0), ("evening".to_owned(), 4, 0)];
+        record_speech(&mut db, "2026-12-10", ENGINE, &words, 40, 40, true).unwrap();
+        let kept = word_days(&db, ENGINE).unwrap();
+        assert_eq!(kept.iter().map(|day| day.word.as_str()).collect::<Vec<_>>(), ["morning"], "said 5 times, never weak, and kept");
+        assert_eq!(load(&db, &Settings::default(), "2026-12-10").unwrap().bookmarks, ["morning"]);
+
+        // Clearing the history leaves the bookmarks where the person put them.
+        clear(&mut db, "2026-01-01").unwrap();
+        assert_eq!(bookmarks(&db, ENGLISH).unwrap(), ["morning"]);
+    }
+
+    #[test]
+    fn a_bookmark_taken_off_is_not_brought_back_by_an_older_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut db = Db::open_in_memory().unwrap();
+        set_bookmark(&db, ENGLISH, "morning", true, 10).unwrap();
+        sync(&mut db, folder.path(), 11).unwrap();
+        set_bookmark(&db, ENGLISH, "morning", false, 20).unwrap();
+        assert_eq!(sync(&mut db, folder.path(), 21).unwrap(), 0, "the copy says it is marked, as of earlier");
+        assert!(bookmarks(&db, ENGLISH).unwrap().is_empty());
+
+        // And one put on elsewhere arrives.
+        let mut other = Db::open_in_memory().unwrap();
+        set_bookmark(&other, ENGLISH, "morning", true, 30).unwrap();
+        set_bookmark(&other, ENGLISH, "thorough", true, 31).unwrap();
+        sync(&mut other, folder.path(), 32).unwrap();
+        assert_eq!(sync(&mut db, folder.path(), 33).unwrap(), 2);
+        assert_eq!(bookmarks(&db, ENGLISH).unwrap(), ["morning", "thorough"]);
+    }
+
+    #[test]
+    fn a_try_joins_its_day_and_says_what_the_best_was_before() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(record_try(&db, "2026-12-09", ENGINE, "never", 0.74).unwrap(), None);
+        assert_eq!(record_try(&db, "2026-12-09", ENGINE, "never", 0.80).unwrap(), Some(0.74));
+        assert_eq!(record_try(&db, "2026-12-10", ENGINE, "never", 0.78).unwrap(), Some(0.80));
+        assert_eq!(record_try(&db, "2026-12-10", SECOND, "never", 0.6).unwrap(), None, "each engine has its own");
+
+        let days = word_days(&db, ENGINE).unwrap();
+        assert_eq!(days.len(), 2);
+        assert_eq!((days[0].tries, days[0].best, days[0].last), (2, Some(0.80), Some(0.80)));
+        assert!((days[0].rating_sum - 1.54).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_word_said_in_a_line_is_practised_that_day_and_keeps_its_ratings_and_clearing_takes_it() {
+        let mut db = Db::open_in_memory().unwrap();
+        note_practice(&db, "2026-12-09", ENGINE, "really").unwrap();
+        record_try(&db, "2026-12-09", ENGINE, "really", 0.80).unwrap();
+        note_practice(&db, "2026-12-09", ENGINE, "really").unwrap();
+        let days = word_days(&db, ENGINE).unwrap();
+        assert_eq!((days[0].tries, days[0].best, days[0].last), (3, Some(0.80), Some(0.80)));
+        let standing = standing(ENGINE, &days, &[], "2026-12-09");
+        assert_eq!(standing.word("really").unwrap().practised_days, 1);
+
+        clear(&mut db, "2026-01-01").unwrap();
+        assert!(word_days(&db, ENGINE).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_copy_brings_a_history_to_an_empty_database_and_the_fuller_row_wins() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut first = Db::open_in_memory().unwrap();
+        record_try(&first, "2026-12-09", ENGINE, "never", 0.74).unwrap();
+        record_try(&first, "2026-12-09", ENGINE, "never", 0.80).unwrap();
+        record_speech(&mut first, "2026-12-09", ENGINE, &[("report".to_owned(), 3, 1)], 50, 40, true).unwrap();
+        first.save_sound_progress("2026-12-09", ENGINE, &[("θ".to_owned(), 0.4, 12)]).unwrap();
+        assert_eq!(sync(&mut first, folder.path(), 1).unwrap(), 0, "nothing there yet to take in");
+
+        // A new Mac: everything comes from the copy.
+        let mut second = Db::open_in_memory().unwrap();
+        assert_eq!(sync(&mut second, folder.path(), 2).unwrap(), 4);
+        assert_eq!(all_word_days(&second), all_word_days(&first));
+        assert_eq!(all_day_totals(&second), all_day_totals(&first));
+        assert_eq!(export(&second, 0).unwrap().languages, export(&first, 0).unwrap().languages);
+        assert_eq!(sync(&mut second, folder.path(), 3).unwrap(), 0, "a second time takes nothing");
+
+        // Both practise the word on one day: the Mac with more tries has the day.
+        record_try(&second, "2026-12-09", ENGINE, "never", 0.90).unwrap();
+        record_try(&first, "2026-12-10", ENGINE, "right", 0.70).unwrap();
+        sync(&mut second, folder.path(), 4).unwrap();
+        assert_eq!(sync(&mut first, folder.path(), 5).unwrap(), 1);
+        let never = all_word_days(&first).into_iter().find(|day| day.word == "never").unwrap();
+        assert_eq!((never.tries, never.best), (3, Some(0.90)));
+        sync(&mut second, folder.path(), 6).unwrap();
+        assert_eq!(all_word_days(&second), all_word_days(&first), "and both end the same");
+        assert!(!folder.path().join(format!(".{COPY_FILE}.partial")).exists());
+    }
+
+    /// A clip of `words` words that began at `hour`:`minute` on 9 December by the clock on
+    /// the wall, rated `rating` throughout.
+    fn rated_clip(db: &mut Db, hour: u32, minute: u32, rating: f64, words: u32) -> i64 {
+        use chrono::TimeZone;
+        let at = chrono::Local.with_ymd_and_hms(2026, 12, 9, hour, minute, 0).unwrap().timestamp_millis();
+        let id = db
+            .insert_clip(&crate::db::NewClip {
+                path: &format!("clips/2026-12-09/{hour:02}{minute:02}.opus"),
+                started_at: at,
+                duration_ms: 3_000,
+                bundle_id: None,
+                frontmost_bundle_id: None,
+                trigger: None,
+            })
+            .unwrap();
+        db.conn().execute("UPDATE clips SET language = 'en' WHERE id = ?1", [id]).unwrap();
+        db.save_word_scores(id, ENGINE, &[], rating * f64::from(words), words).unwrap();
+        id
+    }
+
+    #[test]
+    fn a_days_rating_is_its_clips_weighed_by_their_words_and_outlives_them() {
+        let mut db = Db::open_in_memory().unwrap();
+        let morning = rated_clip(&mut db, 9, 15, 0.9, 100);
+        rated_clip(&mut db, 9, 40, 0.8, 100);
+        rated_clip(&mut db, 21, 30, 0.6, 200);
+        record_rating(&db, "2026-12-09", ENGINE).unwrap();
+
+        let day = day_totals(&db, ENGINE).unwrap().remove(0);
+        assert!((day.score().unwrap() - 0.725).abs() < 1e-9, "the long evening counts for more");
+        let by_hour = hours(&db, ENGINE, "2026-12-09").unwrap();
+        let read: Vec<(u32, u32)> = by_hour.iter().map(|hour| (hour.hour, hour.score_words)).collect();
+        assert_eq!(read, [(9, 200), (21, 200)], "two clips of one hour are one hour");
+        assert!((by_hour[0].score_sum / 200.0 - 0.85).abs() < 1e-9);
+        let standing = standing(ENGINE, &[], &[day], "2026-12-09");
+        assert!((standing.days[0].score().unwrap() - 0.725).abs() < 1e-9);
+        assert_eq!(standing.days[0].spoken, None, "a rating alone is no count of words accepted");
+
+        // A clip goes with its week. What is left of the day does not become the day.
+        db.conn().execute("DELETE FROM clips WHERE id = ?1", [morning]).unwrap();
+        assert_eq!(hours(&db, ENGINE, "2026-12-09").unwrap()[0].score_words, 100);
+        record_rating(&db, "2026-12-09", ENGINE).unwrap();
+        let day = day_totals(&db, ENGINE).unwrap().remove(0);
+        assert_eq!(day.rated, 400);
+        assert!((day.score().unwrap() - 0.725).abs() < 1e-9);
+
+        // It is in the copy, and the fuller of two ratings of a day stays.
+        let copy = export(&db, 1).unwrap();
+        assert_eq!(copy.languages["en"].day_ratings.len(), 1);
+        let mut other = Db::open_in_memory().unwrap();
+        rated_clip(&mut other, 10, 0, 0.5, 50);
+        record_rating(&other, "2026-12-09", ENGINE).unwrap();
+        assert_eq!(merge(&mut other, &copy).unwrap(), 1);
+        assert_eq!(day_totals(&other, ENGINE).unwrap()[0].rated, 400);
+        assert_eq!(merge(&mut db, &export(&other, 2).unwrap()).unwrap(), 0);
+        // A copy with no ratings and no bookmarks in it reads as one that has none.
+        let bare: Copy = serde_json::from_str(r#"{"format":2,"written_at":1,"languages":{"en":{"word_days":[]}}}"#).unwrap();
+        assert!(bare.languages["en"].day_ratings.is_empty() && bare.languages["en"].bookmarks.is_empty());
+
+        // Clearing the history takes it.
+        clear(&mut db, "2026-01-01").unwrap();
+        assert!(all_day_totals(&db).is_empty());
+    }
+
+    #[test]
+    fn bookmarked_words_are_listed_by_the_word_or_by_how_they_come_out_in_speech() {
+        let rows = [
+            spoken("2026-12-08", "thorough", 4, 1),
+            spoken("2026-12-09", "thorough", 4, 1),
+            spoken("2026-12-09", "Author", 5, 4),
+            // Practised and never said: nothing to place it by.
+            tried("2026-12-09", "width", &[0.95]),
+        ];
+        let mut standing = standing(ENGINE, &rows, &[], "2026-12-09");
+        standing.bookmarks = vec!["width".into(), "thorough".into(), "morning".into(), "Author".into()];
+        let words = |order| marked(&standing, order).into_iter().map(|word| word.word).collect::<Vec<_>>();
+
+        assert_eq!(words(WordOrder::Alphabet), ["Author", "morning", "thorough", "width"], "whatever the case");
+        assert_eq!(words(WordOrder::Lowest), ["Author", "thorough", "morning", "width"], "the unsaid last, by the word");
+        assert_eq!(words(WordOrder::Highest), ["thorough", "Author", "morning", "width"]);
+        let thorough = &marked(&standing, WordOrder::Highest)[0];
+        assert_eq!((thorough.said, thorough.weak, thorough.right()), (8, 2, Some(0.75)), "every time alike, not every day");
+        assert_eq!(marked(&standing, WordOrder::Alphabet)[3].right(), None);
+    }
+
+    #[test]
+    fn a_copy_this_build_cannot_read_is_left_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut db = Db::open_in_memory().unwrap();
+        let newer = Copy { format: COPY_FORMAT + 1, ..Copy::default() };
+        std::fs::write(folder.path().join(COPY_FILE), serde_json::to_vec(&newer).unwrap()).unwrap();
+        assert!(sync(&mut db, folder.path(), 1).is_err());
+        assert_eq!(read_copy(folder.path()).unwrap().unwrap().format, COPY_FORMAT + 1, "not written over");
+
+        // Rows that are no history are passed by.
+        let first = || ENGINE.engine().to_owned();
+        let day = |date: &str, engine: String, said| (date.to_owned(), engine, "never".to_owned(), said, 0, 0, 0.0, None, None);
+        let rows = |word_days| CopiedLanguage { word_days, ..CopiedLanguage::default() };
+        let odd = Copy {
+            format: COPY_FORMAT,
+            written_at: 1,
+            languages: BTreeMap::from([
+                ("en".to_owned(), rows(vec![day("not a day", first(), 1), day("2026-12-09", "an engine of tomorrow".into(), 1), day("2026-12-09", first(), 0)])),
+                ("a language of tomorrow".to_owned(), rows(vec![day("2026-12-09", first(), 1)])),
+                // The second engine does not score German: a row that says it did is no history.
+                ("de".to_owned(), rows(vec![day("2026-12-09", SECOND.engine().to_owned(), 1)])),
+            ]),
+        };
+        assert_eq!(merge(&mut db, &odd).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_copy_written_before_languages_is_read_as_english() {
+        let folder = tempfile::tempdir().unwrap();
+        let old = r#"{"format":1,"written_at":1,
+            "word_days":[["2026-12-09","pronunciada","never",3,1,2,1.5,0.8,0.7]],
+            "day_totals":[["2026-12-09","pronunciada",50,40]],
+            "sounds":[["2026-12-09","pronunciada","θ",0.4,12]],
+            "bookmarks":[["never",true,5]]}"#;
+        std::fs::write(folder.path().join(COPY_FILE), old).unwrap();
+        let mut db = Db::open_in_memory().unwrap();
+        assert_eq!(sync(&mut db, folder.path(), 2).unwrap(), 4);
+        let never = &word_days(&db, ENGINE).unwrap()[0];
+        assert_eq!((never.word.as_str(), never.said, never.weak, never.tries, never.best), ("never", 3, 1, 2, Some(0.8)));
+        assert_eq!(day_totals(&db, ENGINE).unwrap()[0].accepted, 40);
+        assert_eq!(bookmarks(&db, ENGLISH).unwrap(), ["never"]);
+        // And it is written back with its language named.
+        let written = read_copy(folder.path()).unwrap().unwrap();
+        assert_eq!((written.format, written.languages["en"].sounds.len()), (COPY_FORMAT, 1));
+    }
+
+    #[test]
+    fn a_cleared_history_does_not_come_back_from_what_is_still_kept() {
+        let settings = Settings::default();
+        let folder = tempfile::tempdir().unwrap();
+        let mut db = Db::open_in_memory().unwrap();
+        // A day that was scored, whose recording is still kept for its week, with practice
+        // on it; and a copy of the history as it then was.
+        let clip = rated_clip(&mut db, 9, 15, 0.9, 100);
+        let weak = crate::db::NewWordScore {
+            word: "never".into(),
+            position: 0,
+            segment: 0,
+            score: 0.2,
+            start_ms: 0,
+            end_ms: 300,
+            omitted: false,
+            heard: Some(0.9),
+            in_dictionary: true,
+            stress: None,
+            phones: Vec::new(),
+        };
+        db.save_word_scores(clip, ENGINE, &[weak], 0.9, 1).unwrap();
+        assert_eq!(catch_up(&mut db, &settings).unwrap(), 1);
+        assert!(!all_day_totals(&db).is_empty(), "the day is in the history");
+        record_try(&db, "2026-12-09", ENGINE, "never", 0.74).unwrap();
+        sync(&mut db, folder.path(), 1).unwrap();
+        let before = read_copy(folder.path()).unwrap().unwrap();
+
+        clear(&mut db, "2026-12-09").unwrap();
+        assert_eq!(cleared_on(&db).unwrap().as_deref(), Some("2026-12-09"));
+        // Not at the next start, from the recording.
+        assert_eq!(catch_up(&mut db, &settings).unwrap(), 0);
+        // Not from a copy written before, by this Mac or another.
+        assert_eq!(merge(&mut db, &before).unwrap(), 0);
+        // Nor from an earlier day scored again, by another engine or the same.
+        record_day(&mut db, "2026-12-08", ENGINE, &settings).unwrap();
+        assert!(all_word_days(&db).is_empty() && all_day_totals(&db).is_empty());
+
+        // What is said and practised from then on is history again, a copy's too.
+        record_try(&db, "2026-12-10", ENGINE, "never", 0.80).unwrap();
+        assert_eq!(all_word_days(&db).len(), 1);
+        let other = Db::open_in_memory().unwrap();
+        record_try(&other, "2026-12-11", ENGINE, "right", 0.70).unwrap();
+        record_try(&other, "2026-12-05", ENGINE, "right", 0.60).unwrap();
+        assert_eq!(merge(&mut db, &export(&other, 0).unwrap()).unwrap(), 1, "the day after the clearing, not the one before");
+    }
+
+    #[test]
+    fn a_word_that_gives_trouble_takes_in_the_days_still_kept_on_which_it_came_out_right() {
+        use chrono::TimeZone;
+        let settings = Settings::default();
+        let said = |db: &mut Db, day: u32, minute: u32, word: &str, score: f64| {
+            let at = chrono::Local.with_ymd_and_hms(2026, 12, day, 9, minute, 0).unwrap().timestamp_millis();
+            let path = format!("clips/2026-12-{day:02}/09{minute:02}.opus");
+            let clip = crate::db::NewClip { path: &path, started_at: at, duration_ms: 3_000, bundle_id: None, frontmost_bundle_id: None, trigger: None };
+            let id = db.insert_clip(&clip).unwrap();
+            db.conn().execute("UPDATE clips SET language = 'en' WHERE id = ?1", [id]).unwrap();
+            let scored = crate::db::NewWordScore {
+                word: word.into(),
+                position: 0,
+                segment: 0,
+                score,
+                start_ms: 0,
+                end_ms: 300,
+                omitted: false,
+                heard: Some(0.9),
+                in_dictionary: true,
+                stress: None,
+                phones: vec![crate::db::StoredPhone { ipa: "θ".into(), prob: score, start_ms: 0, end_ms: 50, distinct: None, heard: None }],
+            };
+            db.save_word_scores(id, ENGINE, &[scored], score, 1).unwrap();
+        };
+        let days_of = |db: &Db, word: &str| -> Vec<(String, u32, u32)> {
+            all_word_days(db).into_iter().filter(|day| day.word == word).map(|day| (day.date, day.said, day.weak)).collect()
+        };
+
+        // Right twice on the 8th, weak once on the 9th: two of three, whichever day is taken in first.
+        for order in [["2026-12-08", "2026-12-09"], ["2026-12-09", "2026-12-08"]] {
+            let mut db = Db::open_in_memory().unwrap();
+            said(&mut db, 8, 10, "method", 0.95);
+            said(&mut db, 8, 20, "method", 0.95);
+            said(&mut db, 8, 30, "other", 0.95);
+            said(&mut db, 9, 10, "method", 0.2);
+            for date in order {
+                record_day(&mut db, date, ENGINE, &settings).unwrap();
+            }
+            assert_eq!(days_of(&db, "method"), [("2026-12-08".to_owned(), 2, 0), ("2026-12-09".to_owned(), 1, 1)], "{order:?}");
+            assert!(days_of(&db, "other").is_empty(), "a word that gave no trouble has no history");
+        }
+
+        // A word followed for another reason than trouble in speech gets its days at the
+        // start: one practised on a day it was said on, one bookmarked, one a copy brought.
+        let mut db = Db::open_in_memory().unwrap();
+        said(&mut db, 8, 10, "method", 0.95);
+        said(&mut db, 8, 20, "other", 0.95);
+        said(&mut db, 8, 30, "third", 0.95);
+        said(&mut db, 8, 40, "quiet", 0.95);
+        said(&mut db, 9, 10, "third", 0.95);
+        for date in ["2026-12-08", "2026-12-09"] {
+            record_day(&mut db, date, ENGINE, &settings).unwrap();
+        }
+        assert!(all_word_days(&db).is_empty());
+        record_try(&db, "2026-12-08", ENGINE, "method", 0.7).unwrap();
+        set_bookmark(&db, ENGLISH, "other", true, 1).unwrap();
+        let other_mac = Db::open_in_memory().unwrap();
+        record_try(&other_mac, "2026-12-10", ENGINE, "third", 0.6).unwrap();
+        merge(&mut db, &export(&other_mac, 0).unwrap()).unwrap();
+        assert_eq!(catch_up(&mut db, &settings).unwrap(), 0, "no day is new");
+        assert_eq!(days_of(&db, "method"), [("2026-12-08".to_owned(), 1, 0)]);
+        assert_eq!(all_word_days(&db).iter().find(|day| day.word == "method").unwrap().tries, 1, "the try stays on its day");
+        assert_eq!(days_of(&db, "other"), [("2026-12-08".to_owned(), 1, 0)]);
+        assert_eq!(days_of(&db, "third"), [("2026-12-08".to_owned(), 1, 0), ("2026-12-09".to_owned(), 1, 0), ("2026-12-10".to_owned(), 0, 0)]);
+        assert!(days_of(&db, "quiet").is_empty(), "a word nobody follows has no history");
+
+        // A day's row is not replaced by a count of the clips that are left of the day.
+        db.conn().execute("UPDATE word_days SET said = 5, weak = 2 WHERE word = 'other'", []).unwrap();
+        catch_up(&mut db, &settings).unwrap();
+        assert_eq!(days_of(&db, "other"), [("2026-12-08".to_owned(), 5, 2)]);
+
+        // And not while no history of words is kept.
+        let mut db = Db::open_in_memory().unwrap();
+        said(&mut db, 8, 10, "method", 0.95);
+        record_day(&mut db, "2026-12-08", ENGINE, &settings).unwrap();
+        set_bookmark(&db, ENGLISH, "method", true, 1).unwrap();
+        catch_up(&mut db, &Settings { keep_history: false, ..Settings::default() }).unwrap();
+        assert!(all_word_days(&db).is_empty());
+
+        // A day from before the history was cleared stays out, though its recording is kept.
+        let mut db = Db::open_in_memory().unwrap();
+        said(&mut db, 8, 10, "method", 0.95);
+        record_day(&mut db, "2026-12-08", ENGINE, &settings).unwrap();
+        clear(&mut db, "2026-12-09").unwrap();
+        said(&mut db, 9, 10, "method", 0.2);
+        record_day(&mut db, "2026-12-09", ENGINE, &settings).unwrap();
+        assert_eq!(days_of(&db, "method"), [("2026-12-09".to_owned(), 1, 1)]);
+    }
+
+    #[test]
+    fn clearing_forgets_the_history_and_removing_the_copy_keeps_it_from_coming_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut db = Db::open_in_memory().unwrap();
+        record_try(&db, "2026-12-09", ENGINE, "never", 0.74).unwrap();
+        record_speech(&mut db, "2026-12-09", ENGINE, &[], 50, 40, true).unwrap();
+        db.save_sound_progress("2026-12-09", ENGINE, &[("θ".to_owned(), 0.4, 12)]).unwrap();
+        sync(&mut db, folder.path(), 1).unwrap();
+
+        assert_eq!(clear(&mut db, "2026-01-01").unwrap(), 3);
+        remove_copy(folder.path()).unwrap();
+        remove_copy(folder.path()).unwrap();
+        assert_eq!(sync(&mut db, folder.path(), 2).unwrap(), 0);
+        assert!(all_word_days(&db).is_empty() && all_day_totals(&db).is_empty());
+    }
+}
