@@ -230,8 +230,8 @@ behind others has grey buttons and no glass on its toolbar), and photographs it 
 make sign
 export SCHOOL_OF_VOICE_HOME="$PWD/target/demo-home"
 export SCHOOL_OF_VOICE_ENGINES="$HOME/Library/Application Support/School of Voice/engines"
-scripts/picture.sh docs/assets/summary.png window 0 --light --height 940
-scripts/picture.sh docs/assets/word.png window 17 --light --height 760
+scripts/picture.sh docs/assets/summary.png window 0 --light --height 976
+scripts/picture.sh docs/assets/word.png window 13 --light --height 760
 ```
 
 The terminal it is run from needs the permission to record the screen. The pictures of
