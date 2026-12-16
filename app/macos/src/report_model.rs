@@ -1724,6 +1724,16 @@ fn long_day(date: &str) -> String {
     parse_day(date).map_or_else(|| date.to_owned(), |day| day.format("%A, %-d %B").to_string())
 }
 
+/// A day the history has kept, which may be of another year than `today`: it is written
+/// with its year then, since the history is not cleared with the weeks.
+fn kept_day(date: &str, today: &str) -> String {
+    use chrono::Datelike;
+    match (parse_day(date), parse_day(today)) {
+        (Some(day), Some(today)) if day.year() != today.year() => day.format("%A, %-d %B %Y").to_string(),
+        _ => long_day(date),
+    }
+}
+
 fn count(n: usize, one: &str, many: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
 }
@@ -1789,8 +1799,8 @@ fn history_section(word: &WordStanding, today: &str, week_said: bool) -> Section
     }
     if chart.is_none() {
         match (word.practised_days, &word.last_practised) {
-            (1, Some(date)) => parts.push(format!("Practised on {}.", long_day(date))),
-            (days @ 2.., Some(date)) => parts.push(format!("Practised on {days} days, the last on {}.", long_day(date))),
+            (1, Some(date)) => parts.push(format!("Practised on {}.", kept_day(date, today))),
+            (days @ 2.., Some(date)) => parts.push(format!("Practised on {days} days, the last on {}.", kept_day(date, today))),
             _ => {}
         }
     }
@@ -2181,6 +2191,12 @@ pub fn footer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_day_the_history_kept_from_another_year_is_written_with_its_year() {
+        assert_eq!(kept_day("2026-11-03", "2026-12-16"), "Tuesday, 3 November");
+        assert_eq!(kept_day("2025-12-16", "2026-12-16"), "Tuesday, 16 December 2025", "a year ago to the day is not today");
+    }
 
     #[test]
     fn the_window_opens_by_itself_only_while_the_setup_is_not_done() {

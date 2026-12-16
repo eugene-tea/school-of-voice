@@ -6,6 +6,8 @@ What changed, for someone who uses the app. Newest first.
 
 - A sentence on a word's page says the day it was said on as well as the time. The
   sentences are of the whole week, and a time alone read as today's.
+- The day a word was last practised on is written with its year when that is not this
+  year.
 
 ## 0.1.0 — 2026-12-16
 
