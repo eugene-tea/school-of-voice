@@ -817,7 +817,8 @@ fn words_for(state: &State, standing: &Standing, span: Span, end: chrono::NaiveD
     Some(report_model::words_part(&words, span, state.words_shown))
 }
 
-/// A day and a time of day, for a sentence among those of many days.
+/// A day and a time of day, for a sentence among those of many days: a word's sentences are
+/// of the whole week, and a time alone would read as today's.
 fn day_clock(at: UnixMillis) -> String {
     format!("{}, {}", local_time(at).format("%-d %b"), crate::app::clock(at))
 }
@@ -834,7 +835,7 @@ fn page_of_word(state: &State, word: &str) -> Page {
     let today = standings().next().map_or_else(|| local_date(now_ms()), |standing| standing.today.clone());
     let of_the_day = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == word));
     let said = match of_the_day {
-        Some(focus) => Some(report_model::word_page(focus, state.settings.language, transcript, app_name, crate::app::clock)),
+        Some(focus) => Some(report_model::word_page(focus, state.settings.language, transcript, app_name, day_clock)),
         None => {
             let by_the_days = Settings { scorer: day_engine(state), ..state.settings.clone() };
             db.and_then(|db| report::find_word(db, word, &by_the_days).ok().flatten())

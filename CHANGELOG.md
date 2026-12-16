@@ -4,6 +4,9 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+- A sentence on a word's page says the day it was said on as well as the time. The
+  sentences are of the whole week, and a time alone read as today's.
+
 ## 0.1.0 — 2026-12-16
 
 - **Install needs nothing on the Mac beforehand.** The engines' install asked for uv to be

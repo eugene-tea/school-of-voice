@@ -1247,8 +1247,8 @@ pub fn sounds_text(phones: &[String], marked: &[usize]) -> (String, Vec<(usize, 
     (text, mark)
 }
 
-/// A word's page. `transcript` finds a clip's transcript, `name_of` an app's name, `clock` a
-/// time of day.
+/// A word's page. `transcript` finds a clip's transcript, `name_of` an app's name, `clock`
+/// writes when a sentence was said: its day as well as its time, since they are of a week.
 pub fn word_page(
     word: &FocusWord,
     language: Language,
