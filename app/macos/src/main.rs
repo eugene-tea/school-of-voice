@@ -29,6 +29,7 @@ mod settings_window;
 mod sound;
 mod status_item;
 mod updates;
+mod uv;
 
 use std::process::ExitCode;
 

@@ -195,7 +195,6 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] Launch at login.
 - [ ] The first-launch window: what will be downloaded and how big it is, one click. Today
       the report window's Install button does it without showing progress in bytes.
-- [ ] uv downloaded by the app (today it must be on the Mac already).
 - [ ] Downloads that resume, and "load from a folder" for a Mac that cannot reach Hugging
       Face. (Checksums are there: the lock file's for the packages, the engine's own for its
       model.)
@@ -271,7 +270,7 @@ the first four real clips. None of it has been heard by a person yet.
       among them), inside the bundle: their licences ask for the notice wherever the
       binary goes.
 - [ ] The DMG tried on a Mac that never had the app: Gatekeeper, the microphone question,
-      and **Install** with and without uv there.
+      and **Install** on a Mac with nothing on it.
 - [ ] `master` as the repository's default branch, with pull requests opened against it
       moved to `dev`, and contributing and security notes: the maintainer's call.
 - [ ] **The update, end to end.** Its rules are tested, and the crate's swap with made-up
