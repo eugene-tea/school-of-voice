@@ -8,6 +8,12 @@ What changed, for someone who uses the app. Newest first.
   sentences are of the whole week, and a time alone read as today's.
 - The day a word was last practised on is written with its year when that is not this
   year.
+- Dates and times are written as the Mac's region writes them: "Dec 9" and "1:17 PM" in
+  the United States, "9 Dec" and "13:17" in Britain. They were in one fixed order.
+- A count "this week" says so only while the week it is of ended today or yesterday.
+  After days without speech it names the week's last day: "in the week to Dec 9".
+- A word's sentences are listed the newest first. Where the times it came out right are
+  listed too, they come after the weak ones.
 
 ## 0.1.0 — 2026-12-16
 

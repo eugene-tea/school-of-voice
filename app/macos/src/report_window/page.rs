@@ -17,6 +17,7 @@ use sov_core::trend::{Span, WordRank};
 use sov_core::{UnixMillis, history};
 
 use crate::chart::{self, ChartView};
+use crate::dates::{self, Form};
 use crate::practice::Outcome;
 use crate::report_model::{self, Empty, Glossary, Page, Section, Setup, Sources, Speech, Spot, StepKind, Unrecorded, WordRow, WordsPart};
 
@@ -724,7 +725,7 @@ fn say_part(column: &Column, shown: &Shown) {
     // The person's own recording of the word alone is the best try kept of it.
     let (what, mine) = match shown.best {
         Some((rating, made_at)) => {
-            let which = format!("rated {:.0}, on {}", rating * 100.0, local_time(made_at).format("%-d %b"));
+            let which = format!("rated {:.0}, on {}", rating * 100.0, dates::day(local_time(made_at).date_naive(), Form::Short));
             let hear = round_button(mtm, controller, Round::Mine, sel!(hearBest:), &format!("Hear your best try: {which}"));
             // A bare number could be anything, a year or a count of tries, and "95 of 100"
             // reads as the chart's "7 of 8" does, times right of times said: a rating is

@@ -64,6 +64,7 @@ app/macos            the macOS app: AppKit through objc2, and the subcommands
                        parts.rs (the pieces both are built of)
   report_model.rs      what the window says, as plain data and plain words
   chart.rs             a chart: bars, and a line over them, drawn from plain data
+  dates.rs             a day and a time of day, written in the order of the Mac's region
   settings_window.rs   the Settings window: a toolbar of panes
   form.rs              that window's rows: a title, an explanation, a control
   sound.rs             playing a stretch of a clip; the Mac's voice
@@ -744,7 +745,18 @@ the one to work on marked, how that sound is made, and the sentences it was said
   each day it was practised on. While the days are twelve or fewer each bar has its
   count over it and its date under it. Then what there is to say of it, and last how the sound to
   work on is made, which is read once. A word of the history with nothing kept of its
-  speech has its name, the chart and the word alone to say.
+  speech has its name, the chart and the word alone to say. Its sentences are in the
+  order the core gives a word's times (`report::focus_word`): the weak ones first, and
+  among them the newest. They are of a week, so each has its day beside its time. The
+  count under the word's name is of the report's week, which is called "this week" only
+  while it ended today or yesterday, the day the night's run scores, and by its last day
+  after that (`report_model::week_name`).
+- **A day and a time** are written by `dates.rs` and nowhere else: in English, in the
+  order and with the clock of the Mac's region (`NSDateFormatter` with a template, for
+  English of that region; the system's own locale when the Mac is in English), and by
+  the Gregorian calendar, which is the one the weeks and months are cut by. Under test it
+  writes one fixed way, so that no test depends on the Mac it runs on; the system's way
+  is tested for regions named in the tests.
 - **A chart** (`chart.rs`) is a view that draws plain data: a bar for each day that has a
   value, and a small microphone under each day that is marked. It reads without colour: the scale's two
   ends and the level to reach (dashed) are written as numbers, and VoiceOver gets the

@@ -13,6 +13,7 @@ use sov_core::sounds;
 use sov_core::trend::{self, Span, Trend, WordRank};
 
 use crate::chart::Chart;
+use crate::dates::{self, Form};
 use crate::engines::Missing;
 use crate::login_item::Login;
 use crate::mic_access::MicAccess;
@@ -87,12 +88,24 @@ pub struct WordSpeech {
     pub spoken: String,
 }
 
-pub fn word_speech(word: &FocusWord, practised: bool) -> WordSpeech {
+/// How the week of a report is called beside a count of it. The night's run scores the day
+/// before, so a week that ends yesterday is this week as far as it is known. One that ended
+/// earlier (days without speech, a Mac that was off) is named by its last day: "this week"
+/// would claim days it has nothing of.
+pub fn week_name(last: &str, today: &str) -> String {
+    match (parse_day(last), parse_day(today)) {
+        (Some(last), Some(today)) if (today - last).num_days() > 1 => format!("in the week to {}", dates::day(last, Form::Short)),
+        _ => "this week".to_owned(),
+    }
+}
+
+/// `in_week` is the week the counts are of, as [`week_name`] calls it.
+pub fn word_speech(word: &FocusWord, practised: bool, in_week: &str) -> WordSpeech {
     let right = history::right(word.said, word.weak).map_or(0, hundred);
     WordSpeech {
         value: format!("{right}%"),
         practised,
-        spoken: format!("{}, right {right} of 100 times this week{}", word.word, if practised { ", practised" } else { "" }),
+        spoken: format!("{}, right {right} of 100 times {in_week}{}", word.word, if practised { ", practised" } else { "" }),
     }
 }
 
@@ -184,11 +197,7 @@ pub fn heading_tip(report: Option<&Report>, row: Row) -> Option<String> {
 fn week_days(report: &Report) -> Option<String> {
     let last = parse_day(&report.date)?;
     let first = parse_day(&sov_core::report::window_start(&report.date))?;
-    Some(if first.format("%Y-%m").to_string() == last.format("%Y-%m").to_string() {
-        format!("{} – {}", first.format("%-d"), last.format("%-d %B"))
-    } else {
-        format!("{} – {}", first.format("%-d %B"), last.format("%-d %B"))
-    })
+    Some(dates::days(first, last, Form::DayMonth))
 }
 
 /// What the line under the window's title says under the pointer: what its count is a
@@ -636,13 +645,11 @@ fn period_name(trend: &Trend) -> String {
     let (Some(start), Some(end)) = (parse_day(&trend.start), parse_day(&trend.end)) else { return trend.start.clone() };
     let same = |part: &str| start.format(part).to_string() == end.format(part).to_string();
     match trend.span {
-        Span::Day => start.format("%A, %-d %B %Y").to_string(),
-        Span::Month if same("%Y-%m") => start.format("%B %Y").to_string(),
-        Span::Year if same("%Y") => start.format("%Y").to_string(),
-        Span::Year => format!("{} – {}", start.format("%B %Y"), end.format("%B %Y")),
-        Span::Week | Span::Month if same("%Y-%m") => format!("{} – {}", start.format("%-d"), end.format("%-d %B %Y")),
-        Span::Week | Span::Month if same("%Y") => format!("{} – {}", start.format("%-d %B"), end.format("%-d %B %Y")),
-        Span::Week | Span::Month => format!("{} – {}", start.format("%-d %B %Y"), end.format("%-d %B %Y")),
+        Span::Day => dates::day(start, Form::LongYear),
+        Span::Month if same("%Y-%m") => dates::day(start, Form::MonthYear),
+        Span::Year if same("%Y") => dates::day(start, Form::Year),
+        Span::Year => dates::days(start, end, Form::MonthYear),
+        Span::Week | Span::Month => dates::days(start, end, Form::DayMonthYear),
     }
 }
 
@@ -650,9 +657,9 @@ fn period_name(trend: &Trend) -> String {
 fn bar_name(span: Span, key: &str, hour_name: &dyn Fn(u32) -> String) -> String {
     match span {
         Span::Day => key.parse().map_or_else(|_| key.to_owned(), hour_name),
-        Span::Week => parse_day(key).map_or_else(|| key.to_owned(), |day| day.format("%A").to_string()),
-        Span::Month => parse_day(key).map_or_else(|| key.to_owned(), |day| day.format("%-d %B").to_string()),
-        Span::Year => parse_day(&format!("{key}-01")).map_or_else(|| key.to_owned(), |day| day.format("%B").to_string()),
+        Span::Week => parse_day(key).map_or_else(|| key.to_owned(), |day| dates::day(day, Form::Weekday)),
+        Span::Month => parse_day(key).map_or_else(|| key.to_owned(), |day| dates::day(day, Form::DayMonth)),
+        Span::Year => parse_day(&format!("{key}-01")).map_or_else(|| key.to_owned(), |day| dates::day(day, Form::Month)),
     }
 }
 
@@ -668,7 +675,7 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
             .bars
             .iter()
             .enumerate()
-            .filter_map(|(index, bar)| Some((index, parse_day(&bar.key)?.format("%a").to_string())))
+            .filter_map(|(index, bar)| Some((index, dates::day(parse_day(&bar.key)?, Form::WeekdayShort))))
             .collect(),
         Span::Month => {
             // A month that runs from one of the calendar's into the next says which at the
@@ -684,7 +691,7 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
                     let day = parse_day(&bar.key)?;
                     let month = day.format("%m").to_string();
                     let new = crosses && named.replace(month.clone()) != Some(month);
-                    Some((index, day.format(if new { "%-d %b" } else { "%-d" }).to_string()))
+                    Some((index, dates::day(day, if new { Form::Short } else { Form::DayNumber })))
                 })
                 .collect()
         }
@@ -692,7 +699,7 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
             .bars
             .iter()
             .enumerate()
-            .filter_map(|(index, bar)| Some((index, parse_day(&format!("{}-01", bar.key))?.format("%b").to_string())))
+            .filter_map(|(index, bar)| Some((index, dates::day(parse_day(&format!("{}-01", bar.key))?, Form::MonthShort))))
             .collect(),
     };
     let period = period_name(trend);
@@ -1208,11 +1215,11 @@ fn advice(word: &FocusWord, language: Language) -> Section {
     }
 }
 
-fn word_summary(word: &FocusWord, language: Language) -> String {
+fn word_summary(word: &FocusWord, language: Language, in_week: &str) -> String {
     let evidence = if word.said == 1 {
-        "Weak the one time it was said this week".to_owned()
+        format!("Weak the one time it was said {in_week}")
     } else {
-        format!("Right {} of {} times this week", word.said - word.weak.min(word.said), word.said)
+        format!("Right {} of {} times {in_week}", word.said - word.weak.min(word.said), word.said)
     };
     // What to work on has a part of the page to itself, and is marked in the word's
     // sounds. Here only what that part does not say: what was heard in the sound's place.
@@ -1247,11 +1254,13 @@ pub fn sounds_text(phones: &[String], marked: &[usize]) -> (String, Vec<(usize, 
     (text, mark)
 }
 
-/// A word's page. `transcript` finds a clip's transcript, `name_of` an app's name, `clock`
-/// writes when a sentence was said: its day as well as its time, since they are of a week.
+/// A word's page. `in_week` is the week its counts are of ([`week_name`]), `transcript`
+/// finds a clip's transcript, `name_of` an app's name, `clock` writes when a sentence was
+/// said: its day as well as its time, since they are of a week.
 pub fn word_page(
     word: &FocusWord,
     language: Language,
+    in_week: &str,
     transcript: impl Fn(i64) -> Option<StoredTranscript>,
     name_of: impl Fn(&str) -> String,
     clock: impl Fn(UnixMillis) -> String,
@@ -1268,7 +1277,7 @@ pub fn word_page(
         unrecorded: Vec::new(),
         title: word.word.clone(),
         sounds: Some(sounds_text(&word.phones, &marked)),
-        summary: word_summary(word, language),
+        summary: word_summary(word, language, in_week),
         say: Some(word.word.clone()),
         practice: Some(word.word.clone()),
         hear_word: true,
@@ -1355,7 +1364,7 @@ fn sentence(
 
 /// The page of a sound that is a habit. `week` gives how often a word of it was said in
 /// the week and how often it came out weak, for the words the list beside the page has.
-pub fn sound_page(habit: &SoundHabit, language: Language, week: &dyn Fn(&str) -> Option<(u32, u32)>) -> Page {
+pub fn sound_page(habit: &SoundHabit, language: Language, in_week: &str, week: &dyn Fn(&str) -> Option<(u32, u32)>) -> Page {
     let known = sounds::lookup(language, &habit.ipa);
     let mut sections = Vec::new();
     match known {
@@ -1385,7 +1394,7 @@ pub fn sound_page(habit: &SoundHabit, language: Language, week: &dyn Fn(&str) ->
                     score: right.map(|right| format!("{}%", hundred(right))),
                     grade: right,
                     spoken: match right {
-                        Some(right) => format!("{word}, right {} of 100 times this week", hundred(right)),
+                        Some(right) => format!("{word}, right {} of 100 times {in_week}", hundred(right)),
                         None => word.clone(),
                     },
                 }
@@ -1414,11 +1423,7 @@ pub fn sound_page(habit: &SoundHabit, language: Language, week: &dyn Fn(&str) ->
         unrecorded: Vec::new(),
         title: sound_name(language, &habit.ipa),
         sounds: known.map(|sound| (format!("/{}/", sound.ipa), Vec::new())),
-        summary: format!(
-            "Weak {} of {} times this week",
-            habit.weak,
-            habit.said
-        ),
+        summary: format!("Weak {} of {} times {in_week}", habit.weak, habit.said),
         say: known.map(|sound| sound.example.to_owned()),
         practice: None,
         hear_word: false,
@@ -1717,11 +1722,11 @@ fn parse_day(date: &str) -> Option<NaiveDate> {
 
 /// A day as written under a chart and in a list: "9 Dec".
 pub fn short_day(date: &str) -> String {
-    parse_day(date).map_or_else(|| date.to_owned(), |day| day.format("%-d %b").to_string())
+    parse_day(date).map_or_else(|| date.to_owned(), |day| dates::day(day, Form::Short))
 }
 
 fn long_day(date: &str) -> String {
-    parse_day(date).map_or_else(|| date.to_owned(), |day| day.format("%A, %-d %B").to_string())
+    parse_day(date).map_or_else(|| date.to_owned(), |day| dates::day(day, Form::Long))
 }
 
 /// A day the history has kept, which may be of another year than `today`: it is written
@@ -1729,7 +1734,7 @@ fn long_day(date: &str) -> String {
 fn kept_day(date: &str, today: &str) -> String {
     use chrono::Datelike;
     match (parse_day(date), parse_day(today)) {
-        (Some(day), Some(today)) if day.year() != today.year() => day.format("%A, %-d %B %Y").to_string(),
+        (Some(day), Some(today)) if day.year() != today.year() => dates::day(day, Form::LongYear),
         _ => long_day(date),
     }
 }
@@ -2191,6 +2196,17 @@ pub fn footer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_week_that_ended_before_yesterday_is_called_by_its_last_day() {
+        assert_eq!(week_name("2026-12-16", "2026-12-16"), "this week");
+        assert_eq!(week_name("2026-12-15", "2026-12-16"), "this week", "the night's run scores the day before");
+        assert_eq!(week_name("2026-12-14", "2026-12-16"), "in the week to 14 Dec");
+        let word = FocusWord { said: 7, weak: 2, ..focus("think", 1, th()) };
+        let page = word_page(&word, ENGLISH, "in the week to 14 Dec", |_| None, |_| String::new(), |_| String::new());
+        assert!(page.summary.starts_with("Right 5 of 7 times in the week to 14 Dec"), "{}", page.summary);
+        assert_eq!(word_speech(&word, false, "in the week to 14 Dec").spoken, "think, right 71 of 100 times in the week to 14 Dec");
+    }
 
     #[test]
     fn a_day_the_history_kept_from_another_year_is_written_with_its_year() {
@@ -2755,7 +2771,7 @@ mod tests {
         assert_eq!((part.rows.len(), part.more), (1, 1));
         let kind = &part.rows[0];
         // The number the list beside the page has for the same word.
-        let beside = word_speech(&FocusWord { said: 9, weak: 3, ..focus("kind", 1, th()) }, true);
+        let beside = word_speech(&FocusWord { said: 9, weak: 3, ..focus("kind", 1, th()) }, true, "this week");
         assert_eq!((kind.value.as_str(), beside.value.as_str()), ("67%", "67%"));
         assert_eq!(kind.spoken, "kind: right 6 of 9 times in the week up to the day, 67 of 100, up from 40 in the week before; practised in the week");
         assert_eq!(part.note, "Arrow: from the week before to the week up to the day. Ring: too little said to compare. Microphone: practised.");
@@ -2794,10 +2810,10 @@ mod tests {
     #[test]
     fn a_word_of_the_day_carries_how_it_came_out_and_whether_it_was_practised() {
         let word = FocusWord { said: 7, weak: 5, ..focus("think", 1, th()) };
-        let shown = word_speech(&word, true);
+        let shown = word_speech(&word, true, "this week");
         assert_eq!((shown.value.as_str(), shown.practised), ("29%", true));
         assert_eq!(shown.spoken, "think, right 29 of 100 times this week, practised");
-        assert_eq!(word_speech(&word, false).spoken, "think, right 29 of 100 times this week");
+        assert_eq!(word_speech(&word, false, "this week").spoken, "think, right 29 of 100 times this week");
     }
 
     #[test]
@@ -2997,7 +3013,7 @@ mod tests {
         let standing = standing(&weeks());
         let (first, second) = (ScorerKind::Pronunciada, ScorerKind::OpenPronounce);
         let history = Some((standing.word("report").unwrap(), first));
-        let said = || word_page(&focus("report", 1, th()), ENGLISH, |_| None, |_| String::new(), |_| String::new());
+        let said = || word_page(&focus("report", 1, th()), ENGLISH, "this week", |_| None, |_| String::new(), |_| String::new());
         let history_of = |page: &Page| page.history.as_ref().map(|section| section.text.clone()).unwrap_or_default();
         let practised = "Not counted in your speech yet.";
 
@@ -3113,7 +3129,7 @@ mod tests {
                 model: "m".into(),
             })
         };
-        let page = word_page(&focus("think", 1, th()), ENGLISH, transcript, |_| "Claude".into(), |at| format!("@{at}"));
+        let page = word_page(&focus("think", 1, th()), ENGLISH, "this week", transcript, |_| "Claude".into(), |at| format!("@{at}"));
 
         assert_eq!(page.title, "think");
         assert_eq!(page.sounds, Some(("/θ ɪ ŋ k/".into(), vec![(1, 1)])));
@@ -3156,18 +3172,18 @@ mod tests {
 
         // The second engine's hearing of the sound to work on is part of the summary.
         let heard = FocusWord { heard: Some("s".into()), ..focus("think", 1, th()) };
-        let page = word_page(&heard, ENGLISH, |_| None, |_| String::new(), |_| String::new());
+        let page = word_page(&heard, ENGLISH, "this week", |_| None, |_| String::new(), |_| String::new());
         assert_eq!(
             page.summary,
             "Right 2 of 7 times this week. In place of the th as in think, the engine heard s as in see."
         );
 
         let once = FocusWord { said: 1, weak: 1, level: 4, ..focus("already", 4, Trouble::Whole) };
-        let page = word_page(&once, ENGLISH, |_| None, |_| String::new(), |_| String::new());
+        let page = word_page(&once, ENGLISH, "this week", |_| None, |_| String::new(), |_| String::new());
         assert_eq!(page.summary, "Weak the one time it was said this week");
         assert_eq!(page.sections[0].heading, "The word as a whole");
         assert!(page.sentences.is_empty(), "a clip whose transcript is gone has no sentence to show");
-        let stressed = word_page(&focus("record", 2, Trouble::Stress), ENGLISH, |_| None, |_| String::new(), |_| String::new());
+        let stressed = word_page(&focus("record", 2, Trouble::Stress), ENGLISH, "this week", |_| None, |_| String::new(), |_| String::new());
         assert_eq!(stressed.sections[0].heading, "The stress");
         assert_eq!(stressed.summary, "Right 2 of 7 times this week", "what to work on has a part of the page to itself");
     }
@@ -3235,7 +3251,7 @@ mod tests {
         // How each of its words came out in the week: one said, one no longer in what is kept.
         let week = |word: &str| (word == "think").then_some((7, 5));
         let none = |_: &str| None;
-        let page = sound_page(&habit(), ENGLISH, &week);
+        let page = sound_page(&habit(), ENGLISH, "this week", &week);
         assert_eq!(page.title, "th as in think");
         assert_eq!(page.sounds, Some(("/θ/".into(), vec![])));
         assert_eq!(page.summary, "Weak 30 of 40 times this week");
@@ -3254,13 +3270,13 @@ mod tests {
 
         // The second engine's symbol for a sound is read as the sound, and what it heard is listed.
         let z = SoundHabit { ipa: "ɚ".into(), heard: vec![("a".into(), 12), (String::new(), 1)], ..habit() };
-        let page = sound_page(&z, ENGLISH, &none);
+        let page = sound_page(&z, ENGLISH, "this week", &none);
         assert_eq!(page.title, "er as in bird");
         assert_eq!(page.sections[2].heading, "What the engine heard in its place");
         assert!(page.sections[2].text.starts_with("/a/, 12 times; nothing, once. This is the engine's hearing"), "{}", page.sections[2].text);
 
-        let stress = sound_page(&SoundHabit { ipa: STRESS.into(), words: vec![], ..habit() }, ENGLISH, &none);
-        let german = sound_page(&SoundHabit { ipa: STRESS.into(), words: vec![], ..habit() }, Language::German, &none);
+        let stress = sound_page(&SoundHabit { ipa: STRESS.into(), words: vec![], ..habit() }, ENGLISH, "this week", &none);
+        let german = sound_page(&SoundHabit { ipa: STRESS.into(), words: vec![], ..habit() }, Language::German, "this week", &none);
         assert!(german.sections[0].text.starts_with("In a German word one part"), "{}", german.sections[0].text);
         assert!(stress.sections[0].text.starts_with("In an English word one part"), "{}", stress.sections[0].text);
         assert_eq!(stress.title, "word stress");

@@ -53,7 +53,7 @@ use sov_core::policy::Role;
 use sov_core::report::{self, Report};
 use sov_core::tries::{self, BestTry};
 use sov_core::trend::{self, Span};
-use sov_core::{DataPaths, Db, Language, Scoring, Settings, UnixMillis, audio, now_ms, search};
+use sov_core::{DataPaths, Db, Language, Scoring, Settings, audio, now_ms, search};
 use sov_platform_macos::data_dir;
 
 use crate::engines;
@@ -732,14 +732,6 @@ fn toolbar_item(id: &str) -> Option<Retained<NSToolbarItem>> {
     TOOLS.with(|tools| tools.borrow().iter().find(|(name, _)| *name == id).map(|(_, item)| item.clone()))
 }
 
-/// An hour of the clock as the person's Mac writes the time of day, without its minutes:
-/// "9 AM", or "09".
-fn hour_name(hour: u32) -> String {
-    use chrono::TimeZone;
-    let at = local_time(now_ms()).date_naive().and_hms_opt(hour, 0, 0).and_then(|at| chrono::Local.from_local_datetime(&at).earliest());
-    at.map_or_else(|| hour.to_string(), |at| crate::app::clock(at.timestamp_millis()).replace(":00", ""))
-}
-
 /// A stretch opens ending with the newest day that has a rating: today's speech is rated
 /// tonight, so one that ended today would open with its last bar empty every time, and a
 /// day by the hour with nothing at all. Once, until the span is chosen again: after that
@@ -798,7 +790,7 @@ fn speech_for(state: &State, standing: &Standing, span: Span, end: chrono::Naive
     };
     let trend = trend::trend(span, end, today, &standing.days, &hours);
     let rated_ever = standing.days.iter().any(|day| day.score_words > 0);
-    Some(report_model::speech(&trend, standing.scoring, &hour_name, state.settings.retention_days, rated_ever))
+    Some(report_model::speech(&trend, standing.scoring, &crate::dates::hour, state.settings.retention_days, rated_ever))
 }
 
 /// The words of the stretch the chart of speech is on. None while no history of words is
@@ -817,10 +809,10 @@ fn words_for(state: &State, standing: &Standing, span: Span, end: chrono::NaiveD
     Some(report_model::words_part(&words, span, state.words_shown))
 }
 
-/// A day and a time of day, for a sentence among those of many days: a word's sentences are
-/// of the whole week, and a time alone would read as today's.
-fn day_clock(at: UnixMillis) -> String {
-    format!("{}, {}", local_time(at).format("%-d %b"), crate::app::clock(at))
+/// How the week of the report is called on this day ([`report_model::week_name`]).
+fn week_name(state: &State) -> String {
+    let today = local_date(now_ms());
+    report_model::week_name(state.report.as_ref().map_or(today.as_str(), |report| report.date.as_str()), &today)
 }
 
 /// The page of `word`, wherever it was chosen: as the day's list has it; else every time it
@@ -835,11 +827,11 @@ fn page_of_word(state: &State, word: &str) -> Page {
     let today = standings().next().map_or_else(|| local_date(now_ms()), |standing| standing.today.clone());
     let of_the_day = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == word));
     let said = match of_the_day {
-        Some(focus) => Some(report_model::word_page(focus, state.settings.language, transcript, app_name, day_clock)),
+        Some(focus) => Some(report_model::word_page(focus, state.settings.language, &week_name(state), transcript, app_name, crate::dates::day_and_time)),
         None => {
             let by_the_days = Settings { scorer: day_engine(state), ..state.settings.clone() };
             db.and_then(|db| report::find_word(db, word, &by_the_days).ok().flatten())
-                .map(|found| report_model::found_word_page(&found, state.settings.language, transcript, app_name, day_clock))
+                .map(|found| report_model::found_word_page(&found, state.settings.language, transcript, app_name, crate::dates::day_and_time))
         }
     };
     report_model::word_with_history(word, said, history, Engines { chosen, day: day_engine(state) }, &today)
@@ -893,11 +885,11 @@ fn page_now(state: &State) -> Page {
             let found = state.lists.found.as_ref().and_then(|found| found.sentences.get(index));
             let transcript = found.and_then(|found| state.db.as_ref()?.transcript(found.clip_id).ok().flatten());
             let query = state.lists.found.as_ref().map_or("", |found| found.query.as_str());
-            found.map(|found| report_model::found_sentence_page(found, query, transcript.as_ref(), app_name, day_clock)).unwrap_or_default()
+            found.map(|found| report_model::found_sentence_page(found, query, transcript.as_ref(), app_name, crate::dates::day_and_time)).unwrap_or_default()
         }
         (Some(report), Some(Row::Sound(index)), _) => {
             let week = |word: &str| report.focus.iter().find(|focus| focus.word == word).map(|focus| (focus.said, focus.weak));
-            report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language, &week)).unwrap_or_default()
+            report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language, &week_name(state), &week)).unwrap_or_default()
         }
         (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
         (Some(_), _, _) => Page::default(),

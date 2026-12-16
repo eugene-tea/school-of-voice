@@ -21,13 +21,13 @@ use objc2_app_kit::{
     NSMenuItemValidation, NSWorkspace,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSDate, NSDateFormatter, NSDateFormatterStyle, NSNotification, NSObject, NSObjectProtocol,
+    MainThreadMarker, NSNotification, NSObject, NSObjectProtocol,
     NSString, NSURL,
 };
 use sov_core::capture::{self, CaptureHandle, Deps, Event};
 use sov_core::settings::Pause;
 use sov_core::retention::PurgeReport;
-use sov_core::{DataPaths, Db, Settings, UnixMillis, now_ms};
+use sov_core::{DataPaths, Db, Settings, now_ms};
 use sov_platform::SoundOutput;
 use sov_platform::cpal_capture::{CpalCapture, input_devices};
 use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, exclude_from_backup, log_dir, sound_output};
@@ -208,20 +208,9 @@ impl AppDelegate {
     }
 }
 
-/// A time of day as this Mac writes it (12 or 24 hours, by the person's settings).
-pub fn clock(at: UnixMillis) -> String {
-    let date = NSDate::dateWithTimeIntervalSince1970(at as f64 / 1000.0);
-    NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
-        &date,
-        NSDateFormatterStyle::NoStyle,
-        NSDateFormatterStyle::ShortStyle,
-    )
-    .to_string()
-}
-
 impl App {
     fn refresh(&mut self) {
-        self.status_item.update(self.mtm, &self.state, now_ms(), app_name, clock);
+        self.status_item.update(self.mtm, &self.state, now_ms(), app_name, crate::dates::time);
     }
 
     /// Opens the window of the reports, or brings it forward, for a person who asked. The
