@@ -429,31 +429,35 @@ pub(crate) fn record_words(db: &mut Db, date: &str, by: Scoring, rows: &[WordRow
     if cleared_on(db)?.is_some_and(|cleared| date < cleared.as_str()) {
         return Ok(());
     }
-    let had = if settings.keep_history { words_kept(db, by)? } else { Default::default() };
     let tally = report::tally(rows, date, by.language, settings);
     record_speech(db, date, by, &tally.words, tally.counted, tally.accepted, settings.keep_history)?;
     record_rating(db, date, by)?;
     if settings.keep_history {
-        let new: Vec<String> = words_kept(db, by)?.difference(&had).cloned().collect();
-        take_in_kept_days(db, date, by, &new, settings)?;
+        take_in_kept_days(db, by, settings)?;
     }
     Ok(())
 }
 
-/// The words the history has a day of, in `by`'s language and from its engine.
-fn words_kept(db: &Db, by: Scoring) -> Result<std::collections::HashSet<String>> {
-    let mut stmt = db.conn().prepare("SELECT DISTINCT word FROM word_days WHERE language = ?1 AND engine = ?2")?;
+/// The words the history follows, in `by`'s language: those it has a day of from `by`'s
+/// engine, and the bookmarked ones.
+fn words_followed(db: &Db, by: Scoring) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = db.conn().prepare(
+        "SELECT word FROM word_days WHERE language = ?1 AND engine = ?2
+         UNION SELECT word FROM bookmarks WHERE language = ?1 AND marked = 1",
+    )?;
     let rows = stmt.query_map([by.language.id(), by.engine()], |row| row.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Gives the words that are `new` to the history, by what they did on `date`, the other
-/// days the history has taken in and whose recordings are still kept: a word that came out
-/// right six times and then weak once came out right six times of seven that week, and
-/// not none of one. Only those words' rows are written; what the days hold besides stays,
-/// since a day whose clips have begun to go is no longer whole.
-fn take_in_kept_days(db: &mut Db, date: &str, by: Scoring, new: &[String], settings: &Settings) -> Result<()> {
-    if new.is_empty() {
+/// Gives each word the history follows the days it was said on, among those the history
+/// has taken in and whose recordings are still kept: a word that came out right six times
+/// and then weak once came out right six times of seven that week, and not none of one.
+/// The same goes for a word that is followed since it was practised, bookmarked or brought
+/// by a copy. Only a day the word has no speech on is written: what a day's row holds was
+/// counted when more of the day was kept, since a day's clips go a few at a time.
+fn take_in_kept_days(db: &mut Db, by: Scoring, settings: &Settings) -> Result<()> {
+    let words = words_followed(db, by)?;
+    if words.is_empty() {
         return Ok(());
     }
     let cleared = cleared_on(db)?;
@@ -468,7 +472,7 @@ fn take_in_kept_days(db: &mut Db, date: &str, by: Scoring, new: &[String], setti
             )
             .optional()?;
         // A day not taken in yet is taken whole when its turn comes, these words with it.
-        if day != date && known.is_some() && cleared.as_deref().is_none_or(|cleared| day.as_str() >= cleared) {
+        if known.is_some() && cleared.as_deref().is_none_or(|cleared| day.as_str() >= cleared) {
             days.push(day);
         }
     }
@@ -478,11 +482,12 @@ fn take_in_kept_days(db: &mut Db, date: &str, by: Scoring, new: &[String], setti
     {
         let mut insert = tx.prepare(
             "INSERT INTO word_days (date, language, engine, word, said, weak) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT (date, language, engine, word) DO UPDATE SET said = excluded.said, weak = excluded.weak",
+             ON CONFLICT (date, language, engine, word) DO UPDATE SET said = excluded.said, weak = excluded.weak
+             WHERE word_days.said = 0",
         )?;
         for day in &days {
             let tally = report::tally(&rows, day, by.language, settings);
-            for (word, said, weak) in tally.words.iter().filter(|(word, _, _)| new.contains(word)) {
+            for (word, said, weak) in tally.words.iter().filter(|(word, _, _)| words.contains(word)) {
                 insert.execute(params![day, by.language.id(), by.engine(), word, said, weak])?;
             }
         }
@@ -540,9 +545,11 @@ pub fn hours(db: &Db, by: Scoring, date: &str) -> Result<Vec<HourPoint>> {
     Ok(by_hour.into_iter().map(|(hour, (score_sum, score_words))| HourPoint { hour, score_sum, score_words }).collect())
 }
 
-/// Keeps every scored day that has no totals yet: the days scored before there was a
-/// history, the oldest first, for each engine in each language. Gives how many days it
-/// took in.
+/// Brings the history up to date with what is scored, for each engine in each language.
+/// Every scored day that has no totals yet is kept, the oldest first: the days scored
+/// before there was a history. Then each word the history follows gets the kept days it
+/// was said on, which a word practised, bookmarked or brought by a copy since the last
+/// scoring does not have yet. Gives how many days it took in.
 pub fn catch_up(db: &mut Db, settings: &Settings) -> Result<usize> {
     let mut taken = 0;
     // What was scored up to the day the history was cleared is what was cleared: its
@@ -565,6 +572,9 @@ pub fn catch_up(db: &mut Db, settings: &Settings) -> Result<usize> {
                 record_day(db, &date, by, settings)?;
                 taken += 1;
             }
+        }
+        if settings.keep_history {
+            take_in_kept_days(db, by, settings)?;
         }
     }
     Ok(taken)
@@ -1348,6 +1358,43 @@ mod tests {
             assert_eq!(days_of(&db, "method"), [("2026-12-08".to_owned(), 2, 0), ("2026-12-09".to_owned(), 1, 1)], "{order:?}");
             assert!(days_of(&db, "other").is_empty(), "a word that gave no trouble has no history");
         }
+
+        // A word followed for another reason than trouble in speech gets its days at the
+        // start: one practised on a day it was said on, one bookmarked, one a copy brought.
+        let mut db = Db::open_in_memory().unwrap();
+        said(&mut db, 8, 10, "method", 0.95);
+        said(&mut db, 8, 20, "other", 0.95);
+        said(&mut db, 8, 30, "third", 0.95);
+        said(&mut db, 8, 40, "quiet", 0.95);
+        said(&mut db, 9, 10, "third", 0.95);
+        for date in ["2026-12-08", "2026-12-09"] {
+            record_day(&mut db, date, ENGINE, &settings).unwrap();
+        }
+        assert!(all_word_days(&db).is_empty());
+        record_try(&db, "2026-12-08", ENGINE, "method", 0.7).unwrap();
+        set_bookmark(&db, ENGLISH, "other", true, 1).unwrap();
+        let other_mac = Db::open_in_memory().unwrap();
+        record_try(&other_mac, "2026-12-10", ENGINE, "third", 0.6).unwrap();
+        merge(&mut db, &export(&other_mac, 0).unwrap()).unwrap();
+        assert_eq!(catch_up(&mut db, &settings).unwrap(), 0, "no day is new");
+        assert_eq!(days_of(&db, "method"), [("2026-12-08".to_owned(), 1, 0)]);
+        assert_eq!(all_word_days(&db).iter().find(|day| day.word == "method").unwrap().tries, 1, "the try stays on its day");
+        assert_eq!(days_of(&db, "other"), [("2026-12-08".to_owned(), 1, 0)]);
+        assert_eq!(days_of(&db, "third"), [("2026-12-08".to_owned(), 1, 0), ("2026-12-09".to_owned(), 1, 0), ("2026-12-10".to_owned(), 0, 0)]);
+        assert!(days_of(&db, "quiet").is_empty(), "a word nobody follows has no history");
+
+        // A day's row is not replaced by a count of the clips that are left of the day.
+        db.conn().execute("UPDATE word_days SET said = 5, weak = 2 WHERE word = 'other'", []).unwrap();
+        catch_up(&mut db, &settings).unwrap();
+        assert_eq!(days_of(&db, "other"), [("2026-12-08".to_owned(), 5, 2)]);
+
+        // And not while no history of words is kept.
+        let mut db = Db::open_in_memory().unwrap();
+        said(&mut db, 8, 10, "method", 0.95);
+        record_day(&mut db, "2026-12-08", ENGINE, &settings).unwrap();
+        set_bookmark(&db, ENGLISH, "method", true, 1).unwrap();
+        catch_up(&mut db, &Settings { keep_history: false, ..Settings::default() }).unwrap();
+        assert!(all_word_days(&db).is_empty());
 
         // A day from before the history was cleared stays out, though its recording is kept.
         let mut db = Db::open_in_memory().unwrap();

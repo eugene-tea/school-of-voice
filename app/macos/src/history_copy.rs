@@ -78,8 +78,9 @@ pub fn clear(settings: &Settings) -> Result<usize, String> {
     Ok(gone)
 }
 
-/// Takes into the history every scored day it does not have yet: the days scored before
-/// there was a history. Once, at the start.
+/// Takes into the history every scored day it does not have yet (the days scored before
+/// there was a history), and gives the words it follows the kept days they were said on.
+/// Once, at the start.
 pub fn catch_up() {
     let taken = open().and_then(|mut db| {
         let settings = db.load_settings().map_err(|err| err.to_string())?;

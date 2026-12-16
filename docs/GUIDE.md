@@ -98,9 +98,9 @@ your history from then on, whether or not it gives trouble.
 Getting a word right takes weeks, and a recording is deleted after one. So the app keeps
 numbers: for each word that gave trouble or that you practised, the day, how often you said
 it and how often it came out weak, and whether you practised it that day (the tries and
-their ratings). A word that gives trouble for the first time is counted from the days
-still kept, the times it came out right before included. No recording and no sentence is
-part of it.
+their ratings). A word that gives trouble for the first time, or that you practise or
+bookmark, is counted from the days still kept, the times it came out right before
+included. No recording and no sentence is part of it.
 
 **Summary**, at the top of the report's sidebar, shows where you stand:
 
