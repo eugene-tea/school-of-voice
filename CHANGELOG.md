@@ -4,6 +4,8 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+## 0.1.0 — 2026-12-15
+
 - **Install needs nothing on the Mac beforehand.** The engines' install asked for uv to be
   there already, and on a Mac without it only said so. The app now downloads uv itself as
   the first step of **Install**, checks that it is the file it expects, and keeps it with
