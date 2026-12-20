@@ -216,14 +216,14 @@ fn most_often<'a>(counts: &HashMap<&'a str, u32>) -> Vec<(&'a str, u32)> {
 
 /// Whether a word that counts is something to work on: a listener would not accept it, or
 /// one of its consonants came out as another sound.
-fn is_weak(row: &WordRow) -> bool {
+pub(crate) fn is_weak(row: &WordRow) -> bool {
     row.score < ACCEPT || row.phones.iter().any(|phone| phone.is_another(ACCEPT))
 }
 
 /// Whether a scored word is evidence of anything: it was said, the transcriber was sure of
 /// it, the engine knew it, it is a word of content (not a number, a grammar word or a
 /// contraction of one), and the person has not asked for it to be left out.
-fn counts(row: &WordRow, language: Language, settings: &Settings) -> bool {
+pub(crate) fn counts(row: &WordRow, language: Language, settings: &Settings) -> bool {
     is_evidence(row) && language.is_content(&row.word) && !settings.ignores(&row.word)
 }
 

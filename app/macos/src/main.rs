@@ -26,6 +26,7 @@ mod names;
 mod practice;
 mod report_model;
 mod report_window;
+mod session;
 mod settings_window;
 mod sound;
 mod status_item;

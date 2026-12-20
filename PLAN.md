@@ -257,6 +257,22 @@ the first four real clips. None of it has been heard by a person yet.
       (CloudKit or its key-value store) in place of a file in the person's Drive. It needs
       a Developer ID and a provisioning profile. Then also: two Macs on one day added up,
       which needs each Mac to say which rows are its own.
+- [ ] **The Practice page with a person's own voice.** Its path was run on a file (a voice
+      of the Mac, which pauses a fifth of a second everywhere, so its stretches ended on
+      the long-stretch rule): 34 s of reading came back as two stretches, rated, three
+      words underlined. Not seen: the open microphone with someone reading, whether 0.7 s
+      is the pause of their sentences, and how long after a sentence its line appears.
+- [ ] A weak word on the Practice page opens its page (Hear It, a try), as a word in a
+      list does. It needs a page for a word the week's report does not have.
+- [ ] A text to read, pasted into the Practice page: the engine is given what was meant
+      and not what the transcriber heard, so a word said as another word shows as weak.
+- [ ] The same feedback while speaking elsewhere: something in the menu bar that follows
+      the last words said in a dictation or a meeting. The machinery is the Practice
+      page's (a stretch is scored in a fifth of its length once the engines are loaded,
+      so a dictation could be rated about two seconds after it ends). It would undo two
+      things decided below (no menu bar change, nothing in real time), so it is a setting
+      that is off, and not a blinking light or a colour alone. To be decided after the
+      Practice page has been used: whether a signal two seconds late feels live.
 - [ ] Practice of a sound: the person's own words with it, one after another.
 - [ ] A better voice for Hear It when the Mac has only the compact ones: Kokoro or Piper,
       downloaded like the engines. The engine can check the voice the way it checks a

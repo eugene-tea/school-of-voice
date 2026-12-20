@@ -58,6 +58,8 @@ The nightly run and the report:
                                      and each word in it; --json is the whole model
   school-of-voice practice WORD [ENGINE] [LANGUAGE]
                                      hear WORD, say it, and have the try scored and played back
+  school-of-voice speak FILE         put a recording (16 kHz mono WAV) through the Practice page
+                                     of a test data folder, and read it back as the page does
   school-of-voice score FILE WORD [ENGINE] [LANGUAGE]
                                      score a recording (16 kHz mono WAV) as a try of WORD
   school-of-voice score-line FILE WORD LINE [ENGINE] [LANGUAGE]
@@ -121,6 +123,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "report" => report(args),
         "progress" => progress(args),
         "practice" => practice(args),
+        "speak" => speak(args),
         "score" => score(args),
         "score-line" => score_line(args),
         "devices" => devices(),
@@ -403,6 +406,35 @@ fn import(args: &[String]) -> Outcome {
         .insert_clip(&sov_core::db::NewClip { path: &rel, started_at: began, duration_ms, bundle_id: app, frontmost_bundle_id: app, trigger: app })
         .map_err(text)?;
     println!("clip {id}: {rel}, {:.1} s", duration_ms as f64 / 1000.0);
+    Ok(())
+}
+
+/// Puts a recording through the Practice page: cut at its pauses, each stretch kept,
+/// transcribed and scored as it would be while it was said, then read back as the page
+/// reads it, with the weak words between brackets.
+fn speak(args: &[String]) -> Outcome {
+    let usage = || "usage: SCHOOL_OF_VOICE_HOME=<folder> school-of-voice speak FILE   (16 kHz mono WAV)".to_owned();
+    let [file] = args else { return Err(usage()) };
+    if std::env::var_os("SCHOOL_OF_VOICE_HOME").is_none_or(|home| home.is_empty()) {
+        return Err(format!("speak is for a test data folder, never a person's own\n{}", usage()));
+    }
+    let pcm = audio::wav::read(std::path::Path::new(file)).map_err(text)?;
+    let paths = DataPaths::new(data_dir());
+    paths.ensure().map_err(text)?;
+    let db = Db::open(&paths.db()).map_err(text)?;
+    let settings = db.load_settings().map_err(text)?;
+    let began = now_ms() - pcm.len() as i64 * 1000 / i64::from(audio::CLIP_RATE);
+    let kept = crate::session::of_recording(&pcm, began, &paths, &crate::engines::session(&settings), &settings)?;
+    let said = sov_core::session::said(&db, settings.scoring(), began, &settings).map_err(text)?;
+    println!("{kept} stretches. {}", crate::report_model::said_summary(&said, None));
+    for line in &said.lines {
+        let mut text = line.text.clone();
+        for (at, long) in line.weak.iter().rev() {
+            text.insert(at + long, ']');
+            text.insert(*at, '[');
+        }
+        println!("  {text}");
+    }
     Ok(())
 }
 

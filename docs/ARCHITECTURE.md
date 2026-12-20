@@ -14,8 +14,9 @@
 - **Zero interference.** Nothing is shown, played or asked during the day. Daytime work is
   saving clips and nothing else: no transcription, no scoring, no model in memory. While no
   dictation is going on the app sleeps: it does not poll. The engines run at night at
-  background priority, and during the day only when a person asks: for a practice try, or
-  with the button that scores the clips that wait.
+  background priority, and during the day only when a person asks: for a practice try, on
+  the Practice page while its microphone is open, or with the button that scores the clips
+  that wait.
 - **Delayed review.** All analysis runs at night; practice is optional.
 - **Fully local.** Audio, transcripts and sentences never leave the Mac. The network is for
   downloading engines and models (and uv, which installs them), on request, and for
@@ -69,6 +70,8 @@ app/macos            the macOS app: AppKit through objc2, and the subcommands
   form.rs              that window's rows: a title, an explanation, a control
   sound.rs             playing a stretch of a clip; the Mac's voice
   practice.rs          a practice try: record a word or a line, score it
+  session.rs           the Practice page's microphone: speech cut at its pauses, each
+                       stretch kept and scored while the next is said
   engines.rs           where the engines are on this Mac, and starting the nightly run
   history_copy.rs      the history's copy in iCloud Drive
   mic_access.rs        asking for microphone access, and reading whether it was given
@@ -83,6 +86,8 @@ crates/core          the same on every OS
   nightly.rs           the nightly run: clips to transcripts to scores
   report.rs            a day's scores sorted into levels
   search.rs            a word or a phrase among the scores and the transcripts
+  session.rs           what is said into the Practice page: clips of the app's own, left
+                       out of speech
   history.rs           what outlives the week: a word's days, a day's counts and rating
   trend.rs             the day's rating by the hour, the week, the month and the year
   tries.rs             the best practice try of a word, as a recording
@@ -546,8 +551,8 @@ back at the next start.
 In the manner of the Dictionary app: a sidebar, a page beside it, and a toolbar with back
 and forward before the title and a search at the trailing edge.
 
-- **The sidebar** starts with two anchors, each with a symbol and in the system's face:
-  the summary and the bookmarks. They stay in sight while
+- **The sidebar** starts with three anchors, each with a symbol and in the system's face:
+  the summary, the bookmarks and practice. They stay in sight while
   the rest scrolls: the list is one (`rows`), shown in two tables, the anchors' and the
   one in the scroll view, with one selection between them and the arrow keys crossing
   from one to the other. The anchors' table is left to size itself, as the one in the
@@ -665,6 +670,30 @@ the one to work on marked, how that sound is made, and the sentences it was said
   transcriber's segment can run to several sentences, and nobody reads forty words back.
   A line is given longer than a word, and a second and a half of silence to end it, so
   that a pause for breath does not.
+- **The Practice page is spoken into** (`session.rs` in the app and in the core). Its
+  microphone stays open until it is pressed again or the page is left. What comes in is
+  cut into stretches: at a pause of 0.7 s, which is the end of a sentence read aloud and
+  longer than a comma; at a shorter pause the longer a stretch gets, down to a breath
+  after 20 s; and at 25 s wherever the person is, as the last resort, since a cut inside
+  a word costs the word its score. Each stretch is kept as a clip
+  (`sov_core::session::keep`) and transcribed and scored at once by the night's own code
+  (`nightly::clip_now`), on a thread of its own while the next stretch is being said. With
+  both engines loaded that takes about a fifth of the stretch's length (measured
+  2026-12-20: 34 s of speech in 6 s, after 6.5 s to load the two models, once). The page
+  is read from what is kept (`session::said`): a line for each stretch, whole, since the
+  transcriber cuts its segments in the middle of sentences; the newest first, so that the
+  line just said is always in one place; its weak words underlined by the night's bar and
+  the night's rule of what counts (`report::counts`, `report::is_weak`). The rating over
+  it is the engine's ratings of the clips, weighted by their words, beside the same number
+  of the last seven days' speech (`week_rating`). The page shows the session since the
+  microphone was last opened, and before that since the day began.
+- **What is said there is a clip of the app's own, and no speech.** A session's clips name
+  School of Voice itself as their app (`session::APP`). They are kept, purged and searched
+  as any clip is, and that app is what leaves them out of everything that says how a
+  person speaks: the report, the days it has, a day's rating and its hours, the history,
+  the apps speech came from (`db::SPEECH`, in each of those queries). A night that scores
+  one renews no day's report for it. Reading aloud with care would flatter every number it
+  joined; a number of practice is shown on the Practice page and nowhere else.
 - **A try at a sentence is practice and nothing else.** Reading one's own words back is
   easier than saying them in the middle of something, so the try counts for nothing in
   speech. With a history kept, the day becomes one the word was practised on

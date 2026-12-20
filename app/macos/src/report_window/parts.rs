@@ -297,9 +297,18 @@ pub(super) fn sounds_line(mtm: MainThreadMarker, text: &str, marks: &[(usize, us
 ///
 /// `line` is the part of it to say again in a practice try: where that is not the whole,
 /// the rest stands back in grey, as what was said around it.
-pub(super) fn sentence_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>, line: Option<(usize, usize)>, size: f64) -> Retained<NSTextField> {
+///
+/// `others` are the other words of it that came out weak, underlined as in a try of a line.
+pub(super) fn sentence_line(
+    mtm: MainThreadMarker,
+    text: &str,
+    mark: Option<(usize, usize)>,
+    others: &[(usize, usize)],
+    line: Option<(usize, usize)>,
+    size: f64,
+) -> Retained<NSTextField> {
     let label = prose(mtm, text, size, true);
-    if mark.is_none() && line.is_none() {
+    if mark.is_none() && line.is_none() && others.is_empty() {
         return label;
     }
     let size = size * SCALE.get();
@@ -317,6 +326,9 @@ pub(super) fn sentence_line(mtm: MainThreadMarker, text: &str, mark: Option<(usi
             let grey = NSColor::secondaryLabelColor();
             string.addAttribute_value_range(NSForegroundColorAttributeName, &grey, NSRange::new(0, from));
             string.addAttribute_value_range(NSForegroundColorAttributeName, &grey, NSRange::new(from + long, whole.length - from - long));
+        }
+        for (start, length) in others.iter().filter(|(start, length)| start + length <= whole.length) {
+            string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(1), NSRange::new(*start, *length));
         }
     }
     label.setAttributedStringValue(&string);

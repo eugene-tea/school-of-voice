@@ -19,7 +19,7 @@ use sov_core::{UnixMillis, history};
 use crate::chart::{self, ChartView};
 use crate::dates::{self, Form};
 use crate::practice::Outcome;
-use crate::report_model::{self, Empty, Glossary, Page, Section, Setup, Sources, Speech, Spot, StepKind, Unrecorded, WordRow, WordsPart};
+use crate::report_model::{self, Empty, Glossary, Page, Section, Setup, Sources, Speak, Speech, Spot, StepKind, Unrecorded, WordRow, WordsPart};
 
 use super::Controller;
 use super::row::{OpenRow, Plate};
@@ -162,7 +162,9 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
     if !page.unrecorded.is_empty() {
         unrecorded_part(&column, &page.unrecorded);
     }
-    if page.practice.is_none() && !page.sentences.is_empty() {
+    if let Some(speak) = &page.speak {
+        speak_part(&column, page, speak);
+    } else if page.practice.is_none() && !page.sentences.is_empty() {
         sentences_part(&column, page);
     }
     SCALE.set(1.0);
@@ -746,7 +748,7 @@ fn say_part(column: &Column, shown: &Shown) {
         words.setAlignment(NSLayoutAttribute::Leading);
         words.setSpacing(3.0);
         // A person's own sentence, set as a dictionary sets its examples.
-        words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, sentence.line, 16.0));
+        words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, &sentence.others, sentence.line, 16.0));
         // A page that says where and when once, under its title, has no line of it here.
         if !sentence.source.is_empty() {
             words.addArrangedSubview(&text(mtm, &sentence.source, 11.0, true));
@@ -936,18 +938,51 @@ fn section_part(column: &Column, section: &Section, first: usize) {
     }
 }
 
+/// The Practice page: the microphone, with what to do or what is going on beside it, and
+/// under it what was said, the newest stretch first, as a word's page lists where the
+/// word was said.
+fn speak_part(column: &Column, page: &Page, speak: &Speak) {
+    let (mtm, controller) = (column.mtm, column.controller);
+    let (what, says) = if speak.open { (Round::Stop, "Stop recording") } else { (Round::Say, "Record yourself reading aloud or talking") };
+    let mic = round_button(mtm, controller, what, sel!(speak:), says);
+    let note = text(mtm, &speak.note, 13.0, true);
+    // With nothing to say the button stands alone: an empty line is a stop for VoiceOver
+    // with nothing on it.
+    let mut line: Vec<&NSView> = vec![&**mic as &NSView];
+    if !speak.note.is_empty() {
+        line.push(&**note as &NSView);
+    }
+    column.add(&row_of(mtm, &line, 10.0, NSLayoutAttribute::CenterY), 10.0);
+    // As under Say it: what no button says.
+    column.add(&text(mtm, "What you say here is practice and is not counted in your speech.", 11.0, true), 10.0);
+    if !page.sentences.is_empty() {
+        column.part("What you said");
+        sentence_lines(column, page);
+    }
+}
+
 /// Where the word was said: each sentence, and at its line's end what there is to hear of
 /// it, as a line under Say it has.
 fn sentences_part(column: &Column, page: &Page) {
-    let mtm = column.mtm;
     column.part("Where you said it");
+    sentence_lines(column, page);
+}
+
+/// The page's sentences, one line under another, each with what there is to hear of it.
+fn sentence_lines(column: &Column, page: &Page) {
+    let mtm = column.mtm;
     for (index, sentence) in page.sentences.iter().enumerate() {
         let words = NSStackView::new(mtm);
         words.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
         words.setAlignment(NSLayoutAttribute::Leading);
         words.setSpacing(3.0);
         // A person's own sentence, set as a dictionary sets its examples.
-        words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, sentence.line, 16.0));
+        let said = sentence_line(mtm, &sentence.text, sentence.mark, &sentence.others, sentence.line, 16.0);
+        // An underline is not read aloud: the weak words are named after the sentence.
+        if let Some(spoken) = report_model::sentence_spoken(sentence) {
+            said.setAccessibilityLabel(Some(&ns(&spoken)));
+        }
+        words.addArrangedSubview(&said);
         // A page that says where and when once, under its title, has no line of it here.
         if !sentence.source.is_empty() {
             words.addArrangedSubview(&text(mtm, &sentence.source, 11.0, true));

@@ -185,6 +185,11 @@ const TO_SCORE: &str = "language = ?2 AND (status = 'transcribed' OR (status = '
     AND NOT EXISTS (SELECT 1 FROM clip_ratings r WHERE r.clip_id = clips.id AND r.engine = ?1)
     AND NOT EXISTS (SELECT 1 FROM clip_skips s WHERE s.clip_id = clips.id AND s.engine = ?1)))";
 
+/// Speech: every clip but those of a practice session ([`crate::session::APP`]), which
+/// are kept and looked through like any other and count for nothing in how a person
+/// speaks. For a query that names the clips `c`.
+pub(crate) const SPEECH: &str = "c.bundle_id IS NOT 'dev.eugene.schoolofvoice'";
+
 const CLIP_COLUMNS: &str =
     "id, path, started_at, local_date, duration_ms, bundle_id, frontmost_bundle_id, trigger, status, language";
 
@@ -470,15 +475,40 @@ impl Db {
         Ok(())
     }
 
-    /// Every word `by` scored in clips of the days `from..=to`, in the order said.
+    /// Every word `by` scored in the speech of the days `from..=to`, in the order said.
     pub fn scored_words(&self, by: Scoring, from: &str, to: &str) -> Result<Vec<WordRow>> {
         self.word_rows(
-            "w.engine = ?1 AND c.language = ?2 AND c.local_date BETWEEN ?3 AND ?4",
+            &format!("w.engine = ?1 AND c.language = ?2 AND c.local_date BETWEEN ?3 AND ?4 AND {SPEECH}"),
             params![by.engine(), by.language.id(), from, to],
         )
     }
 
-    /// Every time one word was scored by `by`, in everything still kept.
+    /// Every word `by` scored in one clip, in the order said.
+    pub fn scored_words_in(&self, by: Scoring, clip_id: i64) -> Result<Vec<WordRow>> {
+        self.word_rows("w.engine = ?1 AND c.language = ?2 AND c.id = ?3", params![by.engine(), by.language.id(), clip_id])
+    }
+
+    /// An engine's rating of a clip, as the sum over its words and those words.
+    pub fn clip_rating(&self, clip_id: i64, by: Scoring) -> Result<Option<(f64, u32)>> {
+        Ok(self
+            .conn
+            .query_row("SELECT rating_sum, words FROM clip_ratings WHERE clip_id = ?1 AND engine = ?2", params![clip_id, by.engine()], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .optional()?)
+    }
+
+    /// The clips recorded for `app` from `since` on, in the order said.
+    pub fn clips_of_app_since(&self, app: &str, since: UnixMillis) -> Result<Vec<Clip>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("SELECT {CLIP_COLUMNS} FROM clips WHERE bundle_id = ?1 AND started_at >= ?2 ORDER BY started_at, id"))?;
+        let rows = stmt.query_map(params![app, since], Self::clip_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every time one word was scored by `by`, in everything still kept: a practice
+    /// session's clips with the rest, as a search looks through them all.
     pub fn scored_words_of(&self, by: Scoring, word: &str) -> Result<Vec<WordRow>> {
         self.word_rows("w.engine = ?1 AND c.language = ?2 AND w.word = ?3", params![by.engine(), by.language.id(), word])
     }
@@ -525,24 +555,26 @@ impl Db {
         Ok(words)
     }
 
-    /// The days that have words scored by `by`, the newest first.
+    /// The days that have speech scored by `by`, the newest first.
     pub fn scored_dates(&self, by: Scoring) -> Result<Vec<String>> {
         // By the clips, a few hundred, and not by their words, tens of thousands: this is
         // asked every time a report is shown.
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT DISTINCT c.local_date FROM clips c
-              WHERE c.language = ?2 AND EXISTS (SELECT 1 FROM word_scores w WHERE w.clip_id = c.id AND w.engine = ?1)
+              WHERE c.language = ?2 AND {SPEECH} AND EXISTS (SELECT 1 FROM word_scores w WHERE w.clip_id = c.id AND w.engine = ?1)
               ORDER BY c.local_date DESC",
-        )?;
+        ))?;
         let rows = stmt.query_map([by.engine(), by.language.id()], |row| row.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Whether `by` has scored any word of a day.
+    /// Whether `by` has scored any word of a day's speech.
     pub fn has_scores(&self, by: Scoring, date: &str) -> Result<bool> {
         Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM clips c JOIN word_scores w ON w.clip_id = c.id
-                             WHERE c.local_date = ?3 AND c.language = ?2 AND w.engine = ?1)",
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM clips c JOIN word_scores w ON w.clip_id = c.id
+                                 WHERE c.local_date = ?3 AND c.language = ?2 AND w.engine = ?1 AND {SPEECH})"
+            ),
             [by.engine(), by.language.id(), date],
             |row| row.get(0),
         )?)
@@ -656,11 +688,11 @@ impl Db {
     /// it reaches back only as far as they are kept ([`Db::sources_from`]): which app a
     /// person spoke in is never kept longer.
     pub fn sources(&self, language: Language, from: &str, to: &str) -> Result<Vec<(Option<String>, u32, i64)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT bundle_id, COUNT(*), SUM(duration_ms) FROM clips
-              WHERE local_date BETWEEN ?1 AND ?2 AND language = ?3 AND status = 'scored'
-              GROUP BY bundle_id ORDER BY SUM(duration_ms) DESC, bundle_id",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT c.bundle_id, COUNT(*), SUM(c.duration_ms) FROM clips c
+              WHERE c.local_date BETWEEN ?1 AND ?2 AND c.language = ?3 AND c.status = 'scored' AND {SPEECH}
+              GROUP BY c.bundle_id ORDER BY SUM(c.duration_ms) DESC, c.bundle_id",
+        ))?;
         let rows = stmt.query_map([from, to, language.id()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -668,7 +700,10 @@ impl Db {
     /// The first of the days `from..=to` that [`Db::sources`] has a clip of, if any.
     pub fn sources_from(&self, language: Language, from: &str, to: &str) -> Result<Option<String>> {
         Ok(self.conn.query_row(
-            "SELECT MIN(local_date) FROM clips WHERE local_date BETWEEN ?1 AND ?2 AND language = ?3 AND status = 'scored'",
+            &format!(
+                "SELECT MIN(c.local_date) FROM clips c
+                  WHERE c.local_date BETWEEN ?1 AND ?2 AND c.language = ?3 AND c.status = 'scored' AND {SPEECH}"
+            ),
             [from, to, language.id()],
             |row| row.get(0),
         )?)

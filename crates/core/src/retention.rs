@@ -258,6 +258,23 @@ mod tests {
     }
 
     #[test]
+    fn what_was_said_in_practice_goes_as_any_clip_does() {
+        let fx = fixture();
+        let pcm = vec![0.1_f32; crate::audio::CLIP_RATE as usize];
+        let old = crate::session::keep(&fx.db, &fx.paths, &pcm, NOW - 8 * DAY_MS).unwrap();
+        let new = crate::session::keep(&fx.db, &fx.paths, &pcm, NOW - DAY_MS).unwrap();
+        let file = |id: i64| fx.paths.resolve(&fx.db.clip(id).unwrap().unwrap().path);
+        let (old_file, new_file) = (file(old), file(new));
+        // The recording is as old as what it holds.
+        let aged = std::fs::File::options().write(true).open(&old_file).unwrap();
+        aged.set_modified(UNIX_EPOCH + Duration::from_millis((NOW - 8 * DAY_MS) as u64)).unwrap();
+
+        purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+        assert!(fx.db.clip(old).unwrap().is_none() && !old_file.exists());
+        assert!(fx.db.clip(new).unwrap().is_some() && new_file.exists());
+    }
+
+    #[test]
     fn a_clips_rating_goes_with_the_clip_and_the_days_rating_stays() {
         let mut fx = fixture();
         let (old_id, _) = fx.clip(7.01);

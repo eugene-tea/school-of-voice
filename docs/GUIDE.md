@@ -31,9 +31,9 @@ while you are being recorded waits for the recording to end. Every version is al
 **Open School of Voice** in the menu (or opening the app again) shows the report in the manner
 of the Dictionary app: a sidebar of words, and a word's page beside it set like a dictionary entry.
 
-The sidebar starts with two rows that stay in sight while the list under them scrolls:
-**Summary** (where you stand, by the day, the week, the month or the year) and
-**Bookmarks**. Under them are the **words to work on**, twenty at most, and the **sounds**
+The sidebar starts with three rows that stay in sight while the list under them scrolls:
+**Summary** (where you stand, by the day, the week, the month or the year),
+**Bookmarks** and **Practice**. Under them are the **words to work on**, twenty at most, and the **sounds**
 that are habits. Both are of the seven days up to the newest day scored, whatever stretch
 the Summary is on, and each heading says which days those are under the pointer. Beside
 each word is how often it came out right in those days, and a small microphone after it if
@@ -89,6 +89,23 @@ a try opens under its own line, with a speaking figure before it that plays the 
 Both are practice. A sentence read back on purpose is easier than the same words in the
 middle of a conversation, so neither counts in your speech: a day you practised on gets
 its microphone in the chart, and that is all. How the sound to work on is made is at the foot of the page.
+
+**Practice** is a page to speak into. Press its microphone and read aloud from a book, or
+just talk, for as long as you like; press it again to stop. What you say is written down
+and scored while you go on: each stretch appears a moment after the pause that ends it,
+the newest first, with the words that came out weak underlined, by the same bar the nights
+use. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
+speaking figure, which plays it as you said it. Under the page's name are the rating of
+what you have said so far, out of 100, how many of its words came out weak, and the rating
+of your speech this week to hold it against. Most people read aloud more carefully than
+they talk in the middle of work, so expect the reading to rate higher: the gap is what
+attention does. The words on the page are the ones the transcriber heard, so a word said
+badly enough to be heard as another shows as that other word. The page shows what you
+said since you last pressed the microphone, and when the window opens, what you said into
+it today. What you say there is kept with your recordings and for as long, and a search
+finds it, as said in School of Voice. It counts for nothing in your speech: not in the
+Summary, the words to work on, the charts or the history. The microphone closes when you
+leave the page.
 
 The bookmark beside a word's name puts the word on the **Bookmarks** page: a glossary of
 the words you are keeping an eye on, under their first letters as a dictionary has them,
@@ -212,7 +229,8 @@ verdict and shows in the rating.
 
 - **Only while another app is using the microphone.** School of Voice never opens the
   microphone by itself. It records alongside a dictation tool and stops when the tool does.
-  The one exception is the Practice button, which you press.
+  The exceptions are the microphones you press: the one that takes a practice try, and
+  the one of the Practice page, which stays open until you press it again or leave the page.
 - **For apps on its list:** code editors, terminals, Claude, and dictation that types
   into any app (the system's, and tools like it). **An app it does not know** is recorded
   while it is in front and has the microphone, since that is you talking to it; it then
@@ -300,7 +318,8 @@ The report window works from the keyboard: ⌘F searches, ⌘[ and ⌘] go back 
 and ⌥⌘] take the Summary to the earlier and the later stretch, ⌘E is
 Hear It, ⌘R is Practice, ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- make the
 page's text bigger and smaller. macOS gives an app no text size of the system's to follow,
-so the app keeps its own. With the app in the Dock the same commands are in its menus. The other
+so the app keeps its own. With the app in the Dock the same commands are in its menus. The Practice page's
+microphone is a button like them. The other
 buttons (your own recording of the word, the tries, a line's loudspeaker and speaking figure) are standard ones, reached
 with Full Keyboard Access or VoiceOver.
 

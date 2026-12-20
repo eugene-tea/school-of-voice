@@ -9,6 +9,7 @@ use sov_core::history::{self, Marked, Standing, WordOrder, WordStanding};
 use sov_core::nightly::{Progress, Stage, word_key};
 use sov_core::report::{FocusWord, Occurrence, Report, STRESS, SoundHabit, Trouble};
 use sov_core::search::{Found, FoundSentence};
+use sov_core::session::Said;
 use sov_core::sounds;
 use sov_core::trend::{self, Span, Trend, WordRank};
 
@@ -34,6 +35,8 @@ pub enum Row {
     Sound(usize),
     /// The bookmarked words, as a page of their own: always there, under the Summary.
     Bookmarks,
+    /// Where a person speaks into the app itself and has it read back, scored: always there.
+    Practice,
     /// What a search found: "Words", a word, "Said", a sentence.
     FoundWordsHeading,
     FoundWord(usize),
@@ -57,7 +60,7 @@ impl Row {
     /// Whether the row is one of the anchors: the pages that are always there, which the
     /// list keeps in sight over the rows that scroll.
     pub fn is_anchor(self) -> bool {
-        matches!(self, Row::Summary | Row::Bookmarks)
+        matches!(self, Row::Summary | Row::Bookmarks | Row::Practice)
     }
 
     /// Whether the row is something of the person's own speech (a word, a sound, a
@@ -72,6 +75,7 @@ impl Row {
         match self {
             Row::Summary => Some("chart.bar.xaxis"),
             Row::Bookmarks => Some("bookmark"),
+            Row::Practice => Some("mic"),
             _ => None,
         }
     }
@@ -118,7 +122,7 @@ pub struct Lists {
     pub found: Option<Found>,
 }
 
-/// The list. With a search on, what it found. Else: the summary and the bookmarks (the
+/// The list. With a search on, what it found. Else: the summary, the bookmarks and practice (the
 /// anchors, each a page of its own), and under them what the week's report puts forward:
 /// its words to work on, then the sounds. Empty only when a search found nothing.
 pub fn rows(report: Option<&Report>, lists: &Lists) -> Vec<Row> {
@@ -134,10 +138,10 @@ pub fn rows(report: Option<&Report>, lists: &Lists) -> Vec<Row> {
         }
         return rows;
     }
-    // The two places are there from the first day, each saying what it will hold: a
+    // The places are there from the first day, each saying what it will hold: a
     // list with nothing in it reads as a window that failed to load. Under them, the words
     // and the sounds to work on: the week's, whatever stretch the Summary is on.
-    rows.extend([Row::Summary, Row::Bookmarks]);
+    rows.extend([Row::Summary, Row::Bookmarks, Row::Practice]);
     if let Some(report) = report {
         if !report.focus.is_empty() {
             rows.push(Row::WordsHeading);
@@ -232,6 +236,7 @@ pub fn row_title(report: Option<&Report>, lists: &Lists, row: Row) -> String {
         Row::WordsHeading => "Words to work on".into(),
         Row::SoundsHeading => "Sounds".into(),
         Row::Bookmarks => "Bookmarks".into(),
+        Row::Practice => "Practice".into(),
         Row::FoundWordsHeading => "Words".into(),
         Row::FoundSentencesHeading => "Said".into(),
         Row::Word(index) => word(index).unwrap_or_default(),
@@ -268,6 +273,8 @@ pub enum Target {
     Sound(String),
     /// The page of bookmarked words.
     Bookmarks,
+    /// The page a person speaks into.
+    Practice,
     /// A word opened from that page: the list stays on the bookmarks.
     Marked(String),
     /// A word opened from the Summary's list of words: the list stays on the Summary.
@@ -287,6 +294,7 @@ pub fn target_of(report: Option<&Report>, lists: &Lists, row: Row) -> Option<Tar
         Row::Summary => Target::Summary,
         Row::Word(_) => Target::Word(word()?),
         Row::Bookmarks => Target::Bookmarks,
+        Row::Practice => Target::Practice,
         Row::FoundWord(_) => Target::FoundWord(word()?),
         Row::Sound(index) => Target::Sound(report?.sounds.get(index)?.ipa.clone()),
         Row::FoundSentence(index) => {
@@ -419,8 +427,96 @@ pub struct Page {
     pub sections: Vec<Section>,
     /// The apps the speech of the page's day or stretch came from.
     pub sources: Option<Sources>,
-    /// Where the word was said on the day, each with what there is to hear of it.
+    /// Where the word was said on the day, each with what there is to hear of it. On the
+    /// Practice page: what was said into it, the newest first.
     pub sentences: Vec<Sentence>,
+    /// The microphone of the Practice page, and what it says beside it.
+    pub speak: Option<Speak>,
+}
+
+/// The Practice page's microphone: whether it is open, and the line beside it, which says
+/// what to do or what is going on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Speak {
+    pub open: bool,
+    pub note: String,
+}
+
+/// A practice session as the window knows it, beside what is kept of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speaking {
+    /// The microphone is closed, and all that was said is scored.
+    Over,
+    /// The microphone is open.
+    Open,
+    /// It is closed, and the last of what was said is still being scored.
+    Scoring,
+}
+
+/// How a practice session came out, in a sentence or two: its rating, how many of its
+/// words came out weak, and the week's speech to hold it against. Empty before anything
+/// of it is scored.
+pub fn said_summary(said: &Said, week: Option<f64>) -> String {
+    let mut parts = Vec::new();
+    if let Some(rating) = said.rating() {
+        parts.push(format!("Rated {}.", hundred(rating)));
+    }
+    if said.words > 0 {
+        parts.push(match said.weak {
+            0 => format!("None of {} came out weak.", count(said.words as usize, "word", "words")),
+            weak => format!("{weak} of {} came out weak.", count(said.words as usize, "word", "words")),
+        });
+    }
+    // Reading aloud is held against speech only once there is something of it to hold.
+    if let Some(week) = week.filter(|_| said.rating().is_some()) {
+        parts.push(format!("Your speech this week is rated {}.", hundred(week)));
+    }
+    if said.unclear > 0 {
+        parts.push(match said.unclear {
+            1 => "One stretch was not clear enough to score.".to_owned(),
+            unclear => format!("{unclear} stretches were not clear enough to score."),
+        });
+    }
+    parts.join(" ")
+}
+
+/// The Practice page: a microphone, and under it what was said into it, a line for each
+/// stretch between two pauses, the newest first, each with its weak words underlined. `problem`: why the last session
+/// could not go on.
+pub fn practice_page(said: &Said, speaking: Speaking, week: Option<f64>, problem: Option<&str>) -> Page {
+    let note = match (speaking, problem) {
+        (Speaking::Open, _) => "Listening… read aloud, or just talk. Press again to stop.".to_owned(),
+        (Speaking::Scoring, _) => "Scoring…".to_owned(),
+        (Speaking::Over, Some(problem)) => problem.to_owned(),
+        (Speaking::Over, None) if said.lines.is_empty() => "Press the microphone, then read aloud or just talk.".to_owned(),
+        (Speaking::Over, None) => String::new(),
+    };
+    let utf16 = |text: &str, (at, long): (usize, usize)| (text[..at].encode_utf16().count(), text[at..at + long].encode_utf16().count());
+    let sentences = said
+        .lines
+        .iter()
+        .rev()
+        .map(|line| Sentence {
+            text: line.text.clone(),
+            mark: None,
+            others: line.weak.iter().map(|place| utf16(&line.text, *place)).collect(),
+            source: String::new(),
+            clip_id: line.clip_id,
+            start_ms: line.start_ms,
+            end_ms: line.end_ms,
+            word_start_ms: line.start_ms,
+            word_end_ms: line.end_ms,
+            weak: false,
+            line: None,
+        })
+        .collect();
+    Page {
+        title: "Practice".into(),
+        summary: said_summary(said, week),
+        sentences,
+        speak: Some(Speak { open: speaking == Speaking::Open, note }),
+        ..Page::default()
+    }
 }
 
 /// What a place with nothing in it says, as the Mac's own apps say it: a symbol, what is
@@ -988,6 +1084,9 @@ pub struct Sentence {
     pub text: String,
     /// Where the page's word is in `text`, in UTF-16 units: a place and a length.
     pub mark: Option<(usize, usize)>,
+    /// The other words of it that came out weak, as places in `text`: underlined, as in
+    /// a try of a line.
+    pub others: Vec<(usize, usize)>,
     /// "Claude · 20:48".
     pub source: String,
     pub clip_id: i64,
@@ -1003,6 +1102,18 @@ pub struct Sentence {
     /// length): the whole of a short sentence. `None`: the word is not found in the text,
     /// so there is nothing a try could say of it.
     pub line: Option<(usize, usize)>,
+}
+
+/// A sentence as VoiceOver says it, when it has weak words underlined: the sentence, then
+/// those words by name.
+pub fn sentence_spoken(sentence: &Sentence) -> Option<String> {
+    if sentence.others.is_empty() {
+        return None;
+    }
+    let units: Vec<u16> = sentence.text.encode_utf16().collect();
+    let weak: Vec<String> =
+        sentence.others.iter().filter_map(|(at, long)| units.get(*at..at + long)).map(String::from_utf16_lossy).collect();
+    Some(format!("{} Weak: {}.", sentence.text, weak.join(", ")))
 }
 
 /// A line to say again has this many words at the most: what is said in one breath.
@@ -1288,6 +1399,7 @@ pub fn word_page(
         sections: vec![advice(word, language)],
         sources: None,
         sentences,
+        speak: None,
     }
 }
 
@@ -1351,6 +1463,7 @@ fn sentence(
     Some(Sentence {
         text: segment.text.clone(),
         mark,
+        others: Vec::new(),
         weak: occurrence.weak,
         line: mark.map(|mark| line_of(&segment.text, mark)),
         source,
@@ -1434,6 +1547,7 @@ pub fn sound_page(habit: &SoundHabit, language: Language, in_week: &str, week: &
         sections,
         sources: None,
         sentences: Vec::new(),
+        speak: None,
     }
 }
 
@@ -1993,6 +2107,7 @@ pub fn found_sentence_page(
                 .map(|(hit, segment)| Sentence {
                     text: segment.text.trim().to_owned(),
                     mark: if hit { found_at(segment.text.trim(), query) } else { None },
+                    others: Vec::new(),
                     source: String::new(),
                     clip_id: found.clip_id,
                     start_ms: segment.start_ms,
@@ -2310,14 +2425,14 @@ mod tests {
     }
 
     #[test]
-    fn the_list_is_the_two_places_then_the_words_to_work_on_then_the_sounds() {
+    fn the_list_is_the_places_then_the_words_to_work_on_then_the_sounds() {
         let report = report(
             vec![focus("think", 1, th()), focus("method", 1, th()), focus("already", 4, Trouble::Whole)],
             vec![habit()],
         );
         use Row::*;
         let (day, none) = (Some(&report), Lists::default());
-        assert_eq!(rows(day, &none), [Summary, Bookmarks, WordsHeading, Word(0), Word(1), Word(2), SoundsHeading, Sound(0)]);
+        assert_eq!(rows(day, &none), [Summary, Bookmarks, Practice, WordsHeading, Word(0), Word(1), Word(2), SoundsHeading, Sound(0)]);
         assert_eq!(first_choice(&rows(day, &none)), 0, "the Summary, not the first word");
 
         let title = |row| row_title(day, &none, row);
@@ -2326,7 +2441,9 @@ mod tests {
         assert_eq!(title(Sound(0)), "th as in think");
 
         let quiet = self::report(vec![], vec![]);
-        assert_eq!(rows(Some(&quiet), &none), [Summary, Bookmarks]);
+        assert_eq!(rows(Some(&quiet), &none), [Summary, Bookmarks, Practice]);
+        assert_eq!(anchors(&rows(day, &none)), 3, "the places stay in sight over the words");
+        assert_eq!((title(Practice), Practice.symbol()), ("Practice".to_owned(), Some("mic")));
         assert_eq!(first_choice(&rows(Some(&quiet), &none)), 0);
     }
 
@@ -2406,8 +2523,8 @@ mod tests {
     fn a_long_day_lists_its_first_twenty_words_and_no_more() {
         let words: Vec<FocusWord> = (0..25).map(|index| focus(&format!("word{index}"), 4, Trouble::Whole)).collect();
         let long = report(words, vec![]);
-        // The two places, the heading and twenty words: one list of one length.
-        assert_eq!(rows(Some(&long), &Lists::default()).len(), 2 + 1 + 20);
+        // The three places, the heading and twenty words: one list of one length.
+        assert_eq!(rows(Some(&long), &Lists::default()).len(), 3 + 1 + 20);
     }
 
     #[test]
@@ -2437,17 +2554,19 @@ mod tests {
         let lists = lists(&["method", "thorough"]);
         let rows = rows(Some(&day), &lists);
         use Row::*;
-        assert_eq!(rows, [Summary, Bookmarks, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
+        assert_eq!(rows, [Summary, Bookmarks, Practice, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
         let target = |row| target_of(Some(&day), &lists, row);
         assert_eq!(target(Word(1)), Some(Target::Word("method".into())));
         assert_eq!(target(Bookmarks), Some(Target::Bookmarks));
+        assert_eq!(target(Practice), Some(Target::Practice));
         assert_eq!(target(Sound(0)), Some(Target::Sound("θ".into())));
         assert_eq!(target(WordsHeading), None);
         let find = |target: Target| row_of(Some(&day), &lists, &rows, &target);
         assert_eq!(find(Target::Bookmarks), Some(1));
         assert_eq!(find(Target::Marked("method".into())), Some(1), "a word opened from the bookmarks is under them, though the day lists it too");
-        assert_eq!(find(Target::FoundWord("method".into())), Some(4), "a word a search found, when the search is over: in the week's list");
-        assert_eq!(find(Target::OfSound("θ".into(), "method".into())), Some(6), "a word opened from a sound's page is under the sound");
+        assert_eq!(find(Target::Practice), Some(2));
+        assert_eq!(find(Target::FoundWord("method".into())), Some(5), "a word a search found, when the search is over: in the week's list");
+        assert_eq!(find(Target::OfSound("θ".into(), "method".into())), Some(7), "a word opened from a sound's page is under the sound");
         assert_eq!(find(Target::Summary), Some(0));
         assert_eq!(find(Target::Word("gone".into())), None);
     }
@@ -2583,11 +2702,11 @@ mod tests {
     }
 
     #[test]
-    fn the_two_places_are_listed_from_the_first_day_and_each_says_what_it_will_hold() {
+    fn the_places_are_listed_from_the_first_day_and_each_says_what_it_will_hold() {
         use Row::*;
         // With nothing at all the list is not empty: an empty one reads as a window that failed.
         let rows = rows(None, &Lists::default());
-        assert_eq!(rows, [Summary, Bookmarks]);
+        assert_eq!(rows, [Summary, Bookmarks, Practice]);
         assert_eq!(first_choice(&rows), 0, "the Summary");
 
         // A person who has just installed the app: what has to be in place, and whether it is.
@@ -2672,7 +2791,7 @@ mod tests {
 
         let day = report(vec![focus("thorough", 1, th())], vec![habit()]);
         let rows = self::rows(Some(&day), &Lists::default());
-        assert_eq!(rows, [Summary, Bookmarks, WordsHeading, Word(0), SoundsHeading, Sound(0)]);
+        assert_eq!(rows, [Summary, Bookmarks, Practice, WordsHeading, Word(0), SoundsHeading, Sound(0)]);
         assert_eq!(first_choice(&rows), 0, "the Summary");
         let title = |row| row_title(Some(&day), &Lists::default(), row);
         assert_eq!((title(Summary), title(Bookmarks)), ("Summary".to_owned(), "Bookmarks".to_owned()));
@@ -3055,6 +3174,7 @@ mod tests {
         let line = |text: &str, clip_id| Sentence {
             text: text.into(),
             mark: None,
+            others: Vec::new(),
             source: String::new(),
             clip_id,
             start_ms: 0,
@@ -3468,5 +3588,65 @@ mod tests {
         assert_eq!(footer(&Work::Scoring(Some(progress(Stage::Scoring))), None, (12, false), None), ("Scoring clip 3 of 12…".into(), None));
         assert_eq!(footer(&Work::Scoring(Some(progress(Stage::Transcribing))), None, (12, false), None).0, "Transcribing clip 3 of 12…");
         assert_eq!(footer(&Work::Scoring(None), None, (12, false), None), ("Starting the engines…".into(), None));
+    }
+
+    /// A session of two sentences, the second with a weak word.
+    fn session() -> Said {
+        use sov_core::session::Line;
+        let line = |nth: i64, text: &str, weak: &[(usize, usize)]| Line {
+            clip_id: 7 + nth,
+            text: text.into(),
+            start_ms: 200,
+            end_ms: 2_000,
+            weak: weak.to_vec(),
+        };
+        Said {
+            lines: vec![line(0, "The ferry leaves at nine.", &[]), line(1, "It’s a rough crossing, they say.", &[(9, 5), (15, 8)])],
+            rating_sum: 8.6,
+            rated: 10,
+            words: 6,
+            weak: 2,
+            unclear: 0,
+        }
+    }
+
+    #[test]
+    fn the_practice_page_reads_back_what_was_said_the_newest_first() {
+        let page = practice_page(&session(), Speaking::Open, Some(0.78), None);
+        assert_eq!(page.title, "Practice");
+        assert_eq!(page.summary, "Rated 86. 2 of 6 words came out weak. Your speech this week is rated 78.");
+        let speak = page.speak.as_ref().unwrap();
+        assert!(speak.open && speak.note.starts_with("Listening"));
+        assert_eq!(page.practice, None, "it is no word's page: nothing on it is a try of a word");
+
+        let texts: Vec<&str> = page.sentences.iter().map(|sentence| sentence.text.as_str()).collect();
+        assert_eq!(texts, ["It’s a rough crossing, they say.", "The ferry leaves at nine."]);
+        // The weak words are where AppKit counts them: the apostrophe is three bytes and one unit.
+        assert_eq!(page.sentences[0].others, [(7, 5), (13, 8)]);
+        assert_eq!(sentence_spoken(&page.sentences[0]).as_deref(), Some("It’s a rough crossing, they say. Weak: rough, crossing."));
+        assert_eq!(sentence_spoken(&page.sentences[1]), None);
+        // The Mac says a sentence whole, and the person's own is played from its clip.
+        assert_eq!(model_says(&page, Some(1)).as_deref(), Some("The ferry leaves at nine."));
+        assert_eq!((page.sentences[0].clip_id, page.sentences[0].start_ms, page.sentences[0].end_ms), (8, 200, 2_000));
+    }
+
+    #[test]
+    fn the_practice_page_says_what_to_do_and_what_is_going_on() {
+        let nothing = Said::default();
+        let page = practice_page(&nothing, Speaking::Over, Some(0.78), None);
+        assert_eq!(page.speak.as_ref().unwrap().note, "Press the microphone, then read aloud or just talk.");
+        assert_eq!(page.summary, "", "the week's speech is said only beside a session to hold against it");
+        assert!(page.sentences.is_empty() && page.empty.is_none());
+
+        assert_eq!(practice_page(&session(), Speaking::Scoring, None, None).speak.unwrap().note, "Scoring…");
+        let over = practice_page(&session(), Speaking::Over, None, None);
+        assert_eq!((over.speak.unwrap().note.as_str(), over.summary.as_str()), ("", "Rated 86. 2 of 6 words came out weak."));
+        let failed = practice_page(&nothing, Speaking::Over, None, Some("The engines are not installed yet."));
+        assert_eq!(failed.speak.unwrap().note, "The engines are not installed yet.");
+
+        let clean = Said { weak: 0, unclear: 2, ..session() };
+        assert_eq!(said_summary(&clean, None), "Rated 86. None of 6 words came out weak. 2 stretches were not clear enough to score.");
+        let unheard = Said { unclear: 1, ..Said::default() };
+        assert_eq!(said_summary(&unheard, Some(0.78)), "One stretch was not clear enough to score.");
     }
 }

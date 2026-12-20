@@ -166,6 +166,15 @@ pub fn judge(settings: &Settings) -> crate::practice::Judge {
     }
 }
 
+/// The engines of a practice session: the transcriber, and the engine chosen to score.
+pub fn session(settings: &Settings) -> crate::session::Engines {
+    crate::session::Engines {
+        transcriber: engine_paths(),
+        scorer: engine_paths().scorer(settings.scorer),
+        launch: launch(settings, false, false),
+    }
+}
+
 /// The clips the next run has work to do on, with `settings.scorer` as the engine.
 pub fn waiting(db: &Db, settings: &Settings) -> i64 {
     let count = |status: &str| db.count_clips_with_status(status).unwrap_or(0);
