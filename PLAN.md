@@ -260,14 +260,21 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] **The Practice page with a person's own voice.** Its path was run on a file (a voice
       of the Mac, which pauses a fifth of a second everywhere, so its stretches ended on
       the long-stretch rule): 34 s of reading came back as two stretches, rated, three
-      words underlined. Not seen: the open microphone with someone reading, whether 0.7 s
-      is the pause of their sentences, and how long after a sentence its line appears.
+      words underlined. Seen 2026-12-20 with the open microphone and that voice from the
+      speakers: lines, the rating and the chart came while it listened. Not seen: whether
+      0.7 s is the pause of a person's sentences, and how long after a sentence its line
+      appears. The microphone hears the room: with others talking nearby, their words are
+      written down and rated as the reader's.
+- [ ] Selecting text in a sentence takes its underlines and its heavier word off until the
+      selection is let go (a label that can be selected shows plain text while it is):
+      on every page that sets a sentence, not Practice alone.
 - [ ] A weak word of a line of practice has no way to its page from the keyboard alone:
       a click opens it, and VoiceOver has an action for it, but Full Keyboard Access
       reaches it only by typing the word into the search. Not seen with VoiceOver on: the
       action in its menu.
 - [ ] The bars of the Practice page's chart are a minute each. Whether a bar for each
-      stretch, some ten seconds, reads better while speaking is to be judged in use.
+      stretch, some ten seconds, reads better while speaking is to be judged in use: a
+      session of 80 s showed one bar until its last stretch.
 - [ ] A text to read, pasted into the Practice page: the engine is given what was meant
       and not what the transcriber heard, so a word said as another word shows as weak.
 - [ ] The same feedback while speaking elsewhere: something in the menu bar that follows
