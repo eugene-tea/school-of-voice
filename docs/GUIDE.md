@@ -95,17 +95,27 @@ just talk, for as long as you like; press it again to stop. What you say is writ
 and scored while you go on: each stretch appears a moment after the pause that ends it,
 the newest first, with the words that came out weak underlined, by the same bar the nights
 use. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
-speaking figure, which plays it as you said it. Under the page's name are the rating of
-what you have said so far, out of 100, how many of its words came out weak, and the rating
-of your speech this week to hold it against. Most people read aloud more carefully than
-they talk in the middle of work, so expect the reading to rate higher: the gap is what
-attention does. The words on the page are the ones the transcriber heard, so a word said
-badly enough to be heard as another shows as that other word. The page shows what you
-said since you last pressed the microphone, and when the window opens, what you said into
-it today. What you say there is kept with your recordings and for as long, and a search
-finds it, as said in School of Voice. It counts for nothing in your speech: not in the
-Summary, the words to work on, the charts or the history. The microphone closes when you
-leave the page.
+speaking figure, which plays it as you said it, and under each line the day and the time
+it was said. A click on an underlined word opens that word's page, with every time it is
+still kept, the sound that went wrong and a microphone to try it again; Back, or a click
+on Practice in the sidebar, returns to the page.
+
+Under **How it went** the rating of what you have said is set large, out of 100, so that
+you can read it at a glance from a book, with how many of its words came out weak. The
+chart under it has a bar for each minute, on the scale of the chart of speech, and the
+note under the chart gives the rating of your speech this week to hold it against. The
+number and the chart are of the session: what you said since you last pressed the
+microphone, and when the window opens, what you said into the page today. Most people
+read aloud more carefully than they talk in the middle of work, so expect the reading to
+rate higher: the gap is what attention does. The words on the page are the ones the
+transcriber heard, so a word said badly enough to be heard as another shows as that other
+word.
+
+The lines are a log of your practice: they stay as long as your recordings do, twenty
+listed at first and more with **Show More**. What you say there is kept with your
+recordings, and a search finds it, as said in School of Voice. It counts for nothing in
+your speech: not in the Summary, the words to work on, the charts or the history. The
+microphone closes when you leave the page.
 
 The bookmark beside a word's name puts the word on the **Bookmarks** page: a glossary of
 the words you are keeping an eye on, under their first letters as a dictionary has them,

@@ -3,10 +3,12 @@
 //! part under its label. What it says is a `Page` of `report_model.rs`; nothing is decided
 //! here.
 
+use block2::RcBlock;
 use objc2::rc::Retained;
+use objc2::runtime::Bool;
 use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
+    NSAccessibility, NSAccessibilityCustomAction, NSButton, NSClickGestureRecognizer, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
     NSFontWeightRegular, NSFontWeightSemibold, NSGridCellPlacement, NSGridView, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
     NSLineBreakMode, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation,
     NSView,
@@ -452,7 +454,7 @@ fn speech_part(column: &Column, speech: &Speech) {
     let mtm = column.mtm;
     column.part("Your speech");
     column.add_wide(&speech_controls(mtm, column.controller, speech), 10.0);
-    column.add(&speech_value(mtm, speech), 4.0);
+    column.add(&rating_value(mtm, &speech.value, speech.grade, &speech.detail), 4.0);
     // A bar is the way into the stretch it stands for: a month of the year, the week of a
     // day of the month, a day of the week.
     let opens: Vec<bool> = speech.opens.iter().map(Option::is_some).collect();
@@ -481,17 +483,18 @@ fn speech_controls(mtm: MainThreadMarker, controller: &Controller, speech: &Spee
     row_of(mtm, &[&**spans as &NSView, &**steps as &NSView, &**period as &NSView], 12.0, NSLayoutAttribute::CenterY)
 }
 
-/// The rating of the stretch shown, set large, with a dot of its colour and what it is of.
-fn speech_value(mtm: MainThreadMarker, speech: &Speech) -> Retained<NSStackView> {
-    let value = NSTextField::labelWithString(&ns(&speech.value), mtm);
+/// A rating set large, with a dot of its colour and what it is of.
+fn rating_value(mtm: MainThreadMarker, value: &str, grade: Option<f64>, detail: &str) -> Retained<NSStackView> {
+    let (said, what) = (value, detail);
+    let value = NSTextField::labelWithString(&ns(value), mtm);
     // SAFETY: a constant of AppKit.
     value.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(34.0, unsafe { NSFontWeightSemibold })));
-    let detail = NSTextField::labelWithString(&ns(&speech.detail), mtm);
+    let detail = NSTextField::labelWithString(&ns(detail), mtm);
     detail.setFont(Some(&NSFont::systemFontOfSize(12.0)));
     detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
     detail.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     let mut views: Vec<Retained<NSView>> = vec![Retained::into_super(Retained::into_super(value))];
-    if let Some(grade) = speech.grade {
+    if let Some(grade) = grade {
         let dot = NSTextField::labelWithString(&ns("●"), mtm);
         dot.setFont(Some(&NSFont::systemFontOfSize(13.0)));
         dot.setTextColor(Some(&chart::graded(grade)));
@@ -509,7 +512,7 @@ fn speech_value(mtm: MainThreadMarker, speech: &Speech) -> Retained<NSStackView>
     row.setAccessibilityElement(true);
     // SAFETY: a constant of AppKit.
     row.setAccessibilityRole(Some(unsafe { objc2_app_kit::NSAccessibilityStaticTextRole }));
-    row.setAccessibilityLabel(Some(&ns(&format!("{}, {}", speech.value, speech.detail.replace(" · ", ", ")))));
+    row.setAccessibilityLabel(Some(&ns(&format!("{said}, {}", what.replace(" · ", ", ")))));
     row
 }
 
@@ -938,9 +941,9 @@ fn section_part(column: &Column, section: &Section, first: usize) {
     }
 }
 
-/// The Practice page: the microphone, with what to do or what is going on beside it, and
-/// under it what was said, the newest stretch first, as a word's page lists where the
-/// word was said.
+/// The Practice page: the microphone, with what to do or what is going on beside it; how
+/// the session came out, as the Summary sets the rating of speech; and under it what was
+/// said, the newest stretch first, as a word's page lists where the word was said.
 fn speak_part(column: &Column, page: &Page, speak: &Speak) {
     let (mtm, controller) = (column.mtm, column.controller);
     let (what, says) = if speak.open { (Round::Stop, "Stop recording") } else { (Round::Say, "Record yourself reading aloud or talking") };
@@ -955,9 +958,27 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
     column.add(&row_of(mtm, &line, 10.0, NSLayoutAttribute::CenterY), 10.0);
     // As under Say it: what no button says.
     column.add(&text(mtm, "What you say here is practice and is not counted in your speech.", 11.0, true), 10.0);
+    if let Some(rated) = &speak.rated {
+        // As the Summary sets the rating of speech: a number to read from where a book is
+        // held, and under it how it went, a minute at a time.
+        column.part("How it went");
+        column.add(&rating_value(mtm, &rated.value, rated.grade, &rated.detail), 4.0);
+        let chart = ChartView::new(mtm, rated.chart.clone());
+        chart.setTranslatesAutoresizingMaskIntoConstraints(false);
+        activate(&[chart.heightAnchor().constraintEqualToConstant(rated.chart.height())]);
+        column.add_wide(&chart, 8.0);
+        column.add(&text(mtm, &rated.note, 11.0, true), 22.0);
+    }
     if !page.sentences.is_empty() {
         column.part("What you said");
         sentence_lines(column, page);
+        if speak.more > 0 {
+            let step = speak.more.min(report_model::LINES_STEP);
+            let title = format!("Show {step} More");
+            let more = button(mtm, controller, &title, None, sel!(moreSaid:), &title);
+            more.setAccessibilityHelp(Some(&ns(&format!("{} more lines of practice are kept", speak.more))));
+            column.add(&more, 10.0);
+        }
     }
 }
 
@@ -966,6 +987,32 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
 fn sentences_part(column: &Column, page: &Page) {
     column.part("Where you said it");
     sentence_lines(column, page);
+}
+
+/// Makes the weak words of a line the way to their pages: a click on one opens it, and
+/// VoiceOver has each as an action of the line ("Open rough"). The line's tag is its place
+/// among the page's sentences, by which the click finds its words.
+fn opens_words(mtm: MainThreadMarker, controller: &Controller, line: &NSTextField, index: usize, words: &[String]) {
+    line.setTag(index as NSInteger);
+    // SAFETY: the controller outlives the page's views, and the action takes its sender.
+    let click = unsafe { NSClickGestureRecognizer::initWithTarget_action(NSClickGestureRecognizer::alloc(mtm), target(controller), Some(sel!(openSpoken:))) };
+    line.addGestureRecognizer(&click);
+    let mut seen: Vec<&String> = Vec::new();
+    let actions: Vec<Retained<NSAccessibilityCustomAction>> = words
+        .iter()
+        .filter(|word| !seen.contains(word) && { seen.push(word); true })
+        .map(|word| {
+            let opened = word.clone();
+            let open = RcBlock::new(move || -> Bool {
+                if let Some(mtm) = MainThreadMarker::new() {
+                    super::open_from_page(mtm, opened.clone());
+                }
+                Bool::YES
+            });
+            NSAccessibilityCustomAction::initWithName_handler(NSAccessibilityCustomAction::alloc(), &ns(&format!("Open {word}")), Some(&open))
+        })
+        .collect();
+    line.setAccessibilityCustomActions(Some(&NSArray::from_retained_slice(&actions)));
 }
 
 /// The page's sentences, one line under another, each with what there is to hear of it.
@@ -981,6 +1028,9 @@ fn sentence_lines(column: &Column, page: &Page) {
         // An underline is not read aloud: the weak words are named after the sentence.
         if let Some(spoken) = report_model::sentence_spoken(sentence) {
             said.setAccessibilityLabel(Some(&ns(&spoken)));
+        }
+        if !sentence.open.is_empty() {
+            opens_words(mtm, column.controller, &said, index, &sentence.open);
         }
         words.addArrangedSubview(&said);
         // A page that says where and when once, under its title, has no line of it here.

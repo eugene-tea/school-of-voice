@@ -15,8 +15,11 @@ where it stands and how to report a barrier.
   try is doing ("Listening…", "Scoring…") and its result are text under its line; a
   sentence try's result names the other weak words, which the page underlines. On the
   Practice page the microphone is called by what it does and says Stop while it is open;
-  what is going on is text beside it; each line of what was said reads whole and then
-  names its weak words, which the page underlines; and how the session came out is spoken
+  what is going on is text beside it; the rating set large reads as one sentence with
+  what it is of, and its chart as another; each line of what was said reads whole and then
+  names its weak words, which the page underlines, and has an action for each of them in
+  VoiceOver's Actions menu ("Open rough") that opens the word's page as a click on the
+  word does; and how the session came out is spoken
   once the microphone is closed, not while it is open, when the microphone would hear it. A word's chart reads as a sentence: over how many days it was said, the
   first and the last value, and on how many days it was practised. A word in the sidebar
   says how often it came out right and whether it was practised. Each word of the Summary's list is a button that says the whole row: how often the word came out
@@ -97,6 +100,7 @@ where it stands and how to report a barrier.
 - Some controls have no menu command and are reached with Full Keyboard Access or
   VoiceOver: your own recording of the word, the try played back, the best try, and the microphone, the loudspeaker and the speaking figure of a
   sentence (each called Stop while it sounds), the microphone of the Practice page,
+  the button that lists more of its lines,
   the button at the sidebar's foot that scores the clips that wait, and the choices over
   the chart of speech and on the Bookmarks page.
 - With the sound on speakers, what VoiceOver says during a practice try, or while the

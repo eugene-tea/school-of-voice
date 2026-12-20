@@ -427,11 +427,12 @@ fn speak(args: &[String]) -> Outcome {
     let kept = crate::session::of_recording(&pcm, began, &paths, &crate::engines::session(&settings), &settings)?;
     let said = sov_core::session::said(&db, settings.scoring(), began, &settings).map_err(text)?;
     println!("{kept} stretches. {}", crate::report_model::said_summary(&said, None));
-    for line in &said.lines {
+    // What is read back is the log of all practice kept: the recording's own lines are the last.
+    for line in said.lines.iter().filter(|line| line.said_at >= began) {
         let mut text = line.text.clone();
-        for (at, long) in line.weak.iter().rev() {
-            text.insert(at + long, ']');
-            text.insert(*at, '[');
+        for weak in line.weak.iter().rev() {
+            text.insert(weak.at + weak.long, ']');
+            text.insert(weak.at, '[');
         }
         println!("  {text}");
     }

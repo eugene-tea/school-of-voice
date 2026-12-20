@@ -262,7 +262,8 @@ pub fn row_word(report: Option<&Report>, lists: &Lists, row: Row) -> Option<Stri
 /// or the one opened from the list of words that the Summary, the bookmarks and a sound's
 /// page each have, which stays under their row. Wherever a word is listed it opens.
 pub fn page_word(report: Option<&Report>, lists: &Lists, row: Row, opened: Option<&str>) -> Option<String> {
-    row_word(report, lists, row).or_else(|| opened.filter(|_| matches!(row, Row::Summary | Row::Bookmarks | Row::Sound(_))).map(str::to_owned))
+    let holds = matches!(row, Row::Summary | Row::Bookmarks | Row::Practice | Row::Sound(_));
+    row_word(report, lists, row).or_else(|| opened.filter(|_| holds).map(str::to_owned))
 }
 
 /// A place the window can show and come back to.
@@ -275,6 +276,8 @@ pub enum Target {
     Bookmarks,
     /// The page a person speaks into.
     Practice,
+    /// A weak word opened from a line of that page: the list stays on Practice.
+    Spoken(String),
     /// A word opened from that page: the list stays on the bookmarks.
     Marked(String),
     /// A word opened from the Summary's list of words: the list stays on the Summary.
@@ -311,6 +314,7 @@ pub fn row_of(report: Option<&Report>, lists: &Lists, rows: &[Row], target: &Tar
     match target {
         Target::Marked(_) => return rows.iter().position(|row| *row == Row::Bookmarks),
         Target::Listed(_) => return rows.iter().position(|row| *row == Row::Summary),
+        Target::Spoken(_) => return rows.iter().position(|row| *row == Row::Practice),
         Target::OfSound(ipa, _) => {
             let is = |index: usize| report.and_then(|report| report.sounds.get(index)).is_some_and(|sound| sound.ipa == *ipa);
             return rows.iter().position(|row| matches!(row, Row::Sound(index) if is(*index)));
@@ -440,7 +444,47 @@ pub struct Page {
 pub struct Speak {
     pub open: bool,
     pub note: String,
+    /// How what was said came out, set large over its chart, to be read at a glance from a
+    /// book. None until something of it is rated.
+    pub rated: Option<Rated>,
+    /// The same in a sentence or two, which VoiceOver is told when the microphone closes.
+    pub said: String,
+    /// The lines still kept that the page does not list yet.
+    pub more: usize,
 }
+
+/// A rating of practice with what stands around it, as the chart of speech has it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rated {
+    /// "86".
+    pub value: String,
+    /// Where it stands between poor and fluent, 0 to 1, for its colour.
+    pub grade: Option<f64>,
+    /// "this session · 2 of 6 words came out weak"
+    pub detail: String,
+    /// A bar for each minute of it.
+    pub chart: Chart,
+    /// Under the chart: what a bar is, and the speech to hold it against.
+    pub note: String,
+}
+
+/// What the Practice page is made from.
+pub struct Practising<'a> {
+    pub said: &'a Said,
+    pub speaking: Speaking,
+    /// Whether the numbers are of a session of this window; else they are of the day so far.
+    pub session: bool,
+    pub by: Scoring,
+    /// The rating of the week's speech, to hold the practice against.
+    pub week: Option<f64>,
+    /// Why the last session could not go on.
+    pub problem: Option<&'a str>,
+    /// How many lines the page lists.
+    pub shown: usize,
+}
+
+/// The lines of the Practice page that are listed at first, and with each "more".
+pub const LINES_STEP: usize = 20;
 
 /// A practice session as the window knows it, beside what is kept of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -471,36 +515,107 @@ pub fn said_summary(said: &Said, week: Option<f64>) -> String {
     if let Some(week) = week.filter(|_| said.rating().is_some()) {
         parts.push(format!("Your speech this week is rated {}.", hundred(week)));
     }
-    if said.unclear > 0 {
-        parts.push(match said.unclear {
-            1 => "One stretch was not clear enough to score.".to_owned(),
-            unclear => format!("{unclear} stretches were not clear enough to score."),
-        });
-    }
+    parts.extend(unclear(said));
     parts.join(" ")
 }
 
-/// The Practice page: a microphone, and under it what was said into it, a line for each
-/// stretch between two pauses, the newest first, each with its weak words underlined. `problem`: why the last session
-/// could not go on.
-pub fn practice_page(said: &Said, speaking: Speaking, week: Option<f64>, problem: Option<&str>) -> Page {
-    let note = match (speaking, problem) {
+/// How practice came out, set large over a chart of its minutes. None while nothing of it is
+/// rated. `time` writes a time of day.
+fn rated(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<Rated> {
+    let said = of.said;
+    let rating = said.rating()?;
+    let fluent = of.by.fluent_rating();
+    let whose = if of.session { "this session" } else { "today’s practice" };
+    let detail = match (said.words, said.weak) {
+        (0, _) => whose.to_owned(),
+        (words, 0) => format!("{whose} · none of {} came out weak", count(words as usize, "word", "words")),
+        (words, weak) => format!("{whose} · {weak} of {} came out weak", count(words as usize, "word", "words")),
+    };
+    let minutes: Vec<(UnixMillis, f64)> = said.minutes.iter().filter_map(|minute| Some((minute.at, minute.rating()?))).collect();
+    // When it began and where it is now: the bars between are a minute each.
+    let mut ticks: Vec<(usize, String)> = minutes.first().map(|(at, _)| (0, time(*at))).into_iter().collect();
+    if let Some((at, _)) = minutes.last().filter(|_| minutes.len() > 2) {
+        ticks.push((minutes.len() - 1, time(*at)));
+    }
+    let named = if of.session { "This session of practice" } else { "Today’s practice" };
+    let lowest = minutes.iter().map(|(_, rating)| *rating).min_by(f64::total_cmp);
+    let highest = minutes.iter().map(|(_, rating)| *rating).max_by(f64::total_cmp);
+    let spoken = match (lowest, highest) {
+        (Some(lowest), Some(highest)) if minutes.len() > 1 => format!(
+            "{named}: {} over {}. Lowest {}, highest {}, the last {}.",
+            hundred(rating),
+            count(minutes.len(), "minute", "minutes"),
+            hundred(lowest),
+            hundred(highest),
+            hundred(minutes[minutes.len() - 1].1)
+        ),
+        _ => format!("{named}: {}.", hundred(rating)),
+    };
+    let mut note = format!("A bar is a minute of it. The dashed line is a fluent voice ({}); nobody gets 100.", hundred(fluent));
+    if let Some(week) = of.week {
+        note.push_str(&format!(" Your speech this week is rated {}.", hundred(week)));
+    }
+    if let Some(unclear) = unclear(said) {
+        note.push(' ');
+        note.push_str(&unclear);
+    }
+    Some(Rated {
+        value: hundred(rating).to_string(),
+        grade: Some(of.by.grade(rating)),
+        detail,
+        chart: Chart {
+            // The scale of the chart of speech: a minute here reads as a day does there.
+            low: fluent - 0.4,
+            high: 1.0,
+            mark: Some(fluent),
+            ticks,
+            graded: Some((fluent - 0.3, fluent)),
+            spoken,
+            values: minutes.iter().map(|(_, rating)| Some(*rating)).collect(),
+            ..Chart::default()
+        },
+        note,
+    })
+}
+
+/// That stretches were left out, when any was.
+fn unclear(said: &Said) -> Option<String> {
+    match said.unclear {
+        0 => None,
+        1 => Some("One stretch was not clear enough to score.".to_owned()),
+        unclear => Some(format!("{unclear} stretches were not clear enough to score.")),
+    }
+}
+
+/// The Practice page: a microphone; how what was said into it came out, set large over a
+/// chart of its minutes; and under them a log of everything said into it that is still
+/// kept, a line for each stretch between two pauses, the newest first, each with its weak
+/// words underlined and when it was said. A weak word opens its page. `clock` writes a day
+/// and a time, `time` a time of day.
+pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time: impl Fn(UnixMillis) -> String) -> Page {
+    let said = of.said;
+    let rated = rated(of, &time);
+    let note = match (of.speaking, of.problem) {
         (Speaking::Open, _) => "Listening… read aloud, or just talk. Press again to stop.".to_owned(),
         (Speaking::Scoring, _) => "Scoring…".to_owned(),
         (Speaking::Over, Some(problem)) => problem.to_owned(),
-        (Speaking::Over, None) if said.lines.is_empty() => "Press the microphone, then read aloud or just talk.".to_owned(),
+        (Speaking::Over, None) if said.lines.is_empty() && said.unclear == 0 => "Press the microphone, then read aloud or just talk.".to_owned(),
+        // With no rating to say it under, it is said here.
+        (Speaking::Over, None) if rated.is_none() => unclear(said).unwrap_or_default(),
         (Speaking::Over, None) => String::new(),
     };
-    let utf16 = |text: &str, (at, long): (usize, usize)| (text[..at].encode_utf16().count(), text[at..at + long].encode_utf16().count());
+    let utf16 = |text: &str, at: usize, long: usize| (text[..at].encode_utf16().count(), text[at..at + long].encode_utf16().count());
     let sentences = said
         .lines
         .iter()
         .rev()
+        .take(of.shown)
         .map(|line| Sentence {
             text: line.text.clone(),
             mark: None,
-            others: line.weak.iter().map(|place| utf16(&line.text, *place)).collect(),
-            source: String::new(),
+            others: line.weak.iter().map(|weak| utf16(&line.text, weak.at, weak.long)).collect(),
+            open: line.weak.iter().map(|weak| weak.word.clone()).collect(),
+            source: clock(line.said_at),
             clip_id: line.clip_id,
             start_ms: line.start_ms,
             end_ms: line.end_ms,
@@ -512,11 +627,23 @@ pub fn practice_page(said: &Said, speaking: Speaking, week: Option<f64>, problem
         .collect();
     Page {
         title: "Practice".into(),
-        summary: said_summary(said, week),
         sentences,
-        speak: Some(Speak { open: speaking == Speaking::Open, note }),
+        speak: Some(Speak {
+            open: of.speaking == Speaking::Open,
+            note,
+            rated,
+            said: said_summary(said, of.week),
+            more: said.lines.len().saturating_sub(of.shown),
+        }),
         ..Page::default()
     }
+}
+
+/// The word that the place `at` of a sentence's text opens (in UTF-16 units, as AppKit
+/// counts a text): one of its weak words that has a page to go to.
+pub fn word_opened(sentence: &Sentence, at: usize) -> Option<&str> {
+    let nth = sentence.others.iter().position(|(start, long)| (*start..start + long).contains(&at))?;
+    sentence.open.get(nth).map(String::as_str)
 }
 
 /// What a place with nothing in it says, as the Mac's own apps say it: a symbol, what is
@@ -1087,6 +1214,9 @@ pub struct Sentence {
     /// The other words of it that came out weak, as places in `text`: underlined, as in
     /// a try of a line.
     pub others: Vec<(usize, usize)>,
+    /// The word each of `others` opens the page of, as it is scored, in their order; empty
+    /// where they open nothing.
+    pub open: Vec<String>,
     /// "Claude · 20:48".
     pub source: String,
     pub clip_id: i64,
@@ -1464,6 +1594,7 @@ fn sentence(
         text: segment.text.clone(),
         mark,
         others: Vec::new(),
+        open: Vec::new(),
         weak: occurrence.weak,
         line: mark.map(|mark| line_of(&segment.text, mark)),
         source,
@@ -2108,6 +2239,7 @@ pub fn found_sentence_page(
                     text: segment.text.trim().to_owned(),
                     mark: if hit { found_at(segment.text.trim(), query) } else { None },
                     others: Vec::new(),
+                    open: Vec::new(),
                     source: String::new(),
                     clip_id: found.clip_id,
                     start_ms: segment.start_ms,
@@ -3175,6 +3307,7 @@ mod tests {
             text: text.into(),
             mark: None,
             others: Vec::new(),
+            open: Vec::new(),
             source: String::new(),
             clip_id,
             start_ms: 0,
@@ -3590,37 +3723,55 @@ mod tests {
         assert_eq!(footer(&Work::Scoring(None), None, (12, false), None), ("Starting the engines…".into(), None));
     }
 
-    /// A session of two sentences, the second with a weak word.
+    /// A session of two sentences, the second with two weak words, in two minutes.
     fn session() -> Said {
-        use sov_core::session::Line;
-        let line = |nth: i64, text: &str, weak: &[(usize, usize)]| Line {
+        use sov_core::session::{Line, Minute, WeakWord};
+        let line = |nth: i64, text: &str, weak: &[(usize, usize, &str)]| Line {
             clip_id: 7 + nth,
+            said_at: 1_000 + nth * 70_000,
             text: text.into(),
             start_ms: 200,
             end_ms: 2_000,
-            weak: weak.to_vec(),
+            weak: weak.iter().map(|(at, long, word)| WeakWord { at: *at, long: *long, word: (*word).into() }).collect(),
         };
         Said {
-            lines: vec![line(0, "The ferry leaves at nine.", &[]), line(1, "It’s a rough crossing, they say.", &[(9, 5), (15, 8)])],
+            lines: vec![
+                line(0, "The ferry leaves at nine.", &[]),
+                line(1, "It’s a rough crossing, they say.", &[(9, 5, "rough"), (15, 8, "crossing")]),
+            ],
             rating_sum: 8.6,
             rated: 10,
             words: 6,
             weak: 2,
             unclear: 0,
+            minutes: vec![Minute { at: 1_000, rating_sum: 4.5, rated: 5 }, Minute { at: 71_000, rating_sum: 4.1, rated: 5 }],
         }
+    }
+
+    const BY: Scoring = Scoring::new(Language::English, ScorerKind::Pronunciada);
+
+    fn practising(said: &Said, speaking: Speaking) -> Practising<'_> {
+        Practising { said, speaking, session: true, by: BY, week: Some(0.78), problem: None, shown: LINES_STEP }
+    }
+
+    fn practice(of: &Practising) -> Page {
+        practice_page(of, |at| format!("d{at}"), |at| format!("t{at}"))
     }
 
     #[test]
     fn the_practice_page_reads_back_what_was_said_the_newest_first() {
-        let page = practice_page(&session(), Speaking::Open, Some(0.78), None);
+        let said = session();
+        let page = practice(&practising(&said, Speaking::Open));
         assert_eq!(page.title, "Practice");
-        assert_eq!(page.summary, "Rated 86. 2 of 6 words came out weak. Your speech this week is rated 78.");
         let speak = page.speak.as_ref().unwrap();
         assert!(speak.open && speak.note.starts_with("Listening"));
+        assert_eq!(speak.said, "Rated 86. 2 of 6 words came out weak. Your speech this week is rated 78.");
         assert_eq!(page.practice, None, "it is no word's page: nothing on it is a try of a word");
 
         let texts: Vec<&str> = page.sentences.iter().map(|sentence| sentence.text.as_str()).collect();
         assert_eq!(texts, ["It’s a rough crossing, they say.", "The ferry leaves at nine."]);
+        // A log that stays a week says of each line when it was said.
+        assert_eq!(page.sentences.iter().map(|sentence| sentence.source.as_str()).collect::<Vec<_>>(), ["d71000", "d1000"]);
         // The weak words are where AppKit counts them: the apostrophe is three bytes and one unit.
         assert_eq!(page.sentences[0].others, [(7, 5), (13, 8)]);
         assert_eq!(sentence_spoken(&page.sentences[0]).as_deref(), Some("It’s a rough crossing, they say. Weak: rough, crossing."));
@@ -3631,22 +3782,93 @@ mod tests {
     }
 
     #[test]
+    fn a_weak_word_of_a_line_opens_its_page() {
+        let said = session();
+        let page = practice(&practising(&said, Speaking::Over));
+        let line = &page.sentences[0];
+        assert_eq!(word_opened(line, 7), Some("rough"));
+        assert_eq!(word_opened(line, 11), Some("rough"));
+        assert_eq!(word_opened(line, 12), None, "the space after it");
+        assert_eq!(word_opened(line, 20), Some("crossing"));
+        assert_eq!(word_opened(line, 0), None, "a word that came out well opens nothing");
+        assert_eq!(word_opened(&page.sentences[1], 4), None);
+
+        // The word stays under Practice, and the way back is to Practice.
+        let lists = Lists::default();
+        let rows = rows(None, &lists);
+        assert_eq!(page_word(None, &lists, Row::Practice, Some("rough")).as_deref(), Some("rough"));
+        assert_eq!(page_word(None, &lists, Row::Practice, None), None);
+        let at = row_of(None, &lists, &rows, &Target::Spoken("rough".into()));
+        assert_eq!(at.map(|at| rows[at]), Some(Row::Practice));
+    }
+
+    #[test]
+    fn practice_is_rated_large_over_a_chart_of_its_minutes() {
+        let said = session();
+        let page = practice(&practising(&said, Speaking::Open));
+        assert_eq!(page.summary, "", "the rating is set large, and not in the line under the title");
+        let rated = page.speak.as_ref().unwrap().rated.as_ref().unwrap();
+        assert_eq!((rated.value.as_str(), rated.detail.as_str()), ("86", "this session · 2 of 6 words came out weak"));
+        assert_eq!(rated.chart.values, [Some(0.9), Some(0.82)]);
+        // The scale and the line of the chart of speech.
+        let fluent = BY.fluent_rating();
+        assert_eq!((rated.chart.mark, rated.chart.high), (Some(fluent), 1.0));
+        assert_eq!(rated.chart.ticks, [(0, "t1000".to_owned())]);
+        assert_eq!(rated.chart.spoken, "This session of practice: 86 over 2 minutes. Lowest 82, highest 90, the last 82.");
+        assert!(rated.note.starts_with("A bar is a minute of it."));
+        assert!(rated.note.ends_with("Your speech this week is rated 78."), "{}", rated.note);
+
+        // Before the microphone is pressed in a window, the numbers are of the day.
+        let today = practice(&Practising { session: false, week: None, ..practising(&said, Speaking::Over) });
+        let rated = today.speak.unwrap().rated.unwrap();
+        assert_eq!(rated.detail, "today’s practice · 2 of 6 words came out weak");
+        assert!(!rated.note.contains("Your speech"));
+
+        let clean = Said { weak: 0, unclear: 2, ..session() };
+        let rated = practice(&practising(&clean, Speaking::Over)).speak.unwrap().rated.unwrap();
+        assert_eq!(rated.detail, "this session · none of 6 words came out weak");
+        assert!(rated.note.ends_with("2 stretches were not clear enough to score."));
+
+        // A long session says when it began and where it is now.
+        let minute = |nth: i64| sov_core::session::Minute { at: nth * 60_000, rating_sum: 0.8, rated: 1 };
+        let long = Said { minutes: (0..5).map(minute).collect(), ..session() };
+        let rated = practice(&practising(&long, Speaking::Open)).speak.unwrap().rated.unwrap();
+        assert_eq!(rated.chart.ticks, [(0, "t0".to_owned()), (4, "t240000".to_owned())]);
+    }
+
+    #[test]
+    fn the_log_of_practice_is_listed_a_step_at_a_time() {
+        let said = session();
+        let first = practice(&Practising { shown: 1, ..practising(&said, Speaking::Over) });
+        assert_eq!(first.sentences.len(), 1);
+        assert_eq!(first.sentences[0].text, "It’s a rough crossing, they say.", "the newest");
+        assert_eq!(first.speak.as_ref().unwrap().more, 1);
+        let all = practice(&practising(&said, Speaking::Over));
+        assert_eq!((all.sentences.len(), all.speak.unwrap().more), (2, 0));
+    }
+
+    #[test]
     fn the_practice_page_says_what_to_do_and_what_is_going_on() {
         let nothing = Said::default();
-        let page = practice_page(&nothing, Speaking::Over, Some(0.78), None);
-        assert_eq!(page.speak.as_ref().unwrap().note, "Press the microphone, then read aloud or just talk.");
-        assert_eq!(page.summary, "", "the week's speech is said only beside a session to hold against it");
+        let page = practice(&practising(&nothing, Speaking::Over));
+        let speak = page.speak.as_ref().unwrap();
+        assert_eq!(speak.note, "Press the microphone, then read aloud or just talk.");
+        assert!(speak.rated.is_none() && speak.said.is_empty(), "the week's speech is said only beside practice to hold against it");
         assert!(page.sentences.is_empty() && page.empty.is_none());
 
-        assert_eq!(practice_page(&session(), Speaking::Scoring, None, None).speak.unwrap().note, "Scoring…");
-        let over = practice_page(&session(), Speaking::Over, None, None);
-        assert_eq!((over.speak.unwrap().note.as_str(), over.summary.as_str()), ("", "Rated 86. 2 of 6 words came out weak."));
-        let failed = practice_page(&nothing, Speaking::Over, None, Some("The engines are not installed yet."));
+        let said = session();
+        assert_eq!(practice(&practising(&said, Speaking::Scoring)).speak.unwrap().note, "Scoring…");
+        let over = practice(&Practising { week: None, ..practising(&said, Speaking::Over) });
+        let speak = over.speak.unwrap();
+        assert_eq!((speak.note.as_str(), speak.said.as_str()), ("", "Rated 86. 2 of 6 words came out weak."));
+        let failed = practice(&Practising { problem: Some("The engines are not installed yet."), ..practising(&nothing, Speaking::Over) });
         assert_eq!(failed.speak.unwrap().note, "The engines are not installed yet.");
 
         let clean = Said { weak: 0, unclear: 2, ..session() };
         assert_eq!(said_summary(&clean, None), "Rated 86. None of 6 words came out weak. 2 stretches were not clear enough to score.");
+        // With no rating to say it under, a stretch left out is said beside the microphone.
         let unheard = Said { unclear: 1, ..Said::default() };
         assert_eq!(said_summary(&unheard, Some(0.78)), "One stretch was not clear enough to score.");
+        assert_eq!(practice(&practising(&unheard, Speaking::Over)).speak.unwrap().note, "One stretch was not clear enough to score.");
     }
 }

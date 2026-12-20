@@ -262,8 +262,12 @@ the first four real clips. None of it has been heard by a person yet.
       the long-stretch rule): 34 s of reading came back as two stretches, rated, three
       words underlined. Not seen: the open microphone with someone reading, whether 0.7 s
       is the pause of their sentences, and how long after a sentence its line appears.
-- [ ] A weak word on the Practice page opens its page (Hear It, a try), as a word in a
-      list does. It needs a page for a word the week's report does not have.
+- [ ] A weak word of a line of practice has no way to its page from the keyboard alone:
+      a click opens it, and VoiceOver has an action for it, but Full Keyboard Access
+      reaches it only by typing the word into the search. Not seen with VoiceOver on: the
+      action in its menu.
+- [ ] The bars of the Practice page's chart are a minute each. Whether a bar for each
+      stretch, some ten seconds, reads better while speaking is to be judged in use.
 - [ ] A text to read, pasted into the Practice page: the engine is given what was meant
       and not what the transcriber heard, so a word said as another word shows as weak.
 - [ ] The same feedback while speaking elsewhere: something in the menu bar that follows

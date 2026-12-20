@@ -33,7 +33,7 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
-    NSImage,
+    NSGestureRecognizer, NSImage,
     NSControlTextEditingDelegate, NSLayoutAttribute, NSLayoutConstraint, NSPopUpButton, NSScrollView, NSSearchField,
     NSSearchToolbarItem, NSSegmentedControl, NSSplitViewController, NSSplitViewItem, NSStackView, NSTableColumn,
     NSTableRowView, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextField, NSToolbar, NSToolbarDelegate,
@@ -169,8 +169,8 @@ struct State {
 struct Spoken {
     /// Which of the sessions it is: what an earlier one still says is not this one's.
     number: u64,
-    /// What the page shows was said from here on: since the microphone was last opened,
-    /// and before that since the day began.
+    /// The page's rating and chart are of what was said from here on: since the microphone
+    /// was last opened, and before that since the day began. Its lines are of all that is kept.
     since: sov_core::UnixMillis,
     /// The microphone, while it is open.
     open: Option<Session>,
@@ -180,13 +180,15 @@ struct Spoken {
     problem: Option<String>,
     /// The transcriber's process, once a session has started it.
     transcriber: SharedEngine,
+    /// How many of the lines kept the page lists.
+    shown: usize,
 }
 
 impl Spoken {
     fn new() -> Self {
         let midnight = local_time(now_ms()).date_naive().and_time(chrono::NaiveTime::MIN);
         let since = midnight.and_local_timezone(chrono::Local).earliest().map_or_else(now_ms, |day| day.timestamp_millis());
-        Self { number: 0, since, open: None, scoring: false, problem: None, transcriber: SharedEngine::default() }
+        Self { number: 0, since, open: None, scoring: false, problem: None, transcriber: SharedEngine::default(), shown: report_model::LINES_STEP }
     }
 
     fn speaking(&self) -> Speaking {
@@ -403,7 +405,7 @@ define_class!(
             let closed = with_state(|state| {
                 let on_its_page = clicked.is_some()
                     && clicked == Some(state.selected)
-                    && matches!(state.rows.get(state.selected), Some(Row::Bookmarks | Row::Summary));
+                    && matches!(state.rows.get(state.selected), Some(Row::Bookmarks | Row::Summary | Row::Practice));
                 (on_its_page && state.opened.take().is_some()).then(|| state.player.stop())
             })
             .flatten();
@@ -412,6 +414,32 @@ define_class!(
                 back_to_the_list();
                 visit();
             }
+        }
+
+        /// A click on a line of practice: the weak word under it, if one is, opens its page
+        /// under Practice, as a word of the Summary's list opens under the Summary. The
+        /// line's tag is its place among the page's sentences.
+        #[unsafe(method(openSpoken:))]
+        fn open_spoken(&self, sender: Option<&AnyObject>) {
+            let Some(recognizer) = sender.and_then(|sender| sender.downcast_ref::<NSGestureRecognizer>()) else { return };
+            let Some(label) = recognizer.view().and_then(|view| view.downcast::<NSTextField>().ok()) else { return };
+            let Some(at) = parts::text_index_at(&label, recognizer.locationInView(Some(&label))) else { return };
+            let word = with_state(|state| {
+                let sentence = state.page.sentences.get(usize::try_from(label.tag()).ok()?)?;
+                report_model::word_opened(sentence, at).map(str::to_owned)
+            })
+            .flatten();
+            if let Some(word) = word {
+                open_from_page(self.mtm(), word);
+            }
+        }
+
+        /// More of the lines of practice that are kept.
+        #[unsafe(method(moreSaid:))]
+        fn more_said(&self, _sender: Option<&AnyObject>) {
+            with_state(|state| state.spoken.shown += report_model::LINES_STEP);
+            // The button asked for a page it is not on: it is let go of once its action is over.
+            after_the_click(show_page);
         }
 
         /// A word of the page of bookmarks or of the Summary's list: the button's tag is
@@ -860,7 +888,9 @@ fn week_name(state: &State) -> String {
 }
 
 /// The page of `word`, wherever it was chosen: as the day's list has it; else every time it
-/// is still kept; else what the history has of it; else its name and the buttons.
+/// is still kept; else what the history has of it; else its name and the buttons. A word
+/// opened from a line of practice is shown by every time it is still kept, whatever the
+/// day's list has of it: the list is of speech, and has no line of the one just read.
 fn page_of_word(state: &State, word: &str) -> Page {
     let chosen = state.settings.scorer;
     let db = state.db.as_ref();
@@ -869,7 +899,8 @@ fn page_of_word(state: &State, word: &str) -> Page {
     let standings = || state.standing.iter().chain(&state.elsewhere);
     let history = standings().find_map(|standing| Some((standing.word(word)?, standing.scoring.scorer)));
     let today = standings().next().map_or_else(|| local_date(now_ms()), |standing| standing.today.clone());
-    let of_the_day = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == word));
+    let from_practice = matches!(state.rows.get(state.selected), Some(Row::Practice));
+    let of_the_day = state.report.as_ref().filter(|_| !from_practice).and_then(|report| report.focus.iter().find(|focus| focus.word == word));
     let said = match of_the_day {
         Some(focus) => Some(report_model::word_page(focus, state.settings.language, &week_name(state), transcript, app_name, crate::dates::day_and_time)),
         None => {
@@ -923,7 +954,16 @@ fn page_now(state: &State) -> Page {
         (_, Some(Row::Practice), _) => {
             let by = state.settings.scoring();
             let said = state.db.as_ref().and_then(|db| sov_core::session::said(db, by, state.spoken.since, &state.settings).ok()).unwrap_or_default();
-            report_model::practice_page(&said, state.spoken.speaking(), week_rating(state), state.spoken.problem.as_deref())
+            let of = report_model::Practising {
+                said: &said,
+                speaking: state.spoken.speaking(),
+                session: state.spoken.number > 0,
+                by,
+                week: week_rating(state),
+                problem: state.spoken.problem.as_deref(),
+                shown: state.spoken.shown,
+            };
+            report_model::practice_page(&of, crate::dates::day_and_time, crate::dates::time)
         }
         (_, Some(Row::Bookmarks), _) => {
             let order = state.settings.bookmarks_order;
@@ -1123,6 +1163,7 @@ fn place_now(state: &State) -> Option<Place> {
     let target = match (&state.opened, row) {
         (Some(word), Row::Bookmarks) => Target::Marked(word.clone()),
         (Some(word), Row::Summary) => Target::Listed(word.clone()),
+        (Some(word), Row::Practice) => Target::Spoken(word.clone()),
         (Some(word), Row::Sound(index)) => {
             Target::OfSound(state.report.as_ref()?.sounds.get(index)?.ipa.clone(), word.clone())
         }
@@ -1244,7 +1285,7 @@ fn go(mtm: MainThreadMarker, place: Place) {
     let found = with_state(|state| {
         let row = report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &place.target)?;
         let opened = match &place.target {
-            Target::Marked(word) | Target::Listed(word) | Target::OfSound(_, word) => Some(word.clone()),
+            Target::Marked(word) | Target::Listed(word) | Target::Spoken(word) | Target::OfSound(_, word) => Some(word.clone()),
             _ => None,
         };
         if row != state.selected || opened != state.opened {
@@ -1258,7 +1299,7 @@ fn go(mtm: MainThreadMarker, place: Place) {
     if found.is_some() {
         refill(mtm);
         match place.target {
-            Target::Summary | Target::Bookmarks => back_to_the_list(),
+            Target::Summary | Target::Bookmarks | Target::Practice => back_to_the_list(),
             _ => scroll_page(&views, None),
         }
     }
@@ -1282,7 +1323,22 @@ fn scroll_page(views: &Views, offset: Option<f64>) {
     scroll.reflectScrolledClipView(&clip);
 }
 
-/// Shows the Summary's page, or the bookmarks', where it was left for a word's.
+/// Opens the page of a weak word of a line of practice, under Practice. The microphone
+/// closes with the page it is on, and what was said is still scored.
+fn open_from_page(mtm: MainThreadMarker, word: String) {
+    let Some((views, _)) = views() else { return };
+    let left_at = page_offset(&views);
+    with_state(|state| {
+        state.opened = Some(word);
+        state.list_at = left_at;
+        state.player.stop();
+    });
+    show_page(mtm);
+    scroll_page(&views, None);
+    visit();
+}
+
+/// Shows the Summary's page, the bookmarks' or Practice, where it was left for a word's.
 fn back_to_the_list() {
     let Some((views, _)) = views() else { return };
     scroll_page(&views, with_state(|state| state.list_at).flatten());
@@ -1515,7 +1571,15 @@ fn speak(mtm: MainThreadMarker) {
             session::Shared { transcriber: state.spoken.transcriber.clone(), scorer: state.engine.clone() },
             move |event| DispatchQueue::main().exec_async(move || spoke(number, event)),
         );
-        state.spoken = Spoken { number, since: now_ms(), open: Some(session), scoring: true, problem: None, transcriber: state.spoken.transcriber.clone() };
+        state.spoken = Spoken {
+            number,
+            since: now_ms(),
+            open: Some(session),
+            scoring: true,
+            problem: None,
+            transcriber: state.spoken.transcriber.clone(),
+            shown: report_model::LINES_STEP,
+        };
     });
     show_page(mtm);
 }
@@ -1545,7 +1609,11 @@ fn spoke(number: u64, event: session::Event) {
     // VoiceOver says how it came out once the microphone is closed: while it is open, the
     // microphone would hear it.
     if over == Some(true) {
-        let said = with_state(|state| Some(state.page.summary.clone()).filter(|summary| !summary.is_empty()).or_else(|| state.spoken.problem.clone())).flatten();
+        let said = with_state(|state| {
+            let said = state.page.speak.as_ref().map(|speak| speak.said.clone()).filter(|said| !said.is_empty());
+            said.or_else(|| state.spoken.problem.clone())
+        })
+        .flatten();
         if let (Some(said), Some((views, _))) = (said, views()) {
             announce(&views.window, &said);
         }

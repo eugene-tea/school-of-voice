@@ -11,10 +11,13 @@ use objc2_app_kit::{
     NSAccessibility, NSBezelStyle, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl, NSControlBorderShape, NSControlSize, NSFont,
     NSFontAttributeName, NSForegroundColorAttributeName, NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
     NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSKernAttributeName, NSLayoutAttribute,
-    NSLayoutConstraint, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextField, NSTintProminence,
+    NSLayoutConstraint, NSLayoutManager, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextContainer, NSTextField, NSTextStorage,
+    NSTintProminence,
     NSToolbarItem, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
 };
-use objc2_foundation::{MainThreadMarker, NSArray, NSInteger, NSMutableAttributedString, NSNumber, NSObjectProtocol, NSRange, NSString};
+use objc2_foundation::{
+    MainThreadMarker, NSArray, NSInteger, NSMutableAttributedString, NSNumber, NSObjectProtocol, NSPoint, NSRange, NSSize, NSString,
+};
 
 use super::Controller;
 
@@ -333,6 +336,44 @@ pub(super) fn sentence_line(
     }
     label.setAttributedStringValue(&string);
     label
+}
+
+/// The place in a label's text that the point `at` of the label is on, in UTF-16 units; none
+/// where the point is on no letter. The text is laid out again as the label draws it: a
+/// label says nothing of where its letters are.
+pub(in crate::report_window) fn text_index_at(label: &NSTextField, at: NSPoint) -> Option<usize> {
+    let LaidOut { manager, container, origin, .. } = laid_out(label)?;
+    let point = NSPoint::new(at.x - origin.x, at.y - origin.y);
+    let glyph = manager.glyphIndexForPoint_inTextContainer(point, &container);
+    // The nearest glyph is given for a point on none: only a point inside its box is on it.
+    let on = manager.boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), &container);
+    let inside = point.x >= on.origin.x && point.x < on.origin.x + on.size.width && point.y >= on.origin.y && point.y < on.origin.y + on.size.height;
+    inside.then(|| manager.characterIndexForGlyphAtIndex(glyph))
+}
+
+/// A label's text laid out as its cell draws it.
+struct LaidOut {
+    /// The text, which the layout reads for as long as it is asked anything.
+    _storage: Retained<NSTextStorage>,
+    manager: Retained<NSLayoutManager>,
+    container: Retained<NSTextContainer>,
+    /// Where in the label the layout begins.
+    origin: NSPoint,
+}
+
+fn laid_out(label: &NSTextField) -> Option<LaidOut> {
+    let cell = label.cell()?;
+    let within = cell.titleRectForBounds(label.bounds());
+    let storage = NSTextStorage::new();
+    storage.setAttributedString(&label.attributedStringValue());
+    let manager = NSLayoutManager::new();
+    let container = NSTextContainer::initWithSize(NSTextContainer::alloc(), NSSize::new(within.size.width, f64::MAX));
+    // What a cell leaves at each end of a line.
+    container.setLineFragmentPadding(2.0);
+    manager.addTextContainer(&container);
+    storage.addLayoutManager(&manager);
+    manager.ensureLayoutForTextContainer(&container);
+    Some(LaidOut { _storage: storage, manager, container, origin: within.origin })
 }
 
 /// A line as it was said in a practice try: the page's word heavier, and the other words

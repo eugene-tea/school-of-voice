@@ -7,11 +7,16 @@ What changed, for someone who uses the app. Newest first.
 - **Practice: a page to speak into.** A third place in the sidebar, under Bookmarks. Press
   its microphone and read aloud, or just talk: what you say is written down and scored
   while you go on, each stretch a moment after the pause that ends it, with the words that
-  came out weak underlined and the newest stretch first. Over it are the rating so far,
-  how many words came out weak, and the rating of your week's speech to hold it against.
-  What you say there is kept with your recordings and for as long (a search finds it, as
-  said in School of Voice), and counts for nothing in your speech: not in the Summary, the
-  words to work on, the charts or the history.
+  came out weak underlined and the newest stretch first. Over it the rating of the
+  session is set large, to be read at a glance from a book, with a chart that has a bar
+  for each minute of it, how many words came out weak, and the rating of your week's
+  speech to hold it against. A click on an underlined word opens the word's page, with
+  the sound that went wrong and a microphone to try it again. The page is a log: every
+  line says the day and the time it was said, and stays as long as your recordings do.
+  What you say there is kept with them (a search finds it, as said in School of Voice),
+  and counts for nothing in your speech: not in the Summary, the words to work on, the
+  charts or the history.
+- The info page names the developer's other apps at its foot.
 - A sentence on a word's page says the day it was said on as well as the time. The
   sentences are of the whole week, and a time alone read as today's.
 - The day a word was last practised on is written with its year when that is not this

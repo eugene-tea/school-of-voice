@@ -683,10 +683,21 @@ the one to work on marked, how that sound is made, and the sentences it was said
   is read from what is kept (`session::said`): a line for each stretch, whole, since the
   transcriber cuts its segments in the middle of sentences; the newest first, so that the
   line just said is always in one place; its weak words underlined by the night's bar and
-  the night's rule of what counts (`report::counts`, `report::is_weak`). The rating over
-  it is the engine's ratings of the clips, weighted by their words, beside the same number
-  of the last seven days' speech (`week_rating`). The page shows the session since the
-  microphone was last opened, and before that since the day began.
+  the night's rule of what counts (`report::counts`, `report::is_weak`). The lines are a
+  log of everything said into the page that is still kept, each with its day and time,
+  twenty listed at a time. The numbers are of the session alone, since the microphone was
+  last opened, and before that since the day began: the engine's ratings of its clips,
+  weighted by their words, set large as the Summary sets the rating of speech, over a
+  chart with a bar for each minute something was said in (`session::Minute`: a minute
+  begins with a stretch, so the time between two readings leaves no hole), beside the
+  same number of the last seven days' speech (`week_rating`). A week of practice in one
+  number would say nothing of the reading just done.
+- **A weak word of a line opens its page.** A line is a label, which says nothing of
+  where its letters are: a click is found in the text by laying the text out again as the
+  label's cell draws it (`parts::text_index_at`), and the word under it, if it is one of
+  the weak ones, opens under Practice as a word of the Summary's list opens under the
+  Summary (`Target::Spoken`). Its page is of every time the word is still kept, the line
+  just read among them, whatever the week's list has of the word: that list is of speech.
 - **What is said there is a clip of the app's own, and no speech.** A session's clips name
   School of Voice itself as their app (`session::APP`). They are kept, purged and searched
   as any clip is, and that app is what leaves them out of everything that says how a
