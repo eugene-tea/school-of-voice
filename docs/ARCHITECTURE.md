@@ -694,7 +694,10 @@ the one to work on marked, how that sound is made, and the sentences it was said
   number would say nothing of the reading just done.
 - **A weak word of a line opens its page.** A line is a label, which says nothing of
   where its letters are: a click is found in the text by laying the text out again as the
-  label's cell draws it (`parts::text_index_at`), and the word under it, if it is one of
+  label's cell draws it (`parts::text_index_at`; the press is held back from the label
+  until the click is decided, since a label whose text can be selected follows the mouse
+  itself once it has the press; the `voiceover` subcommand checks that every underlined
+  word is found), and the word under it, if it is one of
   the weak ones, opens under Practice as a word of the Summary's list opens under the
   Summary (`Target::Spoken`). Its page is of every time the word is still kept, the line
   just read among them, whatever the week's list has of the word: that list is of speech.

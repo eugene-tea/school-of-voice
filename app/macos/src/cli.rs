@@ -1089,6 +1089,13 @@ fn voiceover(args: &[String]) -> Outcome {
     for element in &elements {
         println!("{}", element.line());
     }
+    // A page's underlined words are the way to their pages: a click has to find them.
+    if which == "report" {
+        match crate::report_window::words_a_click_misses(&window) {
+            0 => {}
+            n => return Err(format!("{n} underlined words would not be found by a click on them")),
+        }
+    }
     match elements.iter().filter(|element| element.unnamed()).count() {
         0 => Ok(()),
         1 => Err("1 control has no name for VoiceOver".into()),

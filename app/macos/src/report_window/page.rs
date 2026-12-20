@@ -996,6 +996,10 @@ fn opens_words(mtm: MainThreadMarker, controller: &Controller, line: &NSTextFiel
     line.setTag(index as NSInteger);
     // SAFETY: the controller outlives the page's views, and the action takes its sender.
     let click = unsafe { NSClickGestureRecognizer::initWithTarget_action(NSClickGestureRecognizer::alloc(mtm), target(controller), Some(sel!(openSpoken:))) };
+    // The line's text can be selected, and a label that is given the press follows the
+    // mouse itself until it is let go, so the click would never be seen here: the press is
+    // held back from the label until it is known to be no click. A drag still selects.
+    click.setDelaysPrimaryMouseButtonEvents(true);
     line.addGestureRecognizer(&click);
     let mut seen: Vec<&String> = Vec::new();
     let actions: Vec<Retained<NSAccessibilityCustomAction>> = words

@@ -342,18 +342,51 @@ pub(super) fn sentence_line(
 /// where the point is on no letter. The text is laid out again as the label draws it: a
 /// label says nothing of where its letters are.
 pub(in crate::report_window) fn text_index_at(label: &NSTextField, at: NSPoint) -> Option<usize> {
-    let LaidOut { manager, container, origin, .. } = laid_out(label)?;
-    let point = NSPoint::new(at.x - origin.x, at.y - origin.y);
-    let glyph = manager.glyphIndexForPoint_inTextContainer(point, &container);
+    // Held whole until the answer is read: the layout does not keep its text alive.
+    let laid = laid_out(label)?;
+    let (manager, container) = (&laid.manager, &laid.container);
+    let point = NSPoint::new(at.x - laid.origin.x, at.y - laid.origin.y);
+    let glyph = manager.glyphIndexForPoint_inTextContainer(point, container);
     // The nearest glyph is given for a point on none: only a point inside its box is on it.
-    let on = manager.boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), &container);
+    let on = manager.boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), container);
     let inside = point.x >= on.origin.x && point.x < on.origin.x + on.size.width && point.y >= on.origin.y && point.y < on.origin.y + on.size.height;
     inside.then(|| manager.characterIndexForGlyphAtIndex(glyph))
 }
 
+/// How many of the underlined words under `root` a click would not find: in each line that
+/// opens its words, the middle of the first letter of each is looked up as a click is. For
+/// the check a build is given (`school-of-voice voiceover report`): a layout that finds no
+/// letter draws the same page, and nothing else would notice it.
+pub(in crate::report_window) fn words_a_click_misses(root: &NSView) -> usize {
+    let mut missed = 0;
+    if let Some(label) = root.downcast_ref::<NSTextField>().filter(|label| !label.gestureRecognizers().is_empty()) {
+        let text = label.attributedStringValue();
+        let mut at = 0;
+        while at < text.length() {
+            let mut run = NSRange::new(at, 1);
+            // SAFETY: the place is inside the text, and the range is ours to be written to.
+            let underlined = unsafe { text.attribute_atIndex_effectiveRange(NSUnderlineStyleAttributeName, at, &mut run) }.is_some();
+            let found = underlined.then(|| {
+                let laid = laid_out(label)?;
+                // SAFETY: the place is inside the text; no actual range is asked for.
+                let glyphs = unsafe { laid.manager.glyphRangeForCharacterRange_actualCharacterRange(NSRange::new(at, 1), std::ptr::null_mut()) };
+                let on = laid.manager.boundingRectForGlyphRange_inTextContainer(glyphs, &laid.container);
+                let middle = NSPoint::new(laid.origin.x + on.origin.x + on.size.width / 2.0, laid.origin.y + on.origin.y + on.size.height / 2.0);
+                text_index_at(label, middle)
+            });
+            if let Some(found) = found {
+                missed += usize::from(found != Some(at));
+            }
+            at = (run.location + run.length).max(at + 1);
+        }
+    }
+    missed + root.subviews().iter().map(|below| words_a_click_misses(&below)).sum::<usize>()
+}
+
 /// A label's text laid out as its cell draws it.
 struct LaidOut {
-    /// The text, which the layout reads for as long as it is asked anything.
+    /// The text. The layout reads it for as long as it is asked anything and does not own
+    /// it: taken apart, this would let the text go and leave a layout of nothing.
     _storage: Retained<NSTextStorage>,
     manager: Retained<NSLayoutManager>,
     container: Retained<NSTextContainer>,

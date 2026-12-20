@@ -1323,6 +1323,14 @@ fn scroll_page(views: &Views, offset: Option<f64>) {
     scroll.reflectScrolledClipView(&clip);
 }
 
+/// How many of the weak words a page underlines a click would not find, in a window laid
+/// out: none, in a build that works ([`parts::words_a_click_misses`]).
+pub fn words_a_click_misses(window: &NSWindow) -> usize {
+    let Some(content) = window.contentView() else { return 0 };
+    content.layoutSubtreeIfNeeded();
+    parts::words_a_click_misses(&content)
+}
+
 /// Opens the page of a weak word of a line of practice, under Practice. The microphone
 /// closes with the page it is on, and what was said is still scored.
 fn open_from_page(mtm: MainThreadMarker, word: String) {
