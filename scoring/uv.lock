@@ -289,7 +289,7 @@ wheels = [
 
 [[package]]
 name = "pronunciada"
-version = "1.3.0"
+version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "kaldi-native-fbank" },
@@ -297,9 +297,9 @@ dependencies = [
     { name = "onnxruntime" },
     { name = "soundfile" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a3/a7/c710afaa0afa0d96b9fd9624ff0603452d40db8ef755cf385554e39a4890/pronunciada-1.3.0.tar.gz", hash = "sha256:d6c2d893000df2789d7a0eee6648a896da0ecf4819a0642261f6dfc7d95372b4", size = 38103150, upload-time = "2026-12-07T07:55:11.017Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5c/e3/7687475631f73770cf6e482526afcae704d3b7cc74325311aea357aeb7dc/pronunciada-1.6.0.tar.gz", hash = "sha256:7fcf9f46dbd5df73a40d1986810b29efc266ed6dd6f598f3b229447e262a4830", size = 72125091, upload-time = "2026-12-25T18:31:00.911Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4b/96/45cf73786fcb3bde1cdd8dd326eb156aa3905f33d6290c2331155d4e89d0/pronunciada-1.3.0-py3-none-any.whl", hash = "sha256:5207edb42a2546ea9fe7e3cc72041549a05bc2a0c2722e250a9dc4255d14e9d8", size = 37984922, upload-time = "2026-12-07T07:55:08.299Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/e7/907e6dc4e5ddddc2403eefd94f905fb70f8ab71351d9fd9e261e6accac7b/pronunciada-1.6.0-py3-none-any.whl", hash = "sha256:e91cbe897a5398f0b48550be263ad1155599b4e532a01776f2c3ad8852b74700", size = 72006216, upload-time = "2026-12-25T18:30:57.628Z" },
 ]
 
 [[package]]
@@ -356,7 +356,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "faster-whisper", specifier = "==1.2.1" },
-    { name = "pronunciada", specifier = "==1.3.0" },
+    { name = "pronunciada", specifier = "==1.6.0" },
 ]
 
 [[package]]

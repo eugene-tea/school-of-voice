@@ -44,12 +44,13 @@ cargo run -p school-of-voice -- mic
 | `purge` | Removes what is older than the retention, now. |
 | `devices` | The input devices, and where the sound goes: its name, its ID (what the settings keep when a person says it is headphones) and whether it counts as headphones. |
 | `paths` | Where the data and the logs are. |
-| `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. |
+| `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores; where the engines are an earlier version's, what the update brings and how large it is. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. |
 | `nightly` | Transcribes and scores the clips that are waiting, now. `nightly --again` forgets every transcript and score first and does all the clips again: for after the model or an engine changed. |
 | `report [DATE]` | What to work on, for the newest day with scores or `DATE`. |
 | `progress [ENGINE] [LANGUAGE] [--json]` | Where the person stands over the weeks in the language practised or named, from the history: how the speech of the week, the month and the year was said, and each word by its speech (the ones weak most often first) with the days it was practised on. `--json` prints the whole model (`history::Standing`), the same data the Summary page is laid out from. |
 | `practice WORD [ENGINE] [LANGUAGE]` | Says `WORD`, records you saying it, prints the verdict and plays the try back. `ENGINE` (`pronunciada`, `openpronounce`) and `LANGUAGE` (`en`, `es`, `fr`, `de`, `it`, `pt`, `ru`) name another than the one chosen in Settings, for this try, in either order. The second engine scores English alone. |
 | `score-line FILE WORD LINE [ENGINE] [LANGUAGE]` | Scores a recording as `LINE` said again and prints how `WORD` came out in it, with the other words that came out weak: what a try at a sentence of a word's page does. Nothing is kept. |
+| `speak FILE` | Puts a recording (16 kHz mono WAV) through the Practice page of a test data folder: cut at its pauses, each stretch kept, transcribed and scored, then printed as the page reads it back, the weak words between brackets. Refused without `SCHOOL_OF_VOICE_HOME`. |
 | `score FILE WORD [ENGINE] [LANGUAGE]` | Scores a recording (a 16 kHz mono WAV, the kind `export` writes) as a try of `WORD` and prints the verdict. Nothing is kept. Run once for each engine, it puts the same recording before both. |
 | `glyph DIR` | Draws the menu bar glyph's four forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
 | `icon DIR` | Draws the app icon into `DIR` in the sizes of an icon set. `make icon` runs it and makes `packaging/AppIcon.icns`, which is committed and which the bundle carries for systems before macOS 26. |
@@ -59,7 +60,7 @@ cargo run -p school-of-voice -- mic
 | `about FILE [--dark\|--light]` | Draws the About panel into `FILE` as a PNG. Outside a bundle it shows the crate's version and a plain icon. |
 | `alert FILE update\|download\|newest\|unreachable\|failed\|refused\|role\|clear [--dark\|--light]` | Draws an alert into `FILE` as a PNG: one of those about updates, with a made-up newer version, or one of the two questions Settings asks (what a person does in an app, whether to clear the history). In the app each is a sheet on its window. |
 | `alert-keys update\|download\|newest\|unreachable\|failed\|refused\|role\|clear` | Says which button Return and Escape each answer in that alert, tried on the alert as AppKit builds it, and fails when a key answers another than the rule gives it (`alert::keys`). An alert's only button answers both; a button that takes something away is not answered by Return. |
-| `voiceover report [ROW [QUERY]]`, `voiceover settings [PANE]`, `voiceover about` | Prints what the window hands to VoiceOver, a line for each thing it stops on: the kind, the name in double quotes, what it holds in single quotes, the help in brackets. A control without a name is marked `NO NAME` and the command fails. Run it after a change to a window. The output holds a person's own words. |
+| `voiceover report [ROW [QUERY]]`, `voiceover settings [PANE]`, `voiceover about` | Prints what the window hands to VoiceOver, a line for each thing it stops on: the kind, the name in double quotes, what it holds in single quotes, the help in brackets. A control without a name is marked `NO NAME` and the command fails. Of the report it also fails when an underlined word that opens its page would not be found by a click on it (on Practice, `voiceover report 2` in a folder that has practice). Run it after a change to a window. The output holds a person's own words. |
 
 ## Environment
 
@@ -137,7 +138,8 @@ device, in a folder of their own and muted:
   `SCHOOL_OF_VOICE_HOME=<folder> SCHOOL_OF_VOICE_ENGINES=<the real engines folder>
   SCHOOL_OF_VOICE_MUTE=1 school-of-voice practice think`, and `say -a "BlackHole 2ch" think`
   two and a half seconds later. "think" is clean; "sink" is only close, and the th is named.
-  "directory" is clean; "tirectory", "directly" and "dilectoly" are not.
+  "directory" is clean; "tirectory" and "dilectoly" are not. "directly" passes for
+  "directory": most of its sounds are the word's.
 - **A word from a file,** with no microphone and no loopback: `say -o sink.wav
   --data-format=LEI16@16000 sink`, then `school-of-voice score sink.wav think pronunciada`
   and the same with `openpronounce`. The first says close and names the th; the second
@@ -189,6 +191,55 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
   person's accent is far milder than that, but how strong an accent can be before a clip
   is taken for the speaker's first language has not been measured.
 
+And on 12-25, pinning version 1.6.0 of the first engine in place of 1.3.0, both run on the
+same recordings:
+
+- **The scale moved up a little, and less for speech than for single words.** The Mac's
+  voices, 58 English words and 43 of each other language: the middle rating went from 0.92
+  to 0.94 in English and from 0.84–0.89 to 0.87–0.90 in the others, the lowest tenth from
+  0.87 to 0.89 and from 0.80–0.81 to 0.82–0.84. Portuguese and Italian gained most, and
+  no longer need a line of their own. A week of real speech, 6,631 words scored by both:
+  ratings a point higher, 12.5 % of the words weak against 14.7 %.
+- **Fewer right words fail.** Of the single words by a native voice, Spanish went from 14
+  called weak to 9, Italian from 8 to 1, Portuguese from 17 to 7, Russian from 7 to 4;
+  German went from 3 to 5. A single word by a compact voice is still the hard case.
+- **A made-up mistake by a voice of the Mac is a poor test.** Of 18 planted ones ("zis"
+  for "this", "vindow" for "window") the newer version called 9 weak and the older 13,
+  which looked like a loss. On the real speech the second question found a consonant said
+  as its twin as often as before (th, w, v, r and l: 223 times by the older version, 227
+  by the newer). A voice told to say "zis" does not say what a learner says.
+- **A library can report home.** ONNX Runtime 1.32.0 queued a report of the Mac for
+  Microsoft at every start of the script (`~/Library/Application Support/Microsoft/
+  DeveloperTools/.onnxruntime`, written at the minute the night's run ended). Found by
+  reading the engine's changelog, not by looking: a check of what the engine process
+  writes outside the data folder, run in a scratch home, would have shown it.
+
+## Updating an engine
+
+A newer version of an engine is pinned only after it has been held against the one in
+use, in this order:
+
+1. **Read what changed upstream** between the two versions: its changelog, and its notes
+   on licences, on settings and on what it downloads. What a library sends or fetches by
+   itself is found there sooner than by looking.
+2. **Score the same recordings with both:** `scripts/engine-compare.py OLD NEW` (the Mac's
+   voices, made-up words; a few minutes). It prints what a fluent voice's single words
+   rate in each language, where their lowest tenth begins, the right words called weak,
+   and what each version wrote outside its models folder. `Scoring::fluent_rating` and
+   `clean_rating` are set from the first two, and their comments say the version and the
+   day they were measured.
+3. **Score real speech with both,** in a copy of a data folder with its history copy turned
+   off: its numbers, never its words, say what a person will see change (the share of
+   words called weak, the ratings, how often a consonant is found said as its twin).
+4. **Pin it:** the version in `scoring/pyproject.toml`, then `uv lock --upgrade-package
+   NAME` in that folder, so that nothing else moves.
+5. **Run the update** as a person's Mac will: a folder with the engines of the last
+   release (`engines install` by that release's build), then this build's `engines`, which
+   says what comes and how large it is, and the app started on that folder, which brings
+   it in by itself.
+6. **Say it:** a line in the changelog with what changes in the numbers, and in the release
+   notes' first lines the engine and the size of its download (docs/RELEASING.md).
+
 ## Made-up speech, for pictures and demonstrations
 
 A picture of the app shows what was said, so pictures for the README, the info page or a
@@ -208,7 +259,8 @@ score all of it with `nightly`. What the windows then show is what the engines m
 that speech, but for three things it writes by hand, as the app would have written them:
 days of practice and bookmarks for a few words, and a last weekend rated lower than it
 was scored (a voice made by a program is rated the same every day, and a chart of that
-shows nothing). It leaves some clips of today waiting. It needs the engines installed,
+shows nothing). It has a short text read into the Practice page twice, yesterday and a
+quarter of an hour ago, and leaves some clips of today waiting. It needs the engines installed,
 takes some minutes, and empties only a folder it made itself.
 
 The recordings in that folder are of a system voice. Apple's licence for macOS (2F) lets
@@ -232,7 +284,8 @@ make sign
 export SCHOOL_OF_VOICE_HOME="$PWD/target/demo-home"
 export SCHOOL_OF_VOICE_ENGINES="$HOME/Library/Application Support/School of Voice/engines"
 scripts/picture.sh docs/assets/summary.png window 0 --light --height 976
-scripts/picture.sh docs/assets/word.png window 13 --light --height 760
+scripts/picture.sh docs/assets/word.png window 16 --light --height 760
+scripts/picture.sh docs/assets/practice.png window 2 --light --height 976
 ```
 
 The terminal it is run from needs the permission to record the screen. The pictures of

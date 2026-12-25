@@ -80,6 +80,9 @@ struct Project {
     lock: &'static str,
     sidecar: &'static str,
     python_version: &'static str,
+    /// The scoring engine's package, and the bytes of the model it fetches when it is
+    /// installed: counted into an update of that package ([`Update::bytes`]).
+    scorer: (&'static str, u64),
 }
 
 /// The transcriber and the first scorer.
@@ -88,6 +91,7 @@ const MAIN: Project = Project {
     lock: include_str!("../../../scoring/uv.lock"),
     sidecar: include_str!("../../../scoring/sidecar.py"),
     python_version: include_str!("../../../scoring/.python-version"),
+    scorer: ("pronunciada", 52_000_000),
 };
 
 const OPENPRONOUNCE: Project = Project {
@@ -95,6 +99,9 @@ const OPENPRONOUNCE: Project = Project {
     lock: include_str!("../../../scoring/openpronounce/uv.lock"),
     sidecar: include_str!("../../../scoring/openpronounce/sidecar.py"),
     python_version: include_str!("../../../scoring/openpronounce/.python-version"),
+    // Its models are kept by the library that fetched them, and a newer engine reads the
+    // same ones.
+    scorer: ("openpronounce", 0),
 };
 
 /// What the transcriber heard in a recording.
@@ -249,6 +256,86 @@ pub struct InstalledScorer {
     pub scorer_bytes: u64,
 }
 
+/// What bringing an installed environment to this build's lock changes: a build pins the
+/// engines it was written and measured against, so a newer engine comes with a newer
+/// version of the app, and is installed over the one that is there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Update {
+    /// The packages pinned at another version than the one installed, in the lock's order.
+    pub changes: Vec<Change>,
+    /// What is downloaded for them. The scorer's model is counted whole whenever its
+    /// engine changes, though a version may read the model that is there: the size said
+    /// is not under what comes.
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Change {
+    pub package: String,
+    /// The version installed; `None` for a package the environment did not have.
+    pub from: Option<String>,
+    pub to: String,
+}
+
+impl Update {
+    /// The change of `package`, when the update has one.
+    pub fn of(&self, package: &str) -> Option<&Change> {
+        self.changes.iter().find(|change| change.package == package)
+    }
+}
+
+/// A package as a lock file pins it.
+struct Pin<'a> {
+    name: &'a str,
+    version: &'a str,
+    /// The names and sizes of the files it can be installed from.
+    wheels: Vec<(&'a str, u64)>,
+}
+
+/// The packages of a uv lock file. Read by its lines and not as TOML: the file is uv's own
+/// writing, one key to a line, and a package nothing is read of counts as changed.
+fn pins(lock: &str) -> Vec<Pin<'_>> {
+    let mut out = Vec::new();
+    for block in lock.split("\n[[package]]\n").skip(1) {
+        let field = |key: &str| block.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix(" = \"")?.strip_suffix('"'));
+        let (Some(name), Some(version)) = (field("name"), field("version")) else { continue };
+        let wheels = block
+            .lines()
+            .filter_map(|line| {
+                let url = line.trim_start().strip_prefix("{ url = \"")?;
+                let file = url[..url.find('"')?].rsplit('/').next()?;
+                let size = url[url.find("size = ")? + 7..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+                file.ends_with(".whl").then_some((file, size))
+            })
+            .collect();
+        out.push(Pin { name, version, wheels });
+    }
+    out
+}
+
+/// What an install over an environment built from the lock `installed` brings, by this
+/// `project`'s lock. `fits` says whether a file is one this machine installs (a wheel is
+/// built for a system and a processor, and only the platform knows its own); where none
+/// fits, the largest is counted.
+fn update_between(installed: &str, project: &Project, fits: &dyn Fn(&str) -> bool) -> Update {
+    let before = pins(installed);
+    let mut update = Update { changes: Vec::new(), bytes: 0 };
+    for pin in pins(project.lock) {
+        let had = before.iter().find(|had| had.name == pin.name);
+        if had.is_some_and(|had| had.version == pin.version) {
+            continue;
+        }
+        let largest = |wheels: &mut dyn Iterator<Item = &(&str, u64)>| wheels.map(|(_, size)| *size).max();
+        let size = largest(&mut pin.wheels.iter().filter(|(file, _)| fits(file))).or_else(|| largest(&mut pin.wheels.iter()));
+        update.bytes += size.unwrap_or(0);
+        if pin.name == project.scorer.0 {
+            update.bytes += project.scorer.1;
+        }
+        update.changes.push(Change { package: pin.name.to_owned(), from: had.map(|had| had.version.to_owned()), to: pin.version.to_owned() });
+    }
+    update
+}
+
 impl EnginePaths {
     /// The environment of the transcriber and the first scorer, in `root`.
     pub fn new(root: impl Into<PathBuf>) -> Self {
@@ -311,6 +398,24 @@ impl EnginePaths {
             return None;
         }
         serde_json::from_slice(&std::fs::read(self.marker()).ok()?).ok()
+    }
+
+    /// What an install would change, when a whole environment of another lock is on the
+    /// disk: one that an earlier version of the app installed. `None` when the environment
+    /// is this build's, when there is none, and when an install was left unfinished (it
+    /// takes its marker away first): that is an install, not an update. `fits`:
+    /// [`update_between`].
+    pub fn update(&self, fits: &dyn Fn(&str) -> bool) -> Option<Update> {
+        self.interpreter()?;
+        let installed = std::fs::read_to_string(self.project().join("uv.lock")).ok()?;
+        (installed != self.project.lock && self.marker().exists()).then(|| update_between(&installed, &self.project, fits))
+    }
+
+    /// The transcriber's model that the environment on the disk was installed with,
+    /// whichever lock it is of.
+    pub fn whisper_model_before(&self) -> Option<String> {
+        let left: Value = serde_json::from_slice(&std::fs::read(self.marker()).ok()?).ok()?;
+        left["whisper_model"].as_str().map(str::to_owned)
     }
 
     /// Leaves word of a finished install, for [`EnginePaths::marked`] to find.
@@ -692,6 +797,85 @@ mod tests {
         assert!(Sidecar::start(&paths, &Launch::default()).is_err(), "the interpreter here is an empty file");
         assert_eq!(std::fs::read_to_string(paths.project().join("sidecar.py")).unwrap(), MAIN.sidecar);
         assert_eq!(paths.installed("small"), None, "the environment is still of another lock");
+    }
+
+    /// This build's lock with `package` pinned at `version`: the lock of another version
+    /// of the app.
+    fn lock_with(package: &str, version: &str) -> String {
+        let now = pins(MAIN.lock).into_iter().find(|pin| pin.name == package).expect("the package is in the lock").version;
+        let pinned = |version: &str| format!("name = \"{package}\"\nversion = \"{version}\"\n");
+        assert!(MAIN.lock.contains(&pinned(now)));
+        MAIN.lock.replace(&pinned(now), &pinned(version))
+    }
+
+    #[test]
+    fn an_update_names_the_packages_that_change_and_what_they_download() {
+        let earlier = lock_with("pronunciada", "0.0.1");
+        let update = update_between(&earlier, &MAIN, &|_| true);
+        let now = pins(MAIN.lock).into_iter().find(|pin| pin.name == "pronunciada").unwrap();
+        assert_eq!(update.changes, [Change { package: "pronunciada".into(), from: Some("0.0.1".into()), to: now.version.into() }]);
+        let wheel = now.wheels.iter().map(|(_, size)| *size).max().expect("the lock names its files and their sizes");
+        assert!(wheel > 1_000_000, "the engine's package is tens of megabytes: {wheel}");
+        assert_eq!(update.bytes, wheel + MAIN.scorer.1, "the package and the model it fetches");
+        assert_eq!(update.of("pronunciada").unwrap().from.as_deref(), Some("0.0.1"));
+        assert!(update.of("faster-whisper").is_none(), "the transcriber stays as it is");
+        // Plain data for a UI that is not this one.
+        let json = serde_json::to_value(&update).unwrap();
+        assert_eq!((json["changes"][0]["package"].as_str(), json["bytes"].as_u64()), (Some("pronunciada"), Some(update.bytes)));
+
+        // The same lock changes nothing, and a package the environment never had is new.
+        assert_eq!(update_between(MAIN.lock, &MAIN, &|_| true), Update { changes: Vec::new(), bytes: 0 });
+        let without = "version = 1\n\n[[package]]\nname = \"other\"\nversion = \"1\"\n";
+        let all = update_between(without, &MAIN, &|_| true);
+        assert_eq!(all.changes.len(), pins(MAIN.lock).len());
+        assert!(all.changes.iter().all(|change| change.from.is_none()));
+    }
+
+    #[test]
+    fn an_update_counts_the_file_this_machine_installs() {
+        let lock = |version: &str| {
+            format!(
+                "version = 1\n\n[[package]]\nname = \"thing\"\nversion = \"{version}\"\nsdist = {{ url = \"https://x/thing-{version}.tar.gz\", hash = \"sha256:0\", size = 900 }}\nwheels = [\n    {{ url = \"https://x/p/thing-{version}-cp312-cp312-macosx_14_0_arm64.whl\", hash = \"sha256:1\", size = 10, upload-time = \"t\" }},\n    {{ url = \"https://x/p/thing-{version}-cp312-cp312-manylinux_2_28_x86_64.whl\", hash = \"sha256:2\", size = 30, upload-time = \"t\" }},\n]\n"
+            )
+        };
+        let newer = lock("2");
+        let project = Project { lock: Box::leak(newer.into_boxed_str()), scorer: ("thing", 5), ..MAIN };
+        let mac = update_between(&lock("1"), &project, &|file| file.contains("macosx"));
+        assert_eq!((mac.changes.len(), mac.bytes), (1, 10 + 5), "the Mac's file, and the model of the engine");
+        let unknown = update_between(&lock("1"), &project, &|_| false);
+        assert_eq!(unknown.bytes, 30 + 5, "no file known to fit: the largest, so the size said is not under");
+    }
+
+    #[test]
+    fn an_environment_of_an_earlier_version_of_the_app_is_an_update_and_not_an_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EnginePaths::new(dir.path());
+        assert_eq!(paths.update(&|_| true), None, "nothing is installed");
+        paths.write_project().unwrap();
+        std::fs::create_dir_all(paths.venv().join("bin")).unwrap();
+        std::fs::write(paths.venv().join("bin").join("python"), "").unwrap();
+        let installed = Installed {
+            python: "3.12.0".into(),
+            pronunciada: "0.0.1".into(),
+            faster_whisper: "1.2.1".into(),
+            whisper_model: "small".into(),
+            whisper_bytes: 1,
+            scorer_bytes: 1,
+        };
+        std::fs::write(paths.marker(), serde_json::to_vec(&installed).unwrap()).unwrap();
+        assert_eq!(paths.update(&|_| true), None, "the environment is this build's");
+
+        std::fs::write(paths.project().join("uv.lock"), lock_with("pronunciada", "0.0.1")).unwrap();
+        assert_eq!(paths.installed("small"), None);
+        let update = paths.update(&|_| true).expect("a whole environment of another lock");
+        assert_eq!(update.changes.len(), 1);
+        assert_eq!(paths.whisper_model_before().as_deref(), Some("small"));
+
+        // An install takes the marker away before it changes anything: one that stopped
+        // halfway left an environment nothing is known of.
+        std::fs::remove_file(paths.marker()).unwrap();
+        assert_eq!(paths.update(&|_| true), None);
+        assert_eq!(paths.whisper_model_before(), None);
     }
 
     #[test]

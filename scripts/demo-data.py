@@ -10,8 +10,9 @@ week. It goes through the app's own run: each recording is put into the folder a
 things are then written by hand, as the app would have written them: a few words get days
 of practice and a bookmark, which are a person's own doing; and the last weekend is rated
 lower than it was scored (`DIP`), since a voice made by a program is rated the same every
-day and a person's weeks are not that even. Some clips of today are left waiting to be
-scored.
+day and a person's weeks are not that even. A short text is read into the Practice page
+twice, yesterday and a quarter of an hour ago (`PRACTICE`). Some clips of today are left
+waiting to be scored.
 
     scripts/demo-data.py FOLDER [--days 21] [--voice Daniel] [--waiting 3] [--speaker COMMAND]
 
@@ -115,6 +116,27 @@ PRACTICE_HELPS = 0.45
 # are written down to these after the scoring.
 DIP = {4: 0.73, 5: 0.67, 6: 0.70}
 BOOKMARKS = ["think", "anything", "variable", "through"]
+# What was read aloud into the Practice page, a line to a stretch: yesterday evening, and
+# a quarter of an hour ago. It is kept as the app's own speech and counts for nothing in
+# the Summary.
+PRACTICE = [
+    (1, [
+        "The ferry leaves at nine, and the crossing takes about an hour.",
+        "It is a rough crossing in {winter|vinter|w}, they say.",
+        "We sat by the {window|vindow|w} and watched the harbour get smaller.",
+        "{Nothing|Nosing|th} was open on the island except one small bakery.",
+    ]),
+    (0, [
+        "The ferry leaves at nine, and the crossing takes about an hour.",
+        "It is a rough crossing in winter, they say.",
+        "We sat by the window and watched the harbour get smaller.",
+        "{Nothing|Nosing|th} was open on the island except one small bakery.",
+        "The bread was warm, and {worth|wors|th} every minute of the trip.",
+        "On the way back the sea was calm and the {weather|wedder|th} had turned.",
+    ]),
+]
+# The app's own name for what is said into it (`session::APP`).
+OWN_APP = "dev.eugene.schoolofvoice"
 # Where the speech was said: an editor, a terminal, an assistant.
 APPS = ["com.microsoft.VSCode"] * 5 + ["com.apple.Terminal"] * 2 + ["com.anthropic.claudefordesktop"] * 3
 
@@ -218,6 +240,16 @@ def main():
             sentences = chance.sample(SENTENCES, chance.choice([2, 3, 3]))
             said = " ".join(say(sentence, share, ago, chance, day in off_form) for sentence in sentences)
             scored.append((said, when, chance.choice(APPS)))
+    for ago, lines in PRACTICE:
+        if ago >= days:
+            continue
+        # A line a minute: the page's chart has a bar for each minute of a session.
+        first = now - datetime.timedelta(minutes=15) if ago == 0 else datetime.datetime.combine(today - datetime.timedelta(days=ago), datetime.time(18, 40))
+        for index, line in enumerate(lines):
+            when = first + datetime.timedelta(minutes=index)
+            if when.date() == first.date() and when < now:
+                # Yesterday's slips are made, and most of today's are not: a second reading.
+                scored.append((say(line, 1.0, 0, chance, off_form=ago > 0), when, OWN_APP))
     for index in range(args.waiting):
         when = now - datetime.timedelta(minutes=5 + 11 * (args.waiting - index))
         if when.date() == today:

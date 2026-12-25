@@ -538,6 +538,17 @@ impl Listening {
     pub fn finished(&self) -> bool {
         self.heard_ms >= ENOUGH_SPEECH_MS && self.quiet_ms >= self.silence_ms
     }
+
+    /// Whether speech was heard, and how long it has been quiet since.
+    pub fn quiet_after_speech_ms(&self) -> Option<u32> {
+        (self.heard_ms >= ENOUGH_SPEECH_MS).then_some(self.quiet_ms)
+    }
+
+    /// Listens afresh for what is said next, in the room it knows.
+    pub fn again(&mut self) {
+        self.heard_ms = 0;
+        self.quiet_ms = 0;
+    }
 }
 
 #[cfg(test)]

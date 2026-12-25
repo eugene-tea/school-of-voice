@@ -100,10 +100,13 @@ the first four real clips. None of it has been heard by a person yet.
 ## 2. What the first real data left open
 
 - [ ] **The bar of a clean try** (`Scoring::clean_rating`: for English 0.85 and 0.7) comes from one
-      voice of the Mac saying 59 words: it is where the lowest tenth of them began. No
+      voice of the Mac saying some 60 words: it is where the lowest tenth of them began. No
       person's careful tries have been measured against it. Of 17 right words by that
       voice the first engine refused 2 and the second 5; of 18 near misses the first let
-      3 pass and the second 1. A week of tries will say where the bars belong.
+      3 pass and the second 1. With version 1.6.0 of the first engine, of 14 wrong words
+      by that voice 4 passed as clean ("directly" for "directory", "bet" for "bat", "zis"
+      for "this", "wedder" for "weather"), where 1.3.0 let 2 pass ("wedder", and "ship"
+      for "sheep"). A week of tries will say where the bars belong.
 - [ ] **Neither engine measures an accent word by word.** Both learned from raters of
       learners, who accept an accent they can follow. The first engine gives a whole
       recording a probability that the speaker sounds native (0.07 to 0.38 on the first
@@ -207,6 +210,20 @@ the first four real clips. None of it has been heard by a person yet.
       tool and the system draw them. Not checked: the clear and the tinted icons, the icon
       at the Dock's and the Finder's small sizes, and the `.icns` on a macOS before 26.
 
+- [ ] **The engines' update, after a real update of the app.** Seen 2026-12-25 with a
+      test build of 0.1.1 (`update-test`), a local disk image of 0.2.0 and a scratch
+      folder holding 0.1.1's engines: one click on **Install and Relaunch**, the copy
+      replaced itself, the window came back as 0.2.0 and Pronunciada 1.6.0 was in a
+      quarter of a minute later, with nothing more asked. Not seen: the same between two
+      notarized releases (0.1.1 to 0.2.0 will be the first), the foot of the sidebar
+      while it goes on, an update with no network, the night's run bringing it in, and
+      an update of the second engine.
+- [ ] **A week scored by two versions of an engine.** After an engine's update the kept
+      days hold the earlier version's numbers and new nights the later one's. From 1.3.0
+      to 1.6.0 that is about a point of rating and two words in a hundred fewer called
+      weak, on 6,631 words of real speech scored by both. Scoring the kept clips again
+      took a minute and a half for a week; whether an update should do that, and what
+      then becomes of the days and the history already written, is undecided.
 - [ ] **The engine process could be kept off the network by the system.** Its offline
       switches are the libraries' own, and one library reported its use to Microsoft
       until it was told not to (found 2026-12-25). Scoring ran unchanged inside a sandbox
@@ -263,6 +280,54 @@ the first four real clips. None of it has been heard by a person yet.
       (CloudKit or its key-value store) in place of a file in the person's Drive. It needs
       a Developer ID and a provisioning profile. Then also: two Macs on one day added up,
       which needs each Mac to say which rows are its own.
+- [ ] **The Practice page with a person's own voice.** Its path was run on a file (a voice
+      of the Mac, which pauses a fifth of a second everywhere, so its stretches ended on
+      the long-stretch rule): 34 s of reading came back as two stretches, rated, three
+      words underlined. Seen 2026-12-20 with the open microphone and that voice from the
+      speakers: lines, the rating and the chart came while it listened. Not seen: whether
+      0.7 s is the pause of a person's sentences, and how long after a sentence its line
+      appears. The microphone hears the room: with others talking nearby, their words are
+      written down and rated as the reader's.
+- [ ] Selecting text in a sentence takes its underlines and its heavier word off until the
+      selection is let go (a label that can be selected shows plain text while it is):
+      on every page that sets a sentence, not Practice alone.
+- [ ] A weak word of a line of practice has no way to its page from the keyboard alone:
+      a click opens it, and VoiceOver has an action for it, but Full Keyboard Access
+      reaches it only by typing the word into the search. Not seen with VoiceOver on: the
+      action in its menu.
+- [ ] The bars of the Practice page's chart are a minute each. Whether a bar for each
+      stretch, some ten seconds, reads better while speaking is to be judged in use: a
+      session of 80 s showed one bar until its last stretch.
+- [ ] **Practice in two ways: speaking freely, as now, and reading a text the page gives.**
+      Decided 2026-12-25. Today a person has to find something to read, and hears how it
+      went a few seconds after each pause. In the second way the text is on the page, and
+      the engine follows the reading while it goes on (`Scorer.live(text)`, from 1.4.0,
+      which its authors call experimental): a word is marked as said well about 0.4 s
+      after it ends, the words that did not pass are underlined when the sentence is over,
+      and nothing is marked while the reader has left the text. The engine is given what
+      was meant and not what the transcriber heard, so a word said as another word shows
+      as weak, and the transcriber is not needed. The rating set large, the chart and the
+      log stay the page's own, and what is read counts for nothing in the speech, as now.
+      Tried on this Mac with the Mac's voice on 2026-12-25: 28 of 31 words marked a
+      quarter of a second after they ended, for 0.12 s of computing per second of speech;
+      a reading of another sentence had none marked.
+      - Where the text comes from, in the order to build: the person's own sentences of
+        the week that had a weak word (theirs, in their language, about what they speak
+        of, and already kept); a text they paste; and a few passages that come with the
+        app for someone with nothing scored yet, in each language, from a source whose
+        licence allows it.
+      - What it needs: the samples handed to the engine process as they come, where the
+        script is handed a finished file today, with its answers coming back several
+        times a second; a reading cut into sentences (the engine takes two minutes of
+        sound at most); how a word that is said well looks without colour alone; and
+        what the page does when the reader stops, repeats or skips.
+- [ ] The same feedback while speaking elsewhere: something in the menu bar that follows
+      the last words said in a dictation or a meeting. The machinery is the Practice
+      page's (a stretch is scored in a fifth of its length once the engines are loaded,
+      so a dictation could be rated about two seconds after it ends). It would undo two
+      things decided below (no menu bar change, nothing in real time), so it is a setting
+      that is off, and not a blinking light or a colour alone. To be decided after the
+      Practice page has been used: whether a signal two seconds late feels live.
 - [ ] Practice of a sound: the person's own words with it, one after another.
 - [ ] A better voice for Hear It when the Mac has only the compact ones: Kokoro or Piper,
       downloaded like the engines. The engine can check the voice the way it checks a
@@ -279,11 +344,11 @@ the first four real clips. None of it has been heard by a person yet.
       and **Install** on a Mac with nothing on it.
 - [ ] `master` as the repository's default branch, with pull requests opened against it
       moved to `dev`, and contributing and security notes: the maintainer's call.
-- [ ] **The update, end to end.** Its rules are tested, and the crate's swap with made-up
-      disks; no copy of the app has yet replaced itself. To be run once with a build of
-      `--features update-test`, a local disk image of a higher version and a scratch data
-      folder (the check, the download's stand-in, the proof, the swap, the window back),
-      and again for real between the first two notarized releases.
+- [ ] **The update, end to end, between two notarized releases.** Run once with a build
+      of `--features update-test`, a local disk image of a higher version and a scratch
+      data folder (2026-12-25: the check, the download's stand-in, the proof, the swap
+      and the window back all went). Still to be seen for real: 0.1.1 taking 0.2.0 from
+      GitHub.
 - [ ] Stage Manager on the crate too, as a change of its own with its own update test.
 - [ ] The Homebrew cask, in the tap.
 - [ ] A background for the DMG's window that says what the app will ask for.

@@ -106,7 +106,11 @@ self-signed identity (`scripts/sign.sh`).
    The release notes are for someone who uses the app: short, what they will notice, with
    a link to the changelog for the rest. Their first lines show in the app's update alert
    (up to six lines, Markdown reduced to plain text), so they lead with what people will
-   notice.
+   notice. When `scoring/uv.lock` or `scoring/openpronounce/uv.lock` changed since the
+   last release, those first lines also say that the update brings a newer engine and how
+   large its download is (`school-of-voice engines` on engines of the last release prints
+   both): the click on **Install and Relaunch** is the person's yes to it, and the new
+   version starts that download by itself.
 
 **What every release must keep, or installed copies cannot update themselves:** the asset
 named `School-of-Voice.dmg` on the release; the same Developer ID team (the running app
@@ -141,7 +145,9 @@ own, cut from the commit of `dev` that the release it fixes was built from
 5. Steps 7 and 8, with `RELEASE_BRANCH=patch-X.Y.Z scripts/master-commit.sh release …`:
    `master`'s commit then has the patch branch's files. The branch is pushed beside `dev`.
 6. On `dev` the changelog gets the same section under Unreleased, and the fix's line
-   leaves Unreleased. The version on `dev` stays: its next release is a higher one.
+   leaves Unreleased. The version on `dev` is set to its next release's, if it is not
+   above the patch's already: a build of `dev` that calls itself an older version is
+   offered the patch as an update.
 
 ## Art
 

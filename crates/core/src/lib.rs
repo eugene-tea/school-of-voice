@@ -17,6 +17,7 @@ pub mod policy;
 pub mod report;
 pub mod retention;
 pub mod search;
+pub mod session;
 pub mod settings;
 pub mod sounds;
 pub mod trend;

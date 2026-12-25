@@ -502,8 +502,11 @@ fn take_in_kept_days(db: &mut Db, by: Scoring, settings: &Settings) -> Result<()
 pub fn record_rating(db: &Db, date: &str, by: Scoring) -> Result<()> {
     let (language, engine) = (by.language.id(), by.engine());
     let (sum, words): (f64, u32) = db.conn().query_row(
-        "SELECT COALESCE(SUM(r.rating_sum), 0.0), COALESCE(SUM(r.words), 0) FROM clip_ratings r
-           JOIN clips c ON c.id = r.clip_id WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3",
+        &format!(
+            "SELECT COALESCE(SUM(r.rating_sum), 0.0), COALESCE(SUM(r.words), 0) FROM clip_ratings r
+               JOIN clips c ON c.id = r.clip_id WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND {}",
+            crate::db::SPEECH
+        ),
         params![date, language, engine],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
@@ -530,10 +533,11 @@ pub struct HourPoint {
 /// A day's speech by the hour, from the clips of the day that are still kept: the hours
 /// go with the recordings, and only the day's own rating stays.
 pub fn hours(db: &Db, by: Scoring, date: &str) -> Result<Vec<HourPoint>> {
-    let mut stmt = db.conn().prepare(
+    let mut stmt = db.conn().prepare(&format!(
         "SELECT c.started_at, r.rating_sum, r.words FROM clip_ratings r JOIN clips c ON c.id = r.clip_id
-          WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND r.words > 0",
-    )?;
+          WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND r.words > 0 AND {}",
+        crate::db::SPEECH
+    ))?;
     let clips = stmt.query_map(params![date, by.language.id(), by.engine()], |row| Ok((row.get::<_, UnixMillis>(0)?, row.get::<_, f64>(1)?, row.get::<_, u32>(2)?)))?;
     let mut by_hour: BTreeMap<u32, (f64, u32)> = BTreeMap::new();
     for clip in clips {

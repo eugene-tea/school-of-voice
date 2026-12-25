@@ -33,7 +33,7 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
-    NSImage,
+    NSGestureRecognizer, NSImage,
     NSControlTextEditingDelegate, NSLayoutAttribute, NSLayoutConstraint, NSPopUpButton, NSScrollView, NSSearchField,
     NSSearchToolbarItem, NSSegmentedControl, NSSplitViewController, NSSplitViewItem, NSStackView, NSTableColumn,
     NSTableRowView, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextField, NSToolbar, NSToolbarDelegate,
@@ -53,14 +53,15 @@ use sov_core::policy::Role;
 use sov_core::report::{self, Report};
 use sov_core::tries::{self, BestTry};
 use sov_core::trend::{self, Span};
-use sov_core::{DataPaths, Db, Language, Scoring, Settings, UnixMillis, audio, now_ms, search};
+use sov_core::{DataPaths, Db, Language, Scoring, Settings, audio, now_ms, search};
 use sov_platform_macos::data_dir;
 
 use crate::engines;
 use crate::names::app_name;
 use crate::practice::{self, Outcome, Recording, SharedEngine};
 use crate::mic_access::MicAccess;
-use crate::report_model::{self, Engines, FootAction, Lists, Page, Place, Practice, Row, Speech, Spot, StepKind, Target, Trail, Work};
+use crate::report_model::{self, Engines, FootAction, Lists, Page, Place, Practice, Row, Speaking, Speech, Spot, StepKind, Target, Trail, Work};
+use crate::session::{self, Session};
 use crate::sound::{self, Player};
 
 use list::{HEAD, QuietRow, RELOADING, choose, first_row, is_heading, is_place, line, list_table, reload_list, row_view, select};
@@ -160,6 +161,43 @@ struct State {
     practice: Practice<Recording>,
     /// The process of the engine chosen, once a try has started it.
     engine: SharedEngine,
+    /// What is said into the Practice page.
+    spoken: Spoken,
+}
+
+/// The practice session of the window: the one going on, or the last one.
+struct Spoken {
+    /// Which of the sessions it is: what an earlier one still says is not this one's.
+    number: u64,
+    /// The page's rating and chart are of what was said from here on: since the microphone
+    /// was last opened, and before that since the day began. Its lines are of all that is kept.
+    since: sov_core::UnixMillis,
+    /// The microphone, while it is open.
+    open: Option<Session>,
+    /// Whether what was said is still being scored.
+    scoring: bool,
+    /// Why the session could not go on.
+    problem: Option<String>,
+    /// The transcriber's process, once a session has started it.
+    transcriber: SharedEngine,
+    /// How many of the lines kept the page lists.
+    shown: usize,
+}
+
+impl Spoken {
+    fn new() -> Self {
+        let midnight = local_time(now_ms()).date_naive().and_time(chrono::NaiveTime::MIN);
+        let since = midnight.and_local_timezone(chrono::Local).earliest().map_or_else(now_ms, |day| day.timestamp_millis());
+        Self { number: 0, since, open: None, scoring: false, problem: None, transcriber: SharedEngine::default(), shown: report_model::LINES_STEP }
+    }
+
+    fn speaking(&self) -> Speaking {
+        match (&self.open, self.scoring) {
+            (Some(_), _) => Speaking::Open,
+            (None, true) => Speaking::Scoring,
+            (None, false) => Speaking::Over,
+        }
+    }
 }
 
 struct Open {
@@ -317,11 +355,13 @@ define_class!(
             // AppKit is done closing it.
             let closed = with_state(|state| {
                 state.practice = Practice::default();
+                state.spoken.open = None;
                 state.player.stop();
-                (state.settings.clone(), std::mem::take(&mut state.engine))
+                (state.settings.clone(), std::mem::take(&mut state.engine), std::mem::take(&mut state.spoken.transcriber))
             });
-            let Some((settings, engine)) = closed else { return };
+            let Some((settings, engine, transcriber)) = closed else { return };
             retire(engine);
+            retire(transcriber);
             // What was practised is in the history: its copy follows, when one is kept.
             crate::history_copy::sync_later(&settings, |_| {});
             DispatchQueue::main().exec_async(|| {
@@ -365,7 +405,7 @@ define_class!(
             let closed = with_state(|state| {
                 let on_its_page = clicked.is_some()
                     && clicked == Some(state.selected)
-                    && matches!(state.rows.get(state.selected), Some(Row::Bookmarks | Row::Summary));
+                    && matches!(state.rows.get(state.selected), Some(Row::Bookmarks | Row::Summary | Row::Practice));
                 (on_its_page && state.opened.take().is_some()).then(|| state.player.stop())
             })
             .flatten();
@@ -374,6 +414,32 @@ define_class!(
                 back_to_the_list();
                 visit();
             }
+        }
+
+        /// A click on a line of practice: the weak word under it, if one is, opens its page
+        /// under Practice, as a word of the Summary's list opens under the Summary. The
+        /// line's tag is its place among the page's sentences.
+        #[unsafe(method(openSpoken:))]
+        fn open_spoken(&self, sender: Option<&AnyObject>) {
+            let Some(recognizer) = sender.and_then(|sender| sender.downcast_ref::<NSGestureRecognizer>()) else { return };
+            let Some(label) = recognizer.view().and_then(|view| view.downcast::<NSTextField>().ok()) else { return };
+            let Some(at) = parts::text_index_at(&label, recognizer.locationInView(Some(&label))) else { return };
+            let word = with_state(|state| {
+                let sentence = state.page.sentences.get(usize::try_from(label.tag()).ok()?)?;
+                report_model::word_opened(sentence, at).map(str::to_owned)
+            })
+            .flatten();
+            if let Some(word) = word {
+                open_from_page(self.mtm(), word);
+            }
+        }
+
+        /// More of the lines of practice that are kept.
+        #[unsafe(method(moreSaid:))]
+        fn more_said(&self, _sender: Option<&AnyObject>) {
+            with_state(|state| state.spoken.shown += report_model::LINES_STEP);
+            // The button asked for a page it is not on: it is let go of once its action is over.
+            after_the_click(show_page);
         }
 
         /// A word of the page of bookmarks or of the Summary's list: the button's tag is
@@ -536,6 +602,12 @@ define_class!(
         fn practice(&self, sender: Option<&AnyObject>) {
             let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
             practise(self.mtm(), usize::try_from(tag).map_or(Spot::Word, Spot::Sentence));
+        }
+
+        /// The Practice page's microphone.
+        #[unsafe(method(speak:))]
+        fn speak(&self, _sender: Option<&AnyObject>) {
+            speak(self.mtm());
         }
 
         /// A button beside an app that was not recorded: the tag is twice its row, and one
@@ -732,14 +804,6 @@ fn toolbar_item(id: &str) -> Option<Retained<NSToolbarItem>> {
     TOOLS.with(|tools| tools.borrow().iter().find(|(name, _)| *name == id).map(|(_, item)| item.clone()))
 }
 
-/// An hour of the clock as the person's Mac writes the time of day, without its minutes:
-/// "9 AM", or "09".
-fn hour_name(hour: u32) -> String {
-    use chrono::TimeZone;
-    let at = local_time(now_ms()).date_naive().and_hms_opt(hour, 0, 0).and_then(|at| chrono::Local.from_local_datetime(&at).earliest());
-    at.map_or_else(|| hour.to_string(), |at| crate::app::clock(at.timestamp_millis()).replace(":00", ""))
-}
-
 /// A stretch opens ending with the newest day that has a rating: today's speech is rated
 /// tonight, so one that ended today would open with its last bar empty every time, and a
 /// day by the hour with nothing at all. Once, until the span is chosen again: after that
@@ -798,7 +862,7 @@ fn speech_for(state: &State, standing: &Standing, span: Span, end: chrono::Naive
     };
     let trend = trend::trend(span, end, today, &standing.days, &hours);
     let rated_ever = standing.days.iter().any(|day| day.score_words > 0);
-    Some(report_model::speech(&trend, standing.scoring, &hour_name, state.settings.retention_days, rated_ever))
+    Some(report_model::speech(&trend, standing.scoring, &crate::dates::hour, state.settings.retention_days, rated_ever))
 }
 
 /// The words of the stretch the chart of speech is on. None while no history of words is
@@ -817,13 +881,16 @@ fn words_for(state: &State, standing: &Standing, span: Span, end: chrono::NaiveD
     Some(report_model::words_part(&words, span, state.words_shown))
 }
 
-/// A day and a time of day, for a sentence among those of many days.
-fn day_clock(at: UnixMillis) -> String {
-    format!("{}, {}", local_time(at).format("%-d %b"), crate::app::clock(at))
+/// How the week of the report is called on this day ([`report_model::week_name`]).
+fn week_name(state: &State) -> String {
+    let today = local_date(now_ms());
+    report_model::week_name(state.report.as_ref().map_or(today.as_str(), |report| report.date.as_str()), &today)
 }
 
 /// The page of `word`, wherever it was chosen: as the day's list has it; else every time it
-/// is still kept; else what the history has of it; else its name and the buttons.
+/// is still kept; else what the history has of it; else its name and the buttons. A word
+/// opened from a line of practice is shown by every time it is still kept, whatever the
+/// day's list has of it: the list is of speech, and has no line of the one just read.
 fn page_of_word(state: &State, word: &str) -> Page {
     let chosen = state.settings.scorer;
     let db = state.db.as_ref();
@@ -832,13 +899,14 @@ fn page_of_word(state: &State, word: &str) -> Page {
     let standings = || state.standing.iter().chain(&state.elsewhere);
     let history = standings().find_map(|standing| Some((standing.word(word)?, standing.scoring.scorer)));
     let today = standings().next().map_or_else(|| local_date(now_ms()), |standing| standing.today.clone());
-    let of_the_day = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == word));
+    let from_practice = matches!(state.rows.get(state.selected), Some(Row::Practice));
+    let of_the_day = state.report.as_ref().filter(|_| !from_practice).and_then(|report| report.focus.iter().find(|focus| focus.word == word));
     let said = match of_the_day {
-        Some(focus) => Some(report_model::word_page(focus, state.settings.language, transcript, app_name, crate::app::clock)),
+        Some(focus) => Some(report_model::word_page(focus, state.settings.language, &week_name(state), transcript, app_name, crate::dates::day_and_time)),
         None => {
             let by_the_days = Settings { scorer: day_engine(state), ..state.settings.clone() };
             db.and_then(|db| report::find_word(db, word, &by_the_days).ok().flatten())
-                .map(|found| report_model::found_word_page(&found, state.settings.language, transcript, app_name, day_clock))
+                .map(|found| report_model::found_word_page(&found, state.settings.language, transcript, app_name, crate::dates::day_and_time))
         }
     };
     report_model::word_with_history(word, said, history, Engines { chosen, day: day_engine(state) }, &today)
@@ -883,6 +951,20 @@ fn page_now(state: &State) -> Page {
             }
             None => Page::default(),
         },
+        (_, Some(Row::Practice), _) => {
+            let by = state.settings.scoring();
+            let said = state.db.as_ref().and_then(|db| sov_core::session::said(db, by, state.spoken.since, &state.settings).ok()).unwrap_or_default();
+            let of = report_model::Practising {
+                said: &said,
+                speaking: state.spoken.speaking(),
+                session: state.spoken.number > 0,
+                by,
+                week: week_rating(state),
+                problem: state.spoken.problem.as_deref(),
+                shown: state.spoken.shown,
+            };
+            report_model::practice_page(&of, crate::dates::day_and_time, crate::dates::time)
+        }
         (_, Some(Row::Bookmarks), _) => {
             let order = state.settings.bookmarks_order;
             let marked = state.standing.as_ref().map(|standing| history::marked(standing, order)).unwrap_or_default();
@@ -892,11 +974,11 @@ fn page_now(state: &State) -> Page {
             let found = state.lists.found.as_ref().and_then(|found| found.sentences.get(index));
             let transcript = found.and_then(|found| state.db.as_ref()?.transcript(found.clip_id).ok().flatten());
             let query = state.lists.found.as_ref().map_or("", |found| found.query.as_str());
-            found.map(|found| report_model::found_sentence_page(found, query, transcript.as_ref(), app_name, day_clock)).unwrap_or_default()
+            found.map(|found| report_model::found_sentence_page(found, query, transcript.as_ref(), app_name, crate::dates::day_and_time)).unwrap_or_default()
         }
         (Some(report), Some(Row::Sound(index)), _) => {
             let week = |word: &str| report.focus.iter().find(|focus| focus.word == word).map(|focus| (focus.said, focus.weak));
-            report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language, &week)).unwrap_or_default()
+            report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language, &week_name(state), &week)).unwrap_or_default()
         }
         (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, state.settings.retention_days),
         (Some(_), _, _) => Page::default(),
@@ -904,17 +986,36 @@ fn page_now(state: &State) -> Page {
     }
 }
 
+/// How the speech of the seven days up to today was said, by the engine chosen: what a
+/// practice session is held against. `None`: none of those days is rated by it.
+fn week_rating(state: &State) -> Option<f64> {
+    let standing = state.standing.as_ref().filter(|standing| standing.scoring == state.settings.scoring())?;
+    let (sum, words) = standing.days.iter().rev().take(7).fold((0.0, 0u32), |(sum, words), day| (sum + day.score_sum, words + day.score_words));
+    (words > 0).then(|| sum / f64::from(words))
+}
+
+/// The work the window says is going on: its own, or an install begun elsewhere (the app
+/// brings its engines up to date by itself, and the Settings window installs too).
+fn work_shown(state: &State) -> Work {
+    match (&state.work, engines::going()) {
+        (Work::Idle, Some(step)) => Work::Installing(step),
+        (work, _) => work.clone(),
+    }
+}
+
 /// What has to be in place for a first report, for someone who has none yet.
 fn setup_page(state: &State) -> Page {
     let kept = state.db.as_ref().and_then(|db| history::languages(db).ok()).unwrap_or_default();
+    let missing = engines::missing(&state.settings);
     report_model::nothing_scored_page(&report_model::Ready {
         language: state.settings.language,
         kept: &kept,
         microphone: crate::mic_access::status(),
         scorer: state.settings.scorer,
-        missing: engines::missing(&state.settings),
+        missing,
         whisper_found: engines::found_whisper(&state.settings).is_some(),
-        work: &state.work,
+        update: engines::update_of(missing).as_ref(),
+        work: &work_shown(state),
         login: &crate::login_item::status(),
         clips: state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings)),
         nightly_at: &state.settings.nightly_at,
@@ -990,6 +1091,11 @@ fn page_shown(state: &mut State) -> Shown {
     state.best = state.page.practice.as_deref().and_then(|word| tries::best(state.db.as_ref()?, &state.paths, word, by).ok().flatten());
     // A try belongs to the page of its word: on another page it is over, and unheard.
     state.practice.keep_to(state.page.practice.as_deref());
+    // The microphone is open only where a person sees that it is: it closes with the
+    // Practice page, and what was said is still scored.
+    if state.page.speak.is_none() {
+        state.spoken.open = None;
+    }
     Shown {
         page: state.page.clone(),
         marked: state.page.practice.as_ref().map(|word| state.marked.contains(word)),
@@ -1015,7 +1121,7 @@ fn foot(state: &State) -> (String, Option<(String, FootAction)>) {
     }
     let waiting = state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings));
     let today = state.db.as_ref().is_some_and(|db| engines::waiting_is_of(db, &state.settings, &local_date(now_ms())));
-    report_model::footer(&state.work, engines::missing(&state.settings), (waiting, today), state.problem.as_deref())
+    report_model::footer(&work_shown(state), engines::missing(&state.settings), (waiting, today), state.problem.as_deref())
 }
 
 /// The longest line the foot's button stands beside: "128 clips to score" does, and a
@@ -1068,6 +1174,7 @@ fn place_now(state: &State) -> Option<Place> {
     let target = match (&state.opened, row) {
         (Some(word), Row::Bookmarks) => Target::Marked(word.clone()),
         (Some(word), Row::Summary) => Target::Listed(word.clone()),
+        (Some(word), Row::Practice) => Target::Spoken(word.clone()),
         (Some(word), Row::Sound(index)) => {
             Target::OfSound(state.report.as_ref()?.sounds.get(index)?.ipa.clone(), word.clone())
         }
@@ -1189,7 +1296,7 @@ fn go(mtm: MainThreadMarker, place: Place) {
     let found = with_state(|state| {
         let row = report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &place.target)?;
         let opened = match &place.target {
-            Target::Marked(word) | Target::Listed(word) | Target::OfSound(_, word) => Some(word.clone()),
+            Target::Marked(word) | Target::Listed(word) | Target::Spoken(word) | Target::OfSound(_, word) => Some(word.clone()),
             _ => None,
         };
         if row != state.selected || opened != state.opened {
@@ -1203,7 +1310,7 @@ fn go(mtm: MainThreadMarker, place: Place) {
     if found.is_some() {
         refill(mtm);
         match place.target {
-            Target::Summary | Target::Bookmarks => back_to_the_list(),
+            Target::Summary | Target::Bookmarks | Target::Practice => back_to_the_list(),
             _ => scroll_page(&views, None),
         }
     }
@@ -1227,7 +1334,30 @@ fn scroll_page(views: &Views, offset: Option<f64>) {
     scroll.reflectScrolledClipView(&clip);
 }
 
-/// Shows the Summary's page, or the bookmarks', where it was left for a word's.
+/// How many of the weak words a page underlines a click would not find, in a window laid
+/// out: none, in a build that works ([`parts::words_a_click_misses`]).
+pub fn words_a_click_misses(window: &NSWindow) -> usize {
+    let Some(content) = window.contentView() else { return 0 };
+    content.layoutSubtreeIfNeeded();
+    parts::words_a_click_misses(&content)
+}
+
+/// Opens the page of a weak word of a line of practice, under Practice. The microphone
+/// closes with the page it is on, and what was said is still scored.
+fn open_from_page(mtm: MainThreadMarker, word: String) {
+    let Some((views, _)) = views() else { return };
+    let left_at = page_offset(&views);
+    with_state(|state| {
+        state.opened = Some(word);
+        state.list_at = left_at;
+        state.player.stop();
+    });
+    show_page(mtm);
+    scroll_page(&views, None);
+    visit();
+}
+
+/// Shows the Summary's page, the bookmarks' or Practice, where it was left for a word's.
 fn back_to_the_list() {
     let Some((views, _)) = views() else { return };
     scroll_page(&views, with_state(|state| state.list_at).flatten());
@@ -1435,6 +1565,82 @@ fn practise(mtm: MainThreadMarker, spot: Spot) {
     }
 }
 
+/// Opens the Practice page's microphone, or closes it: what was said is then scored to
+/// its end.
+fn speak(mtm: MainThreadMarker) {
+    with_state(|state| {
+        if state.spoken.open.take().is_some() {
+            return;
+        }
+        state.player.stop();
+        state.spoken.problem = match engines::missing(&state.settings) {
+            Some(engines::Missing::Engines) => Some("The engines are not installed yet.".to_owned()),
+            Some(engines::Missing::Scorer(kind)) => Some(format!("{} is not installed.", kind.name())),
+            Some(engines::Missing::Update(_)) if engines::going().is_some() => Some("The engines are being updated. Try again in a minute.".to_owned()),
+            Some(engines::Missing::Update(_)) => Some("The engines’ update is not in yet.".to_owned()),
+            None => None,
+        };
+        if state.spoken.problem.is_some() {
+            return;
+        }
+        let number = state.spoken.number + 1;
+        let session = session::start(
+            state.settings.input_device.clone(),
+            state.paths.clone(),
+            engines::session(&state.settings),
+            state.settings.clone(),
+            session::Shared { transcriber: state.spoken.transcriber.clone(), scorer: state.engine.clone() },
+            move |event| DispatchQueue::main().exec_async(move || spoke(number, event)),
+        );
+        state.spoken = Spoken {
+            number,
+            since: now_ms(),
+            open: Some(session),
+            scoring: true,
+            problem: None,
+            transcriber: state.spoken.transcriber.clone(),
+            shown: report_model::LINES_STEP,
+        };
+    });
+    show_page(mtm);
+}
+
+/// Session `number` says something of itself, on the main thread.
+fn spoke(number: u64, event: session::Event) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    // `Some(true)`: it is over, and it is the session the window is on.
+    let over = with_state(|state| {
+        if state.spoken.number != number {
+            return None;
+        }
+        if let session::Event::Over(problem) = event {
+            state.spoken.open = None;
+            state.spoken.scoring = false;
+            state.spoken.problem = problem.map(|why| format!("That could not be recorded and scored: {why}"));
+            return Some(true);
+        }
+        Some(false)
+    })
+    .flatten();
+    let on_the_page = with_state(|state| state.page.speak.is_some()) == Some(true);
+    if over.is_none() || !on_the_page {
+        return;
+    }
+    show_page(mtm);
+    // VoiceOver says how it came out once the microphone is closed: while it is open, the
+    // microphone would hear it.
+    if over == Some(true) {
+        let said = with_state(|state| {
+            let said = state.page.speak.as_ref().map(|speak| speak.said.clone()).filter(|said| !said.is_empty());
+            said.or_else(|| state.spoken.problem.clone())
+        })
+        .flatten();
+        if let (Some(said), Some((views, _))) = (said, views()) {
+            announce(&views.window, &said);
+        }
+    }
+}
+
 /// The result of try `number` is here, seconds after the try and on the main thread.
 fn tried(number: u64, outcome: Outcome) {
     let Some(mtm) = MainThreadMarker::new() else { return };
@@ -1586,6 +1792,8 @@ pub fn set_scoring(mtm: MainThreadMarker, by: Scoring) {
         // is still being scored keeps the old one, and may start its process there yet.
         retire(std::mem::take(&mut state.engine));
         state.practice = Practice::default();
+        // A session is of one language and one engine: it ends with them.
+        state.spoken.open = None;
         state.problem = None;
         true
     });
@@ -1691,7 +1899,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
 
     // The list, in the sidebar's own style, as two tables of one list: the anchors, which
     // stay where they are, and under them what the day brought, which scrolls.
-    let head = list_table(mtm, &controller, "Summary and bookmarks");
+    let head = list_table(mtm, &controller, "Summary, bookmarks and practice");
     head.setTag(HEAD);
     head.setBackgroundColor(&NSColor::clearColor());
     // A table outside a scroll view draws a ring round itself while it has the keyboard,
@@ -1934,6 +2142,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         watching: false,
         practice: Practice::default(),
         engine: SharedEngine::default(),
+        spoken: Spoken::new(),
     };
     OPEN.with(|open| *open.borrow_mut() = Some(Open { views, state, controller }));
 

@@ -14,8 +14,9 @@
 - **Zero interference.** Nothing is shown, played or asked during the day. Daytime work is
   saving clips and nothing else: no transcription, no scoring, no model in memory. While no
   dictation is going on the app sleeps: it does not poll. The engines run at night at
-  background priority, and during the day only when a person asks: for a practice try, or
-  with the button that scores the clips that wait.
+  background priority, and during the day only when a person asks: for a practice try, on
+  the Practice page while its microphone is open, or with the button that scores the clips
+  that wait.
 - **Delayed review.** All analysis runs at night; practice is optional.
 - **Fully local.** Audio, transcripts and sentences never leave the Mac. The network is for
   downloading engines and models (and uv, which installs them), on request, and for
@@ -67,10 +68,13 @@ app/macos            the macOS app: AppKit through objc2, and the subcommands
                        parts.rs (the pieces both are built of)
   report_model.rs      what the window says, as plain data and plain words
   chart.rs             a chart: bars, and a line over them, drawn from plain data
+  dates.rs             a day and a time of day, written in the order of the Mac's region
   settings_window.rs   the Settings window: a toolbar of panes
   form.rs              that window's rows: a title, an explanation, a control
   sound.rs             playing a stretch of a clip; the Mac's voice
   practice.rs          a practice try: record a word or a line, score it
+  session.rs           the Practice page's microphone: speech cut at its pauses, each
+                       stretch kept and scored while the next is said
   engines.rs           where the engines are on this Mac, and starting the nightly run
   history_copy.rs      the history's copy in iCloud Drive
   mic_access.rs        asking for microphone access, and reading whether it was given
@@ -85,6 +89,8 @@ crates/core          the same on every OS
   nightly.rs           the nightly run: clips to transcripts to scores
   report.rs            a day's scores sorted into levels
   search.rs            a word or a phrase among the scores and the transcripts
+  session.rs           what is said into the Practice page: clips of the app's own, left
+                       out of speech
   history.rs           what outlives the week: a word's days, a day's counts and rating
   trend.rs             the day's rating by the hour, the week, the month and the year
   tries.rs             the best practice try of a word, as a recording
@@ -292,6 +298,24 @@ upstream packages as published. `scoring/pyproject.toml` pins one version of eac
 build a Python environment from the lock there (with a Python of its own, so nothing else
 on the Mac can change it), and downloads the two models there. Deleting the folder removes
 all of it.
+
+**An engine is updated with the app.** A build trusts only an environment built from its own
+lock (`EnginePaths::installed` compares the lock on the disk with the one compiled in), so
+an engine never changes alone: a newer one comes with a version of the app that pins it,
+measured against the one before (`scripts/engine-compare.py`). An environment of another
+lock that an install finished is not "nothing installed" but an update
+(`EnginePaths::update`): the two locks are compared package by package, and what comes out
+is plain data, the packages that change with their versions and the bytes of the files
+this Mac would install, the scorer's model counted in when its engine is among them. The
+app words it (`engines.rs`: `Missing::Update`, `update_note`) on the setup page, at the
+foot of the sidebar and in Settings. It does not wait for a click: the person who put the
+new version in asked for what it comes with, so the app starts the install as it starts
+(`report_model::updates_engines_at_launch`), and the nightly run does the same first when
+it finds the update still not in (no network at the start). The install is the one a
+first install runs, and uv fetches only what differs. Until it is in nothing is scored
+and the recordings wait: an engine of another version is never run under thresholds
+measured for this one. A first install, and an engine chosen in Settings and not
+installed, are never begun without a click.
 
 uv itself is the first thing an install downloads, when the engines' folder has none
 (`uv.rs`): one build from uv's releases on GitHub, named in the app by its version and
@@ -548,8 +572,8 @@ back at the next start.
 In the manner of the Dictionary app: a sidebar, a page beside it, and a toolbar with back
 and forward before the title and a search at the trailing edge.
 
-- **The sidebar** starts with two anchors, each with a symbol and in the system's face:
-  the summary and the bookmarks. They stay in sight while
+- **The sidebar** starts with three anchors, each with a symbol and in the system's face:
+  the summary, the bookmarks and practice. They stay in sight while
   the rest scrolls: the list is one (`rows`), shown in two tables, the anchors' and the
   one in the scroll view, with one selection between them and the arrow keys crossing
   from one to the other. The anchors' table is left to size itself, as the one in the
@@ -667,6 +691,44 @@ the one to work on marked, how that sound is made, and the sentences it was said
   transcriber's segment can run to several sentences, and nobody reads forty words back.
   A line is given longer than a word, and a second and a half of silence to end it, so
   that a pause for breath does not.
+- **The Practice page is spoken into** (`session.rs` in the app and in the core). Its
+  microphone stays open until it is pressed again or the page is left. What comes in is
+  cut into stretches: at a pause of 0.7 s, which is the end of a sentence read aloud and
+  longer than a comma; at a shorter pause the longer a stretch gets, down to a breath
+  after 20 s; and at 25 s wherever the person is, as the last resort, since a cut inside
+  a word costs the word its score. Each stretch is kept as a clip
+  (`sov_core::session::keep`) and transcribed and scored at once by the night's own code
+  (`nightly::clip_now`), on a thread of its own while the next stretch is being said. With
+  both engines loaded that takes about a fifth of the stretch's length (measured
+  2026-12-20: 34 s of speech in 6 s, after 6.5 s to load the two models, once). The page
+  is read from what is kept (`session::said`): a line for each stretch, whole, since the
+  transcriber cuts its segments in the middle of sentences; the newest first, so that the
+  line just said is always in one place; its weak words underlined by the night's bar and
+  the night's rule of what counts (`report::counts`, `report::is_weak`). The lines are a
+  log of everything said into the page that is still kept, each with its day and time,
+  twenty listed at a time. The numbers are of the session alone, since the microphone was
+  last opened, and before that since the day began: the engine's ratings of its clips,
+  weighted by their words, set large as the Summary sets the rating of speech, over a
+  chart with a bar for each minute something was said in (`session::Minute`: a minute
+  begins with a stretch, so the time between two readings leaves no hole), beside the
+  same number of the last seven days' speech (`week_rating`). A week of practice in one
+  number would say nothing of the reading just done.
+- **A weak word of a line opens its page.** A line is a label, which says nothing of
+  where its letters are: a click is found in the text by laying the text out again as the
+  label's cell draws it (`parts::text_index_at`; the press is held back from the label
+  until the click is decided, since a label whose text can be selected follows the mouse
+  itself once it has the press; the `voiceover` subcommand checks that every underlined
+  word is found), and the word under it, if it is one of
+  the weak ones, opens under Practice as a word of the Summary's list opens under the
+  Summary (`Target::Spoken`). Its page is of every time the word is still kept, the line
+  just read among them, whatever the week's list has of the word: that list is of speech.
+- **What is said there is a clip of the app's own, and no speech.** A session's clips name
+  School of Voice itself as their app (`session::APP`). They are kept, purged and searched
+  as any clip is, and that app is what leaves them out of everything that says how a
+  person speaks: the report, the days it has, a day's rating and its hours, the history,
+  the apps speech came from (`db::SPEECH`, in each of those queries). A night that scores
+  one renews no day's report for it. Reading aloud with care would flatter every number it
+  joined; a number of practice is shown on the Practice page and nowhere else.
 - **A try at a sentence is practice and nothing else.** Reading one's own words back is
   easier than saying them in the middle of something, so the try counts for nothing in
   speech. With a history kept, the day becomes one the word was practised on
@@ -747,7 +809,18 @@ the one to work on marked, how that sound is made, and the sentences it was said
   each day it was practised on. While the days are twelve or fewer each bar has its
   count over it and its date under it. Then what there is to say of it, and last how the sound to
   work on is made, which is read once. A word of the history with nothing kept of its
-  speech has its name, the chart and the word alone to say.
+  speech has its name, the chart and the word alone to say. Its sentences are in the
+  order the core gives a word's times (`report::focus_word`): the weak ones first, and
+  among them the newest. They are of a week, so each has its day beside its time. The
+  count under the word's name is of the report's week, which is called "this week" only
+  while it ended today or yesterday, the day the night's run scores, and by its last day
+  after that (`report_model::week_name`).
+- **A day and a time** are written by `dates.rs` and nowhere else: in English, in the
+  order and with the clock of the Mac's region (`NSDateFormatter` with a template, for
+  English of that region; the system's own locale when the Mac is in English), and by
+  the Gregorian calendar, which is the one the weeks and months are cut by. Under test it
+  writes one fixed way, so that no test depends on the Mac it runs on; the system's way
+  is tested for regions named in the tests.
 - **A chart** (`chart.rs`) is a view that draws plain data: a bar for each day that has a
   value, and a small microphone under each day that is marked. It reads without colour: the scale's two
   ends and the level to reach (dashed) are written as numbers, and VoiceOver gets the

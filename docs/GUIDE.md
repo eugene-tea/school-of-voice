@@ -23,7 +23,12 @@ Settings turns it off. A newer version is offered in a sheet on that window, wit
 and Relaunch**, **Later** and **Skip This Version**: the first downloads it from GitHub, checks that it is signed by the same
 developer and notarized by Apple, and puts it in place of the old one, which is put back if
 anything fails. Nothing is installed without that click, and a version that is ready
-while you are being recorded waits for the recording to end. Every version is also on the
+while you are being recorded waits for the recording to end. A version may come with a
+newer scoring engine. The same click covers it: when the new version starts it brings the
+engine up to date by itself, a download of some hundred megabytes that the foot of the
+window names while it goes on. Whisper's model is not downloaded again. If the Mac is
+offline then, the night's run tries once more, and **Update** at the foot of the window
+and in Settings does it at any time; until it is in, recordings wait to be scored. Every version is also on the
 [releases page](https://github.com/eugene-tea/school-of-voice/releases).
 
 ## The report
@@ -31,9 +36,9 @@ while you are being recorded waits for the recording to end. Every version is al
 **Open School of Voice** in the menu (or opening the app again) shows the report in the manner
 of the Dictionary app: a sidebar of words, and a word's page beside it set like a dictionary entry.
 
-The sidebar starts with two rows that stay in sight while the list under them scrolls:
-**Summary** (where you stand, by the day, the week, the month or the year) and
-**Bookmarks**. Under them are the **words to work on**, twenty at most, and the **sounds**
+The sidebar starts with three rows that stay in sight while the list under them scrolls:
+**Summary** (where you stand, by the day, the week, the month or the year),
+**Bookmarks** and **Practice**. Under them are the **words to work on**, twenty at most, and the **sounds**
 that are habits. Both are of the seven days up to the newest day scored, whatever stretch
 the Summary is on, and each heading says which days those are under the pointer. Beside
 each word is how often it came out right in those days, and a small microphone after it if
@@ -71,7 +76,8 @@ each day's speech, in percent, with the count over it ("3 of 4") wherever there 
 and a small microphone under the days you practised it.
 
 **Say it** is everything you can say of the word, one line under another: the word alone,
-then each sentence you said it in, a line said twice in the same words once. A line begins with a microphone, which takes a try of
+then each sentence you said it in, the newest first, a line said twice in the same words
+once. Under a sentence are the app, the day and the time it was said at. A line begins with a microphone, which takes a try of
 it, and ends with what there is to hear: the speaker, where the Mac's voice says the line,
 and the speaking figure, with the best try of the word that is still kept or the sentence as
 you said it. While either sounds, the same button shows a stop and stops it. The result of
@@ -88,6 +94,33 @@ a try opens under its own line, with a speaking figure before it that plays the 
 Both are practice. A sentence read back on purpose is easier than the same words in the
 middle of a conversation, so neither counts in your speech: a day you practised on gets
 its microphone in the chart, and that is all. How the sound to work on is made is at the foot of the page.
+
+**Practice** is a page to speak into. Press its microphone and read aloud from a book, or
+just talk, for as long as you like; press it again to stop. What you say is written down
+and scored while you go on: each stretch appears a moment after the pause that ends it,
+the newest first, with the words that came out weak underlined, by the same bar the nights
+use. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
+speaking figure, which plays it as you said it, and under each line the day and the time
+it was said. A click on an underlined word opens that word's page, with every time it is
+still kept, the sound that went wrong and a microphone to try it again; Back, or a click
+on Practice in the sidebar, returns to the page.
+
+Under **How it went** the rating of what you have said is set large, out of 100, so that
+you can read it at a glance from a book, with how many of its words came out weak. The
+chart under it has a bar for each minute, on the scale of the chart of speech, and the
+note under the chart gives the rating of your speech this week to hold it against. The
+number and the chart are of the session: what you said since you last pressed the
+microphone, and when the window opens, what you said into the page today. Most people
+read aloud more carefully than they talk in the middle of work, so expect the reading to
+rate higher: the gap is what attention does. The words on the page are the ones the
+transcriber heard, so a word said badly enough to be heard as another shows as that other
+word.
+
+The lines are a log of your practice: they stay as long as your recordings do, twenty
+listed at first and more with **Show More**. What you say there is kept with your
+recordings, and a search finds it, as said in School of Voice. It counts for nothing in
+your speech: not in the Summary, the words to work on, the charts or the history. The
+microphone closes when you leave the page.
 
 The bookmark beside a word's name puts the word on the **Bookmarks** page: a glossary of
 the words you are keeping an eye on, under their first letters as a dictionary has them,
@@ -211,7 +244,8 @@ verdict and shows in the rating.
 
 - **Only while another app is using the microphone.** School of Voice never opens the
   microphone by itself. It records alongside a dictation tool and stops when the tool does.
-  The one exception is the Practice button, which you press.
+  The exceptions are the microphones you press: the one that takes a practice try, and
+  the one of the Practice page, which stays open until you press it again or leave the page.
 - **For apps on its list:** code editors, terminals, Claude, and dictation that types
   into any app (the system's, and tools like it). **An app it does not know** is recorded
   while it is in front and has the microphone, since that is you talking to it; it then
@@ -243,7 +277,8 @@ verdict and shows in the rating.
 - **No recording leaves the Mac.** The app itself goes online for two things: downloading
   the engines and their models, once each, when you ask; and asking GitHub whether a newer
   version is out, which carries nothing of you or the Mac and is turned off in Settings
-  (a newer version is downloaded only on your click). The nightly run and practice start
+  (a newer version is downloaded only on your click, with the newer engine it may come
+  with). The nightly run and practice start
   the engines told to stay offline: a model that is not on the Mac is an error, never a
   download. The data folder is kept out of Time Machine and other backups. The one thing
   that can leave is the history of words, as a file in your own iCloud Drive, and only
@@ -288,7 +323,8 @@ five panes.
 - **Apps:** the apps you are recorded in, each with a switch, and **Add App…**.
 - **Scoring:** the language you practise, the scoring engine, and when the day's speech is
   scored. When the engine chosen is not on the Mac, a row under it says so and has
-  **Install**.
+  **Install**; while an engine is being updated for a new version of the app, the row
+  says what comes and how large it is.
 - **Storage:** under **Recordings**, how long they are kept (a day to a week, or two or
   three weeks) and **Show in Finder**, which opens their folder; under **History**, **Keep
   a history of words**, **Keep a copy in iCloud Drive**, and **Clear…**.
@@ -299,7 +335,8 @@ The report window works from the keyboard: ⌘F searches, ⌘[ and ⌘] go back 
 and ⌥⌘] take the Summary to the earlier and the later stretch, ⌘E is
 Hear It, ⌘R is Practice, ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- make the
 page's text bigger and smaller. macOS gives an app no text size of the system's to follow,
-so the app keeps its own. With the app in the Dock the same commands are in its menus. The other
+so the app keeps its own. With the app in the Dock the same commands are in its menus. The Practice page's
+microphone is a button like them. The other
 buttons (your own recording of the word, the tries, a line's loudspeaker and speaking figure) are standard ones, reached
 with Full Keyboard Access or VoiceOver.
 

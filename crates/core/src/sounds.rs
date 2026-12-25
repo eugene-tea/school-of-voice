@@ -339,7 +339,7 @@ mod tests {
 
     use super::*;
 
-    /// The engine's English inventory (its docs/PHONES.md, version 1.3.0).
+    /// The engine's English inventory (its docs/PHONES.md, version 1.6.0).
     const ENGINE_INVENTORY: &str =
         "aɪ aʊ b d dʒ eɪ f g h i j k l l̴ m n oʊ p s t tʃ u v w z æ ð ŋ ɑ ɔ ɔɪ ə ɛ ɜ˞ ɪ ɹ ʃ ʊ ʒ θ";
 

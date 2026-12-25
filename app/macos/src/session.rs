@@ -1,0 +1,349 @@
+//! A practice session as it is recorded: the microphone stays open for as long as the
+//! person speaks into the Practice page, what they say is cut at its pauses, and each
+//! stretch is kept, transcribed and scored while the next one is being said
+//! (`sov_core::session`).
+//!
+//! The person starts it, as they start a try: the microphone is opened by the app's own
+//! choice, and the engines run during the day, only here.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+use sov_core::audio::resample::Resampler;
+use sov_core::audio::vad::{EnergyVad, SpeechDetector, trim};
+use sov_core::audio::{CLIP_RATE, ms_to_samples, samples_to_ms};
+use sov_core::engine::{Launch, Scored, Scorer, Sidecar, Transcriber, Transcript};
+use sov_core::nightly;
+use sov_core::{DataPaths, Db, Language, Settings, UnixMillis, engine, now_ms};
+use sov_platform::AudioCapture;
+use sov_platform::cpal_capture::CpalCapture;
+
+use crate::practice::{Listening, SharedEngine};
+
+const POLL: Duration = Duration::from_millis(40);
+
+/// A sentence read aloud ends in a pause of about this long; the pause at a comma is
+/// shorter. A stretch is cut here, so what was said is read back a sentence at a time.
+const PAUSE_MS: u32 = 700;
+/// Someone who does not pause that long is cut at less and less of a pause once a stretch
+/// is long, down to a breath, and wherever they are at the longest: what they said is read
+/// back while they still remember saying it, and a cut in the middle of a word, which
+/// costs the word its score, is the last resort.
+const LONG_MS: i64 = 8_000;
+const BREATH_AT_MS: i64 = 20_000;
+const BREATH_MS: u32 = 120;
+const LONGEST_MS: i64 = 25_000;
+
+/// How long a pause ends a stretch that is `long_ms` long.
+fn pause_that_ends(long_ms: i64) -> u32 {
+    let along = (long_ms - LONG_MS).clamp(0, BREATH_AT_MS - LONG_MS) as f64 / (BREATH_AT_MS - LONG_MS) as f64;
+    (f64::from(PAUSE_MS) - along * f64::from(PAUSE_MS - BREATH_MS)).round() as u32
+}
+/// Less speech than this is a cough or a click.
+const LEAST_SPEECH_MS: i64 = 300;
+
+/// What a session says of itself, on a thread of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// A stretch has its transcript and its scores, or was left out: what is kept of the
+    /// session has changed.
+    Heard,
+    /// The microphone is closed and every stretch is done. With a reason: it ended by
+    /// itself, and this is why.
+    Over(Option<String>),
+}
+
+/// A session whose microphone is open. Dropping it, or [`Session::stop`], closes the
+/// microphone; what was said is still scored, and [`Event::Over`] still comes.
+pub struct Session {
+    stop: Arc<AtomicBool>,
+}
+
+impl Session {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// The engines of a session: where each one's environment is and how it is started.
+#[derive(Debug, Clone)]
+pub struct Engines {
+    pub transcriber: engine::EnginePaths,
+    pub scorer: engine::EnginePaths,
+    pub launch: Launch,
+}
+
+/// The two engine processes, each kept by the window so that closing it ends them.
+#[derive(Clone)]
+pub struct Shared {
+    pub transcriber: SharedEngine,
+    pub scorer: SharedEngine,
+}
+
+/// Opens the microphone `device` and keeps what is said. `tell` hears of it on the
+/// session's threads.
+pub fn start(
+    device: Option<String>,
+    paths: DataPaths,
+    engines: Engines,
+    settings: Settings,
+    shared: Shared,
+    tell: impl Fn(Event) + Send + Sync + 'static,
+) -> Session {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (stopped, tell) = (stop.clone(), Arc::new(tell));
+    let told = tell.clone();
+    let spawned = std::thread::Builder::new().name("session".into()).spawn(move || {
+        let (stretches, waiting) = mpsc::channel::<(Vec<f32>, UnixMillis)>();
+        let (ending, heard) = (stopped.clone(), tell.clone());
+        let scoring = std::thread::Builder::new().name("session-scoring".into()).spawn(move || {
+            let mut problem = None;
+            for (pcm, started_at) in waiting {
+                // Once a stretch could not be kept or scored, the ones after it would not
+                // be either: they are let go, and the microphone closes.
+                if problem.is_some() {
+                    continue;
+                }
+                match keep(&paths, &engines, &settings, &shared, &pcm, started_at) {
+                    Ok(()) => heard(Event::Heard),
+                    Err(why) => {
+                        problem = Some(why);
+                        ending.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+            problem
+        });
+        let recorded = record(device.as_deref(), &stopped, |pcm, started_at| {
+            let _ = stretches.send((pcm, started_at));
+        });
+        drop(stretches);
+        let scored = match scoring {
+            Ok(scoring) => scoring.join().unwrap_or_else(|_| Some("the scoring stopped".into())),
+            Err(err) => Some(format!("the scoring did not start: {err}")),
+        };
+        tell(Event::Over(recorded.err().or(scored)));
+    });
+    if let Err(err) = spawned {
+        told(Event::Over(Some(format!("the recording did not start: {err}"))));
+    }
+    Session { stop }
+}
+
+/// What is said, cut into stretches as it comes in (16 kHz): a stretch ends at a pause, at
+/// a shorter one the longer it is, and at its longest wherever the person is.
+struct Stretches {
+    listening: Listening,
+    pcm: Vec<f32>,
+}
+
+impl Stretches {
+    fn new() -> Self {
+        Self { listening: Listening::new(CLIP_RATE, PAUSE_MS), pcm: Vec::new() }
+    }
+
+    /// Takes in what was just recorded, and gives the stretch that ended with it, if one did.
+    fn feed(&mut self, heard: &[f32]) -> Option<Vec<f32>> {
+        self.listening.feed(heard);
+        self.pcm.extend_from_slice(heard);
+        self.ends().then(|| self.take())
+    }
+
+    fn ends(&self) -> bool {
+        let long = samples_to_ms(self.pcm.len());
+        let paused = self.listening.quiet_after_speech_ms().is_some_and(|quiet| quiet >= pause_that_ends(long));
+        paused || long >= LONGEST_MS
+    }
+
+    /// What was taken in since the last stretch; what is said next is listened to afresh.
+    fn take(&mut self) -> Vec<f32> {
+        self.listening.again();
+        std::mem::take(&mut self.pcm)
+    }
+}
+
+/// Records until `stop`, and hands on each stretch that has speech in it: 16 kHz, its
+/// silence cut, with when it began.
+fn record(device: Option<&str>, stop: &AtomicBool, mut hand_on: impl FnMut(Vec<f32>, UnixMillis)) -> Result<(), String> {
+    let mut capture = CpalCapture::new();
+    let format = capture.start(device).map_err(|err| err.to_string())?;
+    let mut stretches = Stretches::new();
+    let mut resampler = Resampler::new(format.sample_rate, CLIP_RATE);
+    let (mut raw, mut heard) = (Vec::new(), Vec::new());
+    loop {
+        let last = stop.load(Ordering::SeqCst);
+        if last {
+            capture.stop();
+        } else {
+            std::thread::sleep(POLL);
+        }
+        raw.clear();
+        heard.clear();
+        capture.drain(&mut raw);
+        resampler.process(&raw, &mut heard);
+        if last {
+            resampler.finish(&mut heard);
+        }
+        let ended = stretches.feed(&heard).or_else(|| last.then(|| stretches.take()));
+        if let Some(stretch) = ended {
+            let began = now_ms() - samples_to_ms(stretch.len());
+            if let Some((speech, offset)) = speech_of(&stretch) {
+                hand_on(speech, began + samples_to_ms(offset));
+            }
+        }
+        if let Some(problem) = capture.take_error() {
+            capture.stop();
+            return Err(problem);
+        }
+        if last {
+            return Ok(());
+        }
+    }
+}
+
+/// Puts a recording (16 kHz, begun at `began`) through a session as if it were being said:
+/// cut at its pauses, each stretch kept, transcribed and scored. For a test data folder,
+/// from a terminal. Gives how many stretches were kept.
+pub fn of_recording(pcm: &[f32], began: UnixMillis, paths: &DataPaths, engines: &Engines, settings: &Settings) -> Result<u32, String> {
+    let shared = Shared { transcriber: SharedEngine::default(), scorer: SharedEngine::default() };
+    let mut stretches = Stretches::new();
+    let (mut kept, mut at) = (0, 0);
+    let mut blocks = pcm.chunks(ms_to_samples(POLL.as_millis() as u32).max(1)).peekable();
+    while let Some(block) = blocks.next() {
+        let ended = stretches.feed(block).or_else(|| blocks.peek().is_none().then(|| stretches.take()));
+        let Some(stretch) = ended else { continue };
+        let from = at;
+        at += stretch.len();
+        if let Some((speech, offset)) = speech_of(&stretch) {
+            keep(paths, engines, settings, &shared, &speech, began + samples_to_ms(from + offset))?;
+            kept += 1;
+        }
+    }
+    Ok(kept)
+}
+
+/// The speech of a stretch, and where in the stretch it begins, in samples. `None`: there
+/// is none to speak of.
+fn speech_of(stretch: &[f32]) -> Option<(Vec<f32>, usize)> {
+    let speech = EnergyVad::default().speech_ranges(stretch);
+    let trimmed = trim(stretch, &speech, ms_to_samples(200), ms_to_samples(300))?;
+    (samples_to_ms(trimmed.speech) >= LEAST_SPEECH_MS).then_some((trimmed.pcm, trimmed.offset))
+}
+
+/// Keeps a stretch as a clip of the session and has it transcribed and scored. An error
+/// says why the session cannot go on.
+fn keep(paths: &DataPaths, engines: &Engines, settings: &Settings, shared: &Shared, pcm: &[f32], started_at: UnixMillis) -> Result<(), String> {
+    let failed = |err: sov_core::Error| err.to_string();
+    let mut db = Db::open(&paths.db()).map_err(failed)?;
+    let clip = sov_core::session::keep(&db, paths, pcm, started_at).map_err(failed)?;
+
+    let mut transcriber = shared.transcriber.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut scorer = shared.scorer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let scored = started(&mut transcriber, &engines.transcriber, &engines.launch)
+        .and_then(|()| started(&mut scorer, &engines.scorer, &engines.launch))
+        .and_then(|()| match (transcriber.as_mut(), scorer.as_mut()) {
+            (Some(transcriber), Some(scorer)) => nightly::clip_now(&mut db, paths, &mut Pair { transcriber, scorer }, clip, settings, now_ms()),
+            _ => Err(sov_core::Error::EngineDown("the engines did not start".into())),
+        });
+    match scored {
+        Ok(_) => Ok(()),
+        // An engine that is gone is started again by the next session.
+        Err(err @ sov_core::Error::EngineDown(_)) => {
+            *transcriber = None;
+            *scorer = None;
+            Err(failed(err))
+        }
+        Err(err) => Err(failed(err)),
+    }
+}
+
+/// Starts the engine of `paths` unless it is running.
+fn started(engine: &mut Option<Sidecar>, paths: &engine::EnginePaths, launch: &Launch) -> sov_core::Result<()> {
+    if engine.is_none() {
+        *engine = Some(Sidecar::start(paths, launch)?);
+    }
+    Ok(())
+}
+
+/// The two engine processes as the one engine a clip is transcribed and scored by.
+struct Pair<'a> {
+    transcriber: &'a mut Sidecar,
+    scorer: &'a mut Sidecar,
+}
+
+impl Transcriber for Pair<'_> {
+    fn transcribe(&mut self, wav: &std::path::Path, languages: &[Language]) -> sov_core::Result<Transcript> {
+        self.transcriber.transcribe(wav, languages)
+    }
+}
+
+impl Scorer for Pair<'_> {
+    fn score(&mut self, wav: &std::path::Path, text: &str, language: Language) -> sov_core::Result<Scored> {
+        self.scorer.score(wav, text, language)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: u32 = CLIP_RATE;
+
+    fn sound(ms: u32, level: f32) -> Vec<f32> {
+        (0..RATE * ms / 1000).map(|i| (i as f32 * 0.3).sin() * level).collect()
+    }
+
+    /// What comes of the room, then `said` (each a length and whether it is speech): the
+    /// stretches that ended, as their lengths in milliseconds, and whether one is still open.
+    fn after(said: &[(u32, bool)]) -> (Vec<i64>, bool) {
+        let mut stretches = Stretches::new();
+        stretches.feed(&sound(200, 0.001));
+        stretches.take();
+        let mut ended = Vec::new();
+        for (ms, speech) in said {
+            for block in sound(*ms, if *speech { 0.2 } else { 0.001 }).chunks(640) {
+                ended.extend(stretches.feed(block).map(|stretch| samples_to_ms(stretch.len())));
+            }
+        }
+        (ended, !stretches.pcm.is_empty())
+    }
+
+    #[test]
+    fn a_stretch_is_cut_at_the_pause_after_a_sentence_and_not_at_a_comma() {
+        assert_eq!(after(&[(2_000, true)]), (vec![], true), "not while it is being said");
+        assert_eq!(after(&[(2_000, true), (400, false), (1_000, true)]), (vec![], true), "not at a comma");
+        let (ended, open) = after(&[(2_000, true), (900, false), (1_000, true)]);
+        assert_eq!(ended.len(), 1);
+        assert!((2_700..=2_760).contains(&ended[0]) && open, "at the pause, with what comes next in a stretch of its own: {ended:?}");
+        assert_eq!(after(&[(5_000, false)]).0, Vec::<i64>::new(), "and silence alone is nothing to cut");
+    }
+
+    #[test]
+    fn someone_who_does_not_pause_is_cut_at_a_breath_and_at_the_longest_anywhere() {
+        assert_eq!((pause_that_ends(3_000), pause_that_ends(8_000), pause_that_ends(14_000), pause_that_ends(22_000)), (700, 700, 410, 120));
+        assert_eq!(after(&[(13_000, true), (300, false), (1_000, true)]).0, Vec::<i64>::new(), "a comma is no end yet");
+        let (ended, _) = after(&[(13_000, true), (500, false), (1_000, true)]);
+        assert!(ended.len() == 1 && (13_400..=13_500).contains(&ended[0]), "{ended:?}");
+        let (ended, _) = after(&[(21_000, true), (200, false), (1_000, true)]);
+        assert!(ended.len() == 1 && (21_100..=21_200).contains(&ended[0]), "{ended:?}");
+        let (ended, _) = after(&[(26_000, true)]);
+        assert!(ended.len() == 1 && (25_000..=25_040).contains(&ended[0]), "{ended:?}");
+    }
+
+    #[test]
+    fn a_stretch_with_no_speech_to_speak_of_is_not_kept() {
+        assert_eq!(speech_of(&sound(3_000, 0.0)), None);
+        let mut said = sound(1_000, 0.0);
+        said.extend(sound(1_500, 0.2));
+        said.extend(sound(1_000, 0.0));
+        let (speech, offset) = speech_of(&said).unwrap();
+        assert!(offset > 0 && speech.len() < said.len(), "its silence is cut");
+    }
+}

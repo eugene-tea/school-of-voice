@@ -4,6 +4,47 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-25
+
+- **Practice: a page to speak into.** A third place in the sidebar, under Bookmarks. Press
+  its microphone and read aloud, or just talk: what you say is written down and scored
+  while you go on, each stretch a moment after the pause that ends it, with the words that
+  came out weak underlined and the newest stretch first. Over it the rating of the
+  session is set large, to be read at a glance from a book, with a chart that has a bar
+  for each minute of it, how many words came out weak, and the rating of your week's
+  speech to hold it against. A click on an underlined word opens the word's page, with
+  the sound that went wrong and a microphone to try it again. The page is a log: every
+  line says the day and the time it was said, and stays as long as your recordings do.
+  What you say there is kept with them (a search finds it, as said in School of Voice),
+  and counts for nothing in your speech: not in the Summary, the words to work on, the
+  charts or the history.
+- **The pronunciation engine is Pronunciada 1.6.0** (it was 1.3.0). It has a second
+  network that listens to each word, and on a week of real speech it marked one word in
+  eight as weak where the earlier version marked one in seven: fewer right words are
+  called weak, and a sound said as its near twin is caught as often as before. Ratings
+  come out about a point higher. What was scored before stays as it was scored.
+- **A newer engine comes in with the app's update, in the same click.** When a version of
+  the app comes with a newer scoring engine, it brings the engine up to date by itself as
+  it first starts: for this one about 120 MB, and Whisper's model is not downloaded again.
+  The foot of the window says so while it goes on. If the Mac is offline then, the
+  night's run tries again, and **Update** in the window and in Settings does it at any
+  time. Until then the app said that the engines were not installed, with the sizes of a
+  first install.
+- Italian and Portuguese: a practice try is clean from 80 (it was 75), and the line of a
+  fluent voice in Portuguese is at 85 (it was 80), as the newer engine rates them.
+- The info page shows the Practice page, and names the developer's other apps at its
+  foot.
+- A sentence on a word's page says the day it was said on as well as the time. The
+  sentences are of the whole week, and a time alone read as today's.
+- The day a word was last practised on is written with its year when that is not this
+  year.
+- Dates and times are written as the Mac's region writes them: "Dec 9" and "1:17 PM" in
+  the United States, "9 Dec" and "13:17" in Britain. They were in one fixed order.
+- A count "this week" says so only while the week it is of ended today or yesterday.
+  After days without speech it names the week's last day: "in the week to Dec 9".
+- A word's sentences are listed the newest first. Where the times it came out right are
+  listed too, they come after the weak ones.
+
 ## 0.1.1 — 2026-12-25
 
 - **Nothing about the Mac is reported to Microsoft any more.** The library that runs the

@@ -58,6 +58,8 @@ The nightly run and the report:
                                      and each word in it; --json is the whole model
   school-of-voice practice WORD [ENGINE] [LANGUAGE]
                                      hear WORD, say it, and have the try scored and played back
+  school-of-voice speak FILE         put a recording (16 kHz mono WAV) through the Practice page
+                                     of a test data folder, and read it back as the page does
   school-of-voice score FILE WORD [ENGINE] [LANGUAGE]
                                      score a recording (16 kHz mono WAV) as a try of WORD
   school-of-voice score-line FILE WORD LINE [ENGINE] [LANGUAGE]
@@ -121,6 +123,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "report" => report(args),
         "progress" => progress(args),
         "practice" => practice(args),
+        "speak" => speak(args),
         "score" => score(args),
         "score-line" => score_line(args),
         "devices" => devices(),
@@ -406,6 +409,36 @@ fn import(args: &[String]) -> Outcome {
     Ok(())
 }
 
+/// Puts a recording through the Practice page: cut at its pauses, each stretch kept,
+/// transcribed and scored as it would be while it was said, then read back as the page
+/// reads it, with the weak words between brackets.
+fn speak(args: &[String]) -> Outcome {
+    let usage = || "usage: SCHOOL_OF_VOICE_HOME=<folder> school-of-voice speak FILE   (16 kHz mono WAV)".to_owned();
+    let [file] = args else { return Err(usage()) };
+    if std::env::var_os("SCHOOL_OF_VOICE_HOME").is_none_or(|home| home.is_empty()) {
+        return Err(format!("speak is for a test data folder, never a person's own\n{}", usage()));
+    }
+    let pcm = audio::wav::read(std::path::Path::new(file)).map_err(text)?;
+    let paths = DataPaths::new(data_dir());
+    paths.ensure().map_err(text)?;
+    let db = Db::open(&paths.db()).map_err(text)?;
+    let settings = db.load_settings().map_err(text)?;
+    let began = now_ms() - pcm.len() as i64 * 1000 / i64::from(audio::CLIP_RATE);
+    let kept = crate::session::of_recording(&pcm, began, &paths, &crate::engines::session(&settings), &settings)?;
+    let said = sov_core::session::said(&db, settings.scoring(), began, &settings).map_err(text)?;
+    println!("{kept} stretches. {}", crate::report_model::said_summary(&said, None));
+    // What is read back is the log of all practice kept: the recording's own lines are the last.
+    for line in said.lines.iter().filter(|line| line.said_at >= began) {
+        let mut text = line.text.clone();
+        for weak in line.weak.iter().rev() {
+            text.insert(weak.at + weak.long, ']');
+            text.insert(weak.at, '[');
+        }
+        println!("  {text}");
+    }
+    Ok(())
+}
+
 fn purge() -> Outcome {
     let (paths, db) = existing_db()?;
     let days = db.load_settings().map_err(text)?.retention_days;
@@ -455,7 +488,14 @@ fn engines(args: &[String]) -> Outcome {
                     println!("Installed in {}", paths.root().display());
                     describe(&installed);
                 }
-                None => println!("Not installed. `school-of-voice engines install` puts them in {}", paths.root().display()),
+                None => match crate::engines::update(ScorerKind::Pronunciada) {
+                    Some(update) => println!(
+                        "An earlier version's engines are in {}. {} `school-of-voice engines install` brings it, and the app does by itself when it starts.",
+                        paths.root().display(),
+                        crate::engines::update_note(Some(&update))
+                    ),
+                    None => println!("Not installed. `school-of-voice engines install` puts them in {}", paths.root().display()),
+                },
             }
             match second.installed_scorer() {
                 Some(installed) => {
@@ -877,7 +917,8 @@ fn settings_pane(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWi
     let missing = crate::engines::missing(&settings);
     let apps = crate::apps::listed(&settings.rules, &settings.met_apps);
     let whisper_found = crate::engines::found_whisper(&settings).is_some();
-    let outside = Outside { missing, drive: crate::history_copy::drive(), apps, whisper_found, ..Outside::default() };
+    let update = crate::engines::update_of(missing);
+    let outside = Outside { missing, drive: crate::history_copy::drive(), apps, whisper_found, update, ..Outside::default() };
     let values = SettingsValues::new(&settings, true, microphones, sound_output().as_ref(), outside);
     Ok(prepared(mtm, values, pane))
 }
@@ -1055,6 +1096,13 @@ fn voiceover(args: &[String]) -> Outcome {
     let elements = crate::look::outline(&window);
     for element in &elements {
         println!("{}", element.line());
+    }
+    // A page's underlined words are the way to their pages: a click has to find them.
+    if which == "report" {
+        match crate::report_window::words_a_click_misses(&window) {
+            0 => {}
+            n => return Err(format!("{n} underlined words would not be found by a click on them")),
+        }
     }
     match elements.iter().filter(|element| element.unnamed()).count() {
         0 => Ok(()),

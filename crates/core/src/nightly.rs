@@ -132,7 +132,9 @@ fn stages(
                 summary.scored += 1;
                 summary.words += words;
                 let day = (*by, clip.local_date.clone());
-                if !summary.dates.contains(&day) {
+                // A day is renewed by its speech: what was said into the Practice page is
+                // no part of a day's report.
+                if !crate::session::is_of(clip) && !summary.dates.contains(&day) {
                     summary.dates.push(day);
                 }
             }
@@ -150,6 +152,53 @@ fn stages(
         }
     }
     Ok(())
+}
+
+/// What came of a clip that was transcribed and scored at once ([`clip_now`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Now {
+    Scored,
+    /// Left out, as a night would leave it out: the reason, which names nothing that was said.
+    Dropped(String),
+    /// Left for the night: the engine chosen does not score its language, or could not
+    /// read it this once.
+    Waiting,
+}
+
+/// Transcribes and scores one clip now, as a night would: for what a person says into the
+/// Practice page ([`crate::session`]), which is read back to them while they speak. No
+/// day's report is renewed by it.
+pub fn clip_now<E: Transcriber + Scorer>(
+    db: &mut Db,
+    paths: &DataPaths,
+    engine: &mut E,
+    clip_id: i64,
+    settings: &Settings,
+    now: UnixMillis,
+) -> Result<Now> {
+    // A folder beside the night's own: a run may be going on in this very process.
+    let work = Work::named(paths, &format!("{}-now", std::process::id()))?;
+    let gone = || Error::Invalid(format!("clip {clip_id} is no longer kept"));
+    let clip = db.clip(clip_id)?.ok_or_else(gone)?;
+    match transcribe(db, paths, &work, engine, &clip, &settings.languages(), now) {
+        Ok(None) => {}
+        Ok(Some(reason)) => {
+            db.set_clip_status(clip.id, "dropped", Some(&reason))?;
+            return Ok(Now::Dropped(reason));
+        }
+        Err(err) => return fail(db, &clip, err, &mut Summary::default()).map(|()| Now::Waiting),
+    }
+    let clip = db.clip(clip_id)?.ok_or_else(gone)?;
+    let by = clip.language.map(|language| Scoring::new(language, settings.scorer)).filter(|by| by.scorer.scores(by.language));
+    let Some(by) = by else { return Ok(Now::Waiting) };
+    match score(db, paths, &work, engine, &clip, by) {
+        Ok(Ok(_)) => Ok(Now::Scored),
+        Ok(Err(reason)) => {
+            db.set_clip_status(clip.id, "dropped", Some(&reason))?;
+            Ok(Now::Dropped(reason))
+        }
+        Err(err) => fail(db, &clip, err, &mut Summary::default()).map(|()| Now::Waiting),
+    }
 }
 
 /// A clip that cannot be read or that the engine refused is marked and the run goes on. An
@@ -431,7 +480,12 @@ struct Work {
 
 impl Work {
     fn new(paths: &DataPaths) -> Result<Self> {
-        let dir = paths.work_dir().join(std::process::id().to_string());
+        Self::named(paths, &std::process::id().to_string())
+    }
+
+    /// The folder `name` among the work folders.
+    fn named(paths: &DataPaths, name: &str) -> Result<Self> {
+        let dir = paths.work_dir().join(name);
         std::fs::create_dir_all(&dir).at(&dir)?;
         crate::paths::owner_only(&paths.work_dir())?;
         crate::paths::owner_only(&dir)?;
@@ -954,6 +1008,68 @@ mod tests {
         assert_eq!(home.db.count_clips_to_score(SECOND).unwrap(), 0);
         let summary = night_of(&mut home, vec![], &mut Judge::default(), ScorerKind::OpenPronounce).unwrap();
         assert_eq!((summary.scored, summary.dropped), (0, 0));
+    }
+
+    /// One engine that both transcribes and scores, as the app's own is.
+    struct Both<'a>(Heard, &'a mut Judge);
+
+    impl Transcriber for Both<'_> {
+        fn transcribe(&mut self, wav: &Path, languages: &[Language]) -> Result<Transcript> {
+            self.0.transcribe(wav, languages)
+        }
+    }
+
+    impl Scorer for Both<'_> {
+        fn score(&mut self, wav: &Path, text: &str, language: Language) -> Result<Scored> {
+            self.1.score(wav, text, language)
+        }
+    }
+
+    /// A stretch of a practice session, kept as a session keeps it.
+    fn practised(home: &Home, started_at: UnixMillis) -> i64 {
+        let pcm: Vec<f32> = (0..3 * CLIP_RATE as usize).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+        crate::session::keep(&home.db, &home.paths, &pcm, started_at).unwrap()
+    }
+
+    #[test]
+    fn a_clip_is_transcribed_and_scored_at_once_as_a_night_would() {
+        let mut home = home();
+        let settings = Settings::default();
+        let id = practised(&home, NOON);
+        let mut judge = Judge::default();
+        let mut engine = Both(Heard(vec![english(vec![segment(0.2, "I think so")])]), &mut judge);
+        assert_eq!(clip_now(&mut home.db, &home.paths, &mut engine, id, &settings, NOON).unwrap(), Now::Scored);
+        assert_eq!(status(&home, id).0, "scored");
+        let words: Vec<String> = home.db.scored_words_in(FIRST, id).unwrap().into_iter().map(|word| word.word).collect();
+        assert_eq!(words, ["i", "think", "so"]);
+        assert_eq!(home.db.clip_rating(id, FIRST).unwrap(), Some((1.5, 3)));
+        assert!(std::fs::read_dir(home.paths.work_dir()).unwrap().next().is_none(), "nothing is left unpacked");
+
+        // What a night would leave out is left out, with the night's reason.
+        let unclear = practised(&home, NOON + 10_000);
+        let mut engine = Both(Heard(vec![english(vec![])]), &mut judge);
+        assert_eq!(clip_now(&mut home.db, &home.paths, &mut engine, unclear, &settings, NOON).unwrap(), Now::Dropped("no words".into()));
+        assert_eq!(status(&home, unclear), ("dropped".into(), Some("no words".into())));
+
+        // A recording the engine could not read waits for the night; an engine that is
+        // gone is the caller's to hear of.
+        let unread = practised(&home, NOON + 20_000);
+        let mut engine = Both(Heard(vec![Err(Error::Engine("unreadable".into()))]), &mut judge);
+        assert_eq!(clip_now(&mut home.db, &home.paths, &mut engine, unread, &settings, NOON).unwrap(), Now::Waiting);
+        assert_eq!(status(&home, unread).0, "failed");
+        let mut engine = Both(Heard(vec![Err(Error::EngineDown("gone".into()))]), &mut judge);
+        assert!(matches!(clip_now(&mut home.db, &home.paths, &mut engine, unread, &settings, NOON), Err(Error::EngineDown(_))));
+    }
+
+    #[test]
+    fn a_night_renews_no_day_for_what_was_said_in_practice() {
+        let mut home = home();
+        let id = practised(&home, NOON);
+        let summary = night(&mut home, vec![english(vec![segment(0.2, "I think so")])], &mut Judge::default()).unwrap();
+        assert_eq!((summary.scored, summary.dates.len()), (1, 0));
+        assert_eq!(status(&home, id).0, "scored");
+        let date = crate::paths::local_date(NOON);
+        assert!(home.db.scored_words(FIRST, &date, &date).unwrap().is_empty(), "and its words are no speech of the day");
     }
 
     #[test]

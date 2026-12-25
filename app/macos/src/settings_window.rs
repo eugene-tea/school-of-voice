@@ -167,6 +167,8 @@ pub struct SettingsValues {
     /// The apps on this Mac that the capture has a role for, or that were not recorded.
     pub apps: Vec<AppRow>,
     pub whisper_found: bool,
+    /// What the update changes, when what is missing is one.
+    pub update: Option<sov_core::engine::Update>,
     /// Whether a history of words is kept, and whether a copy of it goes to iCloud Drive.
     pub history: bool,
     pub copy: bool,
@@ -214,6 +216,8 @@ pub struct Outside {
     /// Whether a copy of the transcriber's model is on this Mac already, for an install to
     /// start from.
     pub whisper_found: bool,
+    /// What the update changes, when what is missing is one.
+    pub update: Option<sov_core::engine::Update>,
 }
 
 
@@ -226,7 +230,7 @@ impl SettingsValues {
         output: Option<&SoundOutput>,
         outside: Outside,
     ) -> Self {
-        let Outside { missing, install, drive, login, apps, whisper_found } = outside;
+        let Outside { missing, install, drive, login, apps, whisper_found, update } = outside;
         Self {
             running,
             microphones,
@@ -240,6 +244,7 @@ impl SettingsValues {
             meetings: settings.record_meetings,
             apps,
             whisper_found,
+            update,
             output: output
                 .map(|output| Output { name: output.name.clone(), headphones: settings.is_headphones(output) }),
             login,
@@ -304,15 +309,38 @@ pub fn install_row(values: &SettingsValues) -> Option<InstallRow> {
     let what = match missing {
         Missing::Engines => "the engines".to_owned(),
         Missing::Scorer(kind) => kind.name().to_owned(),
+        Missing::Update(_) => crate::engines::update_name(values.update.as_ref()),
     };
-    let capital = |text: &str| {
-        let mut letters = text.chars();
-        letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
-    };
+    let capital = crate::engines::capital;
+    let note = || install_note(missing, values.scorer, values.whisper_found, values.update.as_ref());
+    if let Missing::Update(_) = missing {
+        // It starts by itself when this version of the app first runs, so this row is seen
+        // while it goes on, or after it did not go in.
+        return Some(match &values.install {
+            Install::Idle => InstallRow {
+                title: format!("An update of {what}"),
+                detail: format!("Nothing is scored until it is in. {}", note()),
+                failed: false,
+                button: Some("Update"),
+            },
+            Install::Running(step) => InstallRow {
+                title: format!("Updating {what}"),
+                detail: format!("{}… The window can be closed meanwhile.", capital(step)),
+                failed: false,
+                button: None,
+            },
+            Install::Failed(why) => InstallRow {
+                title: format!("{} could not be updated", capital(&what)),
+                detail: why.clone(),
+                failed: true,
+                button: Some("Try Again"),
+            },
+        });
+    }
     Some(match &values.install {
         Install::Idle => InstallRow {
             title: format!("{} {} not installed", capital(&what), if missing == Missing::Engines { "are" } else { "is" }),
-            detail: format!("Nothing is scored until then. {}", install_note(missing, values.scorer, values.whisper_found)),
+            detail: format!("Nothing is scored until then. {}", note()),
             failed: false,
             button: Some("Install"),
         },
@@ -1765,6 +1793,21 @@ mod tests {
             let odd = install_row(&SettingsValues { install: Install::Running(step.into()), ..chosen.clone() }).unwrap();
             assert!(odd.detail.contains("… This takes a few minutes."), "{}", odd.detail);
         }
+
+        // Engines an earlier version of the app installed: an update, with what comes.
+        let update = sov_core::engine::Update {
+            changes: vec![sov_core::engine::Change { package: "pronunciada".into(), from: Some("1.3.0".into()), to: "1.6.0".into() }],
+            bytes: 124_000_000,
+        };
+        let outdated = SettingsValues { missing: Some(Missing::Update(ScorerKind::Pronunciada)), update: Some(update), ..values() };
+        let row = install_row(&outdated).unwrap();
+        assert_eq!((row.title.as_str(), row.button, row.failed), ("An update of Pronunciada", Some("Update"), false));
+        assert!(row.detail.starts_with("Nothing is scored until it is in. This version of School of Voice comes with Pronunciada 1.6.0 (yours is 1.3.0)"), "{}", row.detail);
+        assert!(row.detail.ends_with("Whisper’s model stays as it is.") && !row.detail.contains("1.5 GB"), "{}", row.detail);
+        let going = install_row(&SettingsValues { install: Install::Running("the models".into()), ..outdated.clone() }).unwrap();
+        assert_eq!((going.title.as_str(), going.button), ("Updating Pronunciada", None));
+        let stopped = install_row(&SettingsValues { install: Install::Failed("No network.".into()), ..outdated }).unwrap();
+        assert_eq!((stopped.title.as_str(), stopped.detail.as_str(), stopped.button), ("Pronunciada could not be updated", "No network.", Some("Try Again")));
 
         let failed = install_row(&SettingsValues { install: Install::Failed("uv was not found.".into()), ..chosen }).unwrap();
         assert_eq!((failed.title.as_str(), failed.detail.as_str()), ("OpenPronounce could not be installed", "uv was not found."));

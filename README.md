@@ -23,6 +23,8 @@ how each word and each sound came out. In the morning it lists the words worth p
   that came out weak, and the sentences you said it in.
 - **Hear and say.** Your own recording beside a model voice, and a microphone button that
   rates a try at once.
+- **A page to read aloud into.** What you say is written down and scored as you go, with
+  the weak words underlined.
 - **Whether practice shows.** A chart for each word of how often it came out right in your
   speech, day by day, with the days you practised marked. What counts is your real speech,
   not the practice.
@@ -34,7 +36,7 @@ It never interrupts. Nothing is shown, played or asked while you work.
 ## What is recorded
 
 - Only while another app is using the microphone: the app never opens it by itself, except
-  for a practice try you start.
+  for practice you start.
 - Never the other side of a call. A meeting is recorded from your microphone alone, and
   only while the sound is on headphones. Private calls are never recorded.
 - Recordings are deleted after a week (three at most, if you choose). What stays longer is

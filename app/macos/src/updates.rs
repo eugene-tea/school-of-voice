@@ -28,9 +28,12 @@ use sov_platform_macos::data_dir;
 
 use crate::alert::{self, AlertSpec};
 
+/// What the app is called.
+pub const NAME: &str = "School of Voice";
+
 /// Who this app is to the crate.
 static APP: App = App {
-    name: "School of Voice",
+    name: NAME,
     repo: "eugene-tea/school-of-voice",
     disk_image: "School-of-Voice.dmg",
     executable: "school-of-voice",

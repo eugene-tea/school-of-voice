@@ -216,14 +216,14 @@ fn most_often<'a>(counts: &HashMap<&'a str, u32>) -> Vec<(&'a str, u32)> {
 
 /// Whether a word that counts is something to work on: a listener would not accept it, or
 /// one of its consonants came out as another sound.
-fn is_weak(row: &WordRow) -> bool {
+pub(crate) fn is_weak(row: &WordRow) -> bool {
     row.score < ACCEPT || row.phones.iter().any(|phone| phone.is_another(ACCEPT))
 }
 
 /// Whether a scored word is evidence of anything: it was said, the transcriber was sure of
 /// it, the engine knew it, it is a word of content (not a number, a grammar word or a
 /// contraction of one), and the person has not asked for it to be left out.
-fn counts(row: &WordRow, language: Language, settings: &Settings) -> bool {
+pub(crate) fn counts(row: &WordRow, language: Language, settings: &Settings) -> bool {
     is_evidence(row) && language.is_content(&row.word) && !settings.ignores(&row.word)
 }
 
@@ -364,9 +364,10 @@ fn focus_word(
             clip_started_at: row.clip_started_at,
         })
         .collect();
-    occurrences.sort_by(|a, b| {
-        b.weak.cmp(&a.weak).then(a.score.total_cmp(&b.score)).then(a.clip_started_at.cmp(&b.clip_started_at))
-    });
+    // The weak times first, and among them the newest: how the word comes out now is
+    // what there is to practise, and a list by day is read as one.
+    let said_at = |occurrence: &Occurrence| occurrence.clip_started_at + occurrence.start_ms;
+    occurrences.sort_by(|a, b| b.weak.cmp(&a.weak).then(said_at(b).cmp(&said_at(a))).then(a.score.total_cmp(&b.score)));
 
     Some(FocusWord {
         word: word.to_owned(),
@@ -478,9 +479,10 @@ pub fn build_with(rows: &[WordRow], date: &str, by: Scoring, settings: &Settings
     // and is theirs to mend. The usual rate is the week's, over every word that counted.
     // The Summary ranks a stretch's words the same way (`trend::words`).
     let usual = if rows.is_empty() { 0.0 } else { rows.iter().filter(|row| is_weak(row)).count() as f64 / rows.len() as f64 };
+    let lowest = |word: &FocusWord| word.occurrences.iter().map(|occurrence| occurrence.score).fold(f64::INFINITY, f64::min);
     focus.sort_by(|a, b| {
         most_to_work_on((a.weak, a.said), (b.weak, b.said), usual)
-            .then(a.occurrences[0].score.total_cmp(&b.occurrences[0].score))
+            .then(lowest(a).total_cmp(&lowest(b)))
             .then(a.word.cmp(&b.word))
     });
     // Which words are put forward is settled by what they cost. Among those, the one that
@@ -820,6 +822,16 @@ mod tests {
         assert_eq!(word.trouble, Trouble::Sound { index: 0, ipa: "θ".into() });
         assert!(word.occurrences[0].weak && !word.occurrences[1].weak, "the weak one comes first");
         assert_eq!((report.words, report.accepted), (2, 1));
+    }
+
+    #[test]
+    fn the_times_of_a_word_are_listed_weak_first_and_the_newest_of_them_first() {
+        let at = |started: UnixMillis, th: f64| WordRow { clip_started_at: started, ..think(TODAY, th) };
+        // The worst of them is the oldest, and a right one is the newest of all.
+        let report = build(&[at(1_000, 0.05), at(3_000, 0.3), at(2_000, 0.2), at(4_000, 0.9)], TODAY, &[]);
+
+        let listed: Vec<(bool, UnixMillis)> = word(&report, "think").occurrences.iter().map(|time| (time.weak, time.clip_started_at)).collect();
+        assert_eq!(listed, [(true, 3_000), (true, 2_000), (true, 1_000), (false, 4_000)]);
     }
 
     #[test]

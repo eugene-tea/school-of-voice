@@ -7,6 +7,11 @@ use objc2_foundation::NSString;
 /// is not on this Mac has the name the lists know it by, and the ID itself when they know
 /// none.
 pub fn app_name(bundle_id: &str) -> String {
+    // What was said into the Practice page is this app's own, wherever its copy is and
+    // whatever its file is called.
+    if bundle_id.eq_ignore_ascii_case(sov_core::session::APP) {
+        return crate::updates::NAME.to_owned();
+    }
     let workspace = NSWorkspace::sharedWorkspace();
     workspace
         .URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle_id))

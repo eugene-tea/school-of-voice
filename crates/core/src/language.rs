@@ -163,14 +163,14 @@ impl Scoring {
     /// What the engine's rating ([`crate::engine::Scored::rating`]) gives a clear reading
     /// by a fluent voice. No engine gives such a reading 1.0: they learned the scale from
     /// people rating learners, who rarely gave the top mark. Measured with a voice of the
-    /// Mac saying single words, and taken a little under the middle one: for English on
-    /// 2026-12-09 with 59 words (0.92 by the first engine, 0.79 by the second), for the
-    /// other languages on 2026-12-12 with 40 words each (0.84 to 0.88).
+    /// Mac saying single words, and taken a little under the middle one: by the first
+    /// engine (version 1.6.0) on 2026-12-25, 0.94 over 58 English words and 0.87 to 0.90
+    /// over 43 words of each other language; by the second on 2026-12-09, 0.79 over 59
+    /// English words. An engine's next version is measured again before it is pinned.
     pub fn fluent_rating(self) -> f64 {
         match (self.scorer, self.language) {
             (ScorerKind::OpenPronounce, _) => 0.8,
             (ScorerKind::Pronunciada, Language::English) => 0.9,
-            (ScorerKind::Pronunciada, Language::Portuguese) => 0.8,
             (ScorerKind::Pronunciada, _) => 0.85,
         }
     }
@@ -184,13 +184,12 @@ impl Scoring {
     }
 
     /// A practice try is clean from this rating up: a little under where the lowest tenth
-    /// of the same voice's words began (English 0.87 and 0.69; the other languages 0.78 to
-    /// 0.82).
+    /// of the same voice's words began (English 0.89 by the first engine and 0.69 by the
+    /// second; the other languages 0.82 to 0.84).
     pub fn clean_rating(self) -> f64 {
         match (self.scorer, self.language) {
             (ScorerKind::OpenPronounce, _) => 0.7,
             (ScorerKind::Pronunciada, Language::English) => 0.85,
-            (ScorerKind::Pronunciada, Language::Italian | Language::Portuguese) => 0.75,
             (ScorerKind::Pronunciada, _) => 0.8,
         }
     }

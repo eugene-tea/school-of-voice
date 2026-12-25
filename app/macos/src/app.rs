@@ -21,13 +21,13 @@ use objc2_app_kit::{
     NSMenuItemValidation, NSWorkspace,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSDate, NSDateFormatter, NSDateFormatterStyle, NSNotification, NSObject, NSObjectProtocol,
+    MainThreadMarker, NSNotification, NSObject, NSObjectProtocol,
     NSString, NSURL,
 };
 use sov_core::capture::{self, CaptureHandle, Deps, Event};
 use sov_core::settings::Pause;
 use sov_core::retention::PurgeReport;
-use sov_core::{DataPaths, Db, Settings, UnixMillis, now_ms};
+use sov_core::{DataPaths, Db, Settings, now_ms};
 use sov_platform::SoundOutput;
 use sov_platform::cpal_capture::{CpalCapture, input_devices};
 use sov_platform_macos::{MacFrontmost, MacMicActivity, data_dir, exclude_from_backup, log_dir, sound_output};
@@ -208,20 +208,9 @@ impl AppDelegate {
     }
 }
 
-/// A time of day as this Mac writes it (12 or 24 hours, by the person's settings).
-pub fn clock(at: UnixMillis) -> String {
-    let date = NSDate::dateWithTimeIntervalSince1970(at as f64 / 1000.0);
-    NSDateFormatter::localizedStringFromDate_dateStyle_timeStyle(
-        &date,
-        NSDateFormatterStyle::NoStyle,
-        NSDateFormatterStyle::ShortStyle,
-    )
-    .to_string()
-}
-
 impl App {
     fn refresh(&mut self) {
-        self.status_item.update(self.mtm, &self.state, now_ms(), app_name, clock);
+        self.status_item.update(self.mtm, &self.state, now_ms(), app_name, crate::dates::time);
     }
 
     /// Opens the window of the reports, or brings it forward, for a person who asked. The
@@ -274,13 +263,15 @@ impl App {
     }
 
     fn settings_values(&self) -> SettingsValues {
+        let missing = crate::engines::missing(&self.settings);
         SettingsValues::new(
             &self.settings,
             self.capture.is_some(),
             self.microphones.clone(),
             self.sound.as_ref(),
             Outside {
-                missing: crate::engines::missing(&self.settings),
+                missing,
+                update: crate::engines::update_of(missing),
                 install: self.install.clone(),
                 drive: self.drive.clone(),
                 login: self.login.clone(),
@@ -875,6 +866,7 @@ pub fn run() -> ExitCode {
     // A copy that quit to be replaced from a click in its window: the person gets it back.
     let reopen = crate::updates::launched();
     let setup_is_due = !quiet && this.setup_is_due();
+    let update_engines = !quiet && crate::report_model::updates_engines_at_launch(crate::engines::missing(&this.settings));
     // The app is up: the lock says so to a helper that put this version in.
     crate::updates::say_running(&this._lock);
     APP.with(|slot| *slot.borrow_mut() = Some(this));
@@ -896,6 +888,15 @@ pub fn run() -> ExitCode {
                 tracing::info!("the setup is not done: the window opens with it");
             }
             app.show_report(false);
+        });
+    }
+    // A version of the app comes with the engines it pins. The person who put this version
+    // in (a click on its update, or by hand) asked for all of it, so engines an earlier
+    // version installed are brought up to date now, without a second question.
+    if update_engines {
+        on_main(|app| {
+            tracing::info!("the engines are an earlier version's: bringing them up to date");
+            app.install_engines();
         });
     }
     schedule_nightly(nightly_time());

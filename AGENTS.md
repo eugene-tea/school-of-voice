@@ -44,7 +44,10 @@ Notes for anyone changing this code, people and coding agents alike.
   check for a newer version: one request to GitHub that carries nothing of the person or
   the Mac, made when they open the window, at most once a day, and not at all once they
   turn it off. A newer version is downloaded only on
-  their click. No recording, transcript or sentence is ever written outside the data
+  their click, and that click is for all of it: a version comes with the engines it pins,
+  and where an earlier version's are installed it brings them up to date when it first
+  starts, without a second question (what differs is fetched, never the transcriber's
+  model again). A first install of the engines is always a click of its own. No recording, transcript or sentence is ever written outside the data
   folder. The one thing that may be is the history's copy
   (`history.json`, numbers and words), into the person's own iCloud Drive, and only while
   they have turned it on.

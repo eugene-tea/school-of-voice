@@ -4,7 +4,8 @@
      black at night) in one
      narrow column, the app described before the platform it is downloaded for; the one
      picture is the app icon's mark set in pronunciation symbols (scripts/page-art.py writes
-     it between its marks below). -->
+     it between its marks below). The last part names the developer's other apps, each by
+     its icon, kept in assets/ as every picture here is. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -62,7 +63,7 @@
   main, footer { width: min(100% - 44px, 430px); margin: 0 auto; }
 
   .top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
-  .top h1 { font-size: inherit; font-weight: 400; letter-spacing: 0.04em; text-transform: uppercase; margin: 0; }
+  .top h1 { font-size: 15px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; margin: 0; }
   .top nav a { color: var(--grey); text-decoration: none; margin-left: 18px; }
   .top nav a:hover { color: var(--text); }
 
@@ -92,8 +93,14 @@
   dd { margin: 0; color: var(--grey); }
   .sound { font-family: ui-monospace, Menlo, "DejaVu Sans Mono", Consolas, monospace; font-size: 12px; white-space: nowrap; }
 
-  footer { color: var(--grey); padding: 8px 0 64px; }
-  footer a { text-decoration: none; margin-right: 16px; }
+  /* The developer's other apps: each its icon with its name under it. */
+  .apps { display: flex; justify-content: center; gap: 16px; padding-top: 16px; }
+  .apps a { display: block; width: 124px; text-align: center; text-decoration: none; }
+  .apps img { display: block; width: 64px; height: 64px; margin: 0 auto 6px; }
+  .apps a:hover { text-decoration: underline; text-decoration-color: currentColor; }
+
+  footer { color: var(--grey); padding: 8px 0 64px; text-align: center; }
+  footer a { text-decoration: none; margin: 0 8px; }
   footer a:hover { color: var(--text); }
 
   @media (max-width: 420px) {
@@ -180,7 +187,7 @@
   <figure class="shot">
     <picture>
       <source srcset="assets/summary-dark.png" media="(prefers-color-scheme: dark)">
-      <img src="assets/summary.png" width="760" height="712" alt="The Summary: a week of speech rated day by day, the words to work on first with how often each came out right, and the same words in the sidebar.">
+      <img src="assets/summary.png" width="760" height="771" alt="The Summary: a week of speech rated day by day, the words to work on first with how often each came out right, and the same words in the sidebar.">
     </picture>
   </figure>
 
@@ -206,7 +213,23 @@
   <figure class="shot">
     <picture>
       <source srcset="assets/word-dark.png" media="(prefers-color-scheme: dark)">
-      <img src="assets/word.png" width="760" height="571" alt="A word's page: the word written out in its sounds with one marked, a chart of how often it came out right day by day, the word and a sentence it was said in, each with a microphone to say it again, and how to make the sound.">
+      <img src="assets/word.png" width="760" height="618" alt="A word's page: the word written out in its sounds with one marked, a chart of how often it came out right day by day, the word and a sentence it was said in, each with a microphone to say it again, and how to make the sound.">
+    </picture>
+  </figure>
+
+  <section>
+    <h2>Practice</h2>
+    <dl>
+      <div><dt>Speak</dt><dd>Press the microphone and read aloud, or just talk. What you say is written down and scored while you go on, a moment after each pause.</dd></div>
+      <div><dt>See</dt><dd>The rating of the session is set large, with a bar for each minute and the words that came out weak underlined. A click on one opens its page.</dd></div>
+      <div><dt>Apart</dt><dd>What you say there is practice. It is not counted in your speech.</dd></div>
+    </dl>
+  </section>
+
+  <figure class="shot">
+    <picture>
+      <source srcset="assets/practice-dark.png" media="(prefers-color-scheme: dark)">
+      <img src="assets/practice.png" width="760" height="771" alt="The Practice page: a microphone, the rating of the session set large over a chart with a bar for each minute, and the sentences that were read, each with its day and time and its weak words underlined.">
     </picture>
   </figure>
 
@@ -225,6 +248,23 @@
       <div><dt>Disk</dt><dd>About 1.9 GB for the transcriber and the first engine, installed from the app. Whisper is 1.5 GB of that, and is not downloaded again when its model is on the Mac already.</dd></div>
       <div><dt>A microphone</dt><dd>And something you dictate with. The app records beside it and never opens the microphone by itself.</dd></div>
     </dl>
+  </section>
+
+  <section>
+    <h2>Other apps by the same developer</h2>
+    <div class="apps">
+      <a href="https://eugene-tea.github.io/stage-manager/">
+        <picture>
+          <source srcset="assets/stage-manager-dark.png" media="(prefers-color-scheme: dark)">
+          <img src="assets/stage-manager.png" width="64" height="64" alt="">
+        </picture>
+        Stage Manager
+      </a>
+      <a href="https://apps.apple.com/app/id6824689539">
+        <img src="assets/deep-house.png" width="64" height="64" alt="">
+        Deep House Audio
+      </a>
+    </div>
   </section>
 </main>
 

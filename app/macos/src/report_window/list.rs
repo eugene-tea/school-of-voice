@@ -218,7 +218,7 @@ pub(super) fn line(row: NSInteger) -> Option<Line> {
                 let practised = state.standing.as_ref().and_then(|standing| standing.word(&focus.word)).is_some_and(|word| {
                     word.days.iter().any(|day| day.tries > 0 && day.date >= since && day.date <= report.date)
                 });
-                Some(report_model::word_speech(focus, practised))
+                Some(report_model::word_speech(focus, practised, &super::week_name(state)))
             }),
             _ => None,
         };
