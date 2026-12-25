@@ -21,7 +21,10 @@
 - **Fully local.** Audio, transcripts and sentences never leave the Mac. The network is for
   downloading engines and models (and uv, which installs them), on request, and for
   nothing else: for every run but the install the engine process is told to stay offline,
-  and refuses a model that is not on the disk. (That is the engines' own offline switch, not a block by the system.) The one
+  and refuses a model that is not on the disk. (That is the engines' own offline switch, not a block by the system.)
+  ONNX Runtime, which runs the pronunciation model, would report its use to Microsoft
+  from each process that loads it; the script sets `ORT_DISABLE_TELEMETRY` before anything
+  is imported, and a test holds that it does for every lock that has the library. The one
   thing that can leave is the history's copy, a file of words and numbers that the app
   writes into the person's iCloud Drive once they turn that on; the app makes no
   connection for it. The one connection no click of the moment asked for is the check for
