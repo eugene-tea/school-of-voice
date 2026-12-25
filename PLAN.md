@@ -210,12 +210,14 @@ the first four real clips. None of it has been heard by a person yet.
       tool and the system draw them. Not checked: the clear and the tinted icons, the icon
       at the Dock's and the Finder's small sizes, and the `.icns` on a macOS before 26.
 
-- [ ] **The engines' update, after a real update of the app.** Seen 2026-12-25: a copy of
-      this build started on a folder with the engines of 0.1.1 brought Pronunciada 1.6.0
-      in by itself in a quarter of a minute, and the setup page and Settings said what
-      came. Not seen: the same after **Install and Relaunch** (0.1.1 to 0.2.0 will be the
-      first), the foot of the sidebar while it goes on, an update with no network, the
-      night's run bringing it in, and an update of the second engine.
+- [ ] **The engines' update, after a real update of the app.** Seen 2026-12-25 with a
+      test build of 0.1.1 (`update-test`), a local disk image of 0.2.0 and a scratch
+      folder holding 0.1.1's engines: one click on **Install and Relaunch**, the copy
+      replaced itself, the window came back as 0.2.0 and Pronunciada 1.6.0 was in a
+      quarter of a minute later, with nothing more asked. Not seen: the same between two
+      notarized releases (0.1.1 to 0.2.0 will be the first), the foot of the sidebar
+      while it goes on, an update with no network, the night's run bringing it in, and
+      an update of the second engine.
 - [ ] **A week scored by two versions of an engine.** After an engine's update the kept
       days hold the earlier version's numbers and new nights the later one's. From 1.3.0
       to 1.6.0 that is about a point of rating and two words in a hundred fewer called
@@ -296,16 +298,29 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] The bars of the Practice page's chart are a minute each. Whether a bar for each
       stretch, some ten seconds, reads better while speaking is to be judged in use: a
       session of 80 s showed one bar until its last stretch.
-- [ ] A text to read, pasted into the Practice page: the engine is given what was meant
-      and not what the transcriber heard, so a word said as another word shows as weak.
-      The engine can follow such a reading while it goes on (`Scorer.live(text)`, from
-      1.4.0, which its authors call experimental): a word is marked as said well about
-      0.4 s after it ends, a mistake is told only when the sentence is over, and nothing
-      is marked while the reader has left the text. Tried on this Mac with the Mac's
-      voice on 2026-12-25: 28 of 31 words marked a quarter of a second after they ended,
-      for 0.12 s of computing per second of speech; a reading of another sentence had
-      none marked. It needs the text, so it is no help with free speech, and it needs
-      the samples as they come where the script is handed a finished file today.
+- [ ] **Practice in two ways: speaking freely, as now, and reading a text the page gives.**
+      Decided 2026-12-25. Today a person has to find something to read, and hears how it
+      went a few seconds after each pause. In the second way the text is on the page, and
+      the engine follows the reading while it goes on (`Scorer.live(text)`, from 1.4.0,
+      which its authors call experimental): a word is marked as said well about 0.4 s
+      after it ends, the words that did not pass are underlined when the sentence is over,
+      and nothing is marked while the reader has left the text. The engine is given what
+      was meant and not what the transcriber heard, so a word said as another word shows
+      as weak, and the transcriber is not needed. The rating set large, the chart and the
+      log stay the page's own, and what is read counts for nothing in the speech, as now.
+      Tried on this Mac with the Mac's voice on 2026-12-25: 28 of 31 words marked a
+      quarter of a second after they ended, for 0.12 s of computing per second of speech;
+      a reading of another sentence had none marked.
+      - Where the text comes from, in the order to build: the person's own sentences of
+        the week that had a weak word (theirs, in their language, about what they speak
+        of, and already kept); a text they paste; and a few passages that come with the
+        app for someone with nothing scored yet, in each language, from a source whose
+        licence allows it.
+      - What it needs: the samples handed to the engine process as they come, where the
+        script is handed a finished file today, with its answers coming back several
+        times a second; a reading cut into sentences (the engine takes two minutes of
+        sound at most); how a word that is said well looks without colour alone; and
+        what the page does when the reader stops, repeats or skips.
 - [ ] The same feedback while speaking elsewhere: something in the menu bar that follows
       the last words said in a dictation or a meeting. The machinery is the Practice
       page's (a stretch is scored in a fifth of its length once the engines are loaded,
@@ -329,11 +344,11 @@ the first four real clips. None of it has been heard by a person yet.
       and **Install** on a Mac with nothing on it.
 - [ ] `master` as the repository's default branch, with pull requests opened against it
       moved to `dev`, and contributing and security notes: the maintainer's call.
-- [ ] **The update, end to end.** Its rules are tested, and the crate's swap with made-up
-      disks; no copy of the app has yet replaced itself. To be run once with a build of
-      `--features update-test`, a local disk image of a higher version and a scratch data
-      folder (the check, the download's stand-in, the proof, the swap, the window back),
-      and again for real between the first two notarized releases.
+- [ ] **The update, end to end, between two notarized releases.** Run once with a build
+      of `--features update-test`, a local disk image of a higher version and a scratch
+      data folder (2026-12-25: the check, the download's stand-in, the proof, the swap
+      and the window back all went). Still to be seen for real: 0.1.1 taking 0.2.0 from
+      GitHub.
 - [ ] Stage Manager on the crate too, as a change of its own with its own update test.
 - [ ] The Homebrew cask, in the tap.
 - [ ] A background for the DMG's window that says what the app will ask for.

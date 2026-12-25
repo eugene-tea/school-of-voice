@@ -4,6 +4,8 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-25
+
 - **Practice: a page to speak into.** A third place in the sidebar, under Bookmarks. Press
   its microphone and read aloud, or just talk: what you say is written down and scored
   while you go on, each stretch a moment after the pause that ends it, with the words that
@@ -30,7 +32,8 @@ What changed, for someone who uses the app. Newest first.
   first install.
 - Italian and Portuguese: a practice try is clean from 80 (it was 75), and the line of a
   fluent voice in Portuguese is at 85 (it was 80), as the newer engine rates them.
-- The info page names the developer's other apps at its foot.
+- The info page shows the Practice page, and names the developer's other apps at its
+  foot.
 - A sentence on a word's page says the day it was said on as well as the time. The
   sentences are of the whole week, and a time alone read as today's.
 - The day a word was last practised on is written with its year when that is not this

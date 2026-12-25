@@ -259,7 +259,8 @@ score all of it with `nightly`. What the windows then show is what the engines m
 that speech, but for three things it writes by hand, as the app would have written them:
 days of practice and bookmarks for a few words, and a last weekend rated lower than it
 was scored (a voice made by a program is rated the same every day, and a chart of that
-shows nothing). It leaves some clips of today waiting. It needs the engines installed,
+shows nothing). It has a short text read into the Practice page twice, yesterday and a
+quarter of an hour ago, and leaves some clips of today waiting. It needs the engines installed,
 takes some minutes, and empties only a folder it made itself.
 
 The recordings in that folder are of a system voice. Apple's licence for macOS (2F) lets
@@ -283,7 +284,8 @@ make sign
 export SCHOOL_OF_VOICE_HOME="$PWD/target/demo-home"
 export SCHOOL_OF_VOICE_ENGINES="$HOME/Library/Application Support/School of Voice/engines"
 scripts/picture.sh docs/assets/summary.png window 0 --light --height 976
-scripts/picture.sh docs/assets/word.png window 14 --light --height 760
+scripts/picture.sh docs/assets/word.png window 16 --light --height 760
+scripts/picture.sh docs/assets/practice.png window 2 --light --height 976
 ```
 
 The terminal it is run from needs the permission to record the screen. The pictures of
