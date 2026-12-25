@@ -6,7 +6,8 @@
 #   scripts/master-commit.sh release X.Y.Z "X.Y.Z: what a user notices, in a few words"
 #       master's next commit gets dev's files as they are; the message body is CHANGELOG.md's
 #       section for X.Y.Z. Run it at step 7 of docs/RELEASING.md, then tag that commit. The
-#       first release makes the branch: a commit with no parent.
+#       first release makes the branch: a commit with no parent. For a patch, RELEASE_BRANCH
+#       names the branch whose files it is, in place of dev (docs/RELEASING.md, "A patch").
 #
 #   scripts/master-commit.sh repo "Repository: what changed" PATH...
 #       master keeps its release files and takes only the given files or folders from dev,
@@ -46,15 +47,18 @@ case "$kind" in
   release)
     version=${2:?version, e.g. 0.0.1}
     subject=${3:?subject line}
+    from=${RELEASE_BRANCH:-dev}
+    dev=refs/heads/$from
+    git rev-parse --verify --quiet "$dev" >/dev/null || fail "there is no branch $from in this clone"
     cargo=$(git show "$dev:Cargo.toml")
     built=$(sed -n 's/^version = "\(.*\)"$/\1/p' <<<"$cargo" | sed -n 1p)
-    [ "$built" = "$version" ] || fail "Cargo.toml on dev has version ${built:-none}, not $version"
+    [ "$built" = "$version" ] || fail "Cargo.toml on $from has version ${built:-none}, not $version"
     if git rev-parse --verify --quiet "refs/tags/v$version" >/dev/null; then
       fail "v$version is tagged already: a release is one commit"
     fi
     body=$(awk -v v="$version" '$0 ~ "^## "v"( |$)" {on=1; next} on && /^## / {exit} on' \
       <(git show "$dev:CHANGELOG.md") | sed -e '/./,$!d')
-    [ -n "$body" ] || fail "CHANGELOG.md on dev has no section for $version"
+    [ -n "$body" ] || fail "CHANGELOG.md on $from has no section for $version"
     tree=$(git rev-parse "$dev^{tree}")
     message=$(printf '%s\n\n%s\n' "$subject" "$body")
     ;;
@@ -106,5 +110,5 @@ else
 fi
 git log -1 --format='%h %s' "$master"
 if [ "$kind" = release ]; then
-  echo "dev's files as of $(git rev-parse --short=9 "$dev"): the commit the DMG was built from, as its About panel says"
+  echo "$from's files as of $(git rev-parse --short=9 "$dev"): the commit the DMG was built from, as its About panel says"
 fi

@@ -9,6 +9,9 @@
 #                   certificate. What a real release refuses, a dry run warns of. Its DMG holds
 #                   an unsigned app and is named School-of-Voice-DRY-RUN.dmg: never publish it.
 #
+#   RELEASE_BRANCH  for a patch: the branch cut from the release it fixes (docs/RELEASING.md,
+#                   "A patch"). Unset, the release is of dev.
+#
 # The release builds exactly the committed tree, at the tip of dev: it refuses uncommitted or
 # untracked files, another commit than dev's last, a version that is tagged already or has
 # no section in CHANGELOG.md. It builds with --locked (Cargo.lock as committed) and the
@@ -63,8 +66,9 @@ if [ -n "$DIRTY" ]; then
 fi
 # scripts/master-commit.sh gives master dev's files, and the tag names them: they have to be
 # the files this DMG is built from.
-if [ "$(git rev-parse HEAD)" != "$(git rev-parse --verify --quiet refs/heads/dev || true)" ]; then
-  refuse "this is not the last commit of dev: master's commit and the tag would be of other files than the DMG"
+BRANCH="${RELEASE_BRANCH:-dev}"
+if [ "$(git rev-parse HEAD)" != "$(git rev-parse --verify --quiet "refs/heads/$BRANCH" || true)" ]; then
+  refuse "this is not the last commit of $BRANCH: master's commit and the tag would be of other files than the DMG"
 fi
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | sed -n 1p)"
 [ -n "$VERSION" ] || fail "Cargo.toml has no version"
@@ -157,4 +161,4 @@ DONE=1
 
 echo
 echo "Done: $DMG (School of Voice $VERSION, sha256 $SHA)"
-echo "Built from $(git rev-parse --short=9 HEAD), the last commit of dev: master's commit and the tag are of these files (docs/RELEASING.md, step 7)."
+echo "Built from $(git rev-parse --short=9 HEAD), the last commit of $BRANCH: master's commit and the tag are of these files (docs/RELEASING.md, step 7)."
