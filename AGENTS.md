@@ -28,7 +28,9 @@ Notes for anyone changing this code, people and coding agents alike.
   (`.github`). Nothing reaches `master`, a tag or a release except on the maintainer's
   word, after they have read the release notes.
 - Versions: a change users can notice bumps the minor; a patch is for fixes that change no
-  behaviour.
+  behaviour. A patch that cannot wait for the rest of `dev` is released from a branch
+  `patch-X.Y.Z`, cut from the released commit, with the fix picked from `dev`
+  ([docs/RELEASING.md](docs/RELEASING.md), "A patch").
 
 ## Rules
 
