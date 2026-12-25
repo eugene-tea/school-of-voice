@@ -311,11 +311,22 @@ the first four real clips. None of it has been heard by a person yet.
       Tried on this Mac with the Mac's voice on 2026-12-25: 28 of 31 words marked a
       quarter of a second after they ended, for 0.12 s of computing per second of speech;
       a reading of another sentence had none marked.
-      - Where the text comes from, in the order to build: the person's own sentences of
-        the week that had a weak word (theirs, in their language, about what they speak
-        of, and already kept); a text they paste; and a few passages that come with the
-        app for someone with nothing scored yet, in each language, from a source whose
-        licence allows it.
+      - Where the text comes from (decided 2026-12-25, so that no text is anyone else's):
+        readings that come with the app, written for it and for no other purpose, in a
+        few steps from short sentences to dense ones, in each language the app offers;
+        and a text the person pastes. For the second the page has a prompt to copy: it
+        names the language, the words of the person's week that came out weak and the
+        sounds to work on, and asks any assistant for a text to read; the person pastes
+        what comes back. The app sends nothing: the person carries both ways. Reading
+        from a book of one's own, with no text on the page, stays as it is.
+      - Not chosen: sentences of others' collections (Common Voice is CC0, but
+        unconnected sentences read worse than a passage), Wikipedia (its licence asks for
+        a credit with every text, and fetching it would be a connection), old books
+        (free, and not how anyone speaks now). Left for later: a model on the Mac writing
+        the text, which would take the copying and pasting away.
+      - To be checked when the readings are written: that the engine reads every word of
+        them without a warning, and, for the languages nobody here speaks well, a
+        fluent reader's eye.
       - What it needs: the samples handed to the engine process as they come, where the
         script is handed a finished file today, with its answers coming back several
         times a second; a reading cut into sentences (the engine takes two minutes of
