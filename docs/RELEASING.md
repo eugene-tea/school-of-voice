@@ -141,7 +141,9 @@ own, cut from the commit of `dev` that the release it fixes was built from
 5. Steps 7 and 8, with `RELEASE_BRANCH=patch-X.Y.Z scripts/master-commit.sh release …`:
    `master`'s commit then has the patch branch's files. The branch is pushed beside `dev`.
 6. On `dev` the changelog gets the same section under Unreleased, and the fix's line
-   leaves Unreleased. The version on `dev` stays: its next release is a higher one.
+   leaves Unreleased. The version on `dev` is set to its next release's, if it is not
+   above the patch's already: a build of `dev` that calls itself an older version is
+   offered the patch as an update.
 
 ## Art
 
