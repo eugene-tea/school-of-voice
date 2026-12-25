@@ -178,6 +178,21 @@ def drop_other_whisper_models(name):
         cache.delete_revisions(*others).execute()
 
 
+def drop_other_scorer_models():
+    """Removes the pronunciation model of an earlier version of the engine: a later one may
+    read a file of another name, and the old one is tens of megabytes nothing opens again."""
+    from pronunciada.acoustic import PRECISION_FILES
+
+    kept = PRECISION_FILES[SCORER_PRECISION].removesuffix("onnx")
+    for root, _dirs, files in os.walk(os.environ["PRONUNCIADA_CACHE"]):
+        for name in files:
+            if name.startswith("model.") and not name.startswith(kept):
+                try:
+                    os.remove(os.path.join(root, name))
+                except OSError:
+                    pass
+
+
 def seed_whisper(found):
     """Starts the transcriber's model from a copy another program downloaded.
 
@@ -234,6 +249,7 @@ def prepare(request):
     # The model is the same for every language, so the first one fetches it for all.
     scorer("en")
     drop_other_whisper_models(name)
+    drop_other_scorer_models()
     return {
         "whisper_model": name,
         "whisper_bytes": folder_bytes(WHISPER_DIR),

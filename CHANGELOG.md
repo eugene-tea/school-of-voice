@@ -24,6 +24,15 @@ What changed, for someone who uses the app. Newest first.
   off in their own code as well. The identifier and the library's queue are in
   `~/Library/Application Support/Microsoft/DeveloperTools/.onnxruntime` and can be
   deleted, unless another program of yours uses that library.
+- **The pronunciation engine is Pronunciada 1.6.0** (it was 1.3.0). It has a second
+  network that listens to each word, and on a week of real speech it marked one word in
+  eight as weak where the earlier version marked one in seven: fewer right words are
+  called weak, and a sound said as its near twin is caught as often as before. Ratings
+  come out about a point higher. After the update the app asks once for **Install**: a
+  download of about 0.1 GB, the engine and its model. What was scored before stays as it
+  was scored.
+- Italian and Portuguese: a practice try is clean from 80 (it was 75), and the line of a
+  fluent voice in Portuguese is at 85 (it was 80), as the newer engine rates them.
 - The info page names the developer's other apps at its foot.
 - A sentence on a word's page says the day it was said on as well as the time. The
   sentences are of the whole week, and a time alone read as today's.

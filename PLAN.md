@@ -100,10 +100,13 @@ the first four real clips. None of it has been heard by a person yet.
 ## 2. What the first real data left open
 
 - [ ] **The bar of a clean try** (`Scoring::clean_rating`: for English 0.85 and 0.7) comes from one
-      voice of the Mac saying 59 words: it is where the lowest tenth of them began. No
+      voice of the Mac saying some 60 words: it is where the lowest tenth of them began. No
       person's careful tries have been measured against it. Of 17 right words by that
       voice the first engine refused 2 and the second 5; of 18 near misses the first let
-      3 pass and the second 1. A week of tries will say where the bars belong.
+      3 pass and the second 1. With version 1.6.0 of the first engine, of 14 wrong words
+      by that voice 4 passed as clean ("directly" for "directory", "bet" for "bat", "zis"
+      for "this", "wedder" for "weather"), where 1.3.0 let 2 pass ("wedder", and "ship"
+      for "sheep"). A week of tries will say where the bars belong.
 - [ ] **Neither engine measures an accent word by word.** Both learned from raters of
       learners, who accept an accent they can follow. The first engine gives a whole
       recording a probability that the speaker sounds native (0.07 to 0.38 on the first
@@ -207,6 +210,19 @@ the first four real clips. None of it has been heard by a person yet.
       tool and the system draw them. Not checked: the clear and the tinted icons, the icon
       at the Dock's and the Finder's small sizes, and the `.icns` on a macOS before 26.
 
+- [ ] **An update of the engines says it is one.** A build with another lock file takes
+      the engines on the disk as not installed: the window opens at launch and says the
+      engines are not installed, with the sizes of a first install, where **Install**
+      brings some 0.1 GB (seen on a copy of an installed folder: 17 s). It should say
+      that this version comes with a newer engine, and how little it downloads. Until the
+      person presses it, nothing is scored. To be done before the release that carries
+      Pronunciada 1.6.0.
+- [ ] **A week scored by two versions of an engine.** After an engine's update the kept
+      days hold the earlier version's numbers and new nights the later one's. From 1.3.0
+      to 1.6.0 that is about a point of rating and two words in a hundred fewer called
+      weak, on 6,631 words of real speech scored by both. Scoring the kept clips again
+      took a minute and a half for a week; whether an update should do that, and what
+      then becomes of the days and the history already written, is undecided.
 - [ ] **The engine process could be kept off the network by the system.** Its offline
       switches are the libraries' own, and one library reported its use to Microsoft
       until it was told not to (found 2026-12-25). Scoring ran unchanged inside a sandbox
@@ -283,6 +299,14 @@ the first four real clips. None of it has been heard by a person yet.
       session of 80 s showed one bar until its last stretch.
 - [ ] A text to read, pasted into the Practice page: the engine is given what was meant
       and not what the transcriber heard, so a word said as another word shows as weak.
+      The engine can follow such a reading while it goes on (`Scorer.live(text)`, from
+      1.4.0, which its authors call experimental): a word is marked as said well about
+      0.4 s after it ends, a mistake is told only when the sentence is over, and nothing
+      is marked while the reader has left the text. Tried on this Mac with the Mac's
+      voice on 2026-12-25: 28 of 31 words marked a quarter of a second after they ended,
+      for 0.12 s of computing per second of speech; a reading of another sentence had
+      none marked. It needs the text, so it is no help with free speech, and it needs
+      the samples as they come where the script is handed a finished file today.
 - [ ] The same feedback while speaking elsewhere: something in the menu bar that follows
       the last words said in a dictation or a meeting. The machinery is the Practice
       page's (a stretch is scored in a fifth of its length once the engines are loaded,

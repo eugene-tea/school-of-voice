@@ -138,7 +138,8 @@ device, in a folder of their own and muted:
   `SCHOOL_OF_VOICE_HOME=<folder> SCHOOL_OF_VOICE_ENGINES=<the real engines folder>
   SCHOOL_OF_VOICE_MUTE=1 school-of-voice practice think`, and `say -a "BlackHole 2ch" think`
   two and a half seconds later. "think" is clean; "sink" is only close, and the th is named.
-  "directory" is clean; "tirectory", "directly" and "dilectoly" are not.
+  "directory" is clean; "tirectory" and "dilectoly" are not. "directly" passes for
+  "directory": most of its sounds are the word's.
 - **A word from a file,** with no microphone and no loopback: `say -o sink.wav
   --data-format=LEI16@16000 sink`, then `school-of-voice score sink.wav think pronunciada`
   and the same with `openpronounce`. The first says close and names the th; the second
@@ -189,6 +190,29 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
   French, Italian, Russian and Korean voices was taken for those languages and dropped. A
   person's accent is far milder than that, but how strong an accent can be before a clip
   is taken for the speaker's first language has not been measured.
+
+And on 12-25, pinning version 1.6.0 of the first engine in place of 1.3.0, both run on the
+same recordings:
+
+- **The scale moved up a little, and less for speech than for single words.** The Mac's
+  voices, 58 English words and 43 of each other language: the middle rating went from 0.92
+  to 0.94 in English and from 0.84–0.89 to 0.87–0.90 in the others, the lowest tenth from
+  0.87 to 0.89 and from 0.80–0.81 to 0.82–0.84. Portuguese and Italian gained most, and
+  no longer need a line of their own. A week of real speech, 6,631 words scored by both:
+  ratings a point higher, 12.5 % of the words weak against 14.7 %.
+- **Fewer right words fail.** Of the single words by a native voice, Spanish went from 14
+  called weak to 9, Italian from 8 to 1, Portuguese from 17 to 7, Russian from 7 to 4;
+  German went from 3 to 5. A single word by a compact voice is still the hard case.
+- **A made-up mistake by a voice of the Mac is a poor test.** Of 18 planted ones ("zis"
+  for "this", "vindow" for "window") the newer version called 9 weak and the older 13,
+  which looked like a loss. On the real speech the second question found a consonant said
+  as its twin as often as before (th, w, v, r and l: 223 times by the older version, 227
+  by the newer). A voice told to say "zis" does not say what a learner says.
+- **A library can report home.** ONNX Runtime 1.32.0 queued a report of the Mac for
+  Microsoft at every start of the script (`~/Library/Application Support/Microsoft/
+  DeveloperTools/.onnxruntime`, written at the minute the night's run ended). Found by
+  reading the engine's changelog, not by looking: a check of what the engine process
+  writes outside the data folder, run in a scratch home, would have shown it.
 
 ## Made-up speech, for pictures and demonstrations
 
