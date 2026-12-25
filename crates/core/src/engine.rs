@@ -636,6 +636,20 @@ mod tests {
     }
 
     #[test]
+    fn the_runtime_of_the_models_is_told_not_to_report_its_use() {
+        // ONNX Runtime's official builds send Microsoft a report of each process that loads
+        // them (the machine's model, its system, an identifier kept on the disk) unless
+        // this is set before they load. The engine sets it too, from 1.5.0; the script does
+        // not lean on that.
+        let told = r#"os.environ["ORT_DISABLE_TELEMETRY"] = "1""#;
+        let set = MAIN.sidecar.find(told).expect("the script sets it");
+        assert!(set < MAIN.sidecar.find("def ").unwrap(), "before anything is imported that could load the runtime");
+        for project in [MAIN, OPENPRONOUNCE] {
+            assert!(!project.lock.contains("name = \"onnxruntime\"") || project.sidecar.contains(told));
+        }
+    }
+
+    #[test]
     fn each_engine_has_a_name_of_its_own_to_keep_scores_under() {
         for kind in ScorerKind::ALL {
             assert_eq!(ScorerKind::from_id(kind.id()), Some(kind));

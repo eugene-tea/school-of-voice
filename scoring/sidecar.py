@@ -47,6 +47,10 @@ os.environ["HF_HOME"] = os.path.join(MODELS, "huggingface")
 for elsewhere in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "HF_XET_CACHE"):
     os.environ.pop(elsewhere, None)
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+# ONNX Runtime, which runs the pronunciation model, reports its use to Microsoft from its
+# official builds unless this is set before it loads: the Mac's model and system, and an
+# identifier it keeps for the machine.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 if not ONLINE:
     os.environ["HF_HUB_OFFLINE"] = "1"
 

@@ -207,6 +207,12 @@ the first four real clips. None of it has been heard by a person yet.
       tool and the system draw them. Not checked: the clear and the tinted icons, the icon
       at the Dock's and the Finder's small sizes, and the `.icns` on a macOS before 26.
 
+- [ ] **The engine process could be kept off the network by the system.** Its offline
+      switches are the libraries' own, and one library reported its use to Microsoft
+      until it was told not to (found 2026-12-25). Scoring ran unchanged inside a sandbox
+      profile that denies the network (`sandbox-exec`, which Apple calls deprecated).
+      The install would stay outside it.
+
 ## 5. The report and practice
 
 - [ ] **The apps a person is recorded in, shown and chosen.** The core has it: a role for
