@@ -4,6 +4,16 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+## 0.1.1 — 2026-12-25
+
+- **Nothing about the Mac is reported to Microsoft any more.** The library that runs the
+  pronunciation model (ONNX Runtime) sent Microsoft a usage report each time the scoring
+  started, at night and in practice: the Mac's model, its macOS version, its processor
+  and an identifier the library keeps for the machine. Nothing that was said, written or
+  scored was in it. The library is now told not to. The identifier and the library's
+  queue are in `~/Library/Application Support/Microsoft/DeveloperTools/.onnxruntime` and
+  can be deleted, unless another program of yours uses that library.
+
 ## 0.1.0 — 2026-12-16
 
 - **Install needs nothing on the Mac beforehand.** The engines' install asked for uv to be

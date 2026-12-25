@@ -125,6 +125,24 @@ from the moment it is published.
 The tag, the release, `master` and the Pages deploy are public: each one only on the
 maintainer's word.
 
+## A patch
+
+A fix that cannot wait for the rest of what `dev` holds is released from a branch of its
+own, cut from the commit of `dev` that the release it fixes was built from
+(`master-commit.sh` named it, and so does that release's About panel):
+
+1. The fix is made on `dev` first, like any change, with its line in the changelog.
+2. `git worktree add <folder> -b patch-X.Y.Z <that commit>` (a folder of its own leaves
+   `dev`'s checkout and its build as they are), and in it `git cherry-pick` the fix.
+3. Steps 1 to 3 of a release on that branch: the version, the changelog section with the
+   fix's line, `make check`, one commit.
+4. `RELEASE_BRANCH=patch-X.Y.Z make release` there. Without the variable the release
+   refuses a commit that is not `dev`'s last.
+5. Steps 7 and 8, with `RELEASE_BRANCH=patch-X.Y.Z scripts/master-commit.sh release …`:
+   `master`'s commit then has the patch branch's files. The branch is pushed beside `dev`.
+6. On `dev` the changelog gets the same section under Unreleased, and the fix's line
+   leaves Unreleased. The version on `dev` stays: its next release is a higher one.
+
 ## Art
 
 - `make icon` makes the app icon of its drawing (`app/macos/src/icon.rs`), twice:
