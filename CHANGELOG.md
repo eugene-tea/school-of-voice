@@ -16,14 +16,6 @@ What changed, for someone who uses the app. Newest first.
   What you say there is kept with them (a search finds it, as said in School of Voice),
   and counts for nothing in your speech: not in the Summary, the words to work on, the
   charts or the history.
-- **Nothing about the Mac is reported to Microsoft any more.** The library that runs the
-  pronunciation model (ONNX Runtime) sent Microsoft a usage report each time the scoring
-  started, at night and in practice: the Mac's model, its macOS version, its processor
-  and an identifier the library keeps for the machine. Nothing that was said, written or
-  scored was in it. The library is now told not to, and the engine's authors switched it
-  off in their own code as well. The identifier and the library's queue are in
-  `~/Library/Application Support/Microsoft/DeveloperTools/.onnxruntime` and can be
-  deleted, unless another program of yours uses that library.
 - **The pronunciation engine is Pronunciada 1.6.0** (it was 1.3.0). It has a second
   network that listens to each word, and on a week of real speech it marked one word in
   eight as weak where the earlier version marked one in seven: fewer right words are
@@ -44,6 +36,16 @@ What changed, for someone who uses the app. Newest first.
   After days without speech it names the week's last day: "in the week to Dec 9".
 - A word's sentences are listed the newest first. Where the times it came out right are
   listed too, they come after the weak ones.
+
+## 0.1.1 — 2026-12-25
+
+- **Nothing about the Mac is reported to Microsoft any more.** The library that runs the
+  pronunciation model (ONNX Runtime) sent Microsoft a usage report each time the scoring
+  started, at night and in practice: the Mac's model, its macOS version, its processor
+  and an identifier the library keeps for the machine. Nothing that was said, written or
+  scored was in it. The library is now told not to. The identifier and the library's
+  queue are in `~/Library/Application Support/Microsoft/DeveloperTools/.onnxruntime` and
+  can be deleted, unless another program of yours uses that library.
 
 ## 0.1.0 — 2026-12-16
 
