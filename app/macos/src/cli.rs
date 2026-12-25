@@ -488,7 +488,14 @@ fn engines(args: &[String]) -> Outcome {
                     println!("Installed in {}", paths.root().display());
                     describe(&installed);
                 }
-                None => println!("Not installed. `school-of-voice engines install` puts them in {}", paths.root().display()),
+                None => match crate::engines::update(ScorerKind::Pronunciada) {
+                    Some(update) => println!(
+                        "An earlier version's engines are in {}. {} `school-of-voice engines install` brings it, and the app does by itself when it starts.",
+                        paths.root().display(),
+                        crate::engines::update_note(Some(&update))
+                    ),
+                    None => println!("Not installed. `school-of-voice engines install` puts them in {}", paths.root().display()),
+                },
             }
             match second.installed_scorer() {
                 Some(installed) => {
@@ -910,7 +917,8 @@ fn settings_pane(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWi
     let missing = crate::engines::missing(&settings);
     let apps = crate::apps::listed(&settings.rules, &settings.met_apps);
     let whisper_found = crate::engines::found_whisper(&settings).is_some();
-    let outside = Outside { missing, drive: crate::history_copy::drive(), apps, whisper_found, ..Outside::default() };
+    let update = crate::engines::update_of(missing);
+    let outside = Outside { missing, drive: crate::history_copy::drive(), apps, whisper_found, update, ..Outside::default() };
     let values = SettingsValues::new(&settings, true, microphones, sound_output().as_ref(), outside);
     Ok(prepared(mtm, values, pane))
 }

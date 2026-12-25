@@ -705,6 +705,8 @@ pub struct Ready<'a> {
     /// Whether a copy of the transcriber's model is on this Mac already: an install starts
     /// from it, and has that much less to download.
     pub whisper_found: bool,
+    /// What the update changes, when what is missing is one ([`Missing::Update`]).
+    pub update: Option<&'a sov_core::engine::Update>,
     pub work: &'a Work,
     /// Whether macOS opens the app at login.
     pub login: &'a Login,
@@ -1691,6 +1693,14 @@ pub fn opens_at_launch(microphone: MicAccess, missing: Option<Missing>, scored: 
     !scored && (microphone != MicAccess::Allowed || missing.is_some())
 }
 
+/// Whether the app brings its engines up to date as it starts: when what is on the disk is
+/// what an earlier version of the app installed. A first install is never begun by itself
+/// (it is gigabytes, and the person has not been told of it yet), and neither is an engine
+/// that was chosen in Settings and not installed.
+pub fn updates_engines_at_launch(missing: Option<Missing>) -> bool {
+    matches!(missing, Some(Missing::Update(_)))
+}
+
 /// The day's page before anything is scored in the language practised. Someone who chose
 /// another language a moment ago is told that what they had is kept. Someone with no report
 /// yet gets what has to be in place for one, each with whether it is and the control that
@@ -1758,6 +1768,9 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
     };
     let first = ScorerKind::Pronunciada.name();
     let engines = match (ready.work, ready.missing) {
+        (Work::Installing(step), Some(Missing::Update(_))) => {
+            scorer(false, &crate::engines::capital(&crate::engines::update_name(ready.update)), format!("Updating: {step}…"), None, true)
+        }
         (Work::Installing(step), missing) => {
             let name = if let Some(Missing::Scorer(kind)) = missing { kind.name() } else { first };
             scorer(false, name, format!("Installing: {step}…"), None, true)
@@ -1775,6 +1788,15 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
         (_, Some(Missing::Scorer(kind))) => {
             scorer(false, kind.name(), "Chosen in Settings and not installed. A download of 2.3 GB.".into(), Some("Install"), false)
         }
+        // It starts by itself when this version of the app first runs: the button is for
+        // an update that did not go in then.
+        (_, Some(Missing::Update(_))) => scorer(
+            false,
+            &crate::engines::capital(&crate::engines::update_name(ready.update)),
+            crate::engines::update_note(ready.update),
+            Some("Update"),
+            false,
+        ),
     };
     // The app records only while it runs, and nothing on the day says that it is not running.
     let login = {
@@ -2414,8 +2436,10 @@ pub fn footer(
         1 => "1 clip to score".to_owned(),
         n => format!("{n} clips to score"),
     };
-    let install = || Some(("Install".to_owned(), FootAction::Install));
+    let update = matches!(missing, Some(Missing::Update(_)));
+    let install = || Some((if update { "Update" } else { "Install" }.to_owned(), FootAction::Install));
     match work {
+        Work::Installing(step) if update => (format!("Updating the engines: {step}…"), None),
         Work::Installing(step) => (format!("Installing: {step}…"), None),
         Work::Scoring(None) => ("Starting the engines…".into(), None),
         Work::Scoring(Some(progress)) => {
@@ -2431,6 +2455,9 @@ pub fn footer(
                 // since nothing new is scored until then. The sizes are in Settings.
                 match missing {
                     Some(Missing::Scorer(kind)) => format!("{} is not installed, so nothing new is scored.", kind.name()),
+                    // After an update that did not go in by itself (no network when this
+                    // version of the app first ran).
+                    Some(Missing::Update(_)) => "The engines’ update is not in yet, so nothing new is scored.".into(),
                     _ => "The engines are not installed, so nothing new is scored.".into(),
                 },
                 install(),
@@ -2464,6 +2491,13 @@ mod tests {
     #[test]
     fn the_window_opens_by_itself_only_while_the_setup_is_not_done() {
         // The first start: macOS has not asked about the microphone and nothing is installed.
+        // Engines of an earlier version are brought up to date as the app starts; a first
+        // install, and an engine chosen and not installed, wait for the person.
+        assert!(updates_engines_at_launch(Some(Missing::Update(ScorerKind::Pronunciada))));
+        assert!(updates_engines_at_launch(Some(Missing::Update(ScorerKind::OpenPronounce))));
+        assert!(!updates_engines_at_launch(Some(Missing::Engines)));
+        assert!(!updates_engines_at_launch(Some(Missing::Scorer(ScorerKind::OpenPronounce))));
+        assert!(!updates_engines_at_launch(None));
         assert!(opens_at_launch(MicAccess::NotAsked, Some(Missing::Engines), false));
         // One of the two is enough to leave the app unable to work.
         assert!(opens_at_launch(MicAccess::Denied, None, false));
@@ -2850,6 +2884,7 @@ mod tests {
             scorer: ScorerKind::Pronunciada,
             missing: Some(Missing::Engines),
             whisper_found: false,
+            update: None,
             work: &idle,
             login: &off,
             clips: 0,
@@ -2889,6 +2924,21 @@ mod tests {
         let second = nothing_scored_page(&second).setup.unwrap();
         assert_eq!((second.steps[2].done, second.steps[3].title.as_str(), second.steps[3].button.as_deref()), (Some(true), "OpenPronounce", Some("Install")));
         assert_eq!(setup.closing, "Scored each night at 02:00. Come back in the morning.");
+
+        // Engines an earlier version of the app installed: Whisper is there, and the engine's
+        // line says what comes and how large it is.
+        let update = sov_core::engine::Update {
+            changes: vec![sov_core::engine::Change { package: "pronunciada".into(), from: Some("1.3.0".into()), to: "1.6.0".into() }],
+            bytes: 124_000_000,
+        };
+        let outdated = Ready { missing: Some(Missing::Update(ScorerKind::Pronunciada)), update: Some(&update), ..new };
+        let older = nothing_scored_page(&outdated).setup.unwrap();
+        assert_eq!((older.steps[2].done, older.steps[2].detail.as_str()), (Some(true), "Installed. It writes down what you said."));
+        assert_eq!((older.steps[3].done, older.steps[3].title.as_str(), older.steps[3].button.as_deref()), (Some(false), "Pronunciada", Some("Update")));
+        assert!(older.steps[3].detail.contains("Pronunciada 1.6.0 (yours is 1.3.0)") && older.steps[3].detail.contains("120 MB"), "{}", older.steps[3].detail);
+        let updating = Work::Installing("the models".into());
+        let going = nothing_scored_page(&Ready { work: &updating, ..outdated }).setup.unwrap();
+        assert_eq!((going.steps[3].busy, going.steps[3].button.as_deref(), going.steps[3].detail.as_str()), (true, None, "Updating: the models…"));
 
         // Refused access is put right in System Settings; an install going on has no button.
         let installing = Work::Installing("the models".into());
@@ -3711,6 +3761,15 @@ mod tests {
         assert_eq!(footer(&idle, None, (3, false), Some("It stopped.")), ("It stopped.".into(), button("Score Now", Score)));
         assert_eq!(footer(&idle, None, (0, false), Some("It stopped.")), ("It stopped.".into(), None));
         assert_eq!(footer(&idle, Some(Missing::Engines), (3, false), Some("No uv.")), ("No uv.".into(), button("Install", Install)));
+        // An update of the engines goes in by itself; the foot says so while it does, and
+        // has the button when it did not.
+        let outdated = Some(Missing::Update(ScorerKind::Pronunciada));
+        assert_eq!(footer(&Work::Installing("the models".into()), outdated, (12, false), None), ("Updating the engines: the models…".into(), None));
+        assert_eq!(
+            footer(&idle, outdated, (12, false), None),
+            ("The engines’ update is not in yet, so nothing new is scored.".into(), button("Update", Install))
+        );
+        assert_eq!(footer(&idle, outdated, (0, false), Some("No network.")), ("No network.".into(), button("Update", Install)));
 
         // While something goes on the line says what, and there is nothing to press.
         assert_eq!(

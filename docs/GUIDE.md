@@ -23,7 +23,12 @@ Settings turns it off. A newer version is offered in a sheet on that window, wit
 and Relaunch**, **Later** and **Skip This Version**: the first downloads it from GitHub, checks that it is signed by the same
 developer and notarized by Apple, and puts it in place of the old one, which is put back if
 anything fails. Nothing is installed without that click, and a version that is ready
-while you are being recorded waits for the recording to end. Every version is also on the
+while you are being recorded waits for the recording to end. A version may come with a
+newer scoring engine. The same click covers it: when the new version starts it brings the
+engine up to date by itself, a download of some hundred megabytes that the foot of the
+window names while it goes on. Whisper's model is not downloaded again. If the Mac is
+offline then, the night's run tries once more, and **Update** at the foot of the window
+and in Settings does it at any time; until it is in, recordings wait to be scored. Every version is also on the
 [releases page](https://github.com/eugene-tea/school-of-voice/releases).
 
 ## The report
@@ -272,7 +277,8 @@ verdict and shows in the rating.
 - **No recording leaves the Mac.** The app itself goes online for two things: downloading
   the engines and their models, once each, when you ask; and asking GitHub whether a newer
   version is out, which carries nothing of you or the Mac and is turned off in Settings
-  (a newer version is downloaded only on your click). The nightly run and practice start
+  (a newer version is downloaded only on your click, with the newer engine it may come
+  with). The nightly run and practice start
   the engines told to stay offline: a model that is not on the Mac is an error, never a
   download. The data folder is kept out of Time Machine and other backups. The one thing
   that can leave is the history of words, as a file in your own iCloud Drive, and only
@@ -317,7 +323,8 @@ five panes.
 - **Apps:** the apps you are recorded in, each with a switch, and **Add App…**.
 - **Scoring:** the language you practise, the scoring engine, and when the day's speech is
   scored. When the engine chosen is not on the Mac, a row under it says so and has
-  **Install**.
+  **Install**; while an engine is being updated for a new version of the app, the row
+  says what comes and how large it is.
 - **Storage:** under **Recordings**, how long they are kept (a day to a week, or two or
   three weeks) and **Show in Finder**, which opens their folder; under **History**, **Keep
   a history of words**, **Keep a copy in iCloud Drive**, and **Clear…**.

@@ -44,7 +44,7 @@ cargo run -p school-of-voice -- mic
 | `purge` | Removes what is older than the retention, now. |
 | `devices` | The input devices, and where the sound goes: its name, its ID (what the settings keep when a person says it is headphones) and whether it counts as headphones. |
 | `paths` | Where the data and the logs are. |
-| `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. |
+| `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores; where the engines are an earlier version's, what the update brings and how large it is. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. |
 | `nightly` | Transcribes and scores the clips that are waiting, now. `nightly --again` forgets every transcript and score first and does all the clips again: for after the model or an engine changed. |
 | `report [DATE]` | What to work on, for the newest day with scores or `DATE`. |
 | `progress [ENGINE] [LANGUAGE] [--json]` | Where the person stands over the weeks in the language practised or named, from the history: how the speech of the week, the month and the year was said, and each word by its speech (the ones weak most often first) with the days it was practised on. `--json` prints the whole model (`history::Standing`), the same data the Summary page is laid out from. |
@@ -213,6 +213,32 @@ same recordings:
   DeveloperTools/.onnxruntime`, written at the minute the night's run ended). Found by
   reading the engine's changelog, not by looking: a check of what the engine process
   writes outside the data folder, run in a scratch home, would have shown it.
+
+## Updating an engine
+
+A newer version of an engine is pinned only after it has been held against the one in
+use, in this order:
+
+1. **Read what changed upstream** between the two versions: its changelog, and its notes
+   on licences, on settings and on what it downloads. What a library sends or fetches by
+   itself is found there sooner than by looking.
+2. **Score the same recordings with both:** `scripts/engine-compare.py OLD NEW` (the Mac's
+   voices, made-up words; a few minutes). It prints what a fluent voice's single words
+   rate in each language, where their lowest tenth begins, the right words called weak,
+   and what each version wrote outside its models folder. `Scoring::fluent_rating` and
+   `clean_rating` are set from the first two, and their comments say the version and the
+   day they were measured.
+3. **Score real speech with both,** in a copy of a data folder with its history copy turned
+   off: its numbers, never its words, say what a person will see change (the share of
+   words called weak, the ratings, how often a consonant is found said as its twin).
+4. **Pin it:** the version in `scoring/pyproject.toml`, then `uv lock --upgrade-package
+   NAME` in that folder, so that nothing else moves.
+5. **Run the update** as a person's Mac will: a folder with the engines of the last
+   release (`engines install` by that release's build), then this build's `engines`, which
+   says what comes and how large it is, and the app started on that folder, which brings
+   it in by itself.
+6. **Say it:** a line in the changelog with what changes in the numbers, and in the release
+   notes' first lines the engine and the size of its download (docs/RELEASING.md).
 
 ## Made-up speech, for pictures and demonstrations
 

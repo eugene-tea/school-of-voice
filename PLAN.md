@@ -210,13 +210,12 @@ the first four real clips. None of it has been heard by a person yet.
       tool and the system draw them. Not checked: the clear and the tinted icons, the icon
       at the Dock's and the Finder's small sizes, and the `.icns` on a macOS before 26.
 
-- [ ] **An update of the engines says it is one.** A build with another lock file takes
-      the engines on the disk as not installed: the window opens at launch and says the
-      engines are not installed, with the sizes of a first install, where **Install**
-      brings some 0.1 GB (seen on a copy of an installed folder: 17 s). It should say
-      that this version comes with a newer engine, and how little it downloads. Until the
-      person presses it, nothing is scored. To be done before the release that carries
-      Pronunciada 1.6.0.
+- [ ] **The engines' update, after a real update of the app.** Seen 2026-12-25: a copy of
+      this build started on a folder with the engines of 0.1.1 brought Pronunciada 1.6.0
+      in by itself in a quarter of a minute, and the setup page and Settings said what
+      came. Not seen: the same after **Install and Relaunch** (0.1.1 to 0.2.0 will be the
+      first), the foot of the sidebar while it goes on, an update with no network, the
+      night's run bringing it in, and an update of the second engine.
 - [ ] **A week scored by two versions of an engine.** After an engine's update the kept
       days hold the earlier version's numbers and new nights the later one's. From 1.3.0
       to 1.6.0 that is about a point of rating and two words in a hundred fewer called

@@ -994,17 +994,28 @@ fn week_rating(state: &State) -> Option<f64> {
     (words > 0).then(|| sum / f64::from(words))
 }
 
+/// The work the window says is going on: its own, or an install begun elsewhere (the app
+/// brings its engines up to date by itself, and the Settings window installs too).
+fn work_shown(state: &State) -> Work {
+    match (&state.work, engines::going()) {
+        (Work::Idle, Some(step)) => Work::Installing(step),
+        (work, _) => work.clone(),
+    }
+}
+
 /// What has to be in place for a first report, for someone who has none yet.
 fn setup_page(state: &State) -> Page {
     let kept = state.db.as_ref().and_then(|db| history::languages(db).ok()).unwrap_or_default();
+    let missing = engines::missing(&state.settings);
     report_model::nothing_scored_page(&report_model::Ready {
         language: state.settings.language,
         kept: &kept,
         microphone: crate::mic_access::status(),
         scorer: state.settings.scorer,
-        missing: engines::missing(&state.settings),
+        missing,
         whisper_found: engines::found_whisper(&state.settings).is_some(),
-        work: &state.work,
+        update: engines::update_of(missing).as_ref(),
+        work: &work_shown(state),
         login: &crate::login_item::status(),
         clips: state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings)),
         nightly_at: &state.settings.nightly_at,
@@ -1110,7 +1121,7 @@ fn foot(state: &State) -> (String, Option<(String, FootAction)>) {
     }
     let waiting = state.db.as_ref().map_or(0, |db| engines::waiting(db, &state.settings));
     let today = state.db.as_ref().is_some_and(|db| engines::waiting_is_of(db, &state.settings, &local_date(now_ms())));
-    report_model::footer(&state.work, engines::missing(&state.settings), (waiting, today), state.problem.as_deref())
+    report_model::footer(&work_shown(state), engines::missing(&state.settings), (waiting, today), state.problem.as_deref())
 }
 
 /// The longest line the foot's button stands beside: "128 clips to score" does, and a
@@ -1565,6 +1576,8 @@ fn speak(mtm: MainThreadMarker) {
         state.spoken.problem = match engines::missing(&state.settings) {
             Some(engines::Missing::Engines) => Some("The engines are not installed yet.".to_owned()),
             Some(engines::Missing::Scorer(kind)) => Some(format!("{} is not installed.", kind.name())),
+            Some(engines::Missing::Update(_)) if engines::going().is_some() => Some("The engines are being updated. Try again in a minute.".to_owned()),
+            Some(engines::Missing::Update(_)) => Some("The engines’ update is not in yet.".to_owned()),
             None => None,
         };
         if state.spoken.problem.is_some() {

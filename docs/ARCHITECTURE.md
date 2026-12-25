@@ -299,6 +299,24 @@ build a Python environment from the lock there (with a Python of its own, so not
 on the Mac can change it), and downloads the two models there. Deleting the folder removes
 all of it.
 
+**An engine is updated with the app.** A build trusts only an environment built from its own
+lock (`EnginePaths::installed` compares the lock on the disk with the one compiled in), so
+an engine never changes alone: a newer one comes with a version of the app that pins it,
+measured against the one before (`scripts/engine-compare.py`). An environment of another
+lock that an install finished is not "nothing installed" but an update
+(`EnginePaths::update`): the two locks are compared package by package, and what comes out
+is plain data, the packages that change with their versions and the bytes of the files
+this Mac would install, the scorer's model counted in when its engine is among them. The
+app words it (`engines.rs`: `Missing::Update`, `update_note`) on the setup page, at the
+foot of the sidebar and in Settings. It does not wait for a click: the person who put the
+new version in asked for what it comes with, so the app starts the install as it starts
+(`report_model::updates_engines_at_launch`), and the nightly run does the same first when
+it finds the update still not in (no network at the start). The install is the one a
+first install runs, and uv fetches only what differs. Until it is in nothing is scored
+and the recordings wait: an engine of another version is never run under thresholds
+measured for this one. A first install, and an engine chosen in Settings and not
+installed, are never begun without a click.
+
 uv itself is the first thing an install downloads, when the engines' folder has none
 (`uv.rs`): one build from uv's releases on GitHub, named in the app by its version and
 SHA-256, into `engines/uv/<version>/`. An archive with another checksum is never unpacked,

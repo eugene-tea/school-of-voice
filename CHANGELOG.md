@@ -20,9 +20,14 @@ What changed, for someone who uses the app. Newest first.
   network that listens to each word, and on a week of real speech it marked one word in
   eight as weak where the earlier version marked one in seven: fewer right words are
   called weak, and a sound said as its near twin is caught as often as before. Ratings
-  come out about a point higher. After the update the app asks once for **Install**: a
-  download of about 0.1 GB, the engine and its model. What was scored before stays as it
-  was scored.
+  come out about a point higher. What was scored before stays as it was scored.
+- **A newer engine comes in with the app's update, in the same click.** When a version of
+  the app comes with a newer scoring engine, it brings the engine up to date by itself as
+  it first starts: for this one about 120 MB, and Whisper's model is not downloaded again.
+  The foot of the window says so while it goes on. If the Mac is offline then, the
+  night's run tries again, and **Update** in the window and in Settings does it at any
+  time. Until then the app said that the engines were not installed, with the sizes of a
+  first install.
 - Italian and Portuguese: a practice try is clean from 80 (it was 75), and the line of a
   fluent voice in Portuguese is at 85 (it was 80), as the newer engine rates them.
 - The info page names the developer's other apps at its foot.

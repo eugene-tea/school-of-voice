@@ -7,7 +7,7 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 
-use sov_core::engine::{self, EnginePaths, Installed, Launch, Scored, Scorer, ScorerKind, Sidecar, Transcriber, Transcript};
+use sov_core::engine::{self, EnginePaths, Installed, Launch, Scored, Scorer, ScorerKind, Sidecar, Transcriber, Transcript, Update};
 use sov_core::nightly::{self, Night, Progress, Summary};
 use sov_core::{DataPaths, Db, Language, Settings, now_ms};
 use sov_platform_macos::data_dir;
@@ -33,14 +33,17 @@ pub fn launch(settings: &Settings, background: bool, show_output: bool) -> Launc
     }
 }
 
-/// A copy of the transcriber's model that another program on this Mac downloaded, in the
-/// form the transcriber reads: an install starts from it and has that much less to fetch.
+/// A copy of the transcriber's model that is on this Mac already, in the form the
+/// transcriber reads: another program's download, or what an earlier install of the app's
+/// own left. An install starts from it and has that much less to fetch.
 pub fn found_whisper(settings: &Settings) -> Option<engine::FoundModel> {
     let env = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let hubs: Vec<PathBuf> = [
         env("HF_HUB_CACHE"),
         env("HF_HOME").map(|home| home.join("hub")),
         env("HOME").map(|home| home.join(".cache").join("huggingface").join("hub")),
+        // The app's own: an install that stopped after the model came has it already.
+        Some(engine_paths().root().join("models").join("whisper")),
     ]
     .into_iter()
     .flatten()
@@ -81,24 +84,126 @@ pub enum Missing {
     Engines,
     /// The engine chosen in Settings, which is a download of its own.
     Scorer(ScorerKind),
+    /// What is installed is what an earlier version of the app pinned, and this version
+    /// pins other engines: the environment of the transcriber and the first engine
+    /// (`Pronunciada`), or the second engine's own. [`update`] says what changes.
+    Update(ScorerKind),
+}
+
+/// Whether a file a lock names is one this Mac installs: a package for any system, or
+/// one built for macOS on Apple silicon.
+fn fits_this_mac(file: &str) -> bool {
+    file.ends_with("-any.whl") || (file.contains("macosx") && (file.contains("arm64") || file.contains("universal2")))
+}
+
+/// What the update of `kind`'s environment changes, when it is one an earlier version of
+/// the app installed.
+pub fn update(kind: ScorerKind) -> Option<Update> {
+    engine_paths().scorer(kind).update(&fits_this_mac)
 }
 
 pub fn missing(settings: &Settings) -> Option<Missing> {
-    if installed(settings).is_none() {
-        Some(Missing::Engines)
-    } else if !scorer_installed(settings.scorer, settings) {
-        Some(Missing::Scorer(settings.scorer))
-    } else {
+    missing_of(
+        installed(settings).is_some(),
+        // An update keeps the transcriber's model: with another model chosen meanwhile,
+        // what comes is that model's download, and the install says so.
+        update(ScorerKind::Pronunciada).is_some() && engine_paths().whisper_model_before().as_deref() == Some(settings.whisper_model.as_str()),
+        settings.scorer,
+        || scorer_installed(settings.scorer, settings),
+        || update(settings.scorer).is_some(),
+    )
+}
+
+/// [`missing`], of what is on the disk: whether the first environment is this build's
+/// (`first`) or an earlier version's (`first_outdated`), and the same of the engine chosen.
+fn missing_of(
+    first: bool,
+    first_outdated: bool,
+    scorer: ScorerKind,
+    chosen: impl FnOnce() -> bool,
+    chosen_outdated: impl FnOnce() -> bool,
+) -> Option<Missing> {
+    if !first {
+        Some(if first_outdated { Missing::Update(ScorerKind::Pronunciada) } else { Missing::Engines })
+    } else if chosen() {
         None
+    } else if chosen_outdated() {
+        Some(Missing::Update(scorer))
+    } else {
+        Some(Missing::Scorer(scorer))
     }
+}
+
+/// A size as a line under a button says it: megabytes to the ten, gigabytes to the tenth.
+fn about(bytes: u64) -> String {
+    let megabytes = bytes as f64 / 1e6;
+    if megabytes < 950.0 { format!("{:.0} MB", (megabytes / 10.0).round().max(1.0) * 10.0) } else { format!("{:.1} GB", megabytes / 1e3) }
+}
+
+/// The name a person knows a package by, for the ones they were told of at the install.
+fn part_name(package: &str) -> Option<&'static str> {
+    match package {
+        "pronunciada" => Some(ScorerKind::Pronunciada.name()),
+        "openpronounce" => Some(ScorerKind::OpenPronounce.name()),
+        "faster-whisper" => Some("Whisper’s library"),
+        _ => None,
+    }
+}
+
+/// `text` as the first words of a line.
+pub fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
+/// The update that `missing` is, when it is one.
+pub fn update_of(missing: Option<Missing>) -> Option<Update> {
+    match missing {
+        Some(Missing::Update(kind)) => update(kind),
+        _ => None,
+    }
+}
+
+/// What an update is of, in a few words: "Pronunciada", or "the engines" when it changes
+/// nothing a person knows by name.
+pub fn update_name(update: Option<&Update>) -> String {
+    let named: Vec<&str> = update.iter().flat_map(|update| &update.changes).filter_map(|change| part_name(&change.package)).collect();
+    match named.as_slice() {
+        [] => "the engines".to_owned(),
+        [one] => (*one).to_owned(),
+        [first, rest @ ..] => format!("{first} and {}", rest.join(" and ")),
+    }
+}
+
+/// What the update brings, for the line beside its button: the versions of what a person
+/// knows by name, the size of the download, and that the transcriber's model stays.
+pub fn update_note(update: Option<&Update>) -> String {
+    let Some(update) = update else { return "A newer version of the engines comes with this version of School of Voice.".to_owned() };
+    let versions: Vec<String> = update
+        .changes
+        .iter()
+        .filter_map(|change| {
+            let name = part_name(&change.package)?;
+            Some(match &change.from {
+                Some(from) => format!("{name} {} (yours is {from})", change.to),
+                None => format!("{name} {}", change.to),
+            })
+        })
+        .collect();
+    let comes = match versions.as_slice() {
+        [] => "This version of School of Voice comes with newer parts of the engines".to_owned(),
+        versions => format!("This version of School of Voice comes with {}", versions.join(" and ")),
+    };
+    format!("{comes}: a download of about {}. Whisper’s model stays as it is.", about(update.bytes))
 }
 
 /// What the install of `missing` puts on the Mac, with `scorer` as the engine chosen: for the
 /// line under an Install button.
 /// `whisper_found`: a copy of the transcriber's model is on the Mac already ([`found_whisper`]).
-pub fn install_note(missing: Missing, scorer: ScorerKind, whisper_found: bool) -> String {
+pub fn install_note(missing: Missing, scorer: ScorerKind, whisper_found: bool, update: Option<&Update>) -> String {
     let whisper = if whisper_found { "Whisper, found on this Mac" } else { "Whisper (1.5 GB)" };
     match (missing, scorer) {
+        (Missing::Update(_), _) => update_note(update),
         (Missing::Scorer(_), _) => "A download of about 2.3 GB. It runs only on this Mac.".to_owned(),
         (Missing::Engines, ScorerKind::Pronunciada) => {
             format!("{whisper} writes down what you said, and Pronunciada (0.4 GB) scores it. Both run only on this Mac.")
@@ -110,13 +215,41 @@ pub fn install_note(missing: Missing, scorer: ScorerKind, whisper_found: bool) -
     }
 }
 
+/// The step of the install that is going on, whoever started it.
+static GOING: Mutex<Option<String>> = Mutex::new(None);
+
+fn set_going(step: Option<&str>) {
+    if let Ok(mut going) = GOING.lock() {
+        *going = step.map(str::to_owned);
+    }
+}
+
+/// The step of an install that is going on now, for a window that did not start it: one
+/// the app began by itself, or the other window did.
+pub fn going() -> Option<String> {
+    GOING.lock().ok()?.clone()
+}
+
 /// Installs what [`missing`] names, and then what is still missing after it: on a Mac with
 /// nothing and the second engine chosen, both. `say` gets a line per step.
 pub fn install_missing(settings: &Settings, show_output: bool, say: &mut dyn FnMut(&str)) -> Result<(), String> {
-    // One at a time: the report window and the Settings window can both ask.
+    // One at a time: the report window and the Settings window can both ask, and the app
+    // starts an update by itself.
     static INSTALLING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let Ok(_one) = INSTALLING.try_lock() else {
         return Err("An install is already going on.".into());
+    };
+    struct Going;
+    impl Drop for Going {
+        fn drop(&mut self) {
+            set_going(None);
+        }
+    }
+    let _going = Going;
+    set_going(Some("starting"));
+    let say = &mut |step: &str| {
+        set_going(Some(step));
+        say(step);
     };
     let text = |err: sov_core::Error| err.to_string();
     let uv = crate::uv::ready(engine_paths().root(), say)?;
@@ -125,8 +258,10 @@ pub fn install_missing(settings: &Settings, show_output: bool, say: &mut dyn FnM
     install_each(
         || missing(settings),
         |missing| match missing {
-            Missing::Engines => engine::install(&engine_paths(), &uv, &launch, say).map(|_| ()).map_err(text),
-            Missing::Scorer(kind) => {
+            Missing::Engines | Missing::Update(ScorerKind::Pronunciada) => {
+                engine::install(&engine_paths(), &uv, &launch, say).map(|_| ()).map_err(text)
+            }
+            Missing::Scorer(kind) | Missing::Update(kind) => {
                 say(kind.name());
                 engine::install_scorer(&engine_paths().scorer(kind), &uv, &launch, say).map(|_| ()).map_err(text)
             }
@@ -146,6 +281,7 @@ fn install_each(
             let what = match missing {
                 Missing::Engines => "The engines were",
                 Missing::Scorer(kind) => &format!("{} was", kind.name()),
+                Missing::Update(_) => "The update of the engines was",
             };
             return Err(format!("{what} installed and still cannot be found."));
         }
@@ -220,6 +356,13 @@ pub fn run_nightly(
     match missing(&settings) {
         Some(Missing::Engines) => return Err("the engines are not installed".into()),
         Some(Missing::Scorer(kind)) => return Err(format!("{} is chosen in Settings and is not installed", kind.name())),
+        // The person put this version of the app in, and its engines come with it: an
+        // update that did not go in at the app's start (no network then) is tried again
+        // before the night's work, which could not be done without it.
+        Some(Missing::Update(kind)) => {
+            tracing::info!(engine = kind.id(), "the engines are an earlier version's: bringing them up to date first");
+            install_missing(&settings, false, &mut |_| {}).map_err(|why| format!("the update of the engines did not go in: {why}"))?;
+        }
         None => {}
     }
     if waiting(&db, &settings) == 0 {
@@ -414,8 +557,55 @@ pub fn end_runs() {
 #[cfg(test)]
 mod tests {
     use chrono::{Local, TimeZone};
+    use sov_core::engine::Change;
 
     use super::*;
+
+    fn newer(package: &str, from: &str, to: &str) -> Change {
+        Change { package: package.into(), from: Some(from.into()), to: to.into() }
+    }
+
+    #[test]
+    fn engines_an_earlier_version_installed_are_an_update_and_not_an_install() {
+        use ScorerKind::{OpenPronounce, Pronunciada};
+        let never = || -> bool { unreachable!("the first environment is not there: the second is not looked at") };
+        assert_eq!(missing_of(false, false, Pronunciada, never, never), Some(Missing::Engines));
+        assert_eq!(missing_of(false, true, OpenPronounce, never, never), Some(Missing::Update(Pronunciada)), "the first environment, whichever engine is chosen");
+        assert_eq!(missing_of(true, false, Pronunciada, || true, || false), None);
+        assert_eq!(missing_of(true, false, OpenPronounce, || false, || false), Some(Missing::Scorer(OpenPronounce)));
+        assert_eq!(missing_of(true, false, OpenPronounce, || false, || true), Some(Missing::Update(OpenPronounce)));
+    }
+
+    #[test]
+    fn an_update_says_what_comes_how_large_it_is_and_what_stays() {
+        let update = Update { changes: vec![newer("pronunciada", "1.3.0", "1.6.0")], bytes: 124_006_216 };
+        assert_eq!(update_name(Some(&update)), "Pronunciada");
+        assert_eq!(
+            update_note(Some(&update)),
+            "This version of School of Voice comes with Pronunciada 1.6.0 (yours is 1.3.0): a download of about 120 MB. Whisper’s model stays as it is."
+        );
+        assert_eq!(install_note(Missing::Update(ScorerKind::Pronunciada), ScorerKind::Pronunciada, false, Some(&update)), update_note(Some(&update)));
+
+        // Parts nobody was told of by name are not named now: the size is what matters.
+        let parts = Update { changes: vec![newer("numpy", "2.5.4", "2.5.5")], bytes: 6_400_000 };
+        assert_eq!(update_name(Some(&parts)), "the engines");
+        assert!(update_note(Some(&parts)).starts_with("This version of School of Voice comes with newer parts of the engines: a download of about 10 MB."));
+        let both = Update { changes: vec![newer("faster-whisper", "1.2.1", "1.3.0"), newer("numpy", "1", "2"), newer("pronunciada", "1.6.0", "1.7.0")], bytes: 2_300_000_000 };
+        assert_eq!(update_name(Some(&both)), "Whisper’s library and Pronunciada");
+        assert!(update_note(Some(&both)).contains("a download of about 2.3 GB"), "{}", update_note(Some(&both)));
+        // What is on the disk could not be read as a list of packages.
+        assert_eq!(update_name(None), "the engines");
+        assert_eq!(capital(&update_name(None)), "The engines");
+    }
+
+    #[test]
+    fn a_file_of_a_lock_counts_when_this_mac_installs_it() {
+        assert!(fits_this_mac("pronunciada-1.6.0-py3-none-any.whl"));
+        assert!(fits_this_mac("onnxruntime-1.32.0-cp312-cp312-macosx_14_0_arm64.whl"));
+        assert!(fits_this_mac("numpy-2.5.5-cp312-cp312-macosx_11_0_universal2.whl"));
+        assert!(!fits_this_mac("onnxruntime-1.32.0-cp312-cp312-manylinux_2_28_aarch64.whl"));
+        assert!(!fits_this_mac("onnxruntime-1.32.0-cp312-cp312-macosx_14_0_x86_64.whl"));
+    }
 
     /// An engine process that notes in a log what it was started as, what it was asked,
     /// and when it ended.
