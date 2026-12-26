@@ -155,8 +155,9 @@ pub fn at(path: &Path) -> Option<Installed> {
 /// The same, with whether it is an app a person opens and sees: one with a place in the
 /// Dock. A helper that an app installs beside itself (a URL handler, a login agent) is not.
 fn bundle_at(path: &Path) -> Option<(Installed, bool)> {
-    let name = path.file_name()?.to_str()?.strip_suffix(".app")?.to_owned();
+    path.file_name()?.to_str()?.strip_suffix(".app")?;
     let path = path.to_str()?.to_owned();
+    let name = crate::names::file_name(&NSString::from_str(&path));
     let bundle = NSBundle::bundleWithPath(&NSString::from_str(&path))?;
     let bundle_id = bundle.bundleIdentifier()?.to_string();
     let set = |key: &str| {

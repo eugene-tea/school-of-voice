@@ -75,6 +75,7 @@ What changed, for someone who uses the app. Newest first.
   in plainer words. So is the one before the history is cleared, which now says that
   recordings and bookmarks stay.
 - Safari's icon in the list of apps no longer has the arrow of a link.
+- Apps are called by the names the Finder has for them: Voice Memos, not VoiceMemos.
 
 ## 0.3.0 — 2026-12-25
 
