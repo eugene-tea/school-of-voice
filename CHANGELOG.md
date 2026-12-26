@@ -10,7 +10,9 @@ What changed, for someone who uses the app. Newest first.
   text, the text is set on the page in grey and stays where it is; as you read, each word
   turns to full ink a moment after you have said it well, one sentence after another
   without waiting, and when a sentence is over the words of it that did not come out
-  well are underlined. Nothing has to be written down first, so what you meant is what
+  well are underlined and its rating is set after it. The rating of all you have read
+  stands large over the text and changes with each sentence. Nothing has to be written
+  down first, so what you meant is what
   you are scored against.
 - **Readings that come with the app.** Under **Readings** a list has them in four kinds:
   single sentences that each lean on a sound (th, w and v, r and l, the ends of words,

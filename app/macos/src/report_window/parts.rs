@@ -346,7 +346,9 @@ pub(super) fn read_line(mtm: MainThreadMarker, text: &str, state: &crate::report
 }
 
 /// Sets a sentence of a text that is read aloud (`text`, in `label`) by where it stands. One
-/// that was read is in full ink, with its weak words underlined; the one to read now is in
+/// that was read is in full ink, with its weak words underlined and its rating after it,
+/// as the rating of the whole is set: a dot of its colour and the number, which says what
+/// the colour repeats; the one to read now is in
 /// grey but for its words said well so far, which are in full ink; the one after it is in
 /// the same grey, since a reader who does not pause is on it before the page knows; one
 /// further on, or passed over, is fainter. Every sentence is of one size and stays where
@@ -355,13 +357,21 @@ pub(super) fn read_line(mtm: MainThreadMarker, text: &str, state: &crate::report
 pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_model::ReadState, size: f64) {
     use crate::report_model::ReadState;
     let size = size * SCALE.get();
-    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
-    let whole = NSRange::new(0, string.length());
+    let rated = match state {
+        ReadState::Read { rated, .. } => *rated,
+        _ => None,
+    };
+    // The rating holds on to the last word, so that it is not alone on a line; and its
+    // room is there before it is, unseen, so that a sentence breaks into the same lines
+    // once it is rated and nothing under it moves.
+    let mark = format!("\u{a0}\u{a0}●\u{a0}{}", rated.map_or_else(|| "00".to_owned(), |(rating, _)| rating.to_string()));
+    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&format!("{text}{mark}")));
+    let whole = NSRange::new(0, text.encode_utf16().count());
     let inside = |(start, length): &&(usize, usize)| start + length <= whole.length;
     // The ink of the whole, the places in full ink, and the places underlined.
     let none: &[(usize, usize)] = &[];
     let (ink, full, lined) = match state {
-        ReadState::Read { weak } => (NSColor::labelColor(), none, weak.as_slice()),
+        ReadState::Read { weak, .. } => (NSColor::labelColor(), none, weak.as_slice()),
         ReadState::Now { said } => (NSColor::secondaryLabelColor(), said.as_slice(), none),
         ReadState::Next => (NSColor::secondaryLabelColor(), none, none),
         ReadState::Ahead | ReadState::Passed => (NSColor::tertiaryLabelColor(), none, none),
@@ -377,6 +387,16 @@ pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_mo
         for (start, length) in lined.iter().filter(inside) {
             string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(1), NSRange::new(*start, *length));
         }
+        // Two spaces, then the dot, a space and the number.
+        let (dot, number) = (NSRange::new(whole.length + 2, 1), NSRange::new(whole.length + 4, string.length() - whole.length - 4));
+        string.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(size * 0.55), dot);
+        string.addAttribute_value_range(NSFontAttributeName, &NSFont::monospacedDigitSystemFontOfSize_weight(size * 0.75, NSFontWeightRegular), number);
+        let (of_dot, of_number) = match rated {
+            Some((_, grade)) => (crate::chart::graded(grade), NSColor::secondaryLabelColor()),
+            None => (NSColor::clearColor(), NSColor::clearColor()),
+        };
+        string.addAttribute_value_range(NSForegroundColorAttributeName, &of_dot, dot);
+        string.addAttribute_value_range(NSForegroundColorAttributeName, &of_number, number);
     }
     label.setAttributedStringValue(&string);
 }

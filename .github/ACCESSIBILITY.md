@@ -18,7 +18,10 @@ where it stands and how to report a barrier.
   list of readings "Reading", and the two buttons of a text of one's own by the words on
   them, each with what it does; with a text chosen, each of
   its sentences is a line of its own, the one to read is called so, and a sentence that
-  was read names its weak words after itself. While a sentence is read, the words said
+  was read says its rating and names its weak words after itself. The dot beside a
+  rating repeats the number in colour and is not read; the rating set large over the
+  text is one sentence with what it is of, and is set again without being spoken while
+  the microphone is open. While a sentence is read, the words said
   well turn from grey to full ink, and the sentences still to come are in a lighter grey:
   differences of how dark the ink is, not of colour, in a text of one size that does not
   move. VoiceOver is not told word by word, since it would

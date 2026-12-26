@@ -115,9 +115,11 @@ about half a second after you have said it well, so you see how you are doing wh
 still speak, and you can read straight on from one sentence to the next: the page is
 on the next sentence as soon as the last word of one is said, or a short pause follows
 it. A word that stays grey has no verdict yet: when its sentence is over, the words that
-did not come out well are underlined. The line beside the microphone says the rating so
-far; the rating set large, its chart and the lines under **What you said** are brought
-up to date when you stop. If you say something else, or the recording cannot be judged
+did not come out well are underlined, and the sentence has its own rating after it,
+with a dot of the colour that number has on a chart. Over the text the rating of all you
+have read is set large, as it is under **How it went** when you speak freely, and it
+changes as each sentence is rated. The chart, which stands under the text here, and the
+lines under **What you said** are brought up to date when you stop. If you say something else, or the recording cannot be judged
 (too much noise, too quiet), nothing is kept, the line beside the microphone says so,
 and the sentence waits to be read again; if that happens twice it is passed over. The
 microphone closes by itself after the last sentence, and pressing it again reads the

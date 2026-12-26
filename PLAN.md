@@ -310,6 +310,15 @@ the first four real clips. None of it has been heard by a person yet.
       seen since: whether that is enough for a reader (the log now says what ended each
       sentence), a person's own pauses against the ones that end a sentence (0.35 s,
       1.5 s, the longest), and how the grey and the ink read at arm's length.
+      - The rating over the text, set again as each sentence is rated, and the rating
+        after each sentence read (2026-12-25) are seen in pictures of the page and in
+        what VoiceOver is given, not yet in a live reading. In a text longer than the
+        window the rating over it goes out of sight as the page follows the reader: to
+        be decided with a reader whether it should stay in view, and how. Open with the
+        reader too: whether the underline of a weak word should have the colour of how
+        weak it was (everywhere, or nowhere), which was asked for as a coloured
+        underline; a line under every word was not built, since an underline here means
+        a weak word that opens its page, and colour alone may not carry anything.
       - The readings of the six languages other than English were written by the same
         hand and have not been read by anyone fluent in them (their tongue twisters are
         the languages' own). Each of the ninety readings was put through the engine as

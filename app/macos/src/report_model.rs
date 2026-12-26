@@ -532,8 +532,10 @@ pub struct ReadLine {
 /// Where a sentence of the text stands. Places are in UTF-16 units, as AppKit counts a text.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReadState {
-    /// Read: with its words that came out weak, to underline.
-    Read { weak: Vec<(usize, usize)> },
+    /// Read: with its words that came out weak, to underline, and its rating out of 100
+    /// with where that stands between poor and fluent (0 to 1), to set after it. No rating
+    /// while it is still being scored.
+    Read { weak: Vec<(usize, usize)>, rated: Option<(i64, f64)> },
     /// Passed over: it was not read so that it could be judged, twice.
     Passed,
     /// The one to read now: with its words said well so far, which stand out from the rest.
@@ -626,9 +628,17 @@ pub fn reading_place(at: usize, count: usize) -> String {
     if at >= count { "Read to the end".to_owned() } else { format!("Sentence {} of {count}", at + 1) }
 }
 
-/// Where the sentence `index` of a text stands, with `weak` as the words of it that came
-/// out weak when it was read and kept (places in UTF-16 units).
-pub fn read_state(text: &TextRead, index: usize, weak: Option<Vec<(usize, usize)>>) -> ReadState {
+/// How a sentence came out when it was read and kept: its words that came out weak (places
+/// in UTF-16 units), and its rating as [`ReadState::Read`] has it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Kept {
+    pub weak: Vec<(usize, usize)>,
+    pub rated: Option<(i64, f64)>,
+}
+
+/// Where the sentence `index` of a text stands, with how it came out if it was read and
+/// kept.
+pub fn read_state(text: &TextRead, index: usize, kept: Option<Kept>) -> ReadState {
     let utf16 = |line: &str, at: usize, long: usize| (line[..at].encode_utf16().count(), line[at..at + long].encode_utf16().count());
     let line = &text.sentences[index];
     if index == text.at {
@@ -638,32 +648,35 @@ pub fn read_state(text: &TextRead, index: usize, weak: Option<Vec<(usize, usize)
     } else if index > text.at {
         ReadState::Ahead
     } else {
-        match weak {
-            Some(weak) => ReadState::Read { weak },
+        match kept {
+            Some(kept) => ReadState::Read { weak: kept.weak, rated: kept.rated },
             // Just finished, and still being scored: read, with nothing known of how yet.
-            None if text.pending == Some(index) => ReadState::Read { weak: Vec::new() },
+            None if text.pending == Some(index) => ReadState::Read { weak: Vec::new(), rated: None },
             // Not kept: it was passed over.
             None => ReadState::Passed,
         }
     }
 }
 
-/// The words that came out weak in the sentence `index` of a text as it was last kept
-/// (places in UTF-16 units), if it was read and kept since the text was chosen.
-pub fn weak_of(text: &TextRead, index: usize, said: &Said) -> Option<Vec<(usize, usize)>> {
+/// How the sentence `index` of a text came out as it was last kept, if it was read and
+/// kept since the text was chosen. Its rating is graded as `by` grades one.
+pub fn kept_of(text: &TextRead, index: usize, said: &Said, by: Scoring) -> Option<Kept> {
     let utf16 = |line: &str, at: usize, long: usize| (line[..at].encode_utf16().count(), line[at..at + long].encode_utf16().count());
     let line = &text.sentences[index];
     let clip = text.read.iter().rev().find(|(sentence, _)| *sentence == index).map(|(_, clip)| *clip)?;
     let kept = said.lines.iter().find(|kept| kept.clip_id == clip && kept.text == *line);
-    Some(kept.map(|kept| kept.weak.iter().map(|weak| utf16(line, weak.at, weak.long)).collect()).unwrap_or_default())
+    Some(kept.map_or_else(Kept::default, |kept| Kept {
+        weak: kept.weak.iter().map(|weak| utf16(line, weak.at, weak.long)).collect(),
+        rated: kept.rating.map(|rating| (hundred(rating), by.grade(rating))),
+    }))
 }
 
-fn reading_part(text: &TextRead, said: &Said) -> Option<ReadingPart> {
+fn reading_part(text: &TextRead, said: &Said, by: Scoring) -> Option<ReadingPart> {
     let count = text.sentences.len();
     if count == 0 {
         return None;
     }
-    let lines = (0..count).map(|index| ReadLine { text: text.sentences[index].clone(), state: read_state(text, index, weak_of(text, index, said)) }).collect();
+    let lines = (0..count).map(|index| ReadLine { text: text.sentences[index].clone(), state: read_state(text, index, kept_of(text, index, said, by)) }).collect();
     Some(ReadingPart { place: reading_place(text.at, count), lines })
 }
 
@@ -676,8 +689,8 @@ pub struct Rated {
     pub grade: Option<f64>,
     /// "this session · 2 of 6 words came out weak"
     pub detail: String,
-    /// A bar for each minute of it.
-    pub chart: Chart,
+    /// A bar for each minute of it. None where nothing is rated.
+    pub chart: Option<Chart>,
     /// Under the chart: what a bar is, and the speech to hold it against.
     pub note: String,
 }
@@ -737,18 +750,31 @@ pub fn said_summary(said: &Said, week: Option<f64>) -> String {
     parts.join(" ")
 }
 
-/// How practice came out, set large over a chart of its minutes. None while nothing of it is
-/// rated. `time` writes a time of day.
-fn rated(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<Rated> {
-    let said = of.said;
+/// The rating of practice as it stands, set large, with no chart: what stands over a text
+/// to read, and is set again there as each sentence is rated. `session`: the
+/// numbers are of a session of the window, else of the day. None while nothing is rated.
+pub fn rated_so_far(said: &Said, by: Scoring, session: bool) -> Option<Rated> {
     let rating = said.rating()?;
-    let fluent = of.by.fluent_rating();
-    let whose = if of.session { "this session" } else { "today’s practice" };
+    let whose = if session { "this session" } else { "today’s practice" };
     let detail = match (said.words, said.weak) {
         (0, _) => whose.to_owned(),
         (words, 0) => format!("{whose} · none of {} came out weak", count(words as usize, "word", "words")),
         (words, weak) => format!("{whose} · {weak} of {} came out weak", count(words as usize, "word", "words")),
     };
+    Some(Rated { value: hundred(rating).to_string(), grade: Some(by.grade(rating)), detail, chart: None, note: String::new() })
+}
+
+/// How practice came out, set large over a chart of its minutes. None while nothing of it is
+/// rated, but where there is a text to read: there the place of the number is held from
+/// the start, with a dash in it. `time` writes a time of day.
+fn rated(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<Rated> {
+    let said = of.said;
+    let reads = of.text.as_ref().is_some_and(|text| !text.sentences.is_empty());
+    let Some(rating) = said.rating() else {
+        return reads.then(|| Rated { value: "–".to_owned(), grade: None, detail: "nothing read yet".to_owned(), chart: None, note: String::new() });
+    };
+    let head = rated_so_far(said, of.by, of.session)?;
+    let fluent = of.by.fluent_rating();
     let minutes: Vec<(UnixMillis, f64)> = said.minutes.iter().filter_map(|minute| Some((minute.at, minute.rating()?))).collect();
     // When it began and where it is now: the bars between are a minute each.
     let mut ticks: Vec<(usize, String)> = minutes.first().map(|(at, _)| (0, time(*at))).into_iter().collect();
@@ -778,10 +804,7 @@ fn rated(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<Rated> 
         note.push_str(&unclear);
     }
     Some(Rated {
-        value: hundred(rating).to_string(),
-        grade: Some(of.by.grade(rating)),
-        detail,
-        chart: Chart {
+        chart: Some(Chart {
             // The scale of the chart of speech: a minute here reads as a day does there.
             low: fluent - 0.4,
             high: 1.0,
@@ -791,8 +814,9 @@ fn rated(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<Rated> 
             spoken,
             values: minutes.iter().map(|(_, rating)| Some(*rating)).collect(),
             ..Chart::default()
-        },
+        }),
         note,
+        ..head
     })
 }
 
@@ -813,7 +837,7 @@ fn unclear(said: &Said) -> Option<String> {
 pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time: impl Fn(UnixMillis) -> String) -> Page {
     let said = of.said;
     let rated = rated(of, &time);
-    let reading = of.text.as_ref().and_then(|text| reading_part(text, said));
+    let reading = of.text.as_ref().and_then(|text| reading_part(text, said, of.by));
     let read_to_the_end = of.text.as_ref().is_some_and(|text| !text.sentences.is_empty() && text.at >= text.sentences.len());
     let note = match (of.speaking, of.problem) {
         (Speaking::Open, _) if reading.is_some() => match of.text.as_ref().and_then(|text| text.told) {
@@ -4021,6 +4045,7 @@ mod tests {
             start_ms: 200,
             end_ms: 2_000,
             weak: weak.iter().map(|(at, long, word)| WeakWord { at: *at, long: *long, word: (*word).into() }).collect(),
+            rating: Some(0.9 - 0.08 * nth as f64),
         };
         Said {
             lines: vec![
@@ -4099,8 +4124,20 @@ mod tests {
         let part = speak.reading.unwrap();
         // The text is set whole, and stays where it is while it is read.
         assert_eq!((part.place.as_str(), part.lines.len()), ("Sentence 3 of 8", 8));
-        assert_eq!(part.lines[0].state, ReadState::Read { weak: Vec::new() }, "read, and what it was kept as is gone");
-        assert_eq!(part.lines[1].state, ReadState::Read { weak: vec![(7, 5), (13, 8)] }, "rough and crossing, as AppKit counts the text");
+        assert_eq!(part.lines[0].state, ReadState::Read { weak: Vec::new(), rated: None }, "read, and what it was kept as is gone");
+        // Rough and crossing, as AppKit counts the text; and its own rating, to set after it.
+        let rated = Some((82, BY.grade(said.lines[1].rating.unwrap())));
+        assert_eq!(part.lines[1].state, ReadState::Read { weak: vec![(7, 5), (13, 8)], rated });
+        // The rating of the whole is the one the page sets again over the text as a
+        // sentence is rated.
+        let over = speak.rated.unwrap();
+        assert_eq!((over.value.as_str(), over.detail.as_str()), ("86", "this session · 2 of 6 words came out weak"));
+        assert_eq!(rated_so_far(&said, BY, true), Some(Rated { chart: None, note: String::new(), ..over }));
+        // Its place is held before anything is read, so that the text does not move.
+        let nothing = Said::default();
+        let fresh = practice(&Practising { text: text(0, &[]), ..practising(&nothing, Speaking::Open) }).speak.unwrap().rated.unwrap();
+        assert_eq!((fresh.value.as_str(), fresh.grade, fresh.detail.as_str(), fresh.chart.is_none()), ("–", None, "nothing read yet", true));
+        assert_eq!(rated_so_far(&nothing, BY, true), None);
         assert_eq!(part.lines[2], ReadLine { text: "Now this one, please.".into(), state: ReadState::Now { said: vec![(0, 3), (4, 4)] } });
         assert_eq!(part.lines[3].state, ReadState::Next, "a reader who does not pause is on it before the page knows");
         assert!(part.lines[4..].iter().all(|line| line.state == ReadState::Ahead));
@@ -4108,11 +4145,11 @@ mod tests {
         // A sentence the reader has just finished is read, with nothing known of how yet;
         // one that was never kept was passed over.
         let finished = TextRead { sentences: &sentences, at: 4, said: &[], read: &read, told: None, pending: Some(3) };
-        assert_eq!(read_state(&finished, 3, None), ReadState::Read { weak: Vec::new() });
+        assert_eq!(read_state(&finished, 3, None), ReadState::Read { weak: Vec::new(), rated: None });
         assert_eq!(read_state(&finished, 2, None), ReadState::Passed);
-        assert_eq!(read_state(&finished, 2, Some(vec![(0, 3)])), ReadState::Read { weak: vec![(0, 3)] });
-        assert_eq!(weak_of(&finished, 1, &said), Some(vec![(7, 5), (13, 8)]));
-        assert_eq!(weak_of(&finished, 2, &said), None);
+        assert_eq!(read_state(&finished, 2, Some(Kept { weak: vec![(0, 3)], rated: None })), ReadState::Read { weak: vec![(0, 3)], rated: None });
+        assert_eq!(kept_of(&finished, 1, &said, BY), Some(Kept { weak: vec![(7, 5), (13, 8)], rated }));
+        assert_eq!(kept_of(&finished, 2, &said, BY), None);
 
         // Before the microphone is pressed, and once the text is read.
         let waiting = practice(&Practising { text: text(0, &[]), ..practising(&said, Speaking::Over) }).speak.unwrap();
@@ -4186,13 +4223,14 @@ mod tests {
         let page = practice(&practising(&said, Speaking::Open));
         assert_eq!(page.summary, "", "the rating is set large, and not in the line under the title");
         let rated = page.speak.as_ref().unwrap().rated.as_ref().unwrap();
+        let chart = rated.chart.as_ref().unwrap();
         assert_eq!((rated.value.as_str(), rated.detail.as_str()), ("86", "this session · 2 of 6 words came out weak"));
-        assert_eq!(rated.chart.values, [Some(0.9), Some(0.82)]);
+        assert_eq!(chart.values, [Some(0.9), Some(0.82)]);
         // The scale and the line of the chart of speech.
         let fluent = BY.fluent_rating();
-        assert_eq!((rated.chart.mark, rated.chart.high), (Some(fluent), 1.0));
-        assert_eq!(rated.chart.ticks, [(0, "t1000".to_owned())]);
-        assert_eq!(rated.chart.spoken, "This session of practice: 86 over 2 minutes. Lowest 82, highest 90, the last 82.");
+        assert_eq!((chart.mark, chart.high), (Some(fluent), 1.0));
+        assert_eq!(chart.ticks, [(0, "t1000".to_owned())]);
+        assert_eq!(chart.spoken, "This session of practice: 86 over 2 minutes. Lowest 82, highest 90, the last 82.");
         assert!(rated.note.starts_with("A bar is a minute of it."));
         assert!(rated.note.ends_with("Your speech this week is rated 78."), "{}", rated.note);
 
@@ -4211,7 +4249,7 @@ mod tests {
         let minute = |nth: i64| sov_core::session::Minute { at: nth * 60_000, rating_sum: 0.8, rated: 1 };
         let long = Said { minutes: (0..5).map(minute).collect(), ..session() };
         let rated = practice(&practising(&long, Speaking::Open)).speak.unwrap().rated.unwrap();
-        assert_eq!(rated.chart.ticks, [(0, "t0".to_owned()), (4, "t240000".to_owned())]);
+        assert_eq!(rated.chart.unwrap().ticks, [(0, "t0".to_owned()), (4, "t240000".to_owned())]);
     }
 
     #[test]

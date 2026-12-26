@@ -1857,11 +1857,11 @@ fn spoke(number: u64, event: session::Event) {
             pending: state.text.pending,
         };
         for index in changed.into_iter().filter(|index| *index < state.text.sentences.len()) {
-            let weak = said.as_ref().and_then(|said| report_model::weak_of(&text, index, said));
-            page::restyle(index, &report_model::read_state(&text, index, weak));
+            let kept = said.as_ref().and_then(|said| report_model::kept_of(&text, index, said, by));
+            page::restyle(index, &report_model::read_state(&text, index, kept));
         }
-        let note = said.as_ref().and_then(|said| said.rating()).map(|rating| format!("Listening… rated {} so far. Press again to stop.", report_model::hundred(rating)));
-        page::set_place(&report_model::reading_place(state.text.at, state.text.sentences.len()), note.as_deref());
+        let rated = said.as_ref().and_then(|said| report_model::rated_so_far(said, by, true));
+        page::set_place(&report_model::reading_place(state.text.at, state.text.sentences.len()), rated.as_ref());
         None
     })
     .flatten();

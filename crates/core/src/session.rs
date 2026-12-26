@@ -100,6 +100,8 @@ pub struct Line {
     pub end_ms: i64,
     /// The words of it that came out weak, by the bar the nights use.
     pub weak: Vec<WeakWord>,
+    /// The engine's rating of the clip it is, 0 to 1. None where the engine rated none of it.
+    pub rating: Option<f64>,
 }
 
 /// A word of a line that came out weak: where it is in the line's text, as a place and a
@@ -175,8 +177,9 @@ pub fn said(db: &Db, by: Scoring, since: UnixMillis, settings: &Settings) -> Res
         }
         let Some(transcript) = db.transcript(clip.id)? else { continue };
         let rows = db.scored_words_in(by, clip.id)?;
+        let rating = db.clip_rating(clip.id, by)?.filter(|(_, words)| *words > 0);
         if counted {
-            if let Some((sum, words)) = db.clip_rating(clip.id, by)?.filter(|(_, words)| *words > 0) {
+            if let Some((sum, words)) = rating {
                 said.rating_sum += sum;
                 said.rated += words;
                 match said.minutes.last_mut() {
@@ -192,7 +195,15 @@ pub fn said(db: &Db, by: Scoring, since: UnixMillis, settings: &Settings) -> Res
                 said.weak += u32::from(report::is_weak(row));
             }
         }
-        let mut line = Line { clip_id: clip.id, said_at: clip.started_at, text: String::new(), start_ms: 0, end_ms: 0, weak: Vec::new() };
+        let mut line = Line {
+            clip_id: clip.id,
+            said_at: clip.started_at,
+            text: String::new(),
+            start_ms: 0,
+            end_ms: 0,
+            weak: Vec::new(),
+            rating: rating.map(|(sum, words)| sum / f64::from(words)),
+        };
         for (index, segment) in transcript.segments.iter().enumerate() {
             let text = segment.text.trim();
             let all: Vec<&WordRow> = rows.iter().filter(|row| row.segment == index as i64).collect();
@@ -397,6 +408,7 @@ mod tests {
         assert_eq!((line.text.as_str(), line.start_ms, line.end_ms), ("I think the weather is fine.", 0, 2_800));
         assert_eq!(line.weak, [WeakWord { at: 12, long: 7, word: "weather".into() }]);
         assert!((back.rating().unwrap() - 0.82).abs() < 1e-9);
+        assert!((line.rating.unwrap() - 0.82).abs() < 1e-9, "the sentence's own rating, to set beside it");
         assert_eq!((back.words, back.weak), (3, 1), "think, weather and fine are words of content");
         // And it goes with the retention as any clip does: the rows are the clip's.
         assert_eq!(home.db.scored_words_in(by, id).unwrap().len(), 6);
@@ -435,6 +447,9 @@ mod tests {
         assert!(said.words >= 2 && said.words < 12, "the small words of grammar are no evidence: {}", said.words);
         assert_eq!(said.unclear, 1);
         assert_eq!(said.minutes, [Minute { at: NOON, rating_sum: 0.8 * 12.0, rated: 12 }]);
+        // A line has its own rating, counted into those numbers or not.
+        assert!((line.rating.unwrap() - 0.8).abs() < 1e-9);
+        assert!(said.lines[0].rating.is_some());
     }
 
     #[test]

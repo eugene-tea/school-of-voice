@@ -728,7 +728,12 @@ the one to work on marked, how that sound is made, and the sentences it was said
   whole, in one size, and it does not move while it is read: a word told, a sentence
   ended and a sentence kept each change the ink of a line where it stands
   (`page::restyle`), and the page is laid out again only when the microphone closes or
-  something has to be told. (The first build enlarged the sentence to read and laid the
+  something has to be told. A sentence kept has its own rating after it (a line read
+  back, `session::Line`, has its clip's), and the rating of the whole is set large over
+  the text, where the eye is, from before the first word (a dash holds its place) and is
+  set again where it stands (`page::set_place`, `report_model::rated_so_far`); the chart
+  of minutes is under the text here, so that the text is as near the microphone as it
+  can be. (The first build enlarged the sentence to read and laid the
   page out at each sentence: a reader who did not pause saw the page a second or two
   behind them.) What ended each sentence, how many of its words were told and how long
   scoring took are in the log, never what was read. Where the text comes from
