@@ -39,6 +39,8 @@ What changed, for someone who uses the app. Newest first.
   sounds of a long word have more room, and one that is still too long says so with "…".
 - Short forms such as "Dr." and single letters are no longer among your words. They are said otherwise
   than they are written, and were held to the sounds of another word.
+- The app keeps one more number for each day, how close to a native speaker's your speech sounded. No page
+  shows it: it is there so that the score can take an accent into account later, your days until then included.
 - The times a word went wrong no longer shout down the times it was right: their outline is thinner and
   softer, in the lists and on a word's chart, and the blocks of a list are squares, where their round corners made rings.
 - **You see the request for an AI assistant before you copy it.** Under **Your Text**, **Get a Text from an

@@ -281,7 +281,7 @@ mod tests {
         let mut fx = fixture();
         let (old_id, _) = fx.clip(7.01);
         fx.db.conn().execute("UPDATE clips SET language = 'en' WHERE id = ?1", [old_id]).unwrap();
-        fx.db.save_word_scores(old_id, FIRST, &[], 45.0, 50).unwrap();
+        fx.db.save_word_scores(old_id, FIRST, &[], crate::db::ClipRating { rating_sum: 45.0, rated: 50, ..Default::default() }).unwrap();
         let date = crate::paths::local_date(NOW - (7.01 * DAY_MS as f64) as i64);
         crate::history::record_rating(&fx.db, &date, FIRST).unwrap();
 

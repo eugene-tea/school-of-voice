@@ -88,9 +88,9 @@ pub fn keep_read(db: &mut Db, paths: &DataPaths, by: Scoring, read: &crate::read
     let transcript =
         crate::db::StoredTranscript { clip_id: clip, language: by.language, text: read.text.clone(), segments, confidence: 1.0, model: READ.into() };
     db.save_transcript(&transcript, now)?;
-    let rated = words.len() as u32;
-    let rating = read.scored.rating.filter(|rating| rating.is_finite()).map_or((0.0, 0), |rating| (rating.clamp(0.0, 1.0) * f64::from(rated), rated));
-    db.save_word_scores(clip, by, &words, rating.0, rating.1)?;
+    let mut rating = crate::db::ClipRating::default();
+    rating.add(&read.scored, words.len() as u32);
+    db.save_word_scores(clip, by, &words, rating)?;
     Ok(clip)
 }
 
@@ -447,7 +447,7 @@ mod tests {
         let text = sentences.join(" ");
         home.db.save_transcript(&StoredTranscript { clip_id: id, language, text, segments, confidence: 0.9, model: "small".into() }, at).unwrap();
         let by = Scoring::new(language, ScorerKind::Pronunciada);
-        home.db.save_word_scores(id, by, &words, 0.8 * words.len() as f64, words.len() as u32).unwrap();
+        home.db.save_word_scores(id, by, &words, crate::db::ClipRating { rating_sum: 0.8 * words.len() as f64, rated: words.len() as u32, ..Default::default() }).unwrap();
         id
     }
 
@@ -506,6 +506,7 @@ mod tests {
             pcm: tone(2.8),
             scored: Scored {
                 engine: "pronunciada 1.6.0".into(),
+                nativeness: None,
                 rating: Some(0.82),
                 words: ["I", "think", "the", "weather", "is", "fine"].iter().enumerate().map(|(index, word)| heard(word, if *word == "weather" { 0.2 } else { 0.9 }, index)).collect(),
                 warnings: Vec::new(),

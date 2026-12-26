@@ -20,7 +20,37 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_8.sql"),
     include_str!("schema_9.sql"),
     include_str!("schema_10.sql"),
+    include_str!("schema_11.sql"),
 ];
+
+/// What an engine made of a clip as a whole. Sums over its words, so that the stretches of a
+/// clip, and the clips of a day, add up with every word weighing the same.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ClipRating {
+    /// The rating (0 to 1) times the words it is of, and those words.
+    pub rating_sum: f64,
+    pub rated: u32,
+    /// How native it sounded, in log odds, times the words it is of, and those words.
+    pub native_sum: f64,
+    pub native_words: u32,
+}
+
+impl ClipRating {
+    /// Counts in a stretch of `words` words. What the engine did not say is not counted.
+    pub fn add(&mut self, scored: &crate::engine::Scored, words: u32) {
+        let said = |value: Option<f64>| value.filter(|value| value.is_finite()).map(|value| value.clamp(0.0, 1.0));
+        if let Some(rating) = said(scored.rating) {
+            self.rating_sum += rating * f64::from(words);
+            self.rated += words;
+        }
+        if let Some(native) = said(scored.nativeness) {
+            // A certainty has no odds, and one stretch is not to outweigh a day.
+            let native = native.clamp(0.001, 0.999);
+            self.native_sum += (native / (1.0 - native)).ln() * f64::from(words);
+            self.native_words += words;
+        }
+    }
+}
 
 pub struct Db {
     conn: Connection,
@@ -440,18 +470,18 @@ impl Db {
         Ok(Some(StoredTranscript { clip_id, language, text, segments: serde_json::from_str(&segments)?, confidence, model }))
     }
 
-    /// Keeps an engine's words of a clip and its rating of the clip (`rating_sum` over
-    /// `rated` words; none of either when the engine gave no rating) in place of what it
+    /// Keeps an engine's words of a clip and what it made of the clip as a whole in place of what it
     /// made of the clip before, and marks the clip scored, together.
-    pub fn save_word_scores(&mut self, clip_id: i64, by: Scoring, words: &[NewWordScore], rating_sum: f64, rated: u32) -> Result<()> {
+    pub fn save_word_scores(&mut self, clip_id: i64, by: Scoring, words: &[NewWordScore], rating: ClipRating) -> Result<()> {
         let engine = by.engine();
         let tx = self.conn.transaction()?;
         mark(&tx, clip_id, "scored")?;
         tx.execute("DELETE FROM word_scores WHERE clip_id = ?1 AND engine = ?2", params![clip_id, engine])?;
         tx.execute(
-            "INSERT INTO clip_ratings (clip_id, engine, rating_sum, words) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (clip_id, engine) DO UPDATE SET rating_sum = excluded.rating_sum, words = excluded.words",
-            params![clip_id, engine, rating_sum, rated],
+            "INSERT INTO clip_ratings (clip_id, engine, rating_sum, words, native_sum, native_words) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (clip_id, engine) DO UPDATE SET rating_sum = excluded.rating_sum, words = excluded.words,
+                 native_sum = excluded.native_sum, native_words = excluded.native_words",
+            params![clip_id, engine, rating.rating_sum, rating.rated, rating.native_sum, rating.native_words],
         )?;
         {
             let mut insert = tx.prepare(
@@ -908,7 +938,7 @@ mod tests {
         let clips = db.recent_clips(10).unwrap();
         assert_eq!(clips.len(), 1);
         db.save_transcript(&transcript(clips[0].id), 10).unwrap();
-        db.save_word_scores(clips[0].id, FIRST, &[word(0, "think", 0.2)], 0.0, 0).unwrap();
+        db.save_word_scores(clips[0].id, FIRST, &[word(0, "think", 0.2)], ClipRating::default()).unwrap();
         assert_eq!(db.scored_words(FIRST, "2026-12-07", "2026-12-07").unwrap().len(), 1);
         // A try kept as a probability is not put next to one kept as a rating.
         assert_eq!(db.last_practice_attempt("never", FIRST).unwrap(), None);
@@ -1008,13 +1038,13 @@ mod tests {
         assert_eq!(db.count_clips_waiting_from_other_days(FIRST, "2026-12-10").unwrap(), 1);
         assert_eq!(db.count_clips_to_score(SECOND).unwrap(), 1);
 
-        db.save_word_scores(id, FIRST, &[word(0, "think", 0.2)], 0.0, 0).unwrap();
+        db.save_word_scores(id, FIRST, &[word(0, "think", 0.2)], ClipRating::default()).unwrap();
         assert_eq!(db.count_clips_to_score(FIRST).unwrap(), 0);
         assert_eq!(db.count_clips_waiting_from_other_days(FIRST, "2026-12-10").unwrap(), 0);
         assert_eq!(db.count_clips_waiting_from_other_days(SECOND, "2026-12-10").unwrap(), 1);
         assert_eq!(db.clips_to_score(SECOND).unwrap().iter().map(|clip| clip.id).collect::<Vec<_>>(), [id]);
 
-        db.save_word_scores(id, SECOND, &[word(0, "think", 0.7)], 0.0, 0).unwrap();
+        db.save_word_scores(id, SECOND, &[word(0, "think", 0.7)], ClipRating::default()).unwrap();
         assert_eq!(db.count_clips_to_score(SECOND).unwrap(), 0);
 
         // A clip an engine would not judge waits for it no longer, and still waits for another.
@@ -1026,7 +1056,7 @@ mod tests {
         let skips: i64 = db.conn().query_row("SELECT COUNT(*) FROM clip_skips", [], |row| row.get(0)).unwrap();
         assert_eq!(skips, 0, "doing every clip again forgets who would not judge it");
         db.save_transcript(&transcript(id), 10).unwrap();
-        db.save_word_scores(id, FIRST, &[word(0, "think", 0.2)], 0.0, 0).unwrap();
+        db.save_word_scores(id, FIRST, &[word(0, "think", 0.2)], ClipRating::default()).unwrap();
 
         // A clip that was dropped is nobody's to score.
         assert_eq!(db.count_clips_to_score(SECOND).unwrap(), 1);
@@ -1044,7 +1074,7 @@ mod tests {
         assert_eq!(db.clip(id).unwrap().unwrap().status, "transcribed");
         assert_eq!(db.transcript(id).unwrap().unwrap(), transcript(id));
 
-        db.save_word_scores(id, FIRST, &[word(0, "i", 0.9), word(1, "think", 0.2)], 0.0, 0).unwrap();
+        db.save_word_scores(id, FIRST, &[word(0, "i", 0.9), word(1, "think", 0.2)], ClipRating::default()).unwrap();
         assert_eq!(db.clip(id).unwrap().unwrap().status, "scored");
         let date = crate::paths::local_date(1_796_666_095_217);
         let words = db.scored_words(FIRST, &date, &date).unwrap();
@@ -1059,7 +1089,7 @@ mod tests {
         }
 
         // Scoring again replaces, it does not add.
-        db.save_word_scores(id, FIRST, &[word(0, "think", 0.8)], 0.0, 0).unwrap();
+        db.save_word_scores(id, FIRST, &[word(0, "think", 0.8)], ClipRating::default()).unwrap();
         assert_eq!(db.scored_words(FIRST, &date, &date).unwrap().len(), 1);
 
         // The day's speech is said to have come from the clip's app.
@@ -1075,7 +1105,7 @@ mod tests {
         // A clip that went meanwhile is said to be gone, and nothing of it is kept.
         db.conn().execute("DELETE FROM clips WHERE id = ?1", [id]).unwrap();
         assert!(matches!(db.save_transcript(&transcript(id), 10), Err(crate::Error::Invalid(_))));
-        let scored = db.save_word_scores(id, FIRST, &[word(0, "think", 0.8)], 0.4, 1);
+        let scored = db.save_word_scores(id, FIRST, &[word(0, "think", 0.8)], ClipRating { rating_sum: 0.4, rated: 1, ..ClipRating::default() });
         assert!(matches!(scored, Err(crate::Error::Invalid(_))));
         let left: i64 = db
             .conn()
@@ -1095,7 +1125,7 @@ mod tests {
         let scored = clip(&db, 1);
         let dropped = clip(&db, 2);
         db.save_transcript(&transcript(scored), 10).unwrap();
-        db.save_word_scores(scored, FIRST, &[word(0, "think", 0.2)], 0.4, 1).unwrap();
+        db.save_word_scores(scored, FIRST, &[word(0, "think", 0.2)], crate::db::ClipRating { rating_sum: 0.4, rated: 1, ..Default::default() }).unwrap();
         db.set_clip_status(dropped, "dropped", Some("another language (uk)")).unwrap();
         assert_eq!(db.clip(dropped).unwrap().unwrap().status, "dropped");
         assert_eq!(db.drop_reason(dropped).unwrap().as_deref(), Some("another language (uk)"));

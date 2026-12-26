@@ -87,6 +87,10 @@ pub struct DayTotal {
     /// those words. Both are 0 for a day none of whose clips an engine rated.
     pub rating_sum: f64,
     pub rated: u32,
+    /// How native the day's speech sounded, in log odds, over the words it was asked of. It
+    /// is gathered to become a part of the rating, and is shown nowhere (PLAN.md).
+    pub native_sum: f64,
+    pub native_words: u32,
 }
 
 impl DayTotal {
@@ -447,7 +451,7 @@ pub fn word_days(db: &Db, by: Scoring) -> Result<Vec<WordDay>> {
 
 pub fn day_totals(db: &Db, by: Scoring) -> Result<Vec<DayTotal>> {
     let mut stmt = db.conn().prepare(
-        "SELECT date, words, accepted, rating_sum, rated FROM day_totals
+        "SELECT date, words, accepted, rating_sum, rated, native_sum, native_words FROM day_totals
          WHERE language = ?1 AND engine = ?2 ORDER BY date",
     )?;
     let rows = stmt.query_map([by.language.id(), by.engine()], |row| {
@@ -458,6 +462,8 @@ pub fn day_totals(db: &Db, by: Scoring) -> Result<Vec<DayTotal>> {
             accepted: row.get(2)?,
             rating_sum: row.get(3)?,
             rated: row.get(4)?,
+            native_sum: row.get(5)?,
+            native_words: row.get(6)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -586,19 +592,26 @@ fn take_in_kept_days(db: &mut Db, by: Scoring, settings: &Settings) -> Result<()
     Ok(())
 }
 
+/// Keeps how native a day's speech sounded, unless what is kept of the day is of more words.
+const KEEP_NATIVE: &str = "INSERT INTO day_totals (date, language, engine, words, accepted, native_sum, native_words)
+     VALUES (?1, ?2, ?3, 0, 0, ?4, ?5)
+     ON CONFLICT (date, language, engine) DO UPDATE SET native_sum = excluded.native_sum, native_words = excluded.native_words
+     WHERE excluded.native_words > native_words";
+
 /// Keeps how a day's speech was said: the ratings of its clips, added up. It is the one
 /// number of a day meant to be looked at years later, so a day's rating is never replaced
 /// by one made of fewer words (the day's clips go a few at a time once they are a week old).
 pub fn record_rating(db: &Db, date: &str, by: Scoring) -> Result<()> {
     let (language, engine) = (by.language.id(), by.engine());
-    let (sum, words): (f64, u32) = db.conn().query_row(
+    let (sum, words, native, native_words): (f64, u32, f64, u32) = db.conn().query_row(
         &format!(
-            "SELECT COALESCE(SUM(r.rating_sum), 0.0), COALESCE(SUM(r.words), 0) FROM clip_ratings r
+            "SELECT COALESCE(SUM(r.rating_sum), 0.0), COALESCE(SUM(r.words), 0),
+                    COALESCE(SUM(r.native_sum), 0.0), COALESCE(SUM(r.native_words), 0) FROM clip_ratings r
                JOIN clips c ON c.id = r.clip_id WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND {}",
             crate::db::SPEECH
         ),
         params![date, language, engine],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     if words > 0 {
         db.conn().execute(
@@ -607,6 +620,9 @@ pub fn record_rating(db: &Db, date: &str, by: Scoring) -> Result<()> {
              WHERE excluded.rated >= rated",
             params![date, language, engine, sum, words],
         )?;
+    }
+    if native_words > 0 {
+        db.conn().execute(KEEP_NATIVE, params![date, language, engine, native, native_words])?;
     }
     Ok(())
 }
@@ -768,6 +784,8 @@ pub struct CopiedLanguage {
     pub bookmarks: Vec<(String, bool, UnixMillis)>,
     /// `[date, engine, rating_sum, rated]`: how a day's speech was said.
     pub day_ratings: Vec<(String, String, f64, u32)>,
+    /// `[date, engine, native_sum, native_words]`: how native it sounded.
+    pub day_nativeness: Vec<(String, String, f64, u32)>,
 }
 
 impl Copy {
@@ -804,13 +822,18 @@ pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
     }
     {
         let mut stmt = conn
-            .prepare("SELECT language, date, engine, words, accepted, rating_sum, rated FROM day_totals ORDER BY language, engine, date")?;
+            .prepare("SELECT language, date, engine, words, accepted, rating_sum, rated, native_sum, native_words FROM day_totals
+                       ORDER BY language, engine, date")?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let (date, engine, rated): (String, String, u32) = (row.get(1)?, row.get(2)?, row.get(6)?);
             let language = copy.languages.entry(row.get(0)?).or_default();
             if rated > 0 {
                 language.day_ratings.push((date.clone(), engine.clone(), row.get(5)?, rated));
+            }
+            let native_words: u32 = row.get(8)?;
+            if native_words > 0 {
+                language.day_nativeness.push((date.clone(), engine.clone(), row.get(7)?, native_words));
             }
             language.day_totals.push((date, engine, row.get(3)?, row.get(4)?));
         }
@@ -872,6 +895,7 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
              ON CONFLICT (date, language, engine) DO UPDATE SET rating_sum = excluded.rating_sum, rated = excluded.rated
              WHERE excluded.rated > rated",
         )?;
+        let mut native = tx.prepare(KEEP_NATIVE)?;
         let mut sound = tx.prepare(
             "INSERT INTO progress_stats (date, kind, key, language, engine, avg_score, count) VALUES (?1, 'sound', ?4, ?2, ?3, ?5, ?6)
              ON CONFLICT (date, kind, key, language, engine) DO UPDATE SET avg_score = excluded.avg_score, count = excluded.count
@@ -904,6 +928,11 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
                 let whole = sum.is_finite() && *sum >= 0.0 && *sum <= f64::from(*rated) && *rated > 0;
                 if whole && known(date, engine) {
                     taken += rating.execute(params![date, language, engine, sum, rated])?;
+                }
+            }
+            for (date, engine, sum, words) in &rows.day_nativeness {
+                if sum.is_finite() && *words > 0 && known(date, engine) {
+                    taken += native.execute(params![date, language, engine, sum, words])?;
                 }
             }
             for (date, engine, key, average, count) in &rows.sounds {
@@ -1084,7 +1113,7 @@ mod tests {
     #[test]
     fn the_days_run_from_the_first_kept_to_today_with_none_left_out() {
         let rows = [tried("2026-12-09", "never", &[0.8]), tried("2026-12-12", "never", &[0.8])];
-        let totals = [DayTotal { date: "2026-12-08".into(), scoring: ENGINE, words: 200, accepted: 150, rating_sum: 164.0, rated: 200 }];
+        let totals = [DayTotal { date: "2026-12-08".into(), scoring: ENGINE, words: 200, accepted: 150, rating_sum: 164.0, rated: 200, native_sum: 0.0, native_words: 0 }];
         let standing = standing(ENGINE, &rows, &totals, "2026-12-12");
         let dates: Vec<&str> = standing.days.iter().map(|day| day.date.as_str()).collect();
         assert_eq!(dates, ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"]);
@@ -1298,7 +1327,9 @@ mod tests {
             })
             .unwrap();
         db.conn().execute("UPDATE clips SET language = 'en' WHERE id = ?1", [id]).unwrap();
-        db.save_word_scores(id, ENGINE, &[], rating * f64::from(words), words).unwrap();
+        // As native as it is well said, for a number that is another one for each clip.
+        let rating = crate::db::ClipRating { rating_sum: rating * f64::from(words), rated: words, native_sum: -2.0 * rating * f64::from(words), native_words: words };
+        db.save_word_scores(id, ENGINE, &[], rating).unwrap();
         id
     }
 
@@ -1325,17 +1356,19 @@ mod tests {
         assert_eq!(hours(&db, ENGINE, "2026-12-09").unwrap()[0].score_words, 100);
         record_rating(&db, "2026-12-09", ENGINE).unwrap();
         let day = day_totals(&db, ENGINE).unwrap().remove(0);
-        assert_eq!(day.rated, 400);
-        assert!((day.score().unwrap() - 0.725).abs() < 1e-9);
+        assert_eq!((day.rated, day.native_words), (400, 400));
+        assert!((day.score().unwrap() - 0.725).abs() < 1e-9 && (day.native_sum + 580.0).abs() < 1e-9);
 
         // It is in the copy, and the fuller of two ratings of a day stays.
         let copy = export(&db, 1).unwrap();
-        assert_eq!(copy.languages["en"].day_ratings.len(), 1);
+        assert_eq!((copy.languages["en"].day_ratings.len(), copy.languages["en"].day_nativeness.len()), (1, 1));
         let mut other = Db::open_in_memory().unwrap();
         rated_clip(&mut other, 10, 0, 0.5, 50);
         record_rating(&other, "2026-12-09", ENGINE).unwrap();
-        assert_eq!(merge(&mut other, &copy).unwrap(), 1);
-        assert_eq!(day_totals(&other, ENGINE).unwrap()[0].rated, 400);
+        assert_eq!(merge(&mut other, &copy).unwrap(), 2, "the rating, and how native it sounded");
+        let whole = &day_totals(&other, ENGINE).unwrap()[0];
+        assert_eq!((whole.rated, whole.native_words), (400, 400));
+        assert!((whole.native_sum + 580.0).abs() < 1e-9);
         assert_eq!(merge(&mut db, &export(&other, 2).unwrap()).unwrap(), 0);
         // A copy with no ratings and no bookmarks in it reads as one that has none.
         let bare: Copy = serde_json::from_str(r#"{"format":2,"written_at":1,"languages":{"en":{"word_days":[]}}}"#).unwrap();
@@ -1439,7 +1472,7 @@ mod tests {
             stress: None,
             phones: Vec::new(),
         };
-        db.save_word_scores(clip, ENGINE, &[weak], 0.9, 1).unwrap();
+        db.save_word_scores(clip, ENGINE, &[weak], crate::db::ClipRating { rating_sum: 0.9, rated: 1, ..Default::default() }).unwrap();
         assert_eq!(catch_up(&mut db, &settings).unwrap(), 1);
         assert!(!all_day_totals(&db).is_empty(), "the day is in the history");
         record_try(&db, "2026-12-09", ENGINE, "never", 0.74).unwrap();
@@ -1489,7 +1522,7 @@ mod tests {
                 stress: None,
                 phones: vec![crate::db::StoredPhone { ipa: "θ".into(), prob: score, start_ms: 0, end_ms: 50, distinct: None, heard: None }],
             };
-            db.save_word_scores(id, ENGINE, &[scored], score, 1).unwrap();
+            db.save_word_scores(id, ENGINE, &[scored], crate::db::ClipRating { rating_sum: score, rated: 1, ..Default::default() }).unwrap();
         };
         let days_of = |db: &Db, word: &str| -> Vec<(String, u32, u32)> {
             all_word_days(db).into_iter().filter(|day| day.word == word).map(|day| (day.date, day.said, day.weak)).collect()

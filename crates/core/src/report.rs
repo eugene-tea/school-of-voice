@@ -1107,7 +1107,7 @@ mod tests {
             })
             .unwrap();
         db.conn().execute("UPDATE clips SET language = 'en' WHERE id = ?1", [clip]).unwrap();
-        db.save_word_scores(clip, FIRST, &[think_scored(0, th[0]), think_scored(1, th[1])], 0.0, 0).unwrap();
+        db.save_word_scores(clip, FIRST, &[think_scored(0, th[0]), think_scored(1, th[1])], crate::db::ClipRating::default()).unwrap();
         (db, crate::paths::local_date(1_796_666_400_000), clip)
     }
 
@@ -1175,7 +1175,7 @@ mod tests {
         assert_eq!(scoring_of(&db, "2001-01-01", SECOND).unwrap(), SECOND, "nobody's day");
 
         // Once the chosen one has scored the day, the day is its own, and is listed once.
-        db.save_word_scores(clip, SECOND, &[think_scored(0, 0.9)], 0.0, 0).unwrap();
+        db.save_word_scores(clip, SECOND, &[think_scored(0, 0.9)], crate::db::ClipRating::default()).unwrap();
         let own = load(&db, &date, &other).unwrap();
         assert_eq!((own.engine, own.words), (ScorerKind::OpenPronounce, 1));
         assert_eq!(dates(&db, Language::English).unwrap(), std::slice::from_ref(&date));
@@ -1187,7 +1187,7 @@ mod tests {
     fn a_word_looked_up_is_counted_as_its_history_counts_it() {
         let (mut db, date, clip) = scored([0.2, 0.9]);
         let unsure = crate::db::NewWordScore { heard: Some(0.3), ..think_scored(2, 0.1) };
-        db.save_word_scores(clip, FIRST, &[think_scored(0, 0.2), think_scored(1, 0.9), unsure], 0.0, 0).unwrap();
+        db.save_word_scores(clip, FIRST, &[think_scored(0, 0.2), think_scored(1, 0.9), unsure], crate::db::ClipRating::default()).unwrap();
 
         let found = find_word(&db, "think", &Settings::default()).unwrap().expect("found");
         assert_eq!((found.said, found.weak), (2, 1));
@@ -1218,7 +1218,7 @@ mod tests {
             .unwrap();
         db.conn().execute("UPDATE clips SET language = 'de' WHERE id = ?1", [clip]).unwrap();
         let word = |position, word: &str, prob| crate::db::NewWordScore { word: word.into(), ..think_scored(position, prob) };
-        db.save_word_scores(clip, GERMAN, &[word(0, "sprechen", 0.2), word(1, "die", 0.1)], 0.0, 0).unwrap();
+        db.save_word_scores(clip, GERMAN, &[word(0, "sprechen", 0.2), word(1, "die", 0.1)], crate::db::ClipRating::default()).unwrap();
         let report = load(&db, &date, &german).unwrap();
         assert_eq!((report.words, report.focus.len(), report.focus[0].word.as_str()), (1, 1, "sprechen"), "the article is grammar in German");
         assert_eq!(load(&db, &date, &Settings::default()).unwrap().words, 2);

@@ -542,6 +542,13 @@ left of the day must not become the day. A clip's rating says when someone spoke
 goes with its clip; the hours of a day (`history::hours`) exist only while its clips do. A
 clip that has scores and no rating is scored once more at the next run, for its rating.
 
+Beside the rating, and in the same way, is kept how native the speech sounded (`native_sum`,
+`native_words`): the first engine's probability that a native speaker said a stretch, in log
+odds, since the probability is pressed flat near 0 and 1. It is shown nowhere. It is to
+become a part of the rating, which is one number and stays one, and how it is to be mixed in
+can only be told from a person's days (PLAN.md, "The accent in the rating"); kept from now
+on, it lets the days before be rated by the new rule as well.
+
 `trend.rs` lays the days out as a UI shows them: a day by its hours, a week or a month by
 its days, a year by its months, each with the rating of the whole stretch, and whether
 there is an earlier and a later stretch to go to, and the newest day that has a rating while
@@ -1190,13 +1197,13 @@ whatever is chosen for the recordings, since it says nothing of what was said.
 | transcripts | text, the segments with their words, times and confidence | the retention |
 | word_scores | word, where it is in the clip, score, its sounds, engine | the retention |
 | clip_skips | a clip an engine would not judge, and its reason | with the clip |
-| clip_ratings | a clip's rating by an engine, as a sum over its words, and the words | with the clip |
+| clip_ratings | a clip's rating by an engine, as a sum over its words, and the words; how native it sounded, the same way | with the clip |
 | daily_reports | overall score, top words, problem sounds, engine | the retention |
 | practice_attempts | word, rating, the rating before, engine | the retention |
 | best_tries | word, engine, rating, the recording's file under `tries/` | the retention |
 | bookmarks | word, whether it is marked, when that changed | until taken off |
 | progress_stats | date, sound, average score, count | until cleared |
-| day_totals | date, engine, words counted, words accepted, the day's rating as a sum and its words | until cleared |
+| day_totals | date, engine, words counted, words accepted, the day's rating as a sum and its words, how native the day sounded the same way | until cleared |
 | word_days | date, engine, word, said, weak, tries, sum of ratings, best, last | until cleared; written only while a history is kept |
 | word_sounds | word, its sounds by the engine's dictionary | as long as the word is in word_days or bookmarked |
 | settings | one JSON value | |

@@ -172,7 +172,7 @@ mod tests {
                 phones: Vec::new(),
             })
             .collect();
-        db.save_word_scores(id, FIRST, &words, 0.0, 0).unwrap();
+        db.save_word_scores(id, FIRST, &words, crate::db::ClipRating::default()).unwrap();
         id
     }
 

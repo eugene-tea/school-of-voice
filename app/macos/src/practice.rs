@@ -599,7 +599,7 @@ mod tests {
             .collect();
         let word =
             ScoredWord { text: "word".into(), prob, start: 0.0, end: 0.5, omitted: false, strict: None, stress_prob: None, phones, syllables: vec![] };
-        Scored { engine: "test".into(), rating: Some(rating), words: vec![word], warnings: vec![], audio: None }
+        Scored { engine: "test".into(), rating: Some(rating), nativeness: None, words: vec![word], warnings: vec![], audio: None }
     }
 
     fn weak(sounds: &[TriedSound]) -> Vec<&str> {
@@ -682,7 +682,7 @@ mod tests {
         let mut missing = tried(0.0, 0.0, &[("d", 0.1, None)]);
         missing.words[0].omitted = true;
         assert_eq!(grade(&missing, Scoring::new(Language::English, Pronunciada)), None);
-        let empty = Scored { engine: "test".into(), rating: None, words: vec![], warnings: vec![], audio: None };
+        let empty = Scored { engine: "test".into(), rating: None, nativeness: None, words: vec![], warnings: vec![], audio: None };
         assert_eq!(grade(&empty, Scoring::new(Language::English, Pronunciada)), None);
     }
 
@@ -696,7 +696,7 @@ mod tests {
                 ScoredWord { text: (*text).into(), prob: *prob, start: 0.0, end: 0.5, omitted: false, strict: None, stress_prob: None, phones: vec![phone], syllables: vec![] }
             })
             .collect();
-        Scored { engine: "test".into(), rating: Some(0.8), words, warnings: vec![], audio: None }
+        Scored { engine: "test".into(), rating: Some(0.8), nativeness: None, words, warnings: vec![], audio: None }
     }
 
     fn asked(text: &str, word: &str) -> Line {

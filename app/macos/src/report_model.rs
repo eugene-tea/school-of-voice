@@ -3283,8 +3283,8 @@ mod tests {
 
     fn standing(rows: &[history::WordDay]) -> Standing {
         let totals = [
-            history::DayTotal { date: "2026-12-08".into(), scoring: Scoring::default(), words: 200, accepted: 150, rating_sum: 164.0, rated: 200 },
-            history::DayTotal { date: "2026-12-10".into(), scoring: Scoring::default(), words: 100, accepted: 81, rating_sum: 88.0, rated: 100 },
+            history::DayTotal { date: "2026-12-08".into(), scoring: Scoring::default(), words: 200, accepted: 150, rating_sum: 164.0, rated: 200, native_sum: 0.0, native_words: 0 },
+            history::DayTotal { date: "2026-12-10".into(), scoring: Scoring::default(), words: 100, accepted: 81, rating_sum: 88.0, rated: 100, native_sum: 0.0, native_words: 0 },
         ];
         history::standing(Scoring::default(), rows, &totals, "2026-12-11")
     }

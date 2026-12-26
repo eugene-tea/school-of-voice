@@ -125,6 +125,20 @@ the first four real clips. None of it has been heard by a person yet.
       engine's rating of prosody stood
       further apart than its rating of sounds (83 against 92 and 93, where the other had 85
       against 91), and is not shown.
+- [ ] **The accent in the rating.** The maintainer wants one score, which goes down with a
+      strong accent, and no second number on any page. The engine takes up to a point of ten off
+      for one in German, Spanish, French and Italian, off its total, which the app does not use;
+      English is left out, since the people whose grades it learned from forgive an accent. Measured on
+      2026-12-26, in log odds: natives 2.2 to 2.8, Russian speakers -1.1, the first person's
+      days -1.3 to -2.1. It is the speaker it hears and not the recording: the same natives through
+      the person's microphone, the app's compression, noise or an echo stay within 0.25.
+      But it hardly tells the person's best reading from a heavy one (-2.5 and -2.9), so that a plain
+      subtraction would take about ten points off every day alike and move little with practice.
+      Wanted first: some weeks of days (kept since 2026-12-26 beside the rating, `native_sum`),
+      and a measure that moves more with one speaker (the sounds' own, Pronunciada issue 24).
+      Then: natives keep their score; a day's number moves when the person does; the days kept
+      are rated by the new rule at once, so that the chart has no step in it; and the two
+      bars of the colours are measured again.
 - [ ] **One rule for speech and practice.** Since 0.3.0 practice is held to more than
       speech: its vowels are asked the engine's second question, its words of grammar count
       by that question (ARCHITECTURE.md, "The Practice page is spoken into"). The colours
