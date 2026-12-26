@@ -6,8 +6,9 @@
 //!
 //! It reads without colour and without a sentence that explains it: of few bars each one's
 //! value is written in its top, the level to reach has its name on it, and what is said
-//! of a slot is said under the pointer. Times a word came out right are a full bar and the
-//! others a hollow one. The colour of a rating repeats what its bar's height and the number
+//! of a slot is said under the pointer. Each time a word was said is a block of its own, full
+//! where it came out right and hollow where it did not, so that a day's times are counted by
+//! looking at them, with no scale to read. The colour of a rating repeats what its bar's height and the number
 //! say. The whole chart is said in words to VoiceOver. System colours only, so light and
 //! dark come from AppKit. Nothing moves.
 
@@ -64,8 +65,8 @@ pub enum Bars {
     /// pair: red at the first of these and below, green at the second and above. The slots
     /// in `thin` have too little behind them to be graded, and are pale and grey.
     Ratings { values: Vec<Option<f64>>, thin: Vec<usize>, low: f64, high: f64, graded: (f64, f64) },
-    /// The times a word was said: as tall as they were many, the ones that came out right
-    /// full and the others hollow over them. A share of one time is all or nothing, and
+    /// The times a word was said, a block for each: the ones that came out right full and
+    /// the others hollow over them. A share of one time is all or nothing, and
     /// drawn as a share a day it came out wrong is a day with no bar.
     Said(Vec<Option<Times>>),
 }
@@ -106,8 +107,14 @@ pub struct Chart {
     pub spoken: String,
 }
 
-/// The fewest times a chart of a word's is drawn as high as: one time said is not to fill it.
-const FEWEST: u32 = 4;
+/// How much of the height a block has, with the space over it, while there is room; and how
+/// tall a stack of them grows before they are made lower.
+const BLOCK: f64 = 14.0;
+const STACK: f64 = 126.0;
+/// A stack of more than this many is not counted at a glance: it has its number over it.
+const COUNTED: u32 = 6;
+/// Lower than this a block cannot be drawn hollow: the times are then one bar of two parts.
+const LOWEST_BLOCK: f64 = 6.0;
 
 impl Chart {
     fn text_scale(&self) -> f64 {
@@ -128,8 +135,21 @@ impl Chart {
     fn ends(&self) -> (f64, f64) {
         match &self.bars {
             Bars::Ratings { low, high, .. } => (*low, *high),
-            Bars::Said(days) => (0.0, f64::from(days.iter().flatten().map(|day| day.said).max().unwrap_or(0).max(FEWEST))),
+            Bars::Said(_) => (0.0, f64::from(self.most())),
         }
+    }
+
+    /// The most times a word was said on one of the days.
+    fn most(&self) -> u32 {
+        match &self.bars {
+            Bars::Said(days) => days.iter().flatten().map(|day| day.said).max().unwrap_or(0).max(1),
+            Bars::Ratings { .. } => 0,
+        }
+    }
+
+    /// The room over the plot: a stack that has its number over it needs some.
+    fn over(&self) -> f64 {
+        TOP + if self.most() > COUNTED { LINE * self.text_scale() } else { 0.0 }
     }
 
     /// The value of each slot on that scale: a rating, or the times said.
@@ -140,9 +160,14 @@ impl Chart {
         }
     }
 
-    /// The view's height: the plot is as tall whatever stands under it.
+    /// The view's height: a plot of ratings is as tall whatever stands under it, and one of
+    /// blocks as tall as its highest stack.
     pub fn height(&self) -> f64 {
-        TOP + if self.tall { TALL } else { HEIGHT } - 2.0 * LINE + self.under()
+        let plot = match &self.bars {
+            Bars::Ratings { .. } => (if self.tall { TALL } else { HEIGHT }) - 2.0 * LINE,
+            Bars::Said(_) => (BLOCK * f64::from(self.most())).min(STACK),
+        };
+        self.over() + plot + self.under()
     }
 }
 
@@ -165,9 +190,10 @@ pub struct Plot {
 
 pub fn plot(chart: &Chart, width: f64, height: f64) -> Plot {
     let scale = chart.text_scale();
-    let left = LEFT * scale;
+    // Blocks have no scale before them.
+    let left = if matches!(chart.bars, Bars::Said(_)) { 0.0 } else { LEFT * scale };
     let right = if chart.level.is_some() { RIGHT * scale } else { 0.0 };
-    let area = (left, TOP, (width - left - right).max(1.0), (height - TOP - chart.under()).max(1.0));
+    let area = (left, chart.over(), (width - left - right).max(1.0), (height - chart.over() - chart.under()).max(1.0));
     let (low, high) = chart.ends();
     let span = (high - low).max(f64::EPSILON);
     let y_of = |value: f64| area.1 + area.3 * (1.0 - ((value - low) / span).clamp(0.0, 1.0));
@@ -440,12 +466,8 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
     NSColor::separatorColor().set();
     line_at(y + h).stroke();
     let (low, high) = chart.ends();
-    match &chart.bars {
-        Bars::Ratings { .. } => before_scale(&written(low), y + h),
-        Bars::Said(_) => {
-            line_at(y).stroke();
-            before_scale(&format!("{high:.0}"), y);
-        }
+    if matches!(chart.bars, Bars::Ratings { .. }) {
+        before_scale(&written(low), y + h);
     }
 
     // The level: a dashed line, its number where the scale's are and its name at its end. It
@@ -480,23 +502,39 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
         }
         Bars::Said(days) => {
             let each = h / high.max(1.0);
+            let hollow = |rect: NSRect| {
+                // Its line is inside the block's own room.
+                let inner = NSRect::new(NSPoint::new(rect.origin.x + 0.75, rect.origin.y + 0.75), NSSize::new((rect.size.width - 1.5).max(0.5), (rect.size.height - 1.5).max(0.5)));
+                NSColor::systemRedColor().set();
+                let outline = rounded(inner);
+                outline.setLineWidth(1.5);
+                outline.stroke();
+            };
+            let full = |rect: NSRect| {
+                NSColor::systemGreenColor().set();
+                rounded(rect).fill();
+            };
             for ((middle, _), day) in plot.points.iter().zip(days) {
                 let Some(day) = day else { continue };
-                let right = f64::from(day.right.min(day.said));
-                let weak = f64::from(day.said) - right;
-                if right > 0.0 {
-                    NSColor::systemGreenColor().set();
-                    rounded(bar_at(*middle, foot - each * right, foot)).fill();
+                let right = day.right.min(day.said);
+                let level = |times: u32| foot - each * f64::from(times);
+                if each >= LOWEST_BLOCK {
+                    for nth in 0..day.said {
+                        let block = bar_at(*middle, level(nth + 1) + 1.0, level(nth) - 1.0);
+                        if nth < right { full(block) } else { hollow(block) }
+                    }
+                } else {
+                    if right > 0 {
+                        full(bar_at(*middle, level(right), foot));
+                    }
+                    if day.said > right {
+                        hollow(bar_at(*middle, level(day.said), level(right) - if right > 0 { 2.0 } else { 0.0 }));
+                    }
                 }
-                if weak > 0.0 {
-                    // Hollow, so that the shape says it; a line's own width inside the bar's.
-                    let gap = if right > 0.0 { 2.0 } else { 0.0 };
-                    let mut rect = bar_at(*middle, foot - each * f64::from(day.said), foot - each * right - gap);
-                    rect = NSRect::new(NSPoint::new(rect.origin.x + 0.75, rect.origin.y + 0.75), NSSize::new((rect.size.width - 1.5).max(0.5), (rect.size.height - 1.5).max(0.5)));
-                    NSColor::systemRedColor().set();
-                    let outline = rounded(rect);
-                    outline.setLineWidth(1.5);
-                    outline.stroke();
+                if day.said > COUNTED {
+                    let count = label(&day.said.to_string(), (TEXT + 1.0) * scale, &NSColor::labelColor());
+                    let size = count.size();
+                    count.drawAtPoint(NSPoint::new(middle - size.width / 2.0, level(day.said) - size.height));
                 }
             }
         }
@@ -617,14 +655,18 @@ mod tests {
     }
 
     #[test]
-    fn a_word_said_once_does_not_fill_its_chart_and_one_said_often_does() {
+    fn a_word_has_a_block_for_each_time_it_was_said() {
         let said = |days: &[(u32, u32)]| Chart { bars: Bars::Said(days.iter().map(|(right, said)| Some(Times { right: *right, said: *said })).collect()), ..Chart::default() };
-        assert_eq!(said(&[(0, 1), (1, 1)]).ends(), (0.0, 4.0));
-        assert_eq!(said(&[(3, 9), (1, 1)]).ends(), (0.0, 9.0));
+        let tall_of = |chart: &Chart| plot(chart, 600.0, chart.height()).area.3;
+        // As tall as its highest stack: a word said once a day has a low chart, not an empty one.
+        assert_eq!((tall_of(&said(&[(0, 1), (1, 1)])), tall_of(&said(&[(3, 6), (1, 1)]))), (BLOCK, 6.0 * BLOCK));
         // A day it came out wrong is as tall as a day it came out right.
-        let plot = plot(&said(&[(0, 1), (1, 1)]), 600.0, HEIGHT);
-        assert_eq!(plot.points[0].1, plot.points[1].1);
-        assert!(plot.level_y.is_none());
+        let once = plot(&said(&[(0, 1), (1, 1)]), 600.0, 60.0);
+        assert_eq!(once.points[0].1, once.points[1].1);
+        assert!(once.level_y.is_none() && once.area.0 == 0.0, "no scale stands before it");
+        // Said very often the blocks are lower, and the stack has its number, with room for it.
+        assert_eq!(tall_of(&said(&[(3, 40)])), STACK);
+        assert_eq!((said(&[(3, 6)]).over(), said(&[(3, 7)]).over()), (TOP, TOP + LINE));
     }
 
     #[test]

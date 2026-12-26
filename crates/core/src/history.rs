@@ -190,11 +190,20 @@ pub struct Marked {
     /// a word not said in them.
     pub said: u32,
     pub weak: u32,
+    /// The same over as many days before those.
+    pub before_said: u32,
+    pub before_weak: u32,
 }
 
 impl Marked {
     pub fn right(&self) -> Option<f64> {
         right(self.said, self.weak)
+    }
+
+    /// The same in the days before, when the word was said often enough on both sides to
+    /// compare, as the Summary compares one ([`crate::trend::ENOUGH`]).
+    pub fn before(&self) -> Option<f64> {
+        (self.said >= crate::trend::ENOUGH && self.before_said >= crate::trend::ENOUGH).then(|| right(self.before_said, self.before_weak)).flatten()
     }
 }
 
@@ -203,13 +212,23 @@ impl Marked {
 /// shown. A word not said in them has nothing to be placed by: it comes after the others,
 /// by the word.
 pub fn marked(standing: &Standing, order: WordOrder, first: &str, last: &str) -> Vec<Marked> {
+    let between = |days: &[WordDay], first: &str, last: &str| {
+        days.iter().filter(|day| day.date.as_str() >= first && day.date.as_str() <= last).fold((0, 0), |(said, weak), day| (said + day.said, weak + day.weak))
+    };
+    // As many days as these, up to the day before them.
+    let earlier = day(first).zip(day(last)).and_then(|(first, last)| {
+        let end = first.pred_opt()?;
+        let write = |day: NaiveDate| day.format("%Y-%m-%d").to_string();
+        Some((write(end - (last - first)), write(end)))
+    });
     let mut words: Vec<Marked> = standing
         .bookmarks
         .iter()
         .map(|word| {
             let days = standing.word(word).map_or(&[][..], |known| &known.days);
-            let (said, weak) = days.iter().filter(|day| day.date.as_str() >= first && day.date.as_str() <= last).fold((0, 0), |(said, weak), day| (said + day.said, weak + day.weak));
-            Marked { word: word.clone(), said, weak }
+            let (said, weak) = between(days, first, last);
+            let (before_said, before_weak) = earlier.as_ref().map_or((0, 0), |(first, last)| between(days, first, last));
+            Marked { word: word.clone(), said, weak, before_said, before_weak }
         })
         .collect();
     let by_word = |a: &Marked, b: &Marked| a.word.to_lowercase().cmp(&b.word.to_lowercase());
@@ -1228,8 +1247,10 @@ mod tests {
         let thorough = &marked(&standing, WordOrder::Lowest, first, last)[1];
         assert_eq!((thorough.said, thorough.weak, thorough.right()), (8, 2, Some(0.75)), "every time alike, not every day");
         assert_eq!(marked(&standing, WordOrder::Alphabet, first, last)[3].right(), None);
-        // Of the days asked for alone.
-        assert_eq!(marked(&standing, WordOrder::Lowest, last, last)[1].said, 4);
+        // Of the days asked for alone, against as many before them.
+        let of_the_day = &marked(&standing, WordOrder::Lowest, last, last)[1];
+        assert_eq!((of_the_day.said, of_the_day.before_said, of_the_day.before()), (4, 4, Some(0.75)));
+        assert_eq!((thorough.before_said, thorough.before()), (0, None), "nothing of the week before to compare");
     }
 
     #[test]

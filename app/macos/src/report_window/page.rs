@@ -740,6 +740,11 @@ fn flush(mtm: MainThreadMarker, button: &NSButton, room: f64) -> Retained<NSView
 /// page. `first` is the place of its first word among all the words the page lists.
 fn word_list(column: &Column, words: &[WordRow], first: usize) {
     for (at, row) in words.iter().enumerate() {
+        // A word and its number are far apart: the line between two rows leads from one to
+        // the other.
+        if at > 0 {
+            column.add_within(&rule(column.mtm), 0.0, COLUMN);
+        }
         column.add_within(&word_row(column.mtm, column.controller, row, first + at), 0.0, COLUMN);
     }
 }
@@ -786,7 +791,16 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
     };
     let filler = NSView::new(mtm);
     filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
-    let mut parts: Vec<Retained<NSView>> = vec![flush(mtm, &open, 2.0), filler];
+    let mut parts: Vec<Retained<NSView>> = vec![flush(mtm, &open, 2.0)];
+    if let Some((sounds, marks)) = &row.sounds {
+        let sounds = sounds_line(mtm, sounds, marks, 14.0);
+        // The row takes the click, wherever on it; and in a narrow window this gives way.
+        sounds.setSelectable(false);
+        sounds.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        sounds.setContentCompressionResistancePriority_forOrientation(200.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+        parts.push(Retained::into_super(Retained::into_super(sounds)));
+    }
+    parts.push(filler);
     let mut widths = Vec::new();
     // The way it went is the arrow's direction, which its colour repeats.
     if let Some(before) = &row.before {

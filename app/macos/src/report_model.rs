@@ -846,13 +846,13 @@ fn practice_day(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<
     let highest = minutes.iter().map(|(_, rating)| *rating).max_by(f64::total_cmp);
     let (lowest, highest) = lowest.zip(highest).filter(|_| minutes.len() > 1)?;
     let chart = Chart {
-        // Half the scale of the chart of speech, as its colours are: practice is held to
-        // more, and its ratings stand close together.
+        // The scale of the chart of speech: two charts of ratings that look alike are read
+        // alike. The colours are practice's own, which is held to more.
         bars: Bars::Ratings {
             values: minutes.iter().map(|(_, rating)| Some(*rating)).collect(),
             // A text read aloud is the same text each time, and a minute of it is few words.
             thin: Vec::new(),
-            low: fluent - 0.2,
+            low: fluent - 0.4,
             high: 1.0,
             graded: (fluent - Scoring::PRACTICE_BELOW, fluent),
         },
@@ -1504,7 +1504,7 @@ pub fn bookmarks_page(marked: &[Marked], order: WordOrder, in_week: &str) -> Pag
         let letter = letters.then(|| {
             word.word.chars().next().filter(|first| first.is_alphabetic()).map_or_else(|| "#".to_owned(), |first| first.to_uppercase().collect())
         });
-        let row = WordRow::of(&word.word, word.said, word.weak, in_week);
+        let row = WordRow::of(&word.word, word.said, word.weak, in_week).against(word.right().unwrap_or_default(), word.before(), "week before");
         match groups.last_mut() {
             Some(group) if group.letter == letter => group.words.push(row),
             _ => groups.push(GlossaryGroup { letter, words: vec![row] }),
@@ -1542,6 +1542,9 @@ pub struct WordRow {
     pub before: Option<String>,
     /// Which way it went from there.
     pub turn: Turn,
+    /// The word written out in its sounds, and where the one to work on is: what is wrong
+    /// with a word beside how often it is. None where nothing of the word is kept.
+    pub sounds: Option<(String, Vec<(usize, usize)>)>,
     /// The whole row in words, with the counts: for VoiceOver, and under the pointer.
     pub spoken: String,
 }
@@ -1559,8 +1562,31 @@ impl WordRow {
     pub fn of(word: &str, said: u32, weak: u32, when: &str) -> Self {
         let now = history::right(said, weak).map(|right| format!("{}%", hundred(right)));
         let spoken = if now.is_some() { format!("{word}: {}", right_of(said, weak, when)) } else { format!("{word}: not said {when}") };
-        WordRow { word: word.to_owned(), now, before: None, turn: Turn::None, spoken }
+        WordRow { word: word.to_owned(), now, before: None, turn: Turn::None, sounds: None, spoken }
     }
+
+    /// The same held against where it stood `before`, in what `earlier` names.
+    fn against(mut self, right: f64, before: Option<f64>, earlier: &str) -> Self {
+        let Some(before) = before.map(hundred) else { return self };
+        let now = hundred(right);
+        self.before = Some(format!("{before}%"));
+        self.turn = if now > before { Turn::Up } else if now < before { Turn::Down } else { Turn::None };
+        self.spoken.push_str(&match self.turn {
+            Turn::Up => format!(", up from {before}% in the {earlier}"),
+            Turn::Down => format!(", down from {before}% in the {earlier}"),
+            Turn::None => format!(", as in the {earlier}"),
+        });
+        self
+    }
+}
+
+/// A word's sounds and the one to work on among them, as its page has them.
+pub fn word_sounds(word: &FocusWord) -> (String, Vec<(usize, usize)>) {
+    let marked: Vec<usize> = match &word.trouble {
+        Trouble::Sound { index, .. } if word.weak > 0 => vec![*index],
+        _ => Vec::new(),
+    };
+    sounds_text(&word.phones, &marked)
 }
 
 /// How many words the Summary lists, and how many more each time more are asked for.
@@ -1615,17 +1641,7 @@ fn word_rows(words: &trend::Words, shown: usize, when: &str, earlier: &str) -> V
         .iter()
         .take(shown)
         .map(|word| {
-            let mut row = WordRow::of(&word.word, word.said, word.weak, when);
-            if let Some(before) = word.before() {
-                let (now, before) = (hundred(word.right()), hundred(before));
-                row.before = Some(format!("{before}%"));
-                row.turn = if now > before { Turn::Up } else if now < before { Turn::Down } else { Turn::None };
-                row.spoken.push_str(&match row.turn {
-                    Turn::Up => format!(", up from {before}% in the {earlier}"),
-                    Turn::Down => format!(", down from {before}% in the {earlier}"),
-                    Turn::None => format!(", as in the {earlier}"),
-                });
-            }
+            let mut row = WordRow::of(&word.word, word.said, word.weak, when).against(word.right(), word.before(), earlier);
             if word.practised {
                 row.spoken.push_str(", practiced");
             }
@@ -1921,15 +1937,11 @@ pub fn word_page(
     name_of: impl Fn(&str) -> String,
     clock: impl Fn(UnixMillis) -> String,
 ) -> Page {
-    let marked: Vec<usize> = match &word.trouble {
-        Trouble::Sound { index, .. } => vec![*index],
-        _ => Vec::new(),
-    };
     let weak = word.occurrences.iter().filter(|occurrence| occurrence.weak);
     let sentences = each_once(weak.filter_map(|occurrence| sentence(&word.word, occurrence, &transcript, &name_of, &clock)), 5);
     Page {
         title: word.word.clone(),
-        sounds: Some(sounds_text(&word.phones, &marked)),
+        sounds: Some(word_sounds(word)),
         summary: right_of(word.said, word.weak, in_week),
         say: Some(word.word.clone()),
         practice: Some(word.word.clone()),
@@ -2407,7 +2419,7 @@ fn history_section(word: &WordStanding, today: &str) -> Section {
             _ => {}
         }
     }
-    Section { chart, ..section("Last 30 Days", parts.join(" ")) }
+    Section { chart, ..section("Times You Said It", parts.join(" ")) }
 }
 
 /// A word's chart goes back this many days: the days it is being worked on.
@@ -2496,14 +2508,10 @@ pub fn found_word_page(
     name_of: impl Fn(&str) -> String,
     clock: impl Fn(UnixMillis) -> String,
 ) -> Page {
-    let marked: Vec<usize> = match &word.trouble {
-        Trouble::Sound { index, .. } if word.weak > 0 => vec![*index],
-        _ => Vec::new(),
-    };
     let sentences = each_once(word.occurrences.iter().filter_map(|occurrence| sentence(&word.word, occurrence, &transcript, &name_of, &clock)), 8);
     Page {
         title: word.word.clone(),
-        sounds: Some(sounds_text(&word.phones, &marked)),
+        sounds: Some(word_sounds(word)),
         summary: right_of(word.said, word.weak, kept),
         say: Some(word.word.clone()),
         practice: Some(word.word.clone()),
@@ -2760,11 +2768,8 @@ pub fn footer(
     let installed = missing.is_none();
     let (waiting, _today) = waiting;
     let score = || (waiting > 0).then_some(("Score Now".to_owned(), FootAction::Score));
-    let waits = match waiting {
-        0 => String::new(),
-        1 => "1 new recording".to_owned(),
-        n => format!("{n} new recordings"),
-    };
+    // Short: it stands beside its button in the narrowest sidebar.
+    let waits = if waiting == 0 { String::new() } else { format!("{waiting} to score") };
     let update = matches!(missing, Some(Missing::Update(_)));
     let install = || Some((if update { "Update" } else { "Install" }.to_owned(), FootAction::Install));
     match work {
@@ -3567,7 +3572,9 @@ mod tests {
         let words = |glossary: &Glossary| glossary.words().map(|word| word.word.clone()).collect::<Vec<_>>();
         assert_eq!(words(&glossary), ["42", "morning", "Never", "report", "right"]);
         let right = glossary.words().nth(4).unwrap();
-        assert_eq!((right.now.as_deref(), right.spoken.as_str()), (Some("90%"), "right: Right 9 of 10 times this week"));
+        // Held against the week before, as the Summary holds a word.
+        assert_eq!((right.now.as_deref(), right.before.as_deref(), right.turn), (Some("90%"), Some("0%"), Turn::Up));
+        assert_eq!(right.spoken, "right: Right 9 of 10 times this week, up from 0% in the week before");
         let morning = glossary.words().nth(1).unwrap();
         assert_eq!((morning.now.as_deref(), morning.spoken.as_str()), (None, "morning: not said this week"));
 
@@ -3595,7 +3602,7 @@ mod tests {
         let standing = standing(&rows);
         let section = history_section(standing.word("report").unwrap(), "2026-12-11");
         // The chart says how it came out and when it was practised: no sentence says it again.
-        assert_eq!((section.heading.as_str(), &section.lead, section.text.as_str()), ("Last 30 Days", &None, ""));
+        assert_eq!((section.heading.as_str(), &section.lead, section.text.as_str()), ("Times You Said It", &None, ""));
         // Every day from the word's first to today has a slot: a bar as tall as the times it
         // was said, with the ones that came out right told apart, and a mark where it was practised.
         let chart = section.chart.unwrap();
@@ -4073,9 +4080,9 @@ mod tests {
         let button = |title: &str, does: FootAction| Some((title.to_owned(), does));
         // Clips that wait are counted in the line, short, beside the button that scores them.
         assert_eq!(footer(&idle, None, (0, false), None), (String::new(), None));
-        assert_eq!(footer(&idle, None, (1, false), None), ("1 new recording".into(), button("Score Now", Score)));
-        assert_eq!(footer(&idle, None, (12, false), None), ("12 new recordings".into(), button("Score Now", Score)));
-        assert_eq!(footer(&idle, None, (33, true), None), ("33 new recordings".into(), button("Score Now", Score)));
+        assert_eq!(footer(&idle, None, (1, false), None), ("1 to score".into(), button("Score Now", Score)));
+        assert_eq!(footer(&idle, None, (12, false), None), ("12 to score".into(), button("Score Now", Score)));
+        assert_eq!(footer(&idle, None, (33, true), None), ("33 to score".into(), button("Score Now", Score)));
 
         // Nothing can be scored before what is missing is installed.
         let nothing = footer(&idle, Some(Missing::Engines), (12, false), None);
@@ -4356,8 +4363,8 @@ mod tests {
         assert_eq!((day.rated.value.as_str(), day.rated.of.as_str()), ("86", "average of today’s practice, 2 of 6 words weak"));
         let chart = &day.chart;
         let fluent = BY.fluent_rating();
-        // Half the scale of the chart of speech, and its line.
-        assert_eq!(chart.bars, Bars::Ratings { values: vec![Some(0.9), Some(0.82)], thin: vec![], low: fluent - 0.2, high: 1.0, graded: (fluent - Scoring::PRACTICE_BELOW, fluent) });
+        // The scale of the chart of speech, and its line.
+        assert_eq!(chart.bars, Bars::Ratings { values: vec![Some(0.9), Some(0.82)], thin: vec![], low: fluent - 0.4, high: 1.0, graded: (fluent - Scoring::PRACTICE_BELOW, fluent) });
         assert_eq!(chart.level, Some((fluent, "Fluent")));
         assert_eq!(chart.ticks, [(0, "t1000".to_owned()), (1, "t71000".to_owned())], "each bar says when it was");
         assert_eq!(chart.tips[1].as_deref(), Some("t71000: 82"));

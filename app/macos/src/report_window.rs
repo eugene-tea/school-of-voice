@@ -1117,6 +1117,33 @@ fn week_name(state: &State) -> String {
     report_model::week_name(state.report.as_ref().map_or(today.as_str(), |report| report.date.as_str()), &today)
 }
 
+/// Writes each word of a list out in its sounds, with the one to work on marked: as the
+/// week's list has the word, else as it is still kept. A word that came out right every
+/// time has none to work on, but on the page of a sound (`of_sound`), which it is weak in.
+fn with_sounds(state: &State, rows: &mut [report_model::WordRow], of_sound: bool) {
+    let by_the_days = Settings { scorer: day_engine(state), ..state.settings.clone() };
+    for row in rows {
+        let listed = state.report.as_ref().and_then(|report| report.focus.iter().find(|focus| focus.word == row.word));
+        row.sounds = match listed {
+            Some(word) => Some(report_model::word_sounds(word)),
+            None => state.db.as_ref().and_then(|db| report::find_word(db, &row.word, &by_the_days).ok().flatten()).as_ref().map(report_model::word_sounds),
+        };
+        if let Some((_, marks)) = row.sounds.as_mut().filter(|_| !of_sound && row.now.as_deref() == Some("100%")) {
+            marks.clear();
+        }
+    }
+}
+
+/// The times a word was said in the week the lists are of, and the times weak, where its
+/// history by the engine shown has them.
+fn in_the_week(state: &State, word: &str) -> Option<(u32, u32)> {
+    let standing = state.standing.as_ref().filter(|standing| standing.scoring.scorer == day_engine(state))?;
+    let last = state.report.as_ref()?.date.as_str();
+    let first = report::window_start(last);
+    let days = standing.word(word)?.days.iter().filter(|day| day.date >= first && day.date.as_str() <= last);
+    Some(days.fold((0, 0), |(said, weak), day| (said + day.said, weak + day.weak))).filter(|(said, _)| *said > 0)
+}
+
 /// The page of `word`, wherever it was chosen: as the day's list has it; else every time it
 /// is still kept; else what the history has of it; else its name and the buttons. A word
 /// opened from a line of practice is shown by every time it is still kept, whatever the
@@ -1138,7 +1165,14 @@ fn page_of_word(state: &State, word: &str) -> Page {
         None => {
             let by_the_days = Settings { scorer: day_engine(state), ..state.settings.clone() };
             db.and_then(|db| report::find_word(db, word, &by_the_days).ok().flatten())
-                .map(|found| report_model::found_word_page(&found, state.settings.language, &kept, &has_page, transcript, app_name, crate::dates::day_and_time))
+                .map(|found| {
+                    let page = report_model::found_word_page(&found, state.settings.language, &kept, &has_page, transcript, app_name, crate::dates::day_and_time);
+                    // The number that led here, where a list of the week has one.
+                    match in_the_week(state, word).filter(|_| !from_practice) {
+                        Some((said, weak)) => Page { summary: report_model::right_of(said, weak, &week_name(state)), ..page },
+                        None => page,
+                    }
+                })
         }
     };
     report_model::word_with_history(word, said, history, Engines { chosen, day: day_engine(state) }, &today, &kept)
@@ -1173,6 +1207,9 @@ fn page_now(state: &State) -> Page {
                     // A day lists the words its own report puts forward, while its
                     // recordings are kept: it needs no history to do so.
                     page.words = day_words_of(state, standing).or_else(|| words_of(state, standing));
+                    if let Some(words) = &mut page.words {
+                        with_sounds(state, &mut words.rows, false);
+                    }
                     page.sources = summary_sources(state, standing);
                     page.unrecorded = unrecorded_of(state, standing);
                     page
@@ -1232,7 +1269,11 @@ fn page_now(state: &State) -> Page {
             // As the list beside the page counts them, over the week it is of.
             let last = state.report.as_ref().map_or_else(|| local_date(now_ms()), |report| report.date.clone());
             let marked = state.standing.as_ref().map(|standing| history::marked(standing, order, &report::window_start(&last), &last)).unwrap_or_default();
-            report_model::bookmarks_page(&marked, order, &week_name(state))
+            let mut page = report_model::bookmarks_page(&marked, order, &week_name(state));
+            for group in page.glossary.iter_mut().flat_map(|glossary| &mut glossary.groups) {
+                with_sounds(state, &mut group.words, false);
+            }
+            page
         }
         (_, Some(Row::FoundSentence(index)), _) => {
             let found = state.lists.found.as_ref().and_then(|found| found.sentences.get(index));
@@ -1241,7 +1282,11 @@ fn page_now(state: &State) -> Page {
             found.map(|found| report_model::found_sentence_page(found, query, transcript.as_ref(), app_name, crate::dates::day_and_time)).unwrap_or_default()
         }
         (Some(report), Some(Row::Sound(index)), _) => {
-            report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language, &week_name(state))).unwrap_or_default()
+            let mut page = report.sounds.get(index).map(|habit| report_model::sound_page(habit, report.language, &week_name(state))).unwrap_or_default();
+            for section in &mut page.sections {
+                with_sounds(state, &mut section.words, true);
+            }
+            page
         }
         (_, None, _) if state.lists.found.is_some() => report_model::nothing_found_page(&state.query, &report_model::kept_for(state.settings.retention_days)),
         (Some(_), _, _) => Page::default(),

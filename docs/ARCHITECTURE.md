@@ -478,6 +478,8 @@ down by chance. The report's work is to keep the list short and in the right ord
   things: the levels are counts over a week. A report puts forward either the words that
   came out weak on its day (`Focus::Day`, what the Summary lists for a day) or every word
   that came out weak in the week (`Focus::Week`, `report::load_week`: the sidebar's list).
+  Its words are counted over whole days (`count_whole_days`): the recordings of the week's oldest day go one by one
+  as each turns a week old, and the history has that day whole.
 - **The order.** An engine marks some of every speaker's words down by chance, so a word
   said often collects weak marks by being said. The words are ranked by the weak times
   that are their own (`report::beyond_usual`: the weak times, less what the person's usual
@@ -602,8 +604,8 @@ Dock's menu and VoiceOver, and is not drawn: the page has it in large letters.
   as in Mail and the Finder.
 - **The sidebar's foot** (`report_model::footer`) stays under the list, under a hairline
   that runs from edge to edge. It is empty when
-  there is nothing to do. While clips wait it is a line that counts them (**12 new
-  recordings**) with **Score Now** beside it; a line too long to stand beside its button
+  there is nothing to do. While clips wait it is a line that counts them (**12 to
+  score**) with **Score Now** beside it; a line too long to stand beside its button
   (`FOOT_BESIDE`) has the button under it. While what the
   engine chosen needs is not installed it is a line that says so and **Install**; while
   either runs it names the step or the clip in hand. A page that asks for the same thing
@@ -638,7 +640,8 @@ Dock's menu and VoiceOver, and is not drawn: the page has it in large letters.
   Bookmarks (`Target::Marked`), so that back, or a click on Bookmarks, returns to the words.
 - **A list of words is one thing wherever a page has one** (`report_model::WordRow`,
   `page::word_row`; the Summary, the Bookmarks, a sound's page): the word in the serif
-  face; at the row's end the share of the times it came out right, after where it stood
+  face and its sounds after it with the one to work on marked (`report_window::with_sounds`: from the week's list, or
+  from what is still kept of the word); at the row's end the share of the times it came out right, after where it stood
   before and an arrow for the way it went where there is something to hold it against; and
   the mark of a row that leads somewhere. The word is a button, for the keyboard and
   VoiceOver, and says the whole row; the row around it (`report_window/row.rs`) takes a
@@ -903,9 +906,9 @@ the one to work on marked, how that sound is made, and the sentences it was said
 - **A word's page** is in the order it is used: how often it came out right, what can be
   done with it, the sound to work on and how it is made, which is read before a try, the
   sentences, and last its history (`Page::history`): a chart of
-  its last 30 days with a slot for every day up to today, a bar where the word was said,
-  as tall as the times it was said, of which the ones that came out right are full and the
-  others an outline (`chart::Bars::Said`), and a small microphone under
+  its last 30 days with a slot for every day up to today, and in it where the word was said
+  a stack of blocks, one for each time it was said, full where it came out right and an outline
+  where it did not (`chart::Bars::Said`), and a small microphone under
   each day it was practised on. (A bar as tall as the share that came out right had no bar at all on
   a day the word went wrong its one time.) The sound to work on leads to its page where it
   is a habit and has one. A word of the history with nothing kept of its

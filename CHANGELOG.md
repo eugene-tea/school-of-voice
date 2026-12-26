@@ -13,9 +13,10 @@ What changed, for someone who uses the app. Newest first.
   work on, the sentences, and the chart last. A sound that is a habit leads to its page.
 - **The result of a try is read at a glance**: a number and a word (**82 Close**) with your last
   try and your best beside it, or for a sentence a tick or a cross and two or three words.
-- **A word's chart shows how often you said it.** Its bars are as tall as the times you said the
-  word that day, green for the times it came out right and outlined in red for the others. A
-  day it went wrong its one time used to have no bar at all.
+- **A word's chart shows each time you said it** as a block: green where it came out right, outlined
+  in red where it did not. There is no scale to read, and a day it went wrong its one time, which
+  used to have no bar at all, has its block. The chart of a day's practice has the scale of the
+  Summary's.
 - **The Summary leads with what changed.** The rating says how it stands against the stretch
   before, and under the chart are the words that moved, with where each was and is (**50% →
   20%**). The arrows through time and **Latest** are one control. Your own week is the
@@ -39,6 +40,12 @@ What changed, for someone who uses the app. Newest first.
 - **Easier to read.** What is still to be read, the yellow of a middling bar and other faint
   greys had too little contrast; bars are red, orange or green, and up to twelve have their value
   in them, where it no longer cuts the line of a fluent voice. Text made bigger with ⌘+ now makes the charts and ratings bigger too.
+- **A word in a list is written as a dictionary writes it**, with its sounds and the one to work on
+  marked, on the Summary, the Bookmarks and a sound's page; and a bookmark says where the word stood
+  the week before.
+- **A word has one number, all day.** The sidebar counted a word from the recordings still kept, and
+  the oldest day's go one by one: "thing" could be 56% there and 50% on the Bookmarks page. Both
+  count whole days now.
 - **An hour you hardly spoke in is no longer your best hour.** A rating of fewer than fifty words is
   mostly luck, and very short dictations rate high: such a bar is now pale and grey, says "only 21
   words" under the pointer, and nothing is compared with it.

@@ -203,6 +203,11 @@ fn worst_first(a: &FocusWord, b: &FocusWord) -> std::cmp::Ordering {
     right_share(a.weak, a.said).total_cmp(&right_share(b.weak, b.said)).then(b.weak.cmp(&a.weak)).then(a.word.cmp(&b.word))
 }
 
+/// The same order for the words of a sound.
+fn seldom_right(a: &HabitWord, b: &HabitWord) -> std::cmp::Ordering {
+    right_share(a.weak, a.said).total_cmp(&right_share(b.weak, b.said)).then(b.weak.cmp(&a.weak))
+}
+
 /// The share of the times a word was said that it came out right.
 pub fn right_share(weak: u32, said: u32) -> f64 {
     f64::from(said - weak.min(said)) / f64::from(said.max(1))
@@ -291,7 +296,9 @@ pub fn scoring_of(db: &Db, date: &str, chosen: Scoring) -> Result<Scoring> {
 pub fn load(db: &Db, date: &str, settings: &Settings) -> Result<Report> {
     let by = scoring_of(db, date, settings.scoring())?;
     let rows = db.scored_words(by, &window_start(date), date)?;
-    Ok(build(&rows, date, by, settings))
+    let mut report = build(&rows, date, by, settings);
+    count_whole_days(&mut report, &rows, &crate::history::word_days(db, by)?, settings);
+    Ok(report)
 }
 
 /// The same, with every word that came out weak in the week up to `date` put forward
@@ -299,7 +306,51 @@ pub fn load(db: &Db, date: &str, settings: &Settings) -> Result<Report> {
 pub fn load_week(db: &Db, date: &str, settings: &Settings) -> Result<Report> {
     let by = scoring_of(db, date, settings.scoring())?;
     let rows = db.scored_words(by, &window_start(date), date)?;
-    Ok(build_with(&rows, date, by, settings, Focus::Week))
+    let mut report = build_with(&rows, date, by, settings, Focus::Week);
+    count_whole_days(&mut report, &rows, &crate::history::word_days(db, by)?, settings);
+    Ok(report)
+}
+
+/// Counts each word of `report` over the whole of its days. The recordings of the oldest
+/// day go one by one as each turns a week old, and their words with them: counted from what
+/// is still kept, a word had another number here than where the history counts it, and the
+/// number moved through the day with nothing said. The history has the day whole. Of a day
+/// it has less of, or nothing (it is off, or was cleared), what is kept is what counts.
+fn count_whole_days(report: &mut Report, rows: &[WordRow], history: &[crate::history::WordDay], settings: &Settings) {
+    let mut days: HashMap<(&str, &str), (u32, u32)> = HashMap::new();
+    for row in rows.iter().filter(|row| counts(row, report.language, settings)) {
+        let day = days.entry((&row.word, &row.local_date)).or_default();
+        day.0 += 1;
+        day.1 += u32::from(is_weak(row));
+    }
+    let first = window_start(&report.date);
+    for kept in history.iter().filter(|day| day.date >= first && day.date <= report.date) {
+        let day = days.entry((&kept.word, &kept.date)).or_default();
+        if kept.said > day.0 {
+            *day = (kept.said, kept.weak);
+        }
+    }
+    let mut words: HashMap<&str, (u32, u32)> = HashMap::new();
+    for ((word, _), (said, weak)) in days {
+        let whole = words.entry(word).or_default();
+        whole.0 += said;
+        whole.1 += weak;
+    }
+    for word in &mut report.focus {
+        if let Some(whole) = words.get(word.word.as_str()) {
+            (word.said, word.weak) = *whole;
+        }
+    }
+    for word in report.sounds.iter_mut().flat_map(|sound| &mut sound.words) {
+        if let Some(whole) = words.get(word.word.as_str()) {
+            (word.said, word.weak) = *whole;
+        }
+    }
+    let put = report.focus.len().min(TOP_WORDS);
+    report.focus[..put].sort_by(worst_first);
+    for sound in &mut report.sounds {
+        sound.words.sort_by(seldom_right);
+    }
 }
 
 /// Which of the words of the week of evidence a report puts forward.
@@ -497,7 +548,7 @@ pub fn build_with(rows: &[WordRow], date: &str, by: Scoring, settings: &Settings
                 weak: sound.weak,
                 words: {
                     let mut words: Vec<HabitWord> = most_often(&sound.words).into_iter().take(8).map(|(word, _)| habit_word(word)).collect();
-                    words.sort_by(|a, b| right_share(a.weak, a.said).total_cmp(&right_share(b.weak, b.said)).then(b.weak.cmp(&a.weak)));
+                    words.sort_by(seldom_right);
                     words
                 },
                 heard: most_often(&sound.heard).into_iter().take(3).map(|(heard, count)| (heard.to_owned(), count)).collect(),
@@ -815,6 +866,24 @@ mod tests {
         assert_eq!(weather.trouble, Trouble::Sound { index: 1, ipa: "ɛ".into() });
         assert_eq!(weather.occurrences.len(), 4);
         assert!(report.sounds.is_empty(), "no sound was said often enough to be called a habit");
+    }
+
+    #[test]
+    fn a_word_is_counted_over_whole_days_though_the_oldest_ones_recordings_are_going() {
+        let kept = |date: &str, said, weak| crate::history::WordDay { date: date.into(), scoring: Scoring::default(), word: "think".into(), said, weak, tries: 0, rating_sum: 0.0, best: None, last: None };
+        // Kept: one of the two times of the earlier day, and today's three.
+        let rows = [think(EARLIER, 0.2), think(TODAY, 0.1), think(TODAY, 0.9), think(TODAY, 0.9)];
+        let mut report = build(&rows, TODAY, &[]);
+        assert_eq!((report.focus[0].said, report.focus[0].weak), (4, 2));
+        let by_history = [kept("2025-01-01", 9, 9), kept(EARLIER, 2, 2), kept(TODAY, 1, 1)];
+        count_whole_days(&mut report, &rows, &by_history, &Settings::default());
+        // The earlier day whole; today as it is kept, which is more than the history has yet;
+        // and nothing from before the week.
+        assert_eq!((report.focus[0].said, report.focus[0].weak), (5, 3));
+        // With no history it is what is kept.
+        let mut alone = build(&rows, TODAY, &[]);
+        count_whole_days(&mut alone, &rows, &[], &Settings::default());
+        assert_eq!((alone.focus[0].said, alone.focus[0].weak), (4, 2));
     }
 
     #[test]

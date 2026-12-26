@@ -43,7 +43,7 @@ that are habits. Both are of the seven days up to the newest day scored, whateve
 the Summary is on, and those days stand beside each heading. Beside
 each word and each sound is how often it came out right in those days, and a small microphone after a word if
 you practised it in them. While recordings wait to be scored, the foot of the sidebar counts
-them (**12 new recordings**) beside **Score Now**, which scores them without waiting for
+them (**12 to score**) beside **Score Now**, which scores them without waiting for
 the night.
 
 The window opens on the Summary, on what has come since you last looked: the day if that
@@ -91,8 +91,8 @@ Tries are practice. A word said on purpose is easier than the same word in the m
 conversation, so none counts in your speech: a day you practised on gets a small microphone
 in the chart, and that is all.
 
-The chart, **Last 30 Days**, is last on the page. A bar is as tall as the times you said
-the word that day: green for the times it came out right, and a red outline for the times
+The chart, **Times You Said It**, is last on the page and goes back 30 days. Each time you said
+the word is a block over its day: green where it came out right, and a red outline where
 it did not. A day under the pointer says its numbers.
 
 A sound's page has the same: how often it came out right, how it is made, and your words
@@ -189,8 +189,9 @@ your speech: not in the Summary, the words to work on, the charts or the history
 microphone closes when you leave the page.
 
 The bookmark beside a word's name puts the word on the **Bookmarks** page: a list of
-the words you are keeping an eye on, from A to Z or the weakest first, each with how often it
-came out right this week, the number the sidebar has for it too. From twenty-five words on
+the words you are keeping an eye on, from A to Z or the weakest first, each with its sounds, the
+one to work on marked, and how often it
+came out right this week, after the week before: the number the sidebar has for it too. From twenty-five words on
 they are under their first letters. A click on a word opens its page. A bookmarked word is followed in
 your history from then on, whether or not it gives trouble.
 

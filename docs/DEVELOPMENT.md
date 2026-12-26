@@ -326,7 +326,7 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       rest scrolls, and the arrow keys go from one part into the other.
 - [ ] The words and sounds of the sidebar stay as they are while the Summary goes to
       another stretch, and the headings name the seven days they are of.
-- [ ] With clips that wait, the sidebar's foot counts them (**3 new recordings**) with
+- [ ] With clips that wait, the sidebar's foot counts them (**3 to score**) with
       **Score Now** beside it on one line, under a hairline that runs from edge to edge;
       pressed, the foot names the clip in hand, and both are gone when none waits. A line
       too long for that (the engines are not installed) has its button under it.
@@ -388,8 +388,8 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       anywhere on it opens the word's page from its top, with Summary still chosen in the
       sidebar, and Back returns to the list where it was left. In dark mode nothing is
       drawn in black on dark.
-- [ ] A word that was said or practised in the last 30 days ends with a chart of them: a bar
-      for each day it was said, as tall as the times, green for the ones that came out right and
+- [ ] A word that was said or practised in the last 30 days ends with a chart of them:
+      for each day it was said a stack of blocks, one for each time, green for the ones that came out right and
       outlined in red for the others, and a
       small microphone under each day it was practised, today's appearing with the first
       try.
