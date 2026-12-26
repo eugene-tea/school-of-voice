@@ -66,6 +66,20 @@ Notes for anyone changing this code, people and coding agents alike.
 - **Other UIs will follow.** Where a person stands (the report, the history's `Standing`)
   is worked out in `crates/core` as plain data that can be written as JSON; a UI words it
   and lays it out, and decides nothing.
+- **The scale is the app's, and engines are fitted to it.** What a person sees (what 100
+  is, the colours, what ten points are worth) is settled by the app and does not change with
+  an engine, its version or the language. An engine's own number is turned into the app's in
+  one place in the core (`Scoring`), by a fitting measured on the same recorded speakers for
+  every engine, natives and learners, and never where it is shown. A new engine, or a new
+  version of one, is measured on them before it is pinned: a person's score may move by a
+  point or two and not from the seventies to the eighties. An engine that lacks something
+  the scale needs (OpenPronounce hears no accent) has that part measured by another.
+- **Never one engine only.** People are offered one (`ScorerKind::OFFERED`) and choose
+  nothing, but the second is kept in working order, in the tests and from the command
+  line, so that nothing comes to depend on there being one: no engine's name, scale or
+  quirk is assumed outside its own part (`Scoring`, `ScorerKind`, its script). What one
+  engine can do and another cannot is asked of it (`ScorerKind::follows`). When either gets
+  better it is measured again, and may be offered again.
 - **A number names its language and its engine.** Everything scored or kept is keyed by
   both (`Scoring`, `crates/core/src/language.rs`), and nothing of one language is counted
   into another. What differs between languages (the words of grammar, a fluent voice's
