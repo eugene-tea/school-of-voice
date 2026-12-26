@@ -744,7 +744,11 @@ the one to work on marked, how that sound is made, and the sentences it was said
   (`report_model::Mode`: speaking freely, the readings, a text of one's own), and under
   the bar what belongs to the way chosen, next to the text it chooses: a list
   that only chooses a reading, and two buttons for the clipboard; the readings are
-  compiled in (ninety, of four kinds, in seven languages), a pasted text is read
+  compiled in (ninety, of four kinds, in seven languages), a text of one's own is
+  typed or pasted into a text view on the page, whose every change sets the sentences
+  again in their holder and nothing else (`page::set_text`: the view being typed in is
+  not rebuilt, so it keeps the keyboard, its undo and a half-typed accent; where the
+  whole page is laid out under it, the keyboard is given back to it), or put there
   off the clipboard on a click, and the prompt for an assistant (`readings::prompt`: the
   language, the week's weak words, the sounds to work on) is put on the clipboard for
   the person to carry. A text chosen or pasted is the window's and is gone with it.

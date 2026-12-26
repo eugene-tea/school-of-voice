@@ -5,12 +5,12 @@
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::Bool;
-use objc2::{AnyThread, MainThreadOnly, sel};
+use objc2::runtime::{Bool, ProtocolObject};
+use objc2::{AnyThread, MainThreadOnly, Message, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityCustomAction, NSBox, NSBoxType, NSButton, NSClickGestureRecognizer, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
+    NSAccessibility, NSAccessibilityCustomAction, NSBorderType, NSBox, NSBoxType, NSButton, NSClickGestureRecognizer, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
     NSFontWeightRegular, NSFontWeightSemibold, NSGridCellPlacement, NSGridView, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
-    NSLineBreakMode, NSMenuItem, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation,
+    NSLineBreakMode, NSMenuItem, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSTextInputClient, NSTextView, NSUserInterfaceLayoutOrientation,
     NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSInteger, NSMutableAttributedString, NSRange};
@@ -116,6 +116,29 @@ impl Column<'_> {
 
 /// Lays `shown` out in the page's column, in place of what was there.
 pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &Controller, shown: &Shown) {
+    // A text being typed on the page keeps the keyboard, and its place in the text, when
+    // the page is laid out again under the person.
+    let typing = READING.with(|reading| {
+        let reading = reading.borrow();
+        let area = reading.area.as_ref()?;
+        let first = area.window()?.firstResponder()?;
+        std::ptr::eq(Retained::as_ptr(&first).cast::<NSTextView>(), Retained::as_ptr(area)).then(|| area.selectedRange())
+    });
+    READING.with(|reading| *reading.borrow_mut() = Reading::default());
+    lay_out_page(mtm, stack, controller, shown);
+    if let Some(range) = typing {
+        READING.with(|reading| {
+            let reading = reading.borrow();
+            let Some((area, window)) = reading.area.as_ref().and_then(|area| Some((area, area.window()?))) else { return };
+            if area.isEditable() && window.makeFirstResponder(Some(area)) {
+                let long = area.string().length();
+                area.setSelectedRange(NSRange::new(range.location.min(long), 0));
+            }
+        });
+    }
+}
+
+fn lay_out_page(mtm: MainThreadMarker, stack: &NSStackView, controller: &Controller, shown: &Shown) {
     let old = stack.arrangedSubviews().to_vec();
     for view in &old {
         stack.removeArrangedSubview(view);
@@ -967,44 +990,34 @@ fn section_part(column: &Column, section: &Section, first: usize) {
 fn speak_part(column: &Column, page: &Page, speak: &Speak) {
     let (mtm, controller) = (column.mtm, column.controller);
     // What every way to practise has comes first and stays where it is: the microphone,
-    // what is going on beside it, and what no button says. What differs between the ways
-    // is under the bar that chooses one, next to what it chooses.
+    // and beside it what to do or what is going on, over what no button says. What
+    // differs between the ways is under the bar that chooses one, next to what it chooses.
     let (what, says) = if speak.open { (Round::Stop, "Stop recording") } else { (Round::Say, "Record yourself reading aloud or talking") };
     let mic = round_button(mtm, controller, what, sel!(speak:), says);
-    let note = text(mtm, &speak.note, 13.0, true);
-    // With nothing to say the button stands alone: an empty line is a stop for VoiceOver
-    // with nothing on it.
-    let mut line: Vec<&NSView> = vec![&**mic as &NSView];
-    if !speak.note.is_empty() {
-        line.push(&**note as &NSView);
-    }
-    column.add(&row_of(mtm, &line, 10.0, NSLayoutAttribute::CenterY), 10.0);
-    // As under Say it: what no button says.
-    column.add(&text(mtm, "What you say here is practice and is not counted in your speech.", 11.0, true), 16.0);
+    let note = text(mtm, &speak.note, 13.0, false);
+    // SAFETY: a constant of AppKit.
+    note.setFont(Some(&NSFont::systemFontOfSize_weight(13.0 * SCALE.get(), unsafe { NSFontWeightSemibold })));
+    let under = text(mtm, "What you say here is practice and is not counted in your speech.", 11.0, true);
+    let lines = column_of(mtm, &[(&**note as &NSView, 3.0), (&**under as &NSView, 0.0)]);
+    column.add(&row_of(mtm, &[&**mic as &NSView, &**lines as &NSView], 12.0, NSLayoutAttribute::CenterY), 18.0);
+    READING.with(|reading| reading.borrow_mut().note = Some(note));
     if let Some(bar) = &speak.texts {
         // The ways to practise, as the Summary has its spans: a bar to choose one of.
         let names = report_model::Mode::ALL.map(report_model::Mode::name);
         let chosen = report_model::Mode::ALL.iter().position(|mode| *mode == bar.mode).unwrap_or(0);
         let modes = choice(mtm, controller, &names, chosen, sel!(textMode:), "How to practise");
         modes.setEnabled(bar.enabled);
-        column.add(&modes, 10.0);
+        column.add(&modes, 12.0);
         if let Some(list) = &bar.list {
+            // A list says what it is a list of: the title of a reading alone does not.
+            let label = text(mtm, "Reading:", 13.0, false);
             let list = text_list(mtm, controller, list, bar.enabled);
-            column.add(&list, 10.0);
+            column.add(&row_of(mtm, &[&**label as &NSView, &**list as &NSView], 8.0, NSLayoutAttribute::FirstBaseline), 10.0);
         }
-        if let Some(note) = &bar.own {
-            // Beside each other, as two things done with one text: bring it, or ask for it.
-            let paste = button(mtm, controller, "Paste Text", None, sel!(pasteText:), "Paste Text");
-            paste.setAccessibilityHelp(Some(&ns("Takes the text on the clipboard as the text to read")));
-            let prompt = button(mtm, controller, "Copy Prompt", None, sel!(copyPrompt:), "Copy Prompt");
-            prompt.setAccessibilityHelp(Some(&ns("Puts a request for any assistant on the clipboard: a text made of your words to work on")));
-            paste.setEnabled(bar.enabled);
-            prompt.setEnabled(bar.enabled);
-            column.add(&row_of(mtm, &[&**paste as &NSView, &**prompt as &NSView], 8.0, NSLayoutAttribute::CenterY), 6.0);
-            column.add(&text(mtm, note, 11.0, true), 10.0);
+        if let Some(own) = &bar.own {
+            own_part(column, own, bar.enabled);
         }
     }
-    READING.with(|reading| *reading.borrow_mut() = Reading::default());
     if let Some(reading) = &speak.reading {
         column.part("Read Aloud");
         // The rating stands over the text, where the eye is while it is read, and is set
@@ -1017,18 +1030,19 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
         }
         let place = text(mtm, &reading.place, 11.0, true);
         column.add(&place, 10.0);
-        let mut lines = Vec::new();
-        for line in &reading.lines {
-            let set = read_line(mtm, &line.text, &line.state, READ_SIZE);
-            says_where(&set, &line.text, &line.state);
-            column.add_wide(&set, 12.0);
-            let mark = now_mark(mtm, column.stack, &set);
-            mark.setHidden(!marked(&line.state));
-            lines.push((set, line.text.clone(), mark));
-        }
+        // The sentences have a holder of their own: a text of one's own is set again in it
+        // as it is typed, and nothing else on the page is touched.
+        let holder = NSStackView::new(mtm);
+        holder.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+        holder.setAlignment(NSLayoutAttribute::Leading);
+        holder.setSpacing(12.0);
+        column.add_wide(&holder, 12.0);
+        let lines = read_lines(mtm, column.stack, &holder, &reading.lines);
         READING.with(|reading| {
             let mut reading = reading.borrow_mut();
             reading.place = Some(place);
+            reading.holder = Some(holder);
+            reading.column = Some(column.stack.retain());
             reading.lines = lines;
         });
     }
@@ -1063,6 +1077,98 @@ fn rated_part(column: &Column, speak: &Speak, large: bool) {
     column.add(&text(mtm, &rated.note, 11.0, true), 22.0);
 }
 
+/// The place a text of one's own is written into: typed, pasted with the keyboard or with
+/// the button under it, as a person expects of a text. What is in it is set below to read
+/// as it changes (`set_text`).
+fn own_part(column: &Column, own: &report_model::OwnText, enabled: bool) {
+    let (mtm, controller) = (column.mtm, column.controller);
+    column.add(&text(mtm, "Your text:", 13.0, false), 6.0);
+    let scroll = NSTextView::scrollableTextView(mtm);
+    let Some(area) = scroll.documentView().and_then(|view| view.downcast::<NSTextView>().ok()) else { return };
+    area.setString(&ns(&own.text));
+    area.setRichText(false);
+    area.setFont(Some(&NSFont::systemFontOfSize(13.0 * SCALE.get())));
+    area.setAllowsUndo(true);
+    // Not while the microphone is open: what is read is not changed under the reader.
+    area.setEditable(enabled);
+    let ink = if enabled { NSColor::labelColor() } else { NSColor::secondaryLabelColor() };
+    area.setTextColor(Some(&ink));
+    area.setTextContainerInset(objc2_foundation::NSSize::new(3.0, 6.0));
+    area.setDelegate(Some(ProtocolObject::from_ref(controller)));
+    area.setAccessibilityLabel(Some(&ns("Your text")));
+    area.setAccessibilityHelp(Some(&ns("Type or paste the text to read aloud. It is set below as you type.")));
+    scroll.setBorderType(NSBorderType::BezelBorder);
+    scroll.setTranslatesAutoresizingMaskIntoConstraints(false);
+    activate(&[scroll.heightAnchor().constraintEqualToConstant(OWN_HEIGHT)]);
+    column.add_wide(&scroll, 8.0);
+    // Beside each other, as two things done with one text: bring it, or ask for it.
+    let paste = button(mtm, controller, "Paste Text", None, sel!(pasteText:), "Paste Text");
+    paste.setAccessibilityHelp(Some(&ns("Puts the text on the clipboard in place of what is written here")));
+    let prompt = button(mtm, controller, "Copy Prompt", None, sel!(copyPrompt:), "Copy Prompt");
+    prompt.setAccessibilityHelp(Some(&ns("Puts a request for any assistant on the clipboard: a text made of your words to work on")));
+    paste.setEnabled(enabled);
+    prompt.setEnabled(enabled);
+    column.add(&row_of(mtm, &[&**paste as &NSView, &**prompt as &NSView], 8.0, NSLayoutAttribute::CenterY), 6.0);
+    column.add(&text(mtm, &own.note, 11.0, true), 10.0);
+    READING.with(|reading| reading.borrow_mut().area = Some(area));
+}
+
+/// How tall the place of a text of one's own is: five lines of it, and it scrolls.
+const OWN_HEIGHT: f64 = 100.0;
+
+/// Sets the sentences of a text into their holder, each with the mark that is shown beside
+/// the one to read, which stands in the column's margin.
+fn read_lines(mtm: MainThreadMarker, column: &NSStackView, holder: &NSStackView, lines: &[report_model::ReadLine]) -> Vec<(Retained<NSTextField>, String, Retained<NSBox>)> {
+    lines
+        .iter()
+        .map(|line| {
+            let set = read_line(mtm, &line.text, &line.state, READ_SIZE);
+            says_where(&set, &line.text, &line.state);
+            holder.addArrangedSubview(&set);
+            // As wide as the holder, so that every sentence breaks at the page's edge.
+            let wide = set.widthAnchor().constraintEqualToAnchor(&holder.widthAnchor());
+            wide.setPriority(700.0);
+            activate(&[wide, set.widthAnchor().constraintLessThanOrEqualToAnchor(&holder.widthAnchor())]);
+            let mark = now_mark(mtm, column, &set);
+            mark.setHidden(!marked(&line.state));
+            (set, line.text.clone(), mark)
+        })
+        .collect()
+}
+
+/// Writes `text` into the place of a text of one's own as the keyboard does, so that the
+/// page hears of it as it hears of typing: for a picture of the page.
+pub(super) fn type_own(text: &str) {
+    // The place is let go before it is written into: what it tells of sets the page again.
+    let area = READING.with(|reading| reading.borrow().area.clone());
+    if let Some(area) = area {
+        // SAFETY: a string, which is what is typed, put where the text begins.
+        unsafe { area.insertText_replacementRange(&ns(text), NSRange::new(0, 0)) };
+    }
+}
+
+/// Sets a text of one's own again as it is typed: its sentences, where the reader is in
+/// it, and the line beside the microphone. The rest of the page stays as it is, and the
+/// place the text is typed into keeps the keyboard.
+pub(super) fn set_text(mtm: MainThreadMarker, part: &report_model::ReadingPart, note: Option<&str>) {
+    READING.with(|reading| {
+        let mut reading = reading.borrow_mut();
+        if let (Some(label), Some(note)) = (&reading.note, note) {
+            label.setStringValue(&ns(note));
+        }
+        if let Some(label) = &reading.place {
+            label.setStringValue(&ns(&part.place));
+        }
+        let Some((holder, column)) = reading.holder.clone().zip(reading.column.clone()) else { return };
+        for (label, _, mark) in reading.lines.drain(..) {
+            holder.removeArrangedSubview(&label);
+            label.removeFromSuperview();
+            mark.removeFromSuperview();
+        }
+        reading.lines = read_lines(mtm, &column, &holder, &part.lines);
+    });
+}
+
 /// The size a text to read is set in: a sentence's, as under What you said.
 const READ_SIZE: f64 = 16.0;
 
@@ -1071,6 +1177,14 @@ const READ_SIZE: f64 = 16.0;
 /// and the text does not move under the reader's eye.
 #[derive(Default)]
 struct Reading {
+    /// The line beside the microphone.
+    note: Option<Retained<NSTextField>>,
+    /// The place a text of one's own is typed into.
+    area: Option<Retained<NSTextView>>,
+    /// What holds the sentences of the text, and the page's column, which holds it and
+    /// the marks beside the sentences.
+    holder: Option<Retained<NSStackView>>,
+    column: Option<Retained<NSStackView>>,
     /// The rating of what was read, set large over the text.
     rating: Option<RatingValue>,
     /// "Sentence 3 of 8".

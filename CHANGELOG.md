@@ -29,11 +29,12 @@ What changed, for someone who uses the app. Newest first.
   Spanish, French, German, Italian, Portuguese and Russian have seven each, their own
   tongue twisters among them. All but the classics were written for the app, and the
   classics are old enough to be nobody's.
-- **A text of your own, and one made of your weak words.** Under **Your Text**, **Paste
-  Text** takes whatever text is on the clipboard as the text to read, and **Copy Prompt**
-  puts a request for any assistant there: a text in your language made of the words your
-  week came out weak on and the sounds you are working on. Paste what it writes. The app
-  itself sends nothing anywhere.
+- **A text of your own, and one made of your weak words.** Under **Your Text** a box
+  takes a text you type or paste, and sets it below to read as you write; **Paste Text**
+  puts the clipboard's text in its place, and **Copy Prompt** puts a request for any
+  assistant on the clipboard: a text in your language made of the words your week came
+  out weak on and the sounds you are working on. Paste what it writes. The app itself
+  sends nothing anywhere.
 - Reading a text is the first scoring engine's own part: with OpenPronounce chosen, the
   page is for speaking freely.
 

@@ -289,7 +289,9 @@ scripts/picture.sh docs/assets/word.png window 16 --light --height 760
 scripts/picture.sh docs/assets/practice.png window 2 --light --height 976
 ```
 
-For the Practice page as it is for a text of one's own, the search argument is `own`.
+For the Practice page as it is for a text of one's own, the search argument is `own`,
+and `own:TEXT` for the page once `TEXT` was typed into its box (the text goes in by the
+call the keyboard makes, so the picture also shows that the page hears of typing).
 For the page in the middle of a reading, it takes
 `read:R:S:W`: the language's reading `R`, at its sentence `S`, with the first `W` words
 of that sentence said well, and the sentences before it as they were last read in the

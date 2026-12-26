@@ -96,9 +96,10 @@ middle of a conversation, so neither counts in your speech: a day you practised 
 its microphone in the chart, and that is all. How the sound to work on is made is at the foot of the page.
 
 **Practice** is a page to speak into, in one of three ways. Under its title is what all
-three have: the microphone, with what is going on beside it. The bar under that chooses
+three have: the microphone, and beside it what to do or what is going on, over a line
+that says practice is not counted in your speech. The bar under that chooses
 between the ways, **Speak Freely**, **Readings** and **Your Text**, and what belongs to
-one of them (the list of readings, the buttons of a text of your own) is under the bar.
+one of them (the list of readings, the box for a text of your own) is under the bar.
 
 With **Speak Freely**, press the microphone and read aloud from a book of your own, or
 just talk, for as long as you like; press it again to stop. What you say is written down
@@ -143,12 +144,15 @@ numbers. English has forty-eight readings, the other languages seven each. All b
 classics were written for the app; the classics are old enough to be nobody's, and the
 passages that are somebody's own text are not among them.
 
-**Your Text** is for a text of your own. **Paste Text** takes whatever text is on the
-clipboard as the text to read (a long one is read from its beginning). **Copy Prompt**
-puts a request on the clipboard that names the language, the words your week came out
-weak on and the sounds you are working on, and asks for a text to read: paste it into
-any assistant, copy what it writes, and press **Paste Text**. The app sends nothing; you
-carry both. A text chosen or pasted lasts as long as the window is open.
+**Your Text** is for a text of your own. Type it into the box, or paste it there as you
+paste anywhere (⌘V); **Paste Text** under the box puts whatever text is on the clipboard
+in place of what is written. The text is set under **Read Aloud** as you write, cut into
+its sentences, and a long one is read from its beginning, which the line over it says.
+**Copy Prompt** puts a request on the clipboard that names the language, the words your
+week came out weak on and the sounds you are working on, and asks for a text to read:
+paste it into any assistant, copy what it writes, and paste that into the box. The app
+sends nothing; you carry both. A text chosen or written lasts as long as the window is
+open.
 
 Reading a text is the first engine's part: with OpenPronounce chosen there is no bar,
 and the page is for speaking freely.

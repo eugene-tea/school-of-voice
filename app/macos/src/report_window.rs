@@ -29,14 +29,15 @@ use std::collections::HashSet;
 
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
     NSGestureRecognizer, NSImage,
     NSControlTextEditingDelegate, NSLayoutAttribute, NSLayoutConstraint, NSPasteboard, NSPasteboardTypeString, NSPopUpButton, NSScrollView, NSSearchField,
     NSSearchToolbarItem, NSSegmentedControl, NSSplitViewController, NSSplitViewItem, NSStackView, NSTableColumn,
-    NSTableRowView, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextField, NSToolbar, NSToolbarDelegate,
+    NSTableRowView, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextDelegate, NSTextField, NSTextView, NSTextViewDelegate, NSToolbar,
+    NSToolbarDelegate,
     NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSToolbarSidebarTrackingSeparatorItemIdentifier,
     NSUserInterfaceLayoutOrientation, NSView, NSViewController, NSWindow, NSWindowCollectionBehavior, NSWindowDelegate,
     NSWindowStyleMask, NSWindowToolbarStyle,
@@ -187,8 +188,10 @@ struct Text {
     said: Vec<std::ops::Range<usize>>,
     /// The sentences read since the text was chosen, each with the clip it was kept as.
     read: Vec<(usize, i64)>,
-    /// What the person pasted, while the window is open.
+    /// The person's own text, as they typed or pasted it, while the window is open.
     pasted: Option<String>,
+    /// Whether the text read is the beginning of a longer one.
+    cut: bool,
     /// What there is to tell the reader of the last thing they said, when it was not kept.
     told: Option<String>,
     /// The sentence the reader has just finished, while it is still being scored.
@@ -204,6 +207,8 @@ impl Text {
             Mode::Readings => sov_core::readings::of(language).get(self.reading).map(|reading| sov_core::reading::sentences(reading.text)).unwrap_or_default(),
             Mode::Own => self.pasted.as_deref().map(sov_core::reading::sentences).unwrap_or_default(),
         };
+        // A text longer than one reading is read from its beginning.
+        self.cut = mode == Mode::Own && self.sentences.len() >= sov_core::reading::MOST_SENTENCES;
         self.mode = mode;
         self.copied = false;
         self.at = 0;
@@ -330,6 +335,42 @@ define_class!(
     // SAFETY: a protocol of optional methods, none implemented; the table's delegate
     // protocol builds on it.
     unsafe impl NSControlTextEditingDelegate for Controller {}
+
+    // SAFETY: the method implemented has the signature the protocol declares.
+    unsafe impl NSTextDelegate for Controller {
+        /// The text of one's own on the Practice page was typed in or pasted into.
+        #[unsafe(method(textDidChange:))]
+        fn text_did_change(&self, notification: &NSNotification) {
+            let written = notification.object().and_then(|object| object.downcast_ref::<NSTextView>().map(|area| area.string().to_string()));
+            if let Some(written) = written {
+                own_text_changed(self.mtm(), written);
+            }
+        }
+    }
+
+    // SAFETY: the method implemented has the signature the protocol declares.
+    unsafe impl NSTextViewDelegate for Controller {
+        /// Tab leaves the text for the next control, as it leaves a field: the text is
+        /// read aloud, and has no use for a tab in it.
+        #[unsafe(method(textView:doCommandBySelector:))]
+        fn text_command(&self, area: &NSTextView, command: Sel) -> bool {
+            let back = command == sel!(insertBacktab:);
+            match area.window() {
+                Some(window) if back || command == sel!(insertTab:) => {
+                    // The page was laid out after the window worked out which control
+                    // follows which: it is worked out again, with the text's place in it.
+                    window.recalculateKeyViewLoop();
+                    if back {
+                        window.selectKeyViewPrecedingView(area);
+                    } else {
+                        window.selectKeyViewFollowingView(area);
+                    }
+                    true
+                }
+                _ => false,
+            }
+        }
+    }
 
     // SAFETY: the methods implemented have the signatures the protocol declares.
     unsafe impl NSTableViewDelegate for Controller {
@@ -1064,7 +1105,7 @@ fn page_now(state: &State) -> Page {
                     readings: sov_core::readings::of(by.language),
                     mode: state.text.mode,
                     reading: state.text.reading,
-                    pasted: state.text.pasted.is_some(),
+                    own: state.text.pasted.as_deref().unwrap_or_default(),
                     copied: state.text.copied,
                 }),
                 text: (follows && state.text.mode != Mode::Free).then(|| report_model::TextRead {
@@ -1073,6 +1114,8 @@ fn page_now(state: &State) -> Page {
                     said: &state.text.said,
                     // Words told are of a reading going on: so a picture of one has its mark.
                     listening: state.spoken.open.is_some() || !state.text.said.is_empty(),
+                    own: state.text.mode == Mode::Own,
+                    cut: state.text.cut,
                     read: &state.text.read,
                     told: state.text.told.as_deref(),
                     pending: state.text.pending,
@@ -1751,29 +1794,17 @@ fn speak(mtm: MainThreadMarker) {
     show_page(mtm);
 }
 
-/// The text on the clipboard becomes the text to read. With none there, or with more than
-/// one reading holds, a sheet says so.
+/// The text on the clipboard takes the place of what is written as the text of one's own,
+/// as the button under it says. With none there, a sheet says so.
 fn text_pasted(mtm: MainThreadMarker) {
     // SAFETY: a constant of AppKit.
     let pasted = NSPasteboard::generalPasteboard().stringForType(unsafe { NSPasteboardTypeString }).map(|text| text.to_string()).unwrap_or_default();
-    let sentences = sov_core::reading::sentences(&pasted);
-    let answer = if sentences.is_empty() {
-        Some(("There is no text on the clipboard", "Copy a text to read, then press Paste Text again.".to_owned()))
-    } else {
-        let whole = pasted.split_whitespace().count() > sentences.iter().map(|sentence| sentence.split_whitespace().count()).sum::<usize>();
-        let count = sentences.len();
-        with_state(|state| {
-            state.text.pasted = Some(pasted);
-            state.text.choose(Mode::Own, state.settings.language);
-        });
-        whole.then(|| ("The beginning of the text was pasted", format!("The text is longer than one reading: its first {count} sentences are here to read.")))
-    };
-    show_page(mtm);
-    if let (Some((title, text)), Some((views, _))) = (answer, views()) {
+    if pasted.trim().is_empty() {
+        let Some((views, _)) = views() else { return };
         let spec = crate::alert::AlertSpec {
             key: "practice-text",
-            title: title.to_owned(),
-            text,
+            title: "There is no text on the clipboard".to_owned(),
+            text: "Copy a text to read, then press Paste Text again, or type one.".to_owned(),
             buttons: vec!["OK".into()],
             cancel: Some(0),
             destructive: None,
@@ -1781,6 +1812,43 @@ fn text_pasted(mtm: MainThreadMarker) {
             activate: false,
         };
         crate::alert::present(mtm, spec, Some(&views.window), |_| {});
+        return;
+    }
+    with_state(|state| {
+        state.text.pasted = Some(pasted);
+        state.text.choose(Mode::Own, state.settings.language);
+    });
+    show_page(mtm);
+}
+
+/// The text of one's own was typed in or pasted into: it is the text to read from here
+/// on, from its first sentence, and the page sets it again under the place it is written
+/// in, which keeps the keyboard.
+fn own_text_changed(mtm: MainThreadMarker, written: String) {
+    let set = with_state(|state| {
+        if state.text.mode != Mode::Own || state.spoken.open.is_some() || state.text.pasted.as_deref() == Some(written.as_str()) {
+            return None;
+        }
+        state.text.pasted = Some(written);
+        state.text.choose(Mode::Own, state.settings.language);
+        let text = report_model::TextRead {
+            sentences: &state.text.sentences,
+            at: 0,
+            said: &[],
+            listening: false,
+            own: true,
+            cut: state.text.cut,
+            read: &[],
+            told: None,
+            pending: None,
+        };
+        let part = report_model::reading_part(&text, &sov_core::session::Said::default(), state.settings.scoring())?;
+        let note = if state.spoken.problem.is_some() { None } else { Some(report_model::idle_note(Some(!state.text.sentences.is_empty()))) };
+        Some((part, note))
+    })
+    .flatten();
+    if let Some((part, note)) = set {
+        page::set_text(mtm, &part, note);
     }
 }
 
@@ -1870,6 +1938,8 @@ fn spoke(number: u64, event: session::Event) {
             at: state.text.at,
             said: &state.text.said,
             listening: true,
+            own: state.text.mode == Mode::Own,
+            cut: state.text.cut,
             read: &state.text.read,
             told: None,
             pending: state.text.pending,
@@ -1879,7 +1949,7 @@ fn spoke(number: u64, event: session::Event) {
             page::restyle(index, &report_model::read_state(&text, index, kept));
         }
         let rated = said.as_ref().and_then(|said| report_model::rated_so_far(said, by, true));
-        page::set_place(&report_model::reading_place(state.text.at, state.text.sentences.len()), rated.as_ref());
+        page::set_place(&report_model::reading_place(state.text.at, state.text.sentences.len(), state.text.cut), rated.as_ref());
         None
     })
     .flatten();
@@ -2120,7 +2190,7 @@ pub fn show(mtm: MainThreadMarker, save: SaveSettings) {
 /// searched for: for a picture of it, or for what it hands to VoiceOver (`look.rs`).
 ///
 /// The `query` `own` is no search either: it shows the Practice page as it is for a text
-/// of one's own.
+/// of one's own, and `own:TEXT` as it is once `TEXT` was typed into it.
 /// A `query` of the form `read:R:S:W` is no search: it puts the window in the middle of a
 /// reading on the Practice page, of the language's reading `R`, at its sentence `S`, with
 /// the first `W` words of that sentence said well. The sentences before it are set as
@@ -2129,8 +2199,9 @@ pub fn prepared(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) 
     open(mtm, Box::new(|_| {}));
     let (views, _) = views()?;
     let reading = query.and_then(|query| query.strip_prefix("read:")).map(|rest| rest.split(':').filter_map(|part| part.parse().ok()).collect::<Vec<usize>>());
-    // `own`: the Practice page as it is for a text of one's own, before one is pasted.
-    let own = query == Some("own");
+    // `own`: the Practice page as it is for a text of one's own, before one is written.
+    let typed = query.and_then(|query| query.strip_prefix("own:"));
+    let own = query == Some("own") || typed.is_some();
     if own {
         with_state(|state| state.text.choose(Mode::Own, state.settings.language));
     }
@@ -2163,6 +2234,10 @@ pub fn prepared(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) 
         // leads to it from the row.
         visit();
         choose(&views, row);
+    }
+    // Typed once the page is there, as a person types it: the page sets it where it stands.
+    if let Some(typed) = typed {
+        page::type_own(typed);
     }
     Some(views.window.clone())
 }

@@ -15,8 +15,10 @@ where it stands and how to report a barrier.
   try is doing ("Listening…", "Scoring…") and its result are text under its line; a
   sentence try's result names the other weak words, which the page underlines. On the
   Practice page the bar of the three ways to practise is called "How to practise", the
-  list of readings "Reading", and the two buttons of a text of one's own by the words on
-  them, each with what it does; with a text chosen, each of
+  list of readings "Reading" (and has that word written before it), the box of a text of
+  one's own "Your text", with what it is for, and the two buttons under it by the words
+  on them, each with what it does. Tab leaves the box for the next control and puts no
+  tab in the text. With a text chosen, each of
   its sentences is a line of its own, the one to read is called so, and a sentence that
   was read says its rating and names its weak words after itself. The dot beside a
   rating repeats the number in colour and is not read; the bar in the margin beside the
