@@ -403,6 +403,13 @@ pub struct Turns {
 
 /// A block in a row, and the space after it, at the page's usual size.
 const SMALL: f64 = 8.0;
+/// How much of a block that is an outline its line takes, in a row as on the chart of a
+/// word: a thin line beside full blocks weighs less than they do, and the times that went
+/// wrong look fewer than they are. Not a tint inside it: that is told by its colour alone.
+const OUTLINE: f64 = 0.25;
+/// How round its corners are: in proportion to the chart's blocks and less, since at this
+/// size an outline with the chart's corners is a ring.
+const CORNER: f64 = 1.0;
 const APART: f64 = 2.5;
 /// The size of what is written beside the blocks.
 const BESIDE: f64 = 12.0;
@@ -466,15 +473,17 @@ define_class!(
                 let at = NSPoint::new((nth % line) as f64 * pitch, top - (nth / line) as f64 * pitch);
                 let round = |inset: f64| {
                     let inner = NSRect::new(NSPoint::new(at.x + inset, at.y + inset), NSSize::new(block - 2.0 * inset, block - 2.0 * inset));
-                    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(inner, 2.0, 2.0)
+                    let radius = (CORNER * scale - inset).max(0.0);
+                    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(inner, radius, radius)
                 };
                 if *right {
                     NSColor::systemGreenColor().set();
                     round(0.0).fill();
                 } else {
+                    let line = block * OUTLINE;
                     NSColor::systemRedColor().set();
-                    let outline = round(0.6);
-                    outline.setLineWidth(1.2);
+                    let outline = round(line / 2.0);
+                    outline.setLineWidth(line);
                     outline.stroke();
                 }
             }
@@ -588,10 +597,13 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
     // The bars.
     let foot = y + h;
     let bar_at = |middle: f64, top: f64, bottom: f64| NSRect::new(NSPoint::new(middle - plot.bar / 2.0, top), NSSize::new(plot.bar, (bottom - top).max(1.0)));
-    let rounded = |rect: NSRect| {
-        let radius = (rect.size.width / 2.0).min(3.0).min(rect.size.height / 2.0);
+    // `within`: how far inside a block's edge the path runs, for the middle of an outline: its
+    // outer corner is then the one a full block has.
+    let cornered = |rect: NSRect, within: f64| {
+        let radius = ((rect.size.width / 2.0).min(rect.size.height / 2.0)).min(3.0 - within).max(0.0);
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius)
     };
+    let rounded = |rect: NSRect| cornered(rect, 0.0);
     match &chart.bars {
         Bars::Ratings { values, thin, by, .. } => {
             for (slot, ((middle, top), value)) in plot.points.iter().zip(values).enumerate() {
@@ -613,10 +625,14 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
             let each = h / high.max(1.0);
             let hollow = |rect: NSRect| {
                 // Its line is inside the block's own room.
-                let inner = NSRect::new(NSPoint::new(rect.origin.x + 0.75, rect.origin.y + 0.75), NSSize::new((rect.size.width - 1.5).max(0.5), (rect.size.height - 1.5).max(0.5)));
+                let line = rect.size.height.min(rect.size.width).min(BLOCK) * OUTLINE;
+                let inner = NSRect::new(
+                    NSPoint::new(rect.origin.x + line / 2.0, rect.origin.y + line / 2.0),
+                    NSSize::new((rect.size.width - line).max(0.5), (rect.size.height - line).max(0.5)),
+                );
                 NSColor::systemRedColor().set();
-                let outline = rounded(inner);
-                outline.setLineWidth(1.5);
+                let outline = cornered(inner, line / 2.0);
+                outline.setLineWidth(line);
                 outline.stroke();
             };
             let full = |rect: NSRect| {

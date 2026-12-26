@@ -1685,6 +1685,21 @@ fn page_offset(views: &Views) -> Option<f64> {
     Some(views.page.enclosingScrollView()?.contentView().bounds().origin.y)
 }
 
+/// Scrolls the page of a window made for a picture `points` down from its top; and again a
+/// moment later, for one that is shown: the system softens what is under the toolbar as a
+/// page on screen scrolls, and not one that was scrolled before it was.
+pub fn scrolled(points: f64) {
+    let scroll = move || {
+        let Some((views, _)) = views() else { return };
+        scroll_page(&views, None);
+        let top = page_offset(&views).unwrap_or(0.0);
+        scroll_page(&views, Some(top + points));
+    };
+    scroll();
+    let when = dispatch2::DispatchTime::try_from(std::time::Duration::from_millis(700)).unwrap_or(dispatch2::DispatchTime::NOW);
+    let _ = DispatchQueue::main().after(when, scroll);
+}
+
 /// Shows the page from `offset` down, or from its top: a place newly come to is read
 /// from its first line, whatever the page before it was scrolled to.
 fn scroll_page(views: &Views, offset: Option<f64>) {
@@ -2692,29 +2707,23 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     scroll.setDocumentView(Some(&document));
     scroll.setHasVerticalScroller(true);
     scroll.setAutohidesScrollers(true);
-    scroll.setDrawsBackground(false);
-    let paper = NSBox::new(mtm);
-    paper.setBoxType(NSBoxType::Custom);
-    paper.setBorderWidth(0.0);
-    paper.setFillColor(&NSColor::textBackgroundColor());
+    // Its own ground, and none behind it: the system softens what passes under the toolbar by
+    // what the scroll view itself draws.
+    scroll.setDrawsBackground(true);
+    scroll.setBackgroundColor(&NSColor::textBackgroundColor());
 
     let content = NSView::new(mtm);
-    for view in [&**paper as &NSView, &**scroll as &NSView] {
-        view.setTranslatesAutoresizingMaskIntoConstraints(false);
-        content.addSubview(view);
-    }
-    for view in [&**page as &NSView, &**document as &NSView] {
+    content.addSubview(&scroll);
+    for view in [&**scroll as &NSView, &**page as &NSView, &**document as &NSView] {
         view.setTranslatesAutoresizingMaskIntoConstraints(false);
     }
     let clip = scroll.contentView();
     activate(&[
-        paper.leadingAnchor().constraintEqualToAnchor(&content.leadingAnchor()),
-        paper.trailingAnchor().constraintEqualToAnchor(&content.trailingAnchor()),
-        paper.topAnchor().constraintEqualToAnchor(&content.topAnchor()),
-        paper.bottomAnchor().constraintEqualToAnchor(&content.bottomAnchor()),
         scroll.leadingAnchor().constraintEqualToAnchor(&content.leadingAnchor()),
         scroll.trailingAnchor().constraintEqualToAnchor(&content.trailingAnchor()),
-        scroll.topAnchor().constraintEqualToAnchor(&content.safeAreaLayoutGuide().topAnchor()),
+        // To the top of the window, under the toolbar: the page begins below it, by the inset
+        // the scroll view takes from the safe area, and passes under its glass as it scrolls.
+        scroll.topAnchor().constraintEqualToAnchor(&content.topAnchor()),
         scroll.bottomAnchor().constraintEqualToAnchor(&content.bottomAnchor()),
         // The page is as wide as what shows of it and as tall as what it holds.
         document.leadingAnchor().constraintEqualToAnchor(&clip.leadingAnchor()),

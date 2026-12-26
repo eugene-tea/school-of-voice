@@ -632,6 +632,9 @@ Dock's menu and VoiceOver, and is not drawn: the page has it in large letters.
   Within that the page's column is as wide as the page (`Column::add_wide`), and a row of
   a list of words keeps to 680 points (`Column::add_within`), so that a word and its
   number stay together beside a narrow sidebar.
+- **The page passes under the toolbar.** Its scroll view reaches to the top of the window and draws its own
+  ground; it begins below the toolbar by the inset AppKit gives it from the safe area, and what the toolbar's glass
+  shows of it, and how its edge is softened, is the system's.
 - **A bookmark** (`history::set_bookmark`) is put on from a word's page.
 - **The bookmarks** are a page of their own (`history::marked`,
   `report_model::bookmarks_page`): the words from A to Z, or the weakest first, each with how
@@ -648,8 +651,10 @@ Dock's menu and VoiceOver, and is not drawn: the page has it in large letters.
   the times themselves, near its word and in one column (`page::NUMBERS`); a block for each time it was said
   (`chart::TurnsView`), since a share says nothing of how many times are behind it; at the row's end what the
   share is up or down from; and the mark of a row that leads somewhere. The blocks are in the order of the days (`history::turns`: only a
-  day's counts are kept, so within one the times that came out right are first) and are always of one size: they go
-  on to a second line, and more than two lines of them are a count. In a narrow window what the share was
+  day's counts are kept, so within one the times that came out right are first) and are
+  always of one size: they go on to a second line, and more than two lines of them are a count. A time that went wrong is an
+  outline a quarter of the block thick (`chart::OUTLINE`, as on a word's chart), so that it weighs what a full one does and still
+  reads without colour. In a narrow window what the share was
   gives way first, then the sounds, and the word last. The word is a button, for the keyboard and
   VoiceOver, and says the whole row; the row around it (`report_window/row.rs`) takes a
   click anywhere and presses it. Words are in an order the number shows: how far they moved,
@@ -773,7 +778,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   beside it follow (`page::set_ready`): the view being typed in is
   not rebuilt, so it keeps the keyboard, its undo and a half-typed accent. The request for an assistant (`readings::prompt`: the
   language, the week's weak words, the sounds to work on) is shown
-  whole on the page, in a row that opens in place, with the button that puts it on the clipboard beside it (`page::request_plate`):
+  whole on the page, under a button that opens it in place, with the button that puts it on the clipboard beside it (`page::request_plate`):
   the person sees which of their words they carry out, and what is copied is what was shown. A text of one's own is the window's and is gone with it.
 - **The Practice page is spoken into** (`session.rs` in the app and in the core). Its
   microphone stays open until it is pressed again or the page is left. While it is open a

@@ -1360,9 +1360,8 @@ fn own_part(column: &Column, own: &report_model::OwnText) {
         empty.topAnchor().constraintEqualToAnchor_constant(&area.topAnchor(), 9.0),
     ]);
     column.add_wide(&scroll, 10.0);
-    column.add_wide(&request_row(mtm, controller, own.request.is_some()), 0.0);
+    column.add(&request_button(mtm, controller, own.request.is_some()), 10.0);
     if let Some(request) = &own.request {
-        column.space(4.0);
         column.add_wide(&request_plate(mtm, controller, request), 10.0);
     }
     READING.with(|reading| {
@@ -1372,27 +1371,18 @@ fn own_part(column: &Column, own: &report_model::OwnText) {
     });
 }
 
-/// The row that opens on the request for an assistant, as a row of the log opens on its lines.
-fn request_row(mtm: MainThreadMarker, controller: &Controller, shown: bool) -> Retained<OpenRow> {
-    let scale = SCALE.get();
+/// The button that opens on the request for an assistant and closes it, with the mark of
+/// which it is right after its words.
+fn request_button(mtm: MainThreadMarker, controller: &Controller, shown: bool) -> Retained<NSButton> {
     let name = "Get a Text from an AI Assistant";
-    let open = button(mtm, controller, name, None, sel!(turnRequest:), name);
-    open.setBordered(false);
-    let title = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(name));
-    let whole = NSRange::new(0, title.length());
-    // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
-    unsafe {
-        title.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(13.0 * scale), whole);
-        title.addAttribute_value_range(objc2_app_kit::NSForegroundColorAttributeName, &NSColor::labelColor(), whole);
-    }
-    open.setAttributedTitle(&title);
+    // With a space after it: the mark stands apart from the last letter.
+    let open = button(mtm, controller, &format!("{name} "), Some(if shown { "chevron.down" } else { "chevron.right" }), sel!(turnRequest:), name);
+    open.setAccessibilityLabel(Some(&ns(name)));
+    open.setImagePosition(NSCellImagePosition::ImageTrailing);
+    // SAFETY: a constant of AppKit.
+    open.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(9.0, unsafe { NSFontWeightSemibold })));
     open.setAccessibilityHelp(Some(&ns(if shown { "Closes the request" } else { "Shows a request to copy, with your words to work on" })));
-    let filler = NSView::new(mtm);
-    filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
-    let mark = turned_mark(mtm, shown);
-    let line = row_of(mtm, &[&*flush(mtm, &open, 2.0) as &NSView, &filler, &**mark as &NSView], 6.0, NSLayoutAttribute::CenterY);
-    activate(&[line.heightAnchor().constraintEqualToConstant(34.0 * scale)]);
-    OpenRow::new(mtm, &line, &open)
+    open
 }
 
 /// The request, whole, with the button that copies it beside it. The answer goes into the

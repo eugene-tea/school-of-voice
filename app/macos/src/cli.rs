@@ -79,7 +79,7 @@ Looking closer:
   school-of-voice glyph DIR          draw the menu bar glyph's four forms into DIR, large
   school-of-voice icon DIR           draw the app icon into DIR, in the sizes of an icon set
   school-of-voice icon-document DIR  write the app icon into DIR as an Icon Composer document
-  school-of-voice window FILE [ROW [QUERY]] [--press NAME]... [--dark|--light] [--width N] [--height N] [--on-screen|--show SECONDS]
+  school-of-voice window FILE [ROW [QUERY]] [--press NAME]... [--scroll N] [--dark|--light] [--width N] [--height N] [--on-screen|--show SECONDS]
                                      draw the report window into FILE (PNG), on ROW of its list,
                                      with QUERY searched for, after the buttons called NAME are
                                      pressed; N points wide, or tall, for a long page;
@@ -985,6 +985,14 @@ fn report_window(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWi
         args.remove(found);
         presses.push(if found < args.len() { args.remove(found) } else { return Err("--press takes the name of a button".into()) });
     }
+    let down = match args.iter().position(|arg| arg == "--scroll") {
+        None => None,
+        Some(found) => {
+            args.remove(found);
+            let points = if found < args.len() { args.remove(found).parse::<f64>().ok() } else { None };
+            Some(points.ok_or("--scroll takes a number of points")?)
+        }
+    };
     let (row, query) = match args.as_slice() {
         [] => (None, None),
         [row] => (Some(row), None),
@@ -997,6 +1005,9 @@ fn report_window(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWi
         crate::report_window::press(&window, &name)?;
         // What a press leads to is done once the click is over.
         objc2_foundation::NSRunLoop::currentRunLoop().runUntilDate(&objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(0.3));
+    }
+    if let Some(points) = down {
+        crate::report_window::scrolled(points);
     }
     Ok(window)
 }
@@ -1122,7 +1133,7 @@ fn show(mtm: MainThreadMarker, window: &NSWindow, file: &str, seconds: f64) -> O
 }
 
 fn window(args: &[String]) -> Outcome {
-    draw(args, "window FILE [ROW [QUERY]] [--press NAME]... [--dark|--light] [--width N] [--height N] [--on-screen|--show SECONDS]", report_window)
+    draw(args, "window FILE [ROW [QUERY]] [--press NAME]... [--scroll N] [--dark|--light] [--width N] [--height N] [--on-screen|--show SECONDS]", report_window)
 }
 
 fn settings_window(args: &[String]) -> Outcome {

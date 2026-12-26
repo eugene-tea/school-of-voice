@@ -2,7 +2,7 @@
 # A picture of one of the app's windows as the screen shows it in use: the window has the
 # keyboard, so its buttons have their colours and its toolbar its glass.
 #
-#   scripts/picture.sh FILE.png window [ROW [QUERY]] [--dark|--light] [--height N]
+#   scripts/picture.sh FILE.png window [ROW [QUERY]] [--press NAME]... [--scroll N] [--dark|--light] [--height N]
 #   scripts/picture.sh FILE.png settings [PANE] [--dark|--light]
 #
 # The window is shown by a copy of the app that is opened as an app with a place in the
