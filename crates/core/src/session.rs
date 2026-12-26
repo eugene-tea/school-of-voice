@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::audio::{opus_ogg, samples_to_ms};
 use crate::db::WordRow;
+use crate::engine::Weakness;
 use crate::nightly::word_key;
 use crate::{Clip, DataPaths, Db, IoContext, NewClip, Result, Scoring, Settings, UnixMillis, report};
 
@@ -53,6 +54,39 @@ pub fn keep(db: &Db, paths: &DataPaths, pcm: &[f32], started_at: UnixMillis) -> 
     })
 }
 
+/// What stands where a transcriber's model is named, for a sentence that was read from the
+/// page: nothing wrote it down, since what was meant was known.
+pub const READ: &str = "read";
+
+/// Keeps a sentence that was read from the page ([`crate::reading`]) as a stretch of a
+/// session is kept: its sound as a clip, the text it was read from in a transcript's
+/// place, and the engine's scores of the reading, by `by`. Gives the clip.
+pub fn keep_read(db: &mut Db, paths: &DataPaths, by: Scoring, read: &crate::reading::Read, started_at: UnixMillis, now: UnixMillis) -> Result<i64> {
+    let clip = keep(db, paths, &read.pcm, started_at)?;
+    let ms = |seconds: f64| (seconds * 1000.0).round() as i64;
+    let segments = vec![crate::db::StoredSegment {
+        start_ms: 0,
+        end_ms: samples_to_ms(read.pcm.len()),
+        text: read.text.clone(),
+        confidence: 1.0,
+        // The engine's own words, each surely the word that was meant.
+        words: read
+            .scored
+            .words
+            .iter()
+            .map(|word| crate::db::StoredWord { word: word.text.clone(), start_ms: ms(word.start), end_ms: ms(word.end), confidence: 1.0 })
+            .collect(),
+    }];
+    let words = crate::nightly::words_of(&read.scored, &segments, 0..1, 0, 0);
+    let transcript =
+        crate::db::StoredTranscript { clip_id: clip, language: by.language, text: read.text.clone(), segments, confidence: 1.0, model: READ.into() };
+    db.save_transcript(&transcript, now)?;
+    let rated = words.len() as u32;
+    let rating = read.scored.rating.filter(|rating| rating.is_finite()).map_or((0.0, 0), |rating| (rating.clamp(0.0, 1.0) * f64::from(rated), rated));
+    db.save_word_scores(clip, by, &words, rating.0, rating.1)?;
+    Ok(clip)
+}
+
 /// A stretch of a session, what was said between two pauses, as the transcriber wrote it
 /// down. The transcriber cuts a stretch into segments wherever a line of its own ends, in
 /// the middle of a sentence as often as not: a stretch is read back whole.
@@ -65,8 +99,11 @@ pub struct Line {
     /// What was said, in its clip, to play.
     pub start_ms: i64,
     pub end_ms: i64,
-    /// The words of it that came out weak, by the bar the nights use.
+    /// The words of it that came out weak, held to more than speech is
+    /// ([`report::practised`]).
     pub weak: Vec<WeakWord>,
+    /// The engine's rating of the clip it is, 0 to 1. None where the engine rated none of it.
+    pub rating: Option<f64>,
 }
 
 /// A word of a line that came out weak: where it is in the line's text, as a place and a
@@ -76,6 +113,7 @@ pub struct WeakWord {
     pub at: usize,
     pub long: usize,
     pub word: String,
+    pub how: Weakness,
 }
 
 /// What was said into the Practice page and is still kept, and how the last of it came out.
@@ -84,17 +122,25 @@ pub struct Said {
     /// Every stretch still kept, in the order said: the page is a log of the practice, and
     /// goes with the retention as the clips do.
     pub lines: Vec<Line>,
-    /// How what was said from a moment on came out (the numbers below are of that alone):
-    /// the engine's ratings of its clips, as their sum over `rated` words.
+    /// How the session came out, and the day it is part of ([`Since`]).
+    pub session: Tally,
+    pub day: Tally,
+    /// The day's rating a minute at a time, in the order said: what a chart of it draws.
+    pub minutes: Vec<Minute>,
+}
+
+/// How what was said from a moment on came out.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+pub struct Tally {
+    /// The engine's ratings of its clips, as their sum over `rated` words.
     pub rating_sum: f64,
     pub rated: u32,
-    /// The words that count as evidence, and how many of them came out weak.
+    /// The words that count as evidence, and how many of them came out weak
+    /// ([`report::practised`]).
     pub words: u32,
     pub weak: u32,
     /// The stretches that were left out: too unclear to write down or to judge.
     pub unclear: u32,
-    /// The same rating a minute at a time, in the order said: what a chart of it draws.
-    pub minutes: Vec<Minute>,
 }
 
 /// A minute of practice: the ratings of the stretches begun within a minute of its first.
@@ -117,24 +163,41 @@ impl Minute {
 
 const MINUTE_MS: i64 = 60_000;
 
-impl Said {
-    /// The engine's rating of what was said from that moment on, 0 to 1. `None`: nothing of
-    /// it is rated.
+impl Tally {
+    /// The engine's rating of it, 0 to 1. `None`: nothing of it is rated.
     pub fn rating(&self) -> Option<f64> {
         (self.rated > 0).then(|| self.rating_sum / f64::from(self.rated))
     }
 }
 
+/// The moments a reading back of practice counts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Since {
+    /// When the session began: the reading under way, or the last one.
+    pub session: UnixMillis,
+    /// When the day it is part of began, so that a reading stands beside the ones before it.
+    pub day: UnixMillis,
+}
+
+impl Since {
+    /// A session that is all there is of its day.
+    pub fn one(at: UnixMillis) -> Self {
+        Self { session: at, day: at }
+    }
+}
+
 /// What was said into the Practice page and is still kept, in the language and by the
 /// engine of `by` (a stretch heard as another language is none of it), with how what was
-/// said from `since` on came out: a person holds one reading against another, and a
-/// week's practice in one number would say nothing of either.
-pub fn said(db: &Db, by: Scoring, since: UnixMillis, settings: &Settings) -> Result<Said> {
+/// said since the session and since the day began came out: a person holds one reading
+/// against another, and a week's practice in one number would say nothing of either.
+pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<Said> {
     let mut said = Said::default();
     for clip in db.clips_of_app_since(APP, 0)? {
-        let counted = clip.started_at >= since;
+        let of_day = clip.started_at >= since.day;
+        let of_session = clip.started_at >= since.session;
         if clip.status == "dropped" {
-            said.unclear += u32::from(counted);
+            said.day.unclear += u32::from(of_day);
+            said.session.unclear += u32::from(of_session);
             continue;
         }
         if clip.language != Some(by.language) {
@@ -142,29 +205,40 @@ pub fn said(db: &Db, by: Scoring, since: UnixMillis, settings: &Settings) -> Res
         }
         let Some(transcript) = db.transcript(clip.id)? else { continue };
         let rows = db.scored_words_in(by, clip.id)?;
-        if counted {
-            if let Some((sum, words)) = db.clip_rating(clip.id, by)?.filter(|(_, words)| *words > 0) {
-                said.rating_sum += sum;
-                said.rated += words;
-                match said.minutes.last_mut() {
-                    Some(minute) if clip.started_at < minute.at + MINUTE_MS => {
-                        minute.rating_sum += sum;
-                        minute.rated += words;
-                    }
-                    _ => said.minutes.push(Minute { at: clip.started_at, rating_sum: sum, rated: words }),
+        let rating = db.clip_rating(clip.id, by)?.filter(|(_, words)| *words > 0);
+        if let Some((sum, words)) = rating.filter(|_| of_day) {
+            match said.minutes.last_mut() {
+                Some(minute) if clip.started_at < minute.at + MINUTE_MS => {
+                    minute.rating_sum += sum;
+                    minute.rated += words;
                 }
-            }
-            for row in rows.iter().filter(|row| report::counts(row, by.language, settings)) {
-                said.words += 1;
-                said.weak += u32::from(report::is_weak(row));
+                _ => said.minutes.push(Minute { at: clip.started_at, rating_sum: sum, rated: words }),
             }
         }
-        let mut line = Line { clip_id: clip.id, said_at: clip.started_at, text: String::new(), start_ms: 0, end_ms: 0, weak: Vec::new() };
+        for tally in [(&mut said.day, of_day), (&mut said.session, of_session)].into_iter().filter_map(|(tally, of)| of.then_some(tally)) {
+            if let Some((sum, words)) = rating {
+                tally.rating_sum += sum;
+                tally.rated += words;
+            }
+            for weak in rows.iter().filter_map(|row| report::practised(row, by.language, settings)) {
+                tally.words += 1;
+                tally.weak += u32::from(weak.is_some());
+            }
+        }
+        let mut line = Line {
+            clip_id: clip.id,
+            said_at: clip.started_at,
+            text: String::new(),
+            start_ms: 0,
+            end_ms: 0,
+            weak: Vec::new(),
+            rating: rating.map(|(sum, words)| sum / f64::from(words)),
+        };
         for (index, segment) in transcript.segments.iter().enumerate() {
             let text = segment.text.trim();
             let all: Vec<&WordRow> = rows.iter().filter(|row| row.segment == index as i64).collect();
-            let weak: Vec<&WordRow> =
-                all.iter().copied().filter(|row| report::counts(row, by.language, settings) && report::is_weak(row)).collect();
+            let weak: Vec<(i64, Weakness)> =
+                all.iter().filter_map(|row| Some((row.position, report::practised(row, by.language, settings)??))).collect();
             if line.text.is_empty() {
                 line.start_ms = segment.start_ms;
                 line.said_at = clip.started_at + segment.start_ms;
@@ -184,7 +258,7 @@ pub fn said(db: &Db, by: Scoring, since: UnixMillis, settings: &Settings) -> Res
 }
 
 /// The words of `text` as they are written: where each is, in bytes, and how it is compared.
-fn written(text: &str) -> Vec<((usize, usize), String)> {
+pub(crate) fn written(text: &str) -> Vec<((usize, usize), String)> {
     let inside = |c: char| c.is_alphanumeric() || c == '\'' || c == '\u{2019}';
     let mut words = Vec::new();
     let mut start = None;
@@ -204,20 +278,20 @@ fn written(text: &str) -> Vec<((usize, usize), String)> {
     words
 }
 
-/// Where the `weak` ones of a sentence's scored words (`all`, in the order said) are in
-/// its `text`. The two run in step; where the engine cut the text into words otherwise
+/// Where the `weak` ones (by their positions) of a sentence's scored words (`all`, in the
+/// order said) are in its `text`. The two run in step; where the engine cut the text into words otherwise
 /// than it is written (a number read out), a scored word is looked for a few written words
 /// on, and one that is not found marks nothing.
-fn places(text: &str, all: &[&WordRow], weak: &[&WordRow]) -> Vec<WeakWord> {
+fn places(text: &str, all: &[&WordRow], weak: &[(i64, Weakness)]) -> Vec<WeakWord> {
     let written = written(text);
     let mut next = 0;
     let mut marks = Vec::new();
     for row in all {
         let Some(found) = (next..written.len().min(next + 4)).find(|&at| written[at].1 == row.word) else { continue };
         next = found + 1;
-        if weak.iter().any(|weak| weak.position == row.position) {
+        if let Some((_, how)) = weak.iter().find(|(position, _)| *position == row.position) {
             let (at, long) = written[found].0;
-            marks.push(WeakWord { at, long, word: row.word.clone() });
+            marks.push(WeakWord { at, long, word: row.word.clone(), how: *how });
         }
     }
     marks
@@ -257,6 +331,7 @@ mod tests {
             position,
             segment,
             score,
+            strict: None,
             start_ms: 100 + position * 300,
             end_ms: 350 + position * 300,
             omitted: false,
@@ -321,6 +396,57 @@ mod tests {
     }
 
     #[test]
+    fn a_sentence_read_from_the_page_is_kept_and_read_back_as_a_stretch_is() {
+        use crate::engine::{Scored, ScoredPhone, ScoredWord};
+        let mut home = home();
+        let heard = |text: &str, prob: f64, index: usize| ScoredWord {
+            text: text.into(),
+            prob,
+            strict: None,
+            start: 0.2 + index as f64 * 0.4,
+            end: 0.5 + index as f64 * 0.4,
+            omitted: false,
+            stress_prob: None,
+            phones: vec![ScoredPhone { ipa: "θ".into(), prob, start: 0.2, end: 0.3, distinct: None, heard: None }],
+            syllables: Vec::new(),
+        };
+        let read = crate::reading::Read {
+            sentence: 0,
+            text: "I think the weather is fine.".into(),
+            pcm: tone(2.8),
+            scored: Scored {
+                engine: "pronunciada 1.6.0".into(),
+                rating: Some(0.82),
+                words: ["I", "think", "the", "weather", "is", "fine"].iter().enumerate().map(|(index, word)| heard(word, if *word == "weather" { 0.2 } else { 0.9 }, index)).collect(),
+                warnings: Vec::new(),
+                audio: None,
+            },
+            behind: 0,
+            told: 6,
+            ended: crate::reading::Ended::LastWord,
+        };
+        let by = Scoring::new(Language::English, ScorerKind::Pronunciada);
+        let id = keep_read(&mut home.db, &home.paths, by, &read, NOON, NOON + 3_000).unwrap();
+
+        let clip = home.db.clip(id).unwrap().unwrap();
+        assert!(is_of(&clip), "practice, so none of it counts as speech");
+        assert_eq!((clip.status.as_str(), clip.language, clip.duration_ms), ("scored", Some(Language::English), 2_800));
+        let transcript = home.db.transcript(id).unwrap().unwrap();
+        assert_eq!((transcript.text.as_str(), transcript.model.as_str()), ("I think the weather is fine.", READ));
+
+        let back = said(&home.db, by, Since::one(NOON), &Settings::default()).unwrap();
+        assert_eq!(back.lines.len(), 1);
+        let line = &back.lines[0];
+        assert_eq!((line.text.as_str(), line.start_ms, line.end_ms), ("I think the weather is fine.", 0, 2_800));
+        assert_eq!(line.weak, [WeakWord { at: 12, long: 7, word: "weather".into(), how: Weakness::Word }]);
+        assert!((back.session.rating().unwrap() - 0.82).abs() < 1e-9);
+        assert!((line.rating.unwrap() - 0.82).abs() < 1e-9, "the sentence's own rating, to set beside it");
+        assert_eq!((back.session.words, back.session.weak), (6, 1), "in practice every word counts, those of grammar too");
+        // And it goes with the retention as any clip does: the rows are the clip's.
+        assert_eq!(home.db.scored_words_in(by, id).unwrap().len(), 6);
+    }
+
+    #[test]
     fn what_was_said_is_read_back_with_its_weak_words_marked() {
         let mut home = home();
         spoken(&mut home, NOON - 60_000, None, Language::English, &["an earlier session"]);
@@ -331,7 +457,7 @@ mod tests {
         let unclear = keep(&home.db, &home.paths, &tone(1.0), NOON + 3_000).unwrap();
         home.db.set_clip_status(unclear, "dropped", Some("transcript not certain enough")).unwrap();
 
-        let said = said(&home.db, FIRST, NOON, &Settings::default()).unwrap();
+        let said = said(&home.db, FIRST, Since::one(NOON), &Settings::default()).unwrap();
         let lines: Vec<(&str, Vec<&str>)> = said
             .lines
             .iter()
@@ -347,12 +473,15 @@ mod tests {
         // A weak word is named as it is scored: that is the word its page is of.
         assert_eq!(line.weak.iter().map(|weak| weak.word.as_str()).collect::<Vec<_>>(), ["think", "weather"]);
         // The numbers are of what was said from the moment asked for, and not of the log.
-        assert!((said.rating().unwrap() - 0.8).abs() < 1e-9);
-        assert_eq!(said.rated, 12);
-        assert_eq!(said.weak, 2);
-        assert!(said.words >= 2 && said.words < 12, "the small words of grammar are no evidence: {}", said.words);
-        assert_eq!(said.unclear, 1);
+        let session = said.session;
+        assert!((session.rating().unwrap() - 0.8).abs() < 1e-9);
+        assert_eq!((session.rated, session.weak, session.unclear), (12, 2, 1));
+        assert_eq!(session.words, 12, "in practice every word counts, those of grammar too");
+        assert_eq!(said.day, session, "a session that is all there is of its day");
         assert_eq!(said.minutes, [Minute { at: NOON, rating_sum: 0.8 * 12.0, rated: 12 }]);
+        // A line has its own rating, counted into those numbers or not.
+        assert!((line.rating.unwrap() - 0.8).abs() < 1e-9);
+        assert!(said.lines[0].rating.is_some());
     }
 
     #[test]
@@ -367,12 +496,15 @@ mod tests {
         // Speech elsewhere is in no minute of practice.
         spoken(&mut home, NOON + 30 * MINUTE_MS + 1_000, Some("com.microsoft.VSCode"), Language::English, &["dictated elsewhere"]);
 
-        let said = said(&home.db, FIRST, NOON, &Settings::default()).unwrap();
+        let said = said(&home.db, FIRST, Since::one(NOON), &Settings::default()).unwrap();
         let minutes: Vec<(UnixMillis, u32)> = said.minutes.iter().map(|minute| (minute.at, minute.rated)).collect();
         assert_eq!(minutes, [(NOON, 3), (NOON + 61_000, 3), (NOON + 30 * MINUTE_MS, 1)]);
         assert!(said.minutes.iter().all(|minute| (minute.rating().unwrap() - 0.8).abs() < 1e-9));
-        assert_eq!(said.minutes.iter().map(|minute| minute.rated).sum::<u32>(), said.rated);
+        assert_eq!(said.minutes.iter().map(|minute| minute.rated).sum::<u32>(), said.day.rated);
         assert_eq!(said.lines.len(), 5, "the log is of everything kept");
+        // The day's last session has numbers of its own, and the day keeps all of it.
+        let last = super::said(&home.db, FIRST, Since { session: NOON + 30 * MINUTE_MS, day: NOON }, &Settings::default()).unwrap();
+        assert_eq!((last.session.rated, last.day.rated, last.minutes.len()), (1, 7, 3));
     }
 
     #[test]

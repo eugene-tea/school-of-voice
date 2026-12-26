@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::audio::{self, CLIP_RATE};
 use crate::db::{Clip, NewWordScore, StoredPhone, StoredSegment, StoredTranscript, StoredWord};
-use crate::engine::{Scored, Scorer, Segment, Transcriber};
+use crate::engine::{Aim, Scored, Scorer, Segment, Transcriber};
 use crate::{DataPaths, Db, Error, IoContext, Language, Result, Scoring, Settings, UnixMillis, report};
 
 /// A segment the transcriber gave a mean token probability below e^-0.8 (0.45) is a guess.
@@ -298,6 +298,7 @@ fn score(
     let pcm = audio::opus_ogg::read(&paths.resolve(&clip.path))?;
     let total_ms = audio::samples_to_ms(pcm.len());
 
+    let aim = if crate::session::is_of(clip) { Aim::Native } else { Aim::Understood };
     let chunks = chunks(&transcript.segments);
     let mut words: Vec<NewWordScore> = Vec::new();
     let mut issues: Vec<String> = Vec::new();
@@ -318,7 +319,7 @@ fn score(
         let text =
             chunk.segments.clone().map(|i| transcript.segments[i].text.as_str()).collect::<Vec<_>>().join(" ");
         let wav = work.wav(slice)?;
-        let scored = scorer.score(&wav, &text, by.language);
+        let scored = scorer.score(&wav, &text, by.language, aim);
         work.clear();
         let scored = match scored {
             Ok(scored) => scored,
@@ -410,7 +411,7 @@ fn tokens(word: &str) -> Vec<String> {
 
 /// The scorer's words as rows, with clip times, and with the transcriber's confidence in
 /// each where the two agree on the word.
-fn words_of(
+pub(crate) fn words_of(
     scored: &Scored,
     segments: &[StoredSegment],
     range: std::ops::Range<usize>,
@@ -448,6 +449,7 @@ fn words_of(
                 position: first_position + index as i64,
                 segment: segment as i64,
                 score: word.prob,
+                strict: word.strict,
                 start_ms: ms(word.start),
                 end_ms: ms(word.end),
                 omitted: word.omitted,
@@ -546,6 +548,8 @@ mod tests {
         asked: RefCell<Vec<(String, f64)>>,
         /// The language of each call.
         languages: RefCell<Vec<Language>>,
+        /// What each was held to.
+        aims: Vec<Aim>,
         audio: Option<AudioCheck>,
         warnings: Vec<String>,
         /// The calls it fails, by their number from 0, and how.
@@ -557,8 +561,9 @@ mod tests {
     }
 
     impl Scorer for Judge {
-        fn score(&mut self, wav: &Path, text: &str, language: Language) -> Result<Scored> {
+        fn score(&mut self, wav: &Path, text: &str, language: Language, aim: Aim) -> Result<Scored> {
             self.languages.borrow_mut().push(language);
+            self.aims.push(aim);
             let seconds = (std::fs::metadata(wav).unwrap().len() - 44) as f64 / 2.0 / f64::from(CLIP_RATE);
             let call = self.asked.borrow().len();
             self.asked.borrow_mut().push((text.to_owned(), seconds));
@@ -574,6 +579,7 @@ mod tests {
                 .enumerate()
                 .map(|(index, text)| ScoredWord {
                     prob: if text == "think" { 0.2 } else { 0.9 },
+                    strict: (aim == Aim::Native).then_some(0.1),
                     start: 0.25 + index as f64 * 0.3,
                     end: 0.5 + index as f64 * 0.3,
                     omitted: false,
@@ -1020,8 +1026,8 @@ mod tests {
     }
 
     impl Scorer for Both<'_> {
-        fn score(&mut self, wav: &Path, text: &str, language: Language) -> Result<Scored> {
-            self.1.score(wav, text, language)
+        fn score(&mut self, wav: &Path, text: &str, language: Language, aim: Aim) -> Result<Scored> {
+            self.1.score(wav, text, language, aim)
         }
     }
 
@@ -1043,6 +1049,10 @@ mod tests {
         let words: Vec<String> = home.db.scored_words_in(FIRST, id).unwrap().into_iter().map(|word| word.word).collect();
         assert_eq!(words, ["i", "think", "so"]);
         assert_eq!(home.db.clip_rating(id, FIRST).unwrap(), Some((1.5, 3)));
+        // Practice is held to more than being understood, and both verdicts are kept.
+        let kept: Vec<(f64, Option<f64>)> = home.db.scored_words_in(FIRST, id).unwrap().iter().map(|word| (word.score, word.strict)).collect();
+        assert_eq!(kept, [(0.9, Some(0.1)), (0.2, Some(0.1)), (0.9, Some(0.1))]);
+        assert_eq!(judge.aims, [Aim::Native]);
         assert!(std::fs::read_dir(home.paths.work_dir()).unwrap().next().is_none(), "nothing is left unpacked");
 
         // What a night would leave out is left out, with the night's reason.

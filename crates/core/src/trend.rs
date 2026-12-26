@@ -74,6 +74,10 @@ pub struct Trend {
     /// has begun.
     pub earlier: bool,
     pub later: bool,
+    /// The newest day that has a rating, when this is not the stretch that ends with it:
+    /// where a way back to the newest numbers leads. It may lie before this stretch, whose
+    /// days may all be waiting for tonight's run.
+    pub latest: Option<String>,
 }
 
 /// The first and the last day of the stretch that ends with `end`. A week is the seven
@@ -115,6 +119,13 @@ pub fn inside(span: Span, bar: &Bar) -> Option<(Span, NaiveDate)> {
         Span::Month => Some((Span::Week, day(&bar.key)?)),
         Span::Year => Some((Span::Month, month_end(day(&format!("{}-01", bar.key))?)?)),
     }
+}
+
+/// The newest day up to `end` that has a rating. `days` are the oldest first.
+pub fn rated_day(days: &[DayPoint], end: NaiveDate) -> Option<NaiveDate> {
+    let end = end.format("%Y-%m-%d").to_string();
+    let day = days.iter().rev().find(|day| day.score_words > 0 && day.date <= end)?;
+    NaiveDate::parse_from_str(&day.date, "%Y-%m-%d").ok()
 }
 
 /// The day that ends the stretch `by` stretches after the one that ends with `end` (before
@@ -394,6 +405,7 @@ pub fn trend(span: Span, end: NaiveDate, today: NaiveDate, days: &[DayPoint], ho
             .collect(),
     };
     let (sum, words) = inside.iter().fold((0.0, 0), |(sum, words), day| (sum + day.score_sum, words + day.score_words));
+    let latest = rated_day(days, today).filter(|day| period(span, *day) != (start, end));
     Trend {
         span,
         bars,
@@ -402,6 +414,7 @@ pub fn trend(span: Span, end: NaiveDate, today: NaiveDate, days: &[DayPoint], ho
         days: inside.iter().filter(|day| day.score_words > 0).count() as u32,
         earlier: days.iter().any(|day| day.score_words > 0 && day.date < first),
         later: end < today,
+        latest: latest.map(write),
         start: first,
         end: last,
     }
@@ -488,6 +501,25 @@ mod tests {
         assert!(week.earlier, "the week before has a day");
         assert!(!week.later, "it ends today");
         assert!(trend(Span::Week, date("2026-12-09"), date("2026-12-10"), &days(), &[]).later, "it ends before today");
+    }
+
+    #[test]
+    fn the_way_to_the_latest_is_offered_wherever_the_newest_rated_day_does_not_end_the_stretch() {
+        // Rated last on the 10th, and today is the 12th: the two days since wait for a run.
+        let today = date("2026-12-12");
+        let latest = |span, end: &str| trend(span, date(end), today, &days(), &[]).latest;
+        let tenth = Some("2026-12-10".to_owned());
+        assert_eq!(latest(Span::Day, "2026-12-10"), None, "it is the one shown");
+        assert_eq!(latest(Span::Day, "2026-12-09"), tenth, "from a day before it");
+        assert_eq!(latest(Span::Day, "2026-12-12"), tenth, "and from an empty day after it");
+        assert_eq!((latest(Span::Week, "2026-12-10"), latest(Span::Week, "2026-12-03")), (None, tenth.clone()));
+        assert_eq!((latest(Span::Month, "2026-12-10"), latest(Span::Month, "2026-11-30")), (None, tenth.clone()));
+        // A year is whole months: any day of the newest one's month ends the same year.
+        assert_eq!((latest(Span::Year, "2026-12-02"), latest(Span::Year, "2026-11-30")), (None, tenth));
+        assert_eq!(trend(Span::Day, date("2026-12-09"), today, &[], &[]).latest, None, "nothing was ever rated");
+
+        assert_eq!(rated_day(&days(), date("2026-12-09")), Some(date("2026-12-08")), "a day with nothing rated is passed over");
+        assert_eq!(rated_day(&days(), date("2026-11-29")), None);
     }
 
     #[test]

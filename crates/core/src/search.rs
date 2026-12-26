@@ -162,6 +162,7 @@ mod tests {
                 position: position as i64,
                 segment: 0,
                 score: 0.9,
+                strict: None,
                 start_ms: 0,
                 end_ms: 100,
                 omitted: false,

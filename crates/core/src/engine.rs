@@ -60,6 +60,12 @@ impl ScorerKind {
         }
     }
 
+    /// Whether the engine can follow a text while it is read ([`Follower`]): the first
+    /// engine's own part, which the second has no like of.
+    pub fn follows(self) -> bool {
+        self == ScorerKind::Pronunciada
+    }
+
     /// Every engine, this one first.
     pub fn first(self) -> impl Iterator<Item = ScorerKind> {
         std::iter::once(self).chain(Self::ALL.into_iter().filter(move |kind| *kind != self))
@@ -172,6 +178,9 @@ pub struct ScoredWord {
     pub prob: f64,
     pub start: f64,
     pub end: f64,
+    /// The same at [`STRICTEST`], where it was asked for ([`Aim::Native`]).
+    #[serde(default)]
+    pub strict: Option<f64>,
     /// The word was not found in the recording at all.
     #[serde(default)]
     pub omitted: bool,
@@ -182,12 +191,35 @@ pub struct ScoredWord {
     pub syllables: Vec<ScoredSyllable>,
 }
 
+/// How far a weak word was from being right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Weakness {
+    /// A listener would not take it for the word.
+    Word,
+    /// It came across as the word, and not as a native speaker says it: one of its sounds
+    /// came out as another.
+    Accent,
+}
+
+impl Weakness {
+    /// Of a word a listener would accept with the probability `accepted`, by the `bar` for
+    /// that; `accent` says whether something else of it was off. `None`: it is not weak.
+    pub fn of(accepted: f64, bar: f64, accent: bool) -> Option<Self> {
+        match (accepted < bar, accent) {
+            (true, _) => Some(Self::Word),
+            (false, true) => Some(Self::Accent),
+            (false, false) => None,
+        }
+    }
+}
+
 impl ScoredWord {
-    /// Whether the word is something to work on, as the night judges one (`report.rs`): a
-    /// listener would not accept it, or one of its sounds came out as another.
-    pub fn is_weak(&self, bar: f64) -> bool {
+    /// Whether the word is something to work on, as the night judges one (`report.rs`),
+    /// and how far off it was.
+    pub fn weakness(&self, bar: f64) -> Option<Weakness> {
         let another = |phone: &ScoredPhone| phone.distinct.is_some_and(|distinct| distinct < bar) || (phone.heard.is_some() && phone.prob < bar);
-        self.prob < bar || self.phones.iter().any(another)
+        Weakness::of(self.prob, bar, self.phones.iter().any(another))
     }
 }
 
@@ -221,8 +253,55 @@ pub trait Transcriber {
 }
 
 pub trait Scorer {
-    /// `wav`: 16 kHz mono, someone saying `text` in `language`.
-    fn score(&mut self, wav: &Path, text: &str, language: Language) -> Result<Scored>;
+    /// `wav`: 16 kHz mono, someone saying `text` in `language`, held to `aim`.
+    fn score(&mut self, wav: &Path, text: &str, language: Language, aim: Aim) -> Result<Scored>;
+}
+
+/// What a recording is held to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aim {
+    /// A listener would take each word: how a person's speech is judged, day after day.
+    Understood,
+    /// A native speaker would have said it so, as far as an engine can tell one: how
+    /// practice is judged. The engine is asked about the vowels too, and gives each word's
+    /// probability at its strictest beside the usual one, which is unchanged.
+    Native,
+}
+
+/// The strictest the first engine can be asked to be. Its scale is written for 0 to 1, from
+/// "understandable" to "fully correct", and it takes up to this, going on along the same
+/// line. Measured on 2026-12-25 with 16 sentences read by voices of the Mac: at 1 it finds
+/// fault with 0 to 0.7% of the words of six voices of English and 14% of a Russian voice's
+/// reading of the English; at 1.5 with 4 to 9% and 52%. It judges no word: it tells one
+/// speaker from another, and not one person's strong accent from their best one (10 and 12
+/// words of the same 73), so that what it marks is no use to someone practising. It is
+/// kept with a word of practice for as long as the recording, to weigh one bar for speech
+/// and practice against (PLAN.md).
+const STRICTEST: f64 = 1.5;
+
+impl Aim {
+    fn strictness(self) -> Option<f64> {
+        match self {
+            Self::Understood => None,
+            Self::Native => Some(STRICTEST),
+        }
+    }
+}
+
+/// An engine that follows a text while it is read aloud, a sentence at a time. It tells a
+/// word once the word has been said well; of a word that was not, it says nothing until
+/// the reading is over, since a mistake cannot be told from a slow start before the rest
+/// of the sentence is heard.
+pub trait Follower {
+    /// Begins a reading of `text`, with `ahead` as the first words of what comes after it
+    /// (empty at the end of a text). Gives the words of `text` as the engine cuts them.
+    fn follow(&mut self, text: &str, ahead: &str, language: Language) -> Result<Vec<String>>;
+    /// Hands over what was said since the last call (16 kHz). For each word, whether it
+    /// has been said well so far: the words of the text in their order, then those ahead.
+    fn hear(&mut self, pcm: &[f32]) -> Result<Vec<bool>>;
+    /// Ends the reading: what [`Scorer::score`] would say of the text in all that was
+    /// handed over, held to [`Aim::Native`], since a reading is practice.
+    fn followed(&mut self) -> Result<Scored>;
 }
 
 /// Where an environment is kept: one folder that can be deleted as a whole.
@@ -685,10 +764,47 @@ impl Transcriber for Sidecar {
 }
 
 impl Scorer for Sidecar {
-    fn score(&mut self, wav: &Path, text: &str, language: Language) -> Result<Scored> {
-        let answer = self.call(json!({"op": "score", "wav": wav, "text": text, "language": language}), CALL_TIMEOUT)?;
+    fn score(&mut self, wav: &Path, text: &str, language: Language, aim: Aim) -> Result<Scored> {
+        let request = json!({"op": "score", "wav": wav, "text": text, "language": language, "strictness": aim.strictness()});
+        let answer = self.call(request, CALL_TIMEOUT)?;
         Ok(serde_json::from_value(answer)?)
     }
+}
+
+/// A sentence is heard a fifth of a second at a time, and the engine hears it whole again
+/// at each: more than a few seconds for an answer is an engine that has stopped.
+const HEAR_TIMEOUT: Duration = Duration::from_secs(60);
+
+impl Follower for Sidecar {
+    fn follow(&mut self, text: &str, ahead: &str, language: Language) -> Result<Vec<String>> {
+        let answer = self.call(json!({"op": "follow", "text": text, "ahead": ahead, "language": language}), CALL_TIMEOUT)?;
+        Ok(serde_json::from_value(answer["words"].clone())?)
+    }
+
+    fn hear(&mut self, pcm: &[f32]) -> Result<Vec<bool>> {
+        let samples: Vec<u8> = pcm.iter().flat_map(|sample| ((sample.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+        let answer = self.call(json!({"op": "hear", "pcm": base64(&samples)}), HEAR_TIMEOUT)?;
+        Ok(serde_json::from_value(answer["said"].clone())?)
+    }
+
+    fn followed(&mut self) -> Result<Scored> {
+        let answer = self.call(json!({"op": "followed", "strictness": Aim::Native.strictness()}), CALL_TIMEOUT)?;
+        Ok(serde_json::from_value(answer)?)
+    }
+}
+
+/// Bytes as text a line of JSON can carry (RFC 4648, with padding).
+fn base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for three in bytes.chunks(3) {
+        let all = u32::from(three[0]) << 16 | u32::from(*three.get(1).unwrap_or(&0)) << 8 | u32::from(*three.get(2).unwrap_or(&0));
+        for place in 0..4 {
+            let letter = LETTERS[(all >> (18 - 6 * place) & 63) as usize] as char;
+            out.push(if place <= three.len() { letter } else { '=' });
+        }
+    }
+    out
 }
 
 impl Drop for Sidecar {
@@ -752,6 +868,22 @@ mod tests {
         for project in [MAIN, OPENPRONOUNCE] {
             assert!(!project.lock.contains("name = \"onnxruntime\"") || project.sidecar.contains(told));
         }
+    }
+
+    #[test]
+    fn sound_is_handed_to_the_engine_as_text_a_line_can_carry() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(base64(&[0xff, 0xfe, 0xfd]), "//79");
+        // The script answers the three requests of a reading, and only the first engine's does.
+        for request in ["\"follow\": follow", "\"hear\": hear", "\"followed\": followed"] {
+            assert!(MAIN.sidecar.contains(request), "{request}");
+        }
+        assert!(ScorerKind::Pronunciada.follows() && !ScorerKind::OpenPronounce.follows());
+        assert!(!OPENPRONOUNCE.sidecar.contains("\"follow\""));
     }
 
     #[test]

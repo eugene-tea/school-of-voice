@@ -14,6 +14,8 @@ pub mod language;
 pub mod nightly;
 pub mod paths;
 pub mod policy;
+pub mod reading;
+pub mod readings;
 pub mod report;
 pub mod retention;
 pub mod search;

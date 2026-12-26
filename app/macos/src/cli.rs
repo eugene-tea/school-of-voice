@@ -60,6 +60,9 @@ The nightly run and the report:
                                      hear WORD, say it, and have the try scored and played back
   school-of-voice speak FILE         put a recording (16 kHz mono WAV) through the Practice page
                                      of a test data folder, and read it back as the page does
+  school-of-voice read FILE TEXT     put a recording through a reading of TEXT on that page:
+                                     the words as they are told, then each sentence as kept.
+                                     With - for FILE: from the folder's microphone, for a minute
   school-of-voice score FILE WORD [ENGINE] [LANGUAGE]
                                      score a recording (16 kHz mono WAV) as a try of WORD
   school-of-voice score-line FILE WORD LINE [ENGINE] [LANGUAGE]
@@ -124,6 +127,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
         "progress" => progress(args),
         "practice" => practice(args),
         "speak" => speak(args),
+        "read" => read(args),
         "score" => score(args),
         "score-line" => score_line(args),
         "devices" => devices(),
@@ -425,10 +429,94 @@ fn speak(args: &[String]) -> Outcome {
     let settings = db.load_settings().map_err(text)?;
     let began = now_ms() - pcm.len() as i64 * 1000 / i64::from(audio::CLIP_RATE);
     let kept = crate::session::of_recording(&pcm, began, &paths, &crate::engines::session(&settings), &settings)?;
-    let said = sov_core::session::said(&db, settings.scoring(), began, &settings).map_err(text)?;
-    println!("{kept} stretches. {}", crate::report_model::said_summary(&said, None));
+    let said = sov_core::session::said(&db, settings.scoring(), sov_core::session::Since::one(began), &settings).map_err(text)?;
+    println!("{kept} stretches. {}", crate::report_model::said_summary(&said.session, None));
     // What is read back is the log of all practice kept: the recording's own lines are the last.
     for line in said.lines.iter().filter(|line| line.said_at >= began) {
+        let mut text = line.text.clone();
+        for weak in line.weak.iter().rev() {
+            text.insert(weak.at + weak.long, ']');
+            text.insert(weak.at, '[');
+        }
+        println!("  {text}");
+    }
+    Ok(())
+}
+
+/// Puts a recording through a reading of a text on the Practice page, as if the text were
+/// being read: says each word as the engine tells it, and each sentence as it is kept,
+/// with the weak words between brackets.
+fn read(args: &[String]) -> Outcome {
+    let usage = || "usage: SCHOOL_OF_VOICE_HOME=<folder> school-of-voice read FILE TEXT   (16 kHz mono WAV)".to_owned();
+    let [file, passage] = args else { return Err(usage()) };
+    if std::env::var_os("SCHOOL_OF_VOICE_HOME").is_none_or(|home| home.is_empty()) {
+        return Err(format!("read is for a test data folder, never a person's own\n{}", usage()));
+    }
+    let paths = DataPaths::new(data_dir());
+    paths.ensure().map_err(text)?;
+    let db = Db::open(&paths.db()).map_err(text)?;
+    let settings = db.load_settings().map_err(text)?;
+    if !settings.scorer.follows() {
+        return Err(format!("{} does not follow a reading", settings.scorer.name()));
+    }
+    let sentences = sov_core::reading::sentences(passage);
+    println!("{} sentences", sentences.len());
+    let shown = sentences.clone();
+    let say = move |event: crate::session::Event, at_ms: i64| {
+        let at = at_ms as f64 / 1000.0;
+        match event {
+            crate::session::Event::Said { sentence, said } => {
+                let words: Vec<&str> = said.iter().map(|place| &shown[sentence][place.clone()]).collect();
+                println!("  {at:5.1} s  sentence {}: {} said well: {}", sentence + 1, words.len(), words.join(" "));
+            }
+            crate::session::Event::Read { sentence, .. } => println!("  {at:5.1} s  sentence {} read and kept", sentence + 1),
+            crate::session::Event::Missed { sentence, unclear, next } => {
+                println!("  {at:5.1} s  sentence {}: {}", sentence + 1, crate::report_model::missed_note(unclear.as_deref(), next != sentence));
+            }
+            _ => {}
+        }
+    };
+    let began = if file == "-" { now_ms() } else { 0 };
+    let (began, over) = if file == "-" {
+        // From the microphone the folder's settings name, as the page would: until the text
+        // is read, or for a minute.
+        let (told, events) = std::sync::mpsc::channel();
+        let session = crate::session::start_reading(
+            settings.input_device.clone(),
+            DataPaths::new(data_dir()),
+            crate::engines::session(&settings),
+            settings.clone(),
+            crate::session::Shared { transcriber: Default::default(), scorer: Default::default() },
+            crate::session::Text { sentences: sentences.clone(), from: 0 },
+            move |event| {
+                let _ = told.send(event);
+            },
+        );
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut read = 0;
+        loop {
+            match events.recv_timeout(std::time::Duration::from_millis(200)) {
+                Ok(crate::session::Event::Over(Some(problem))) => return Err(problem),
+                Ok(crate::session::Event::Over(None)) => break,
+                Ok(event) => {
+                    read += usize::from(matches!(event, crate::session::Event::Read { .. }));
+                    say(event, now_ms() - began);
+                }
+                Err(_) if std::time::Instant::now() >= until => session.stop(),
+                Err(_) => {}
+            }
+        }
+        (began, read == sentences.len())
+    } else {
+        let pcm = audio::wav::read(std::path::Path::new(file)).map_err(text)?;
+        let began = now_ms() - pcm.len() as i64 * 1000 / i64::from(audio::CLIP_RATE);
+        (began, crate::session::reading_of_recording(&pcm, began, &paths, &crate::engines::session(&settings), &settings, sentences, &say)?)
+    };
+    let said = sov_core::session::said(&db, settings.scoring(), sov_core::session::Since::one(began), &settings).map_err(text)?;
+    println!("{} {}", if over { "Read to the end." } else { "Not read to the end." }, crate::report_model::said_summary(&said.session, None));
+    // A recording is given a moment of room before its first word, which its first
+    // sentence begins in.
+    for line in said.lines.iter().filter(|line| line.said_at >= began - 1_000) {
         let mut text = line.text.clone();
         for weak in line.weak.iter().rev() {
             text.insert(weak.at + weak.long, ']');

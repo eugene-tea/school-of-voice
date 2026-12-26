@@ -50,6 +50,7 @@ cargo run -p school-of-voice -- mic
 | `progress [ENGINE] [LANGUAGE] [--json]` | Where the person stands over the weeks in the language practised or named, from the history: how the speech of the week, the month and the year was said, and each word by its speech (the ones weak most often first) with the days it was practised on. `--json` prints the whole model (`history::Standing`), the same data the Summary page is laid out from. |
 | `practice WORD [ENGINE] [LANGUAGE]` | Says `WORD`, records you saying it, prints the verdict and plays the try back. `ENGINE` (`pronunciada`, `openpronounce`) and `LANGUAGE` (`en`, `es`, `fr`, `de`, `it`, `pt`, `ru`) name another than the one chosen in Settings, for this try, in either order. The second engine scores English alone. |
 | `score-line FILE WORD LINE [ENGINE] [LANGUAGE]` | Scores a recording as `LINE` said again and prints how `WORD` came out in it, with the other words that came out weak: what a try at a sentence of a word's page does. Nothing is kept. |
+| `read FILE TEXT` | Puts a recording through a reading of `TEXT` on the Practice page of a test data folder, as if the text were being read: prints each word as the engine tells it, each sentence as it is kept, and then the sentences with their weak words between brackets. With `-` for `FILE` it listens to the microphone the folder's settings name, for a minute or until the text is read: with the loopback device named there and `say -a "BlackHole 2ch" TEXT` a few seconds later, the whole of a reading runs with nothing heard in the room. |
 | `speak FILE` | Puts a recording (16 kHz mono WAV) through the Practice page of a test data folder: cut at its pauses, each stretch kept, transcribed and scored, then printed as the page reads it back, the weak words between brackets. Refused without `SCHOOL_OF_VOICE_HOME`. |
 | `score FILE WORD [ENGINE] [LANGUAGE]` | Scores a recording (a 16 kHz mono WAV, the kind `export` writes) as a try of `WORD` and prints the verdict. Nothing is kept. Run once for each engine, it puts the same recording before both. |
 | `glyph DIR` | Draws the menu bar glyph's four forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
@@ -286,6 +287,18 @@ export SCHOOL_OF_VOICE_ENGINES="$HOME/Library/Application Support/School of Voic
 scripts/picture.sh docs/assets/summary.png window 0 --light --height 976
 scripts/picture.sh docs/assets/word.png window 16 --light --height 760
 scripts/picture.sh docs/assets/practice.png window 2 --light --height 976
+```
+
+For the Practice page as it is for a text of one's own, the search argument is `own`,
+and `own:TEXT` for the page once `TEXT` was typed into its box (the text goes in by the
+call the keyboard makes, so the picture also shows that the page hears of typing).
+For the page in the middle of a reading, it takes
+`read:R:S:W`: the language's reading `R`, at its sentence `S`, with the first `W` words
+of that sentence said well, and the sentences before it as they were last read in the
+folder (`school-of-voice read` reads them into it):
+
+```sh
+school-of-voice window reading.png 2 read:0:3:4 --light
 ```
 
 The terminal it is run from needs the permission to record the screen. The pictures of

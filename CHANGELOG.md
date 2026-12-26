@@ -2,7 +2,60 @@
 
 What changed, for someone who uses the app. Newest first.
 
-## Unreleased
+## 0.3.0 — 2026-12-25
+
+- **Practice with a text on the page, scored while you read.** The Practice page has a
+  bar of three ways to practise under its microphone: **Speak Freely**, which is the page as
+  it was (a book of your own, or just talking); **Readings**; and **Your Text**. With a
+  text, the text is set on the page in grey and stays where it is; as you read, each word
+  turns to full ink a moment after you have said it well, one sentence after another
+  without waiting, and when a sentence is over the words of it that did not come out
+  well are underlined and its rating is set after it. A bar in the margin
+  marks the sentence to read from the moment the microphone opens. Nothing has to be
+  written down first, so what you meant is what
+  you are scored against.
+- **Practice is held to more than speech.** Your speech is judged by whether a listener
+  would accept each word; on the Practice page, where the aim is to sound like a native
+  speaker, more is asked. Vowels are checked for having come
+  out as another vowel, as consonants were; the small words ("the", "this") count, where
+  one of their sounds was another; and the colours and the chart of practice are drawn on
+  a narrower scale, since the engine gives a strong accent about 75 and a native voice
+  about 91. What you say through the day is judged as before, and the vowels of what you
+  practised before this version are not checked.
+- **An underline says how far off a word was.** On the Practice page a weak word had a
+  thin line in the colour of the text, easy to miss while reading. The line is now thicker
+  and has two forms: solid and red where a listener would not have taken it for the word,
+  dotted and orange where the word came across, but not as a native speaker says it.
+  It is the same in the text you read, under **What you said** and in a try of a line.
+- **Practice has two numbers, each in a place of its own.** The rating of this session,
+  what you said since you last pressed the microphone, stands large beside the
+  microphone and changes as you go. **How it went** is of the whole day: the average of
+  today's practice over a chart with a bar for each minute of it (the last hour of
+  practice at the most), each with its time under it. Both are the same in all three ways
+  to practise. Before, one number stood for the session or for the day, and the chart
+  showed only the minutes since the microphone was last pressed.
+- **Readings that come with the app.** Under **Readings** a list has them in four kinds:
+  single sentences that each lean on a sound (th, w and v, r and l, the ends of words,
+  word stress, numbers and more); the classics of speech practice (the quick brown fox
+  and other pangrams, tongue twisters by sound, the fable of the North Wind and the
+  Sun); paragraphs of everyday talk at work (a standup, a review, saying no, a call with
+  a customer); and dense ones of long words and numbers. English has forty-eight;
+  Spanish, French, German, Italian, Portuguese and Russian have seven each, their own
+  tongue twisters among them. All but the classics were written for the app, and the
+  classics are old enough to be nobody's.
+- **A text of your own, and one made of your weak words.** Under **Your Text** a box
+  takes a text you type or paste, and sets it below to read as you write; **Paste Text**
+  puts the clipboard's text in its place, and **Copy Prompt** puts a request for any
+  assistant on the clipboard: a text in your language made of the words your week came
+  out weak on and the sounds you are working on. Paste what it writes. The app itself
+  sends nothing anywhere.
+- **Latest, on the Summary.** A button beside the arrows goes straight to the newest day
+  that has a score (or the week, month or year up to it), from wherever you are. It is
+  also in the View menu, as ⌥⌘L.
+- **Fixed:** a click on a sentence took its underlines, its heavier word and its rating's
+  colour away, on every page that shows one. It keeps them now.
+- Reading a text is the first scoring engine's own part: with OpenPronounce chosen, the
+  page is for speaking freely.
 
 ## 0.2.0 — 2026-12-25
 

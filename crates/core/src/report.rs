@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::db::{DailyReport, WordRow};
-use crate::engine::ScorerKind;
+use crate::engine::{ScorerKind, Weakness};
 use crate::{Db, Language, Result, Scoring, Settings, UnixMillis};
 
 /// The engine's bar: below it a listener would probably not accept the word or the sound.
@@ -217,7 +217,32 @@ fn most_often<'a>(counts: &HashMap<&'a str, u32>) -> Vec<(&'a str, u32)> {
 /// Whether a word that counts is something to work on: a listener would not accept it, or
 /// one of its consonants came out as another sound.
 pub(crate) fn is_weak(row: &WordRow) -> bool {
-    row.score < ACCEPT || row.phones.iter().any(|phone| phone.is_another(ACCEPT))
+    weakness(row).is_some()
+}
+
+/// The same, with how far off the word was. A word of practice is held to more than one of
+/// speech: its vowels are asked about too.
+pub(crate) fn weakness(row: &WordRow) -> Option<Weakness> {
+    Weakness::of(row.score, ACCEPT, came_out_as_another(row))
+}
+
+fn came_out_as_another(row: &WordRow) -> bool {
+    row.phones.iter().any(|phone| phone.is_another(ACCEPT))
+}
+
+/// How a word said in practice came out: `None`, it is evidence of nothing; else whether
+/// it was weak, and how. Every word counts, the words of grammar too ("the", "this"), where
+/// an accent is heard first. Of those only a sound that came out as another is held
+/// against the person: a native speaker shortens them, and a verdict on the whole word
+/// would call that a fault (4 of 37 of one voice of the Mac, while of five voices' 250
+/// consonants and 190 vowels in them none was called another; of a Russian voice's reading
+/// of the same, a third and nearly half, 2026-12-25).
+pub(crate) fn practised(row: &WordRow, language: Language, settings: &Settings) -> Option<Option<Weakness>> {
+    if !is_evidence(row) || settings.ignores(&row.word) {
+        return None;
+    }
+    let said = if language.is_content(&row.word) { weakness(row) } else { came_out_as_another(row).then_some(Weakness::Accent) };
+    Some(said)
 }
 
 /// Whether a scored word is evidence of anything: it was said, the transcriber was sure of
@@ -597,6 +622,7 @@ mod tests {
             position: 0,
             segment: 0,
             score: phones.iter().map(|(_, prob)| *prob).fold(1.0, f64::min),
+            strict: None,
             start_ms: 100,
             end_ms: 400,
             omitted: false,
@@ -806,6 +832,32 @@ mod tests {
     }
 
     #[test]
+    fn practice_is_held_to_more_than_speech() {
+        let settings = Settings::default();
+        let came = |row: &WordRow| practised(row, Language::English, &settings);
+        let good = fine(TODAY, "man");
+        assert_eq!(came(&good), Some(None));
+        assert_eq!(came(&WordRow { score: 0.2, ..good.clone() }), Some(Some(Weakness::Word)));
+        // What the engine says of a word at its strictest is kept, and judges nothing.
+        assert_eq!(came(&WordRow { strict: Some(0.1), ..good.clone() }), Some(None));
+        // A vowel is asked about as a consonant is: "man" said as "men".
+        let mut men = good.clone();
+        men.phones[1].distinct = Some(0.1);
+        assert_eq!(came(&men), Some(Some(Weakness::Accent)));
+
+        // A word of grammar counts for a sound that was another, and for nothing else.
+        let mut the = said(TODAY, "the", &[("ð", 0.9), ("ə", 0.9)]);
+        the.score = 0.3;
+        assert_eq!(came(&the), Some(None), "a native speaker shortens it");
+        the.phones[0].distinct = Some(0.1);
+        assert_eq!(came(&the), Some(Some(Weakness::Accent)));
+        assert!(!counts(&the, Language::English, &settings), "of speech it is no evidence still");
+        // What was not surely said is evidence of nothing, and a word left out stays out.
+        assert_eq!(came(&WordRow { omitted: true, ..men.clone() }), None);
+        assert_eq!(practised(&men, Language::English, &Settings { ignore_words: vec!["man".into()], ..Settings::default() }), None);
+    }
+
+    #[test]
     fn a_consonant_that_came_out_as_another_sound_makes_the_word_weak_whatever_its_score() {
         // "think" said as "sink": a listener would let the word pass, and the th is not a th.
         let mut sink = think(TODAY, 0.58);
@@ -813,6 +865,10 @@ mod tests {
         sink.phones[0].distinct = Some(0.03);
         let mut fine = think(TODAY, 0.87);
         fine.phones[0].distinct = Some(0.97);
+        assert_eq!((weakness(&sink), weakness(&fine)), (Some(Weakness::Accent), None));
+        // A word no listener would take is that, whatever its sounds came out as.
+        let lost = WordRow { score: 0.2, ..sink.clone() };
+        assert_eq!(weakness(&lost), Some(Weakness::Word));
 
         let report = build(&[sink, fine], TODAY, &[]);
 
@@ -941,6 +997,7 @@ mod tests {
             position,
             segment: 0,
             score: th,
+            strict: None,
             start_ms: 0,
             end_ms: 300,
             omitted: false,

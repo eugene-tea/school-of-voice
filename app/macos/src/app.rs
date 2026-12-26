@@ -616,6 +616,7 @@ fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, target: &MainMe
             NSMenuItem::separatorItem(mtm),
             with(report_does("Earlier", "[", Command::Earlier), NSEventModifierFlags::Command | NSEventModifierFlags::Option),
             with(report_does("Later", "]", Command::Later), NSEventModifierFlags::Command | NSEventModifierFlags::Option),
+            with(report_does("Latest", "l", Command::Latest), NSEventModifierFlags::Command | NSEventModifierFlags::Option),
             NSMenuItem::separatorItem(mtm),
             report_does("Make Text Bigger", "+", Command::LargerText),
             report_does("Make Text Smaller", "-", Command::SmallerText),

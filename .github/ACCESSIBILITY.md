@@ -14,10 +14,29 @@ where it stands and how to report a barrier.
   of a sentence name the sentence, a microphone says Stop while it records, and a loudspeaker or a figure while it sounds. The figure before a try's result plays the try back. Each says what it does under the pointer. What a
   try is doing ("Listening…", "Scoring…") and its result are text under its line; a
   sentence try's result names the other weak words, which the page underlines. On the
+  Practice page the bar of the three ways to practise is called "How to practise", the
+  list of readings "Reading" (and has that word written before it), the box of a text of
+  one's own "Your text", with what it is for, and the two buttons under it by the words
+  on them, each with what it does. Tab leaves the box for the next control and puts no
+  tab in the text. With a text chosen, each of
+  its sentences is a line of its own, the one to read is called so, and a sentence that
+  was read says its rating and names its weak words after itself. The dot beside a
+  rating repeats the number in colour and is not read; the bar in the margin beside the
+  sentence to read is a shape, in the accent colour, and VoiceOver is told the same by
+  the sentence's help; the rating beside the
+  microphone is one sentence with what it is of ("86, this session", or "No rating, this
+  session"), and is set again without being spoken while
+  the microphone is open. While a sentence is read, the words said
+  well turn from grey to full ink, and the sentences still to come are in a lighter grey:
+  differences of how dark the ink is, not of colour, in a text of one size that does not
+  move. VoiceOver is not told word by word, since it would
+  speak into the reading. On the
   Practice page the microphone is called by what it does and says Stop while it is open;
-  what is going on is text beside it; the rating set large reads as one sentence with
-  what it is of, and its chart as another; each line of what was said reads whole and then
-  names its weak words, which the page underlines, and has an action for each of them in
+  what is going on is text beside it; the rating of the day's practice reads as one
+  sentence with what it is of, and its chart as another; each line of what was said reads whole and then
+  names its weak words, which the page underlines (the ones a listener would not have
+  taken for the word first, as "Very weak"; their line is solid and the others' dotted, so
+  that its red and orange repeat what its shape says), and has an action for each of them in
   VoiceOver's Actions menu ("Open rough") that opens the word's page as a click on the
   word does; and how the session came out is spoken
   once the microphone is closed, not while it is open, when the microphone would hear it. A word's chart reads as a sentence: over how many days it was said, the
@@ -41,6 +60,7 @@ where it stands and how to report a barrier.
   | ⌘F | Search |
   | ⌘[ and ⌘] | Back and forward |
   | ⌥⌘[ and ⌥⌘] | The Summary's earlier and later stretch |
+  | ⌥⌘L | The Summary's latest stretch |
   | ⌘E | Hear It |
   | ⌘R | Practice, and Stop |
   | ⌘D | Add or remove the bookmark |
@@ -106,6 +126,9 @@ where it stands and how to report a barrier.
 - With the sound on speakers, what VoiceOver says during a practice try, or while the
   Practice page's microphone is open, can end up in the recording.
 - Practice is spoken. There is no other way to do it.
+- In a reading, which words have been said well so far is shown and not said: someone
+  who cannot see the page learns how a sentence went when it is over, from its line
+  under What you said.
 
 ## Report a barrier
 

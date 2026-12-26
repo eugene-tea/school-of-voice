@@ -13,13 +13,16 @@ use objc2_app_kit::{
     NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSKernAttributeName, NSLayoutAttribute,
     NSLayoutConstraint, NSLayoutManager, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextContainer, NSTextField, NSTextStorage,
     NSTintProminence,
-    NSToolbarItem, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
+    NSToolbarItem, NSUnderlineColorAttributeName, NSUnderlineStyle, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSInteger, NSMutableAttributedString, NSNumber, NSObjectProtocol, NSPoint, NSRange, NSSize, NSString,
+    MainThreadMarker, NSArray, NSAttributedString, NSInteger, NSMutableAttributedString, NSNumber, NSObjectProtocol, NSPoint, NSRange, NSSize, NSString,
 };
 
+use sov_core::engine::Weakness;
+
 use super::Controller;
+use crate::report_model::WeakPlace;
 
 thread_local! {
     /// How much larger than it comes the page's text is set, while a page is being laid out.
@@ -291,7 +294,16 @@ pub(super) fn sounds_line(mtm: MainThreadMarker, text: &str, marks: &[(usize, us
     let label = NSTextField::labelWithAttributedString(&string, mtm);
     label.setTextColor(Some(&NSColor::secondaryLabelColor()));
     label.setSelectable(true);
+    label.setAllowsEditingTextAttributes(true);
     label
+}
+
+/// Sets a line whose words are not all set alike. A label that can be selected is given an
+/// editor by the first click on it, which shows the text in one plain style (and leaves it
+/// so) unless the label allows a text to have styles of its own.
+fn set_styled(label: &NSTextField, string: &NSAttributedString) {
+    label.setAllowsEditingTextAttributes(true);
+    label.setAttributedStringValue(string);
 }
 
 /// A person's own sentence, set as a dictionary sets its examples, with the page's word
@@ -306,7 +318,7 @@ pub(super) fn sentence_line(
     mtm: MainThreadMarker,
     text: &str,
     mark: Option<(usize, usize)>,
-    others: &[(usize, usize)],
+    others: &[WeakPlace],
     line: Option<(usize, usize)>,
     size: f64,
 ) -> Retained<NSTextField> {
@@ -330,12 +342,91 @@ pub(super) fn sentence_line(
             string.addAttribute_value_range(NSForegroundColorAttributeName, &grey, NSRange::new(0, from));
             string.addAttribute_value_range(NSForegroundColorAttributeName, &grey, NSRange::new(from + long, whole.length - from - long));
         }
-        for (start, length) in others.iter().filter(|(start, length)| start + length <= whole.length) {
-            string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(1), NSRange::new(*start, *length));
+    }
+    underline(&string, others);
+    set_styled(&label, &string);
+    label
+}
+
+/// Underlines the words of a text that came out weak: the line says that a word was weak,
+/// and its shape and colour how far off it was. Solid and red, a listener would not have
+/// taken it for the word; dotted and orange, it came across, and not as a native speaker
+/// says it. Two shapes, so that nothing is said by the colour alone.
+fn underline(string: &NSMutableAttributedString, weak: &[WeakPlace]) {
+    for place in weak.iter().filter(|place| place.at + place.long <= string.length()) {
+        let (style, color) = match place.how {
+            Weakness::Word => (NSUnderlineStyle::Thick, NSColor::systemRedColor()),
+            Weakness::Accent => (NSUnderlineStyle::Thick | NSUnderlineStyle::PatternDot, NSColor::systemOrangeColor()),
+        };
+        let range = NSRange::new(place.at, place.long);
+        // SAFETY: the attribute names are AppKit's, each value is of the class its name
+        // takes, and the range is inside the string.
+        unsafe {
+            string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(style.0), range);
+            string.addAttribute_value_range(NSUnderlineColorAttributeName, &color, range);
         }
     }
-    label.setAttributedStringValue(&string);
+}
+
+/// A sentence of a text that is read aloud, set by where it stands ([`set_read`]).
+pub(super) fn read_line(mtm: MainThreadMarker, text: &str, state: &crate::report_model::ReadState, size: f64) -> Retained<NSTextField> {
+    let label = prose(mtm, text, size, true);
+    set_read(&label, text, state, size);
     label
+}
+
+/// Sets a sentence of a text that is read aloud (`text`, in `label`) by where it stands. One
+/// that was read is in full ink, with its weak words underlined and its rating after it,
+/// as the rating of the whole is set: a dot of its colour and the number, which says what
+/// the colour repeats; the one to read now is in
+/// grey but for its words said well so far, which are in full ink; the one after it is in
+/// the same grey, since a reader who does not pause is on it before the page knows; one
+/// further on, or passed over, is fainter. Every sentence is of one size and stays where
+/// it is: the ink is all that changes while a text is read, and it is a difference of how
+/// dark it is, not of colour. Places are in UTF-16 units.
+pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_model::ReadState, size: f64) {
+    use crate::report_model::ReadState;
+    let size = size * SCALE.get();
+    let rated = match state {
+        ReadState::Read { rated, .. } => *rated,
+        _ => None,
+    };
+    // The rating holds on to the last word, so that it is not alone on a line; and its
+    // room is there before it is, unseen, so that a sentence breaks into the same lines
+    // once it is rated and nothing under it moves.
+    let mark = format!("\u{a0}\u{a0}●\u{a0}{}", rated.map_or_else(|| "00".to_owned(), |(rating, _)| rating.to_string()));
+    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&format!("{text}{mark}")));
+    let whole = NSRange::new(0, text.encode_utf16().count());
+    let inside = |(start, length): &&(usize, usize)| start + length <= whole.length;
+    // The ink of the whole, the places in full ink, and the weak words.
+    let none: &[(usize, usize)] = &[];
+    let (ink, full, weak) = match state {
+        ReadState::Read { weak, .. } => (NSColor::labelColor(), none, weak.as_slice()),
+        ReadState::Now { said, .. } => (NSColor::secondaryLabelColor(), said.as_slice(), &[][..]),
+        ReadState::Next => (NSColor::secondaryLabelColor(), none, &[][..]),
+        ReadState::Ahead | ReadState::Passed => (NSColor::tertiaryLabelColor(), none, &[][..]),
+    };
+    // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
+    // and the ranges are inside the string.
+    unsafe {
+        string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, true), whole);
+        string.addAttribute_value_range(NSForegroundColorAttributeName, &ink, whole);
+        for (start, length) in full.iter().filter(inside) {
+            string.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::labelColor(), NSRange::new(*start, *length));
+        }
+        // Two spaces, then the dot, a space and the number.
+        let (dot, number) = (NSRange::new(whole.length + 2, 1), NSRange::new(whole.length + 4, string.length() - whole.length - 4));
+        string.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(size * 0.55), dot);
+        string.addAttribute_value_range(NSFontAttributeName, &NSFont::monospacedDigitSystemFontOfSize_weight(size * 0.75, NSFontWeightRegular), number);
+        let (of_dot, of_number) = match rated {
+            Some((_, grade)) => (crate::chart::graded(grade), NSColor::secondaryLabelColor()),
+            None => (NSColor::clearColor(), NSColor::clearColor()),
+        };
+        string.addAttribute_value_range(NSForegroundColorAttributeName, &of_dot, dot);
+        string.addAttribute_value_range(NSForegroundColorAttributeName, &of_number, number);
+    }
+    underline(&string, weak);
+    set_styled(label, &string);
 }
 
 /// The place in a label's text that the point `at` of the label is on, in UTF-16 units; none
@@ -411,7 +502,7 @@ fn laid_out(label: &NSTextField) -> Option<LaidOut> {
 
 /// A line as it was said in a practice try: the page's word heavier, and the other words
 /// that came out weak underlined, as a weak sound is under a headword (not by colour).
-pub(super) fn said_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>, weak: &[(usize, usize)], size: f64) -> Retained<NSTextField> {
+pub(super) fn said_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>, weak: &[WeakPlace], size: f64) -> Retained<NSTextField> {
     let label = prose(mtm, text, size, true);
     let size = size * SCALE.get();
     let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
@@ -424,11 +515,9 @@ pub(super) fn said_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, 
         if let Some((start, length)) = mark.filter(inside) {
             string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightBold, true), NSRange::new(start, length));
         }
-        for (start, length) in weak.iter().filter(|place| inside(place)) {
-            string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(1), NSRange::new(*start, *length));
-        }
     }
-    label.setAttributedStringValue(&string);
+    underline(&string, weak);
+    set_styled(&label, &string);
     label
 }
 

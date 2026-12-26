@@ -74,7 +74,8 @@ app/macos            the macOS app: AppKit through objc2, and the subcommands
   sound.rs             playing a stretch of a clip; the Mac's voice
   practice.rs          a practice try: record a word or a line, score it
   session.rs           the Practice page's microphone: speech cut at its pauses, each
-                       stretch kept and scored while the next is said
+                       stretch kept and scored while the next is said; or a text on
+                       the page followed while it is read
   engines.rs           where the engines are on this Mac, and starting the nightly run
   history_copy.rs      the history's copy in iCloud Drive
   mic_access.rs        asking for microphone access, and reading whether it was given
@@ -91,6 +92,9 @@ crates/core          the same on every OS
   search.rs            a word or a phrase among the scores and the transcripts
   session.rs           what is said into the Practice page: clips of the app's own, left
                        out of speech
+  reading.rs           a text read aloud on that page: its sentences, where one ends,
+                       what of the sound is its own
+  readings.rs          the texts that come with the app, and the prompt for another
   history.rs           what outlives the week: a word's days, a day's counts and rating
   trend.rs             the day's rating by the hour, the week, the month and the year
   tries.rs             the best practice try of a word, as a recording
@@ -518,7 +522,8 @@ clip that has scores and no rating is scored once more at the next run, for its 
 
 `trend.rs` lays the days out as a UI shows them: a day by its hours, a week or a month by
 its days, a year by its months, each with the rating of the whole stretch, and whether
-there is an earlier and a later stretch to go to. A stretch is counted back from the day
+there is an earlier and a later stretch to go to, and the newest day that has a rating while
+the stretch is not the one that ends with it (`Trend::latest`). A stretch is counted back from the day
 it ends with and is not cut by the calendar (`trend::period`): seven days, a month from the
 day after the same day a month before, twelve whole months. Cut by the calendar, each
 would begin again with a single day in it, and its words would be held against a whole
@@ -691,6 +696,61 @@ the one to work on marked, how that sound is made, and the sentences it was said
   transcriber's segment can run to several sentences, and nobody reads forty words back.
   A line is given longer than a word, and a second and a half of silence to end it, so
   that a pause for breath does not.
+- **A text on the Practice page is followed while it is read** (`reading.rs`,
+  `readings.rs`; `session::start_reading` in the app). The first engine can follow one
+  reading of a known text (`Scorer.live`, which its authors call experimental): it is
+  handed the sound as it comes and tells a word once the word has been said well; of a
+  word that was not, it says nothing until the end, when it scores the whole as it scores
+  any recording. The script has three requests for it (`follow`, `hear`, `followed`;
+  `engine::Follower`), the sound going over as base64 in the request's line. The text is
+  cut into sentences (`reading::sentences`, which also takes out what an assistant's
+  answer brings: headings, list marks, emphasis) and read a sentence at a time
+  (`reading::Reading`): nothing is handed to the engine before someone speaks, but for
+  half a second of the room; the engine is told the sentence with the first four words of
+  the next, so that a reader who goes straight on is seen to have done so, and a last
+  word is judged as one with a word after it. A sentence ends when its last word is
+  told, or a word of the next one is, or at a pause of 0.35 s when all but the last were
+  told and it has been heard for as long as saying it takes, or at a pause of 1.5 s
+  whatever was told, or when it has been heard for longer than any reading of it would
+  take. That it has ended is said at once (`Step::Ending`), and the page moves on: a
+  reader is on the next sentence by then, and scoring takes up to half a second. Then the
+  sentence alone is scored against all that was heard (with the words ahead in the text
+  they would count as words left out); the engine's times for its words say where its
+  sound ends, and what was said after that is the next sentence's beginning, handed on
+  at once. A sentence of which fewer than one word in three was told was not read, and
+  one the engine would not judge (too much noise, too quiet) is not judged: nothing of
+  it is kept, the line beside the microphone says which it was, and it is still the one
+  to read; missed a second time it is passed over, so that a sentence the engine cannot
+  follow does not hold the reader for good. A sentence read is kept as a stretch is
+  (`session::keep_read`): a clip of the app's own, the text in the transcript's place
+  (its model named `read`), the scores the engine gave at its end. So the page reads it
+  back as it does anything said into it, the retention takes it as it takes any clip,
+  and none of it counts as speech. The page (`report_model::ReadingPart`) sets the text
+  whole, in one size, and it does not move while it is read: a word told, a sentence
+  ended and a sentence kept each change the ink of a line where it stands
+  (`page::restyle`), and the page is laid out again only when the microphone closes or
+  something has to be told. A sentence kept has its own rating after it (a line read
+  back, `session::Line`, has its clip's), and the rating of the session, beside the
+  microphone, is set again where it stands (`page::set_place`, `report_model::rated_now`).
+  While the microphone is open the sentence to read has a bar in the column's
+  margin (`page::now_mark`), a view the column does not arrange, so that it comes and
+  goes without moving a line. (The first build enlarged the sentence to read and laid the
+  page out at each sentence: a reader who did not pause saw the page a second or two
+  behind them.) What ended each sentence, how many of its words were told and how long
+  scoring took are in the log, never what was read. Where the text comes from
+  never involves the network: under the microphone and its lines, which every way to
+  practise has and which stay where they are, the page has a bar of three ways to practise
+  (`report_model::Mode`: speaking freely, the readings, a text of one's own), and under
+  the bar what belongs to the way chosen, next to the text it chooses: a list
+  that only chooses a reading, and two buttons for the clipboard; the readings are
+  compiled in (ninety, of four kinds, in seven languages), a text of one's own is
+  typed or pasted into a text view on the page, whose every change sets the sentences
+  again in their holder and nothing else (`page::set_text`: the view being typed in is
+  not rebuilt, so it keeps the keyboard, its undo and a half-typed accent; where the
+  whole page is laid out under it, the keyboard is given back to it), or put there
+  off the clipboard on a click, and the prompt for an assistant (`readings::prompt`: the
+  language, the week's weak words, the sounds to work on) is put on the clipboard for
+  the person to carry. A text chosen or pasted is the window's and is gone with it.
 - **The Practice page is spoken into** (`session.rs` in the app and in the core). Its
   microphone stays open until it is pressed again or the page is left. What comes in is
   cut into stretches: at a pause of 0.7 s, which is the end of a sentence read aloud and
@@ -703,16 +763,39 @@ the one to work on marked, how that sound is made, and the sentences it was said
   2026-12-20: 34 s of speech in 6 s, after 6.5 s to load the two models, once). The page
   is read from what is kept (`session::said`): a line for each stretch, whole, since the
   transcriber cuts its segments in the middle of sentences; the newest first, so that the
-  line just said is always in one place; its weak words underlined by the night's bar and
-  the night's rule of what counts (`report::counts`, `report::is_weak`). The lines are a
+  line just said is always in one place; its weak words underlined. Practice has a
+  rule of its own (`report::practised`), stricter than the night's, since who practises is
+  understood already and wants to lose an accent: the engine is asked with the aim
+  `engine::Aim::Native`, which asks its second question ("was it this sound or its
+  nearest?") of the vowels too, and a
+  word of grammar is evidence, by that second question alone. What a clip is held to
+  follows from whose it is (`session::is_of`), in the one place that scores clips
+  (`nightly::score`), so a night never holds speech to it. A bar on the whole word at the
+  strictest the engine takes was tried for a day and taken out: it told a native voice
+  from a learner's, and a person's best reading from their heaviest accent not at all
+  (`engine::STRICTEST`; its verdict is still kept beside the first, `strict` in
+  `word_scores`, null for speech). The line under a word says
+  how far off it was (`engine::Weakness`), by its shape and its colour (`parts::underline`):
+  solid and red where the engine does not accept the word at its default, dotted and orange
+  where it does and a sound of it came out as another. The rating is the engine's one
+  for both, which no strictness moves; it is coloured and drawn on half the scale of speech
+  (`Scoring::practice_grade`), since people's ratings, which it learned, stand close
+  together. The lines are a
   log of everything said into the page that is still kept, each with its day and time,
-  twenty listed at a time. The numbers are of the session alone, since the microphone was
-  last opened, and before that since the day began: the engine's ratings of its clips,
-  weighted by their words, set large as the Summary sets the rating of speech, over a
-  chart with a bar for each minute something was said in (`session::Minute`: a minute
-  begins with a stretch, so the time between two readings leaves no hole), beside the
-  same number of the last seven days' speech (`week_rating`). A week of practice in one
-  number would say nothing of the reading just done.
+  twenty listed at a time. There are two numbers, each
+  with one meaning and one place, the same in every way to practise
+  (`session::Tally`: the engine's ratings of the clips, weighted by their words). The
+  session's, counted since the microphone was last opened, is at the end of the
+  microphone's row, with a dash until something is rated (`report_model::rated_now`). The
+  day's is under How it went (`report_model::practice_day`), as the Summary sets a day of
+  speech: the average over the chart it is the average of, which has a bar for each
+  minute something was said in (`session::Minute`: a minute begins with a stretch, so the
+  time between two readings leaves no hole) and holds the last sixty of them. (One number
+  for both, of the session over a chart of the day, and moved over the text while one was
+  read, was not to be told apart.) A reading of half a minute is one bar, and held
+  against nothing unless the readings before it stand beside it; a week of practice in
+  one number would say nothing of the reading just done. The note under the chart has the
+  rating of the last seven days' speech (`week_rating`).
 - **A weak word of a line opens its page.** A line is a label, which says nothing of
   where its letters are: a click is found in the text by laying the text out again as the
   label's cell draws it (`parts::text_index_at`; the press is held back from the label
@@ -775,7 +858,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   (`parts::accented`).
 - **The summary** is a page of the `Standing`. It opens with the chart of speech
   (`report_model::speech` over a `Trend`): a choice of Day, Week, Month and Year, the way
-  to the stretch before and after, the stretch's rating set large, and bars on one scale
+  to the stretch before and after and to the latest, the stretch's rating set large, and bars on one scale
   whatever the stretch (forty points under a fluent voice to 100), coloured by
   `ScorerKind::grade` from the system's red through orange and yellow to its green, with a
   dashed line at a fluent voice. The window opens on the span that holds what has come
@@ -905,8 +988,8 @@ window into a PNG without showing it.
   button was pressed; the window posts it as an announcement. Nothing is announced while a
   try is being recorded, since the microphone would hear it.
 - **The keyboard.** What the report window does most, a menu entry does too
-  (`report_window::Command`: search, back and forward, the Summary's earlier and later
-  stretch, the size of the text, Hear It, Practice, the bookmark), and the entry is offered only
+  (`report_window::Command`: search, back and forward, the Summary's earlier, later and
+  latest stretch, the size of the text, Hear It, Practice, the bookmark), and the entry is offered only
   while the window can do it (`report_window::offer`, through the menu target's
   `validateMenuItem:`). The other buttons are standard controls, reached with Full
   Keyboard Access.

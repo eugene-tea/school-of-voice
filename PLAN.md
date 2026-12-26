@@ -112,11 +112,31 @@ the first four real clips. None of it has been heard by a person yet.
       recording a probability that the speaker sounds native (0.07 to 0.38 on the first
       person's clips), which it says is not for ranking learners and which jumps about on
       single words (0.01 for the Mac's own voice saying "these"). Shown per day it could
-      be the number that moves as an accent does; not used yet.
-- [ ] **The night's bar and the first engine's strictness.** The night counts a word weak
-      under a verdict of 0.5 at the engine's default strictness, where 3% of the first
-      person's words fall. At full strictness it is 7%, and the sounds that fall most are
-      the oʊ of "go", z, the th of "this", and v. A setting, or the stricter one for good?
+      be the number that moves as an accent does; not used yet. The
+      engine's strictest bar tells a Russian voice's English from native voices' by their
+      words (52% weak against 4 to 9%). Whether it tells one person's stronger accent from
+      their better one was tried on 2026-12-25 with the same text read both ways by the
+      first person: it does not (12 and 10 words of 73 weak, the rating 84 both times). What did was the engine's
+      check of two sounds by name (`contrast(against=)`) for the swaps of the person's first
+      language: 2 words in the best reading, 11 in the heavy one, 1 of a US voice's and 52
+      of a Russian voice's. A list for each pair of languages does not scale. Asked of the
+      engine's author: https://github.com/moglearn/pronunciada/issues/24. To be tried
+      meanwhile: whether a person's own list can be learned from their week of speech. The
+      engine's rating of prosody stood
+      further apart than its rating of sounds (83 against 92 and 93, where the other had 85
+      against 91), and is not shown.
+- [ ] **One rule for speech and practice.** Since 0.3.0 practice is held to more than
+      speech: its vowels are asked the engine's second question, its words of grammar count
+      by that question, and its colours have half the scale (ARCHITECTURE.md, "The Practice
+      page is spoken into"). Two rules are for now: the maintainer wants one, for the night,
+      practice and a single word's try alike, set for each engine, and does not mind that
+      earlier numbers change. Wanted first: a way to hear an accent that is worth holding
+      speech to (the item above), and how the vowels and the words of grammar fall in fast
+      dictation, where a native speaker blurs them too, and in single words. Then: the
+      second engine has no strictness and no second question, only a probability for each
+      word and sound and what it heard in their place, so its bar is a number to measure;
+      clips still kept are scored again; and days whose recordings are gone keep the old
+      rule's numbers, so the history is marked, left or cleared where the rule changed.
 - [ ] **The second engine and the ends of words.** It hears an s for the z at the end of
       "these" and "those" said by the Mac's voice, and a d for the t of "right": 19 of 24
       z's of the first person's clips were weak by it. Is a final z worth a habit of its
@@ -134,10 +154,15 @@ the first four real clips. None of it has been heard by a person yet.
       already marked. Too little to call it.
 - [ ] **The small words of grammar are no evidence at all** (the, to, of: fluent speakers
       shorten them). That also drops the th of "the" and "this", where the th habit lives
-      for many learners. Count their consonants after all?
-- [ ] **Vowels have only the first question.** The second one failed on the Mac's own voice
-      (it called a correct "ship" closer to another vowel), so it is asked of consonants
-      only. "Ship" said as "sheep" was still caught, by the first.
+      for many learners. Practice counts them where a sound came out as another (none of 440
+      sounds in them was called so of five voices of English, 2026-12-25); for speech, count
+      them too?
+- [ ] **The vowels of speech have only the first question.** The second one failed on the
+      Mac's own voice (it called a correct "ship" closer to another vowel), so it is asked
+      of consonants only. With the engine's 1.6.0 and whole sentences it called 0 to 3% of
+      native voices' vowels another in seven languages, and 29% of a Russian voice's in
+      English (2026-12-25), and practice asks it. For speech too, when the engine changes
+      next?
 - [ ] **A transcript as the expected text.** A word the transcriber mishears comes back as a
       mispronunciation that never happened. The large model and the confidence bars removed
       every case in the first clips ("Opus" as "operas" with the small model). A word
@@ -288,9 +313,6 @@ the first four real clips. None of it has been heard by a person yet.
       0.7 s is the pause of a person's sentences, and how long after a sentence its line
       appears. The microphone hears the room: with others talking nearby, their words are
       written down and rated as the reader's.
-- [ ] Selecting text in a sentence takes its underlines and its heavier word off until the
-      selection is let go (a label that can be selected shows plain text while it is):
-      on every page that sets a sentence, not Practice alone.
 - [ ] A weak word of a line of practice has no way to its page from the keyboard alone:
       a click opens it, and VoiceOver has an action for it, but Full Keyboard Access
       reaches it only by typing the word into the search. Not seen with VoiceOver on: the
@@ -298,29 +320,60 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] The bars of the Practice page's chart are a minute each. Whether a bar for each
       stretch, some ten seconds, reads better while speaking is to be judged in use: a
       session of 80 s showed one bar until its last stretch.
-- [ ] **Practice in two ways: speaking freely, as now, and reading a text the page gives.**
-      Decided 2026-12-25. Today a person has to find something to read, and hears how it
-      went a few seconds after each pause. In the second way the text is on the page, and
-      the engine follows the reading while it goes on (`Scorer.live(text)`, from 1.4.0,
-      which its authors call experimental): a word is marked as said well about 0.4 s
-      after it ends, the words that did not pass are underlined when the sentence is over,
-      and nothing is marked while the reader has left the text. The engine is given what
-      was meant and not what the transcriber heard, so a word said as another word shows
-      as weak, and the transcriber is not needed. The rating set large, the chart and the
-      log stay the page's own, and what is read counts for nothing in the speech, as now.
-      Tried on this Mac with the Mac's voice on 2026-12-25: 28 of 31 words marked a
-      quarter of a second after they ended, for 0.12 s of computing per second of speech;
-      a reading of another sentence had none marked.
-      - Where the text comes from, in the order to build: the person's own sentences of
-        the week that had a weak word (theirs, in their language, about what they speak
-        of, and already kept); a text they paste; and a few passages that come with the
-        app for someone with nothing scored yet, in each language, from a source whose
-        licence allows it.
-      - What it needs: the samples handed to the engine process as they come, where the
-        script is handed a finished file today, with its answers coming back several
-        times a second; a reading cut into sentences (the engine takes two minutes of
-        sound at most); how a word that is said well looks without colour alone; and
-        what the page does when the reader stops, repeats or skips.
+- [ ] **Reading a text on the Practice page: what is not seen yet.** Built 2026-12-25:
+      the page has a list of texts, sets the one chosen, and the engine follows the
+      reading a sentence at a time (ARCHITECTURE.md). Seen: recordings of the Mac's voice
+      put through it as if read (`school-of-voice read`), a wrong text (nothing kept), a
+      reading that runs on, and a live reading through the loopback device from the
+      microphone to the kept clips. A person read with the first build of it
+      (2026-12-25): at two words a second and without pauses between sentences, the
+      page was a second or two behind at each sentence, which is why it now moves on
+      before it scores, sets the text still and ends a sentence at a shorter pause. Not
+      seen since: whether that is enough for a reader (the log now says what ended each
+      sentence), a person's own pauses against the ones that end a sentence (0.35 s,
+      1.5 s, the longest), and how the grey and the ink read at arm's length.
+      - The rating beside the microphone, set again as each sentence is rated, the rating
+        after each sentence read, and the bar in the margin beside the sentence to read
+        (2026-12-25) are seen in pictures of the page and in what VoiceOver is given,
+        not yet in a live reading: whether the bar is mark enough at the first sentence,
+        and whether it moving on half a second behind a reader who does not pause reads
+        as lag. In a text longer than the
+        window the rating goes out of sight with the microphone as the page follows the
+        reader: to be decided with a reader whether it should stay in view, and how. Only a
+        weak word has a line, red or orange by how far off it was; a line under every
+        word was not built, since an underline here means a weak word that opens its page.
+      - A word of a read sentence that the engine did not hear at all (skipped, or
+        swallowed) is no evidence of how it is said and is not underlined, and the
+        sentence is set in full ink when it is over, so nothing says that the word was
+        missed. Five of some five hundred read words on 2026-12-25 were so. Leaving such
+        a word grey would say it in the way the page already has.
+      - The readings of the six languages other than English were written by the same
+        hand and have not been read by anyone fluent in them (their tongue twisters are
+        the languages' own). Each of the ninety readings was put through the engine as
+        read by a voice of the Mac in its language (2026-12-25): eighty-five were
+        followed to the end, all forty-eight of English among them. The five that were
+        not are in German, Portuguese (two), Russian and Spanish, where the engine called
+        the voice's recording too noisy to judge, or told too few of a sentence's words,
+        and a recording cannot read a sentence again. To be
+        checked with people: a fluent reader's eye on the texts, and whether those five
+        are followed when a person reads them.
+      - A reader who wants a sentence again, or to begin further on, has no way to say
+        so: the sentence to read is the next one, and one is passed over only after it
+        was missed twice. A click on a sentence could make it the one to read.
+      - The rating of a sentence is of all that was heard until it ended, which is a
+        second or so of the next sentence when the reader does not pause. Whether that
+        moves it is not measured.
+      - The text is the window's, and gone when it closes: a pasted text is not kept.
+        Whether it should be, and for how long, is a question of the retention.
+      - Left for later: a model on the Mac writing the text, which would take the
+        copying and pasting away.
+      - Left out of the classics because they are somebody's text, or may be: the
+        Rainbow Passage, "Please call Stella", "Comma Gets a Cure", the Harvard
+        sentences, and the line about the rain in Spain.
+      - Not chosen as sources: sentences of others' collections (Common Voice is CC0,
+        but unconnected sentences read worse than a passage), Wikipedia (its licence
+        asks for a credit with every text, and fetching it would be a connection), old
+        books (free, and not how anyone speaks now).
 - [ ] The same feedback while speaking elsewhere: something in the menu bar that follows
       the last words said in a dictation or a meeting. The machinery is the Practice
       page's (a stretch is scored in a fifth of its length once the engines are loaded,
@@ -384,5 +437,6 @@ the first four real clips. None of it has been heard by a person yet.
   a time, and each has a history of its own. It was built this way before the first
   release, while only one person's data had to be moved: adding a language to the keys
   later would have meant moving everyone's.
-- **Out of scope for now:** feedback in real time, sync or accounts, pacing and filler
-  words.
+- **Out of scope for now:** feedback in real time on speech during the day (a reading on
+  the Practice page is followed as it is read, which a person starts), sync or accounts,
+  pacing and filler words.

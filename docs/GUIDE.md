@@ -95,22 +95,86 @@ Both are practice. A sentence read back on purpose is easier than the same words
 middle of a conversation, so neither counts in your speech: a day you practised on gets
 its microphone in the chart, and that is all. How the sound to work on is made is at the foot of the page.
 
-**Practice** is a page to speak into. Press its microphone and read aloud from a book, or
+**Practice** is a page to speak into, in one of three ways. Under its title is what all
+three have: the microphone, and beside it what to do or what is going on, over a line
+that says practice is not counted in your speech. The bar under that chooses
+between the ways, **Speak Freely**, **Readings** and **Your Text**, and what belongs to
+one of them (the list of readings, the box for a text of your own) is under the bar.
+
+With **Speak Freely**, press the microphone and read aloud from a book of your own, or
 just talk, for as long as you like; press it again to stop. What you say is written down
 and scored while you go on: each stretch appears a moment after the pause that ends it,
-the newest first, with the words that came out weak underlined, by the same bar the nights
-use. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
+the newest first, with the words that came out weak underlined. The line says how far off a word was: solid
+and red, a listener would not have taken it for the word; dotted and orange, the word came
+across, but not as a native speaker says it. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
 speaking figure, which plays it as you said it, and under each line the day and the time
 it was said. A click on an underlined word opens that word's page, with every time it is
 still kept, the sound that went wrong and a microphone to try it again; Back, or a click
 on Practice in the sidebar, returns to the page.
 
-Under **How it went** the rating of what you have said is set large, out of 100, so that
-you can read it at a glance from a book, with how many of its words came out weak. The
-chart under it has a bar for each minute, on the scale of the chart of speech, and the
-note under the chart gives the rating of your speech this week to hold it against. The
-number and the chart are of the session: what you said since you last pressed the
-microphone, and when the window opens, what you said into the page today. Most people
+With **Readings** or **Your Text**, a text is set on the page under **Read Aloud**, whole,
+and stays where it is while you read. The sentence to read and the one after it are in a
+darker grey than the rest. Press the microphone and read: from that moment a bar in the
+margin marks the sentence to read, before you have said a word of it, and it moves on
+with you. Each word turns to full ink
+about half a second after you have said it well, so you see how you are doing while you
+still speak, and you can read straight on from one sentence to the next: the page is
+on the next sentence as soon as the last word of one is said, or a short pause follows
+it. A word that stays grey has no verdict yet: when its sentence is over, the words that
+did not come out well are underlined as they are under **What you said**, and the sentence has its own rating after it,
+with a dot of the colour that number has on a chart. The rating beside the microphone
+changes as each sentence is rated; **How it went** and the
+lines under **What you said** are brought up to date when you stop. If you say something else, or the recording cannot be judged
+(too much noise, too quiet), nothing is kept, the line beside the microphone says so,
+and the sentence waits to be read again; if that happens twice it is passed over. The
+microphone closes by itself after the last sentence, and pressing it again reads the
+text from the start. Each sentence read is a line under **What you said** like any
+other, to hear again and to open its weak words from.
+
+**Readings** are the texts that come with the app, in a list under the bar, in four
+kinds. **Short Sentences**, eight to a reading, each reading leaning on sounds that
+learners of the language find hard (in English: th, w and v, r and l, long and short
+vowels, s and sh, the ends of words, word stress, numbers, words that run together, and
+more). **Classics**: what a language has handed down for practice, which in English is
+the quick brown fox and other pangrams, tongue twisters grouped by sound, and the fable
+of the North Wind and the Sun, retold; each other language has its own tongue twisters.
+**Everyday**, a paragraph as people talk at work (a standup, a review, asking for help,
+saying no, a call with a customer). **Dense**, long words, clusters of consonants and
+numbers. English has forty-eight readings, the other languages seven each. All but the
+classics were written for the app; the classics are old enough to be nobody's, and the
+passages that are somebody's own text are not among them.
+
+**Your Text** is for a text of your own. Type it into the box, or paste it there as you
+paste anywhere (⌘V); **Paste Text** under the box puts whatever text is on the clipboard
+in place of what is written. The text is set under **Read Aloud** as you write, cut into
+its sentences, and a long one is read from its beginning, which the line over it says.
+**Copy Prompt** puts a request on the clipboard that names the language, the words your
+week came out weak on and the sounds you are working on, and asks for a text to read:
+paste it into any assistant, copy what it writes, and paste that into the box. The app
+sends nothing; you carry both. A text chosen or written lasts as long as the window is
+open.
+
+Reading a text is the first engine's part: with OpenPronounce chosen there is no bar,
+and the page is for speaking freely.
+
+Practice is held to more than your speech is. Through the day the question is whether a
+listener would accept each word; here vowels are checked too for having come out as
+another sound, and the small words
+("the", "this") count where one of their sounds was another. The lines are about the
+sounds of words: the melody and the rhythm of an accent are not in them. The rating is the
+engine's own and forgives an accent that is easy to follow, so the underlined words say
+more than the number does.
+
+The page has two numbers, and they are the same in all three ways to practise. Beside the
+microphone is the rating of **this session**, out of 100: what you said since you last
+pressed the microphone, set large so that you can read it at a glance from a book. When
+you press the microphone again it starts over, with a dash until something is rated.
+Under **How it went** is the average of the whole day's practice, with how many of its
+words came out weak, over a chart with a bar for each minute, on the scale of the chart of
+speech: a reading stands there beside the ones before it. The chart holds the last hour of
+practice at the most; a minute in which nothing was said has no bar, and each bar has its
+time under it. The
+note under the chart gives the rating of your speech this week to hold it against. Most people
 read aloud more carefully than they talk in the middle of work, so expect the reading to
 rate higher: the gap is what attention does. The words on the page are the ones the
 transcriber heard, so a word said badly enough to be heard as another shows as that other
@@ -148,7 +212,8 @@ included. No recording and no sentence is part of it.
   stretch above it. Each is counted back from the newest day that has a score, and is not
   cut by the calendar: the last seven days, the last month, the last twelve months, so
   that a week is a whole week on a Monday too. The arrows go a whole stretch back and
-  forward. **Day** shows one day by the hour, to see whether the morning goes
+  forward, and **Latest** goes to the newest day that has a score, from wherever you are
+  (not to today, which is scored tonight); it is grey while you are there. **Day** shows one day by the hour, to see whether the morning goes
   better than the evening. A click on a bar goes into it: a month of the year, the week up
   to a day of the month, a day of the week. The day's number is kept until you clear the history, so the
   chart goes back as far as you have used the app; the hours of a day go with its
@@ -332,7 +397,7 @@ five panes.
 ## Keyboard and accessibility
 
 The report window works from the keyboard: ⌘F searches, ⌘[ and ⌘] go back and forward, ⌥⌘[
-and ⌥⌘] take the Summary to the earlier and the later stretch, ⌘E is
+and ⌥⌘] take the Summary to the earlier and the later stretch and ⌥⌘L to the latest, ⌘E is
 Hear It, ⌘R is Practice, ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- make the
 page's text bigger and smaller. macOS gives an app no text size of the system's to follow,
 so the app keeps its own. With the app in the Dock the same commands are in its menus. The Practice page's

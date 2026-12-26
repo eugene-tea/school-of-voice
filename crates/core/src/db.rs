@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_6.sql"),
     include_str!("schema_7.sql"),
     include_str!("schema_8.sql"),
+    include_str!("schema_9.sql"),
 ];
 
 pub struct Db {
@@ -85,8 +86,8 @@ pub struct StoredPhone {
     pub prob: f64,
     pub start_ms: i64,
     pub end_ms: i64,
-    /// For a consonant: the probability that it came out as itself and not as the sound
-    /// nearest to it.
+    /// For a consonant, and in practice for a vowel too: the probability that it came out
+    /// as itself and not as the sound nearest to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distinct: Option<f64>,
     /// The sound an engine heard in its place, when it names one; empty when it heard none.
@@ -119,6 +120,9 @@ pub struct NewWordScore {
     pub segment: i64,
     /// The probability that a listener would accept the word.
     pub score: f64,
+    /// The same at the engine's strictest, for a word of practice: kept, and judges nothing
+    /// (`engine::STRICTEST`).
+    pub strict: Option<f64>,
     pub start_ms: i64,
     pub end_ms: i64,
     pub omitted: bool,
@@ -140,6 +144,7 @@ pub struct WordRow {
     pub position: i64,
     pub segment: i64,
     pub score: f64,
+    pub strict: Option<f64>,
     pub start_ms: i64,
     pub end_ms: i64,
     pub omitted: bool,
@@ -450,8 +455,8 @@ impl Db {
         {
             let mut insert = tx.prepare(
                 "INSERT INTO word_scores (clip_id, engine, word, position, score, phonemes, segment, start_ms, end_ms,
-                                          omitted, heard, in_dictionary, stress)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                          omitted, heard, in_dictionary, stress, strict)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             )?;
             for word in words {
                 insert.execute(params![
@@ -468,6 +473,7 @@ impl Db {
                     word.heard,
                     word.in_dictionary,
                     word.stress,
+                    word.strict,
                 ])?;
             }
         }
@@ -516,7 +522,7 @@ impl Db {
     fn word_rows(&self, which: &str, values: &[&dyn rusqlite::ToSql]) -> Result<Vec<WordRow>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT c.id, c.started_at, c.local_date, c.bundle_id, w.word, w.position, w.segment, w.score,
-                    w.start_ms, w.end_ms, w.omitted, w.heard, w.in_dictionary, w.stress, w.phonemes
+                    w.start_ms, w.end_ms, w.omitted, w.heard, w.in_dictionary, w.stress, w.phonemes, w.strict
              FROM word_scores w JOIN clips c ON c.id = w.clip_id
              WHERE {which}
              ORDER BY c.started_at, c.id, w.position"
@@ -533,6 +539,7 @@ impl Db {
                     position: row.get(5)?,
                     segment: row.get(6)?,
                     score: row.get(7)?,
+                    strict: row.get(15)?,
                     start_ms: row.get(8)?,
                     end_ms: row.get(9)?,
                     omitted: row.get(10)?,
@@ -864,6 +871,7 @@ mod tests {
             position,
             segment: 0,
             score,
+            strict: None,
             start_ms: 420,
             end_ms: 800,
             omitted: false,

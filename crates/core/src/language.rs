@@ -183,6 +183,18 @@ impl Scoring {
         (1.0 + (rating - self.fluent_rating()) / BELOW).clamp(0.0, 1.0)
     }
 
+    /// The same for practice, whose aim is to sound like a native speaker: 0 for a rating
+    /// fifteen points under a fluent voice's. The ratings people give, which the engine
+    /// learned, stand close together: a Russian voice reading English sentences is rated
+    /// 76 where voices of English are rated 91 (2026-12-25), so on [`Self::grade`]'s scale
+    /// the strongest accent looks half right.
+    pub fn practice_grade(self, rating: f64) -> f64 {
+        (1.0 + (rating - self.fluent_rating()) / Self::PRACTICE_BELOW).clamp(0.0, 1.0)
+    }
+
+    /// How far under a fluent voice's rating practice is as poor as it is shown.
+    pub const PRACTICE_BELOW: f64 = 0.15;
+
     /// A practice try is clean from this rating up: a little under where the lowest tenth
     /// of the same voice's words began (English 0.89 by the first engine and 0.69 by the
     /// second; the other languages 0.82 to 0.84).
@@ -331,6 +343,10 @@ mod tests {
             assert_eq!(by.grade(by.fluent_rating()), 1.0);
             assert!(by.grade(by.fluent_rating() - 0.3) < 1e-9 && by.grade(by.fluent_rating() - 0.15) > 0.49);
         }
+        // Practice is held to more: what speech is let through with is half way there.
+        let by = Scoring::default();
+        assert_eq!((by.practice_grade(0.9), by.practice_grade(0.75)), (1.0, 0.0));
+        assert!(by.practice_grade(0.86) < by.grade(0.86) && by.practice_grade(0.8) < 0.34 && by.grade(0.8) > 0.66);
         // A language's own scale: what is fluent in German is short of it in English.
         let (english, german) = (Scoring::default(), Scoring::new(Language::German, ScorerKind::Pronunciada));
         assert!(german.grade(0.86) == 1.0 && english.grade(0.86) < 1.0);
