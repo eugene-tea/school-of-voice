@@ -12,12 +12,15 @@ What changed, for someone who uses the app. Newest first.
   without waiting, and when a sentence is over the words of it that did not come out
   well are underlined. Nothing has to be written down first, so what you meant is what
   you are scored against.
-- **Readings that come with the app.** Under **Readings** a list has them in three kinds,
-  from single sentences that each lean on a sound (th, w and v, r and l, the ends of
-  words, word stress, numbers and more), through paragraphs of everyday talk at work (a
-  standup, a review, saying no, a call with a customer), to dense ones of long words and
-  numbers. English has forty-two; Spanish, French, German, Italian, Portuguese and
-  Russian have two of each kind. They were written for the app.
+- **Readings that come with the app.** Under **Readings** a list has them in four kinds:
+  single sentences that each lean on a sound (th, w and v, r and l, the ends of words,
+  word stress, numbers and more); the classics of speech practice (the quick brown fox
+  and other pangrams, tongue twisters by sound, the fable of the North Wind and the
+  Sun); paragraphs of everyday talk at work (a standup, a review, saying no, a call with
+  a customer); and dense ones of long words and numbers. English has forty-eight;
+  Spanish, French, German, Italian, Portuguese and Russian have seven each, their own
+  tongue twisters among them. All but the classics were written for the app, and the
+  classics are old enough to be nobody's.
 - **A text of your own, and one made of your weak words.** Under **Your Text**, **Paste
   Text** takes whatever text is on the clipboard as the text to read, and **Copy Prompt**
   puts a request for any assistant there: a text in your language made of the words your

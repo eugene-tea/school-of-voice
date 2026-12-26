@@ -311,13 +311,14 @@ the first four real clips. None of it has been heard by a person yet.
       sentence), a person's own pauses against the ones that end a sentence (0.35 s,
       1.5 s, the longest), and how the grey and the ink read at arm's length.
       - The readings of the six languages other than English were written by the same
-        hand and have not been read by anyone fluent in them. Each of the seventy-eight
-        was put through the engine as read by a voice of the Mac in its language
-        (2026-12-25): seventy-five were followed to the end. The three that were not are
-        a German and a Portuguese reading of short sentences and a Russian paragraph,
-        where the engine called the voice's recording too noisy to judge, or told too few
-        of a sentence's words, and a recording cannot read a sentence again. To be
-        checked with people: a fluent reader's eye on the texts, and whether those three
+        hand and have not been read by anyone fluent in them (their tongue twisters are
+        the languages' own). Each of the ninety readings was put through the engine as
+        read by a voice of the Mac in its language (2026-12-25): eighty-five were
+        followed to the end, all forty-eight of English among them. The five that were
+        not are in German, Portuguese (two), Russian and Spanish, where the engine called
+        the voice's recording too noisy to judge, or told too few of a sentence's words,
+        and a recording cannot read a sentence again. To be
+        checked with people: a fluent reader's eye on the texts, and whether those five
         are followed when a person reads them.
       - A reader who wants a sentence again, or to begin further on, has no way to say
         so: the sentence to read is the next one, and one is passed over only after it
@@ -329,6 +330,9 @@ the first four real clips. None of it has been heard by a person yet.
         Whether it should be, and for how long, is a question of the retention.
       - Left for later: a model on the Mac writing the text, which would take the
         copying and pasting away.
+      - Left out of the classics because they are somebody's text, or may be: the
+        Rainbow Passage, "Please call Stella", "Comma Gets a Cure", the Harvard
+        sentences, and the line about the rain in Spain.
       - Not chosen as sources: sentences of others' collections (Common Voice is CC0,
         but unconnected sentences read worse than a passage), Wikipedia (its licence
         asks for a credit with every text, and fetching it would be a connection), old

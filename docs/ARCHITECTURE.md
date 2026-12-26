@@ -735,7 +735,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   never involves the network: the page has a bar of three ways to practise
   (`report_model::Mode`: speaking freely, the readings, a text of one's own), a list
   that only chooses a reading, and two buttons for the clipboard; the readings are
-  compiled in (seventy-eight, of three kinds, in seven languages), a pasted text is read
+  compiled in (ninety, of four kinds, in seven languages), a pasted text is read
   off the clipboard on a click, and the prompt for an assistant (`readings::prompt`: the
   language, the week's weak words, the sounds to work on) is put on the clipboard for
   the person to carry. A text chosen or pasted is the window's and is gone with it.

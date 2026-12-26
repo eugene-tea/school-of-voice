@@ -4067,7 +4067,7 @@ mod tests {
         let list = bar.list.as_ref().unwrap();
         assert_eq!((list.items[0].title.as_str(), list.items[0].reading), ("Short Sentences", None));
         assert_eq!(list.items[1].reading, Some(0));
-        assert_eq!(list.items.iter().filter(|item| item.reading.is_none()).count(), 3, "a name over each kind");
+        assert_eq!(list.items.iter().filter(|item| item.reading.is_none()).count(), 4, "a name over each kind");
         assert_eq!(list.items.iter().filter(|item| item.reading.is_some()).count(), readings.len());
         assert_eq!(list.items[list.selected].reading, Some(2));
 

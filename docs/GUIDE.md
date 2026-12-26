@@ -124,15 +124,18 @@ microphone closes by itself after the last sentence, and pressing it again reads
 text from the start. Each sentence read is a line under **What you said** like any
 other, to hear again and to open its weak words from.
 
-**Readings** are the texts that come with the app, in a list under the bar. They are of
-three kinds, the easiest first: **Short Sentences**, eight to a reading, each reading
-leaning on sounds that learners of the language find hard (in English: th, w and v, r
-and l, long and short vowels, s and sh, the ends of words, word stress, numbers, words
-that run together, and more); **Everyday**, a paragraph as people talk at work (a
-standup, a review, asking for help, saying no, a call with a customer); and **Dense**,
-long words, clusters of consonants and numbers. English has forty-two readings, the
-other languages two of each kind. They were written for the app, so that every one of
-them is the app's own.
+**Readings** are the texts that come with the app, in a list under the bar, in four
+kinds. **Short Sentences**, eight to a reading, each reading leaning on sounds that
+learners of the language find hard (in English: th, w and v, r and l, long and short
+vowels, s and sh, the ends of words, word stress, numbers, words that run together, and
+more). **Classics**: what a language has handed down for practice, which in English is
+the quick brown fox and other pangrams, tongue twisters grouped by sound, and the fable
+of the North Wind and the Sun, retold; each other language has its own tongue twisters.
+**Everyday**, a paragraph as people talk at work (a standup, a review, asking for help,
+saying no, a call with a customer). **Dense**, long words, clusters of consonants and
+numbers. English has forty-eight readings, the other languages seven each. All but the
+classics were written for the app; the classics are old enough to be nobody's, and the
+passages that are somebody's own text are not among them.
 
 **Your Text** is for a text of your own. **Paste Text** takes whatever text is on the
 clipboard as the text to read (a long one is read from its beginning). **Copy Prompt**

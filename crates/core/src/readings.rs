@@ -4,7 +4,11 @@
 //! the app's own and no other text's licence comes with it. They are of three kinds, from
 //! what is easiest to say to what is hardest: single sentences that each lean on a sound
 //! learners of the language find hard, a paragraph of everyday talk at work, and a dense
-//! paragraph of long words and numbers. English has many of each; every other language
+//! paragraph of long words and numbers. A fourth kind is not the app's own writing and is
+//! nobody's either: the classics of speech practice, which are the tongue twisters and
+//! pangrams a language has handed down, long out of copyright, and one old fable retold
+//! here. The passages that speech clinics and phoneticians use are somebody's text, and
+//! are left out. English has many of each; every other language
 //! has two of each, written to the same plan and not yet read by someone fluent in it.
 //!
 //! A person can read a text of their own instead. [`prompt`] writes what they can hand to
@@ -20,6 +24,8 @@ use crate::Language;
 pub enum Kind {
     /// Single sentences, one breath each.
     Short,
+    /// What a language has handed down for practice: tongue twisters, pangrams.
+    Classic,
     /// A paragraph as people talk at work.
     Everyday,
     /// Long words, clusters of consonants, numbers.
@@ -27,11 +33,12 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Short, Kind::Everyday, Kind::Dense];
+    pub const ALL: [Kind; 4] = [Kind::Short, Kind::Classic, Kind::Everyday, Kind::Dense];
 
     pub fn name(self) -> &'static str {
         match self {
             Kind::Short => "Short Sentences",
+            Kind::Classic => "Classics",
             Kind::Everyday => "Everyday",
             Kind::Dense => "Dense",
         }
@@ -49,6 +56,10 @@ pub struct Reading {
 
 const fn short(title: &'static str, text: &'static str) -> Reading {
     Reading { kind: Kind::Short, title, text }
+}
+
+const fn classic(title: &'static str, text: &'static str) -> Reading {
+    Reading { kind: Kind::Classic, title, text }
 }
 
 const fn everyday(title: &'static str, text: &'static str) -> Reading {
@@ -177,6 +188,50 @@ const ENGLISH: &[Reading] = &[
          Splash the plants, and scrub the steps and the floors. Three months of strict tests left us with strengths. The \
          crisp crust cracked when I spread the fresh cream. Scripts and prompts are kept next to the desks. He risks his \
          wrists when he lifts such huge trunks. Spring brings bright blossoms and sudden thunderstorms.",
+    ),
+    classic(
+        "Pangrams and warm-ups",
+        "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. How vexingly quick daft \
+         zebras jump. The five boxing wizards jump quickly. Sphinx of black quartz, judge my vow. How now, brown cow? The \
+         lips, the teeth, the tip of the tongue. Unique New York, unique New York, you know you need unique New York.",
+    ),
+    classic(
+        "Tongue twisters: s and sh",
+        "She sells seashells by the seashore. The shells she sells are seashells, I am sure. Six slippery snails slid \
+         slowly seaward. The sixth sick sheikh's sixth sheep is sick. Sister Susie is sewing shirts for soldiers. I saw \
+         Susie sitting in a shoeshine shop. Selfish shellfish, selfish shellfish, selfish shellfish. Seven slick snakes \
+         slowly slid south.",
+    ),
+    classic(
+        "Tongue twisters: p, b and k",
+        "Peter Piper picked a peck of pickled peppers. A peck of pickled peppers Peter Piper picked. Betty Botter bought \
+         some butter, but she said the butter's bitter. A big black bug bit a big black bear. A proper copper coffee pot. \
+         Toy boat, toy boat, toy boat. Can you can a can as a canner can can a can? How can a clam cram in a clean cream \
+         can?",
+    ),
+    classic(
+        "Tongue twisters: r, l and w",
+        "Red lorry, yellow lorry, red lorry, yellow lorry. Round the rugged rocks the ragged rascal ran. Truly rural, \
+         truly rural, truly rural. How much wood would a woodchuck chuck if a woodchuck could chuck wood? Which witch is \
+         which? Red leather, yellow leather, red leather, yellow leather. Eleven benevolent elephants. Whether the \
+         weather be cold, or whether the weather be hot, we'll weather the weather, whatever the weather, whether we like \
+         it or not.",
+    ),
+    classic(
+        "Tongue twisters: th and f",
+        "Three free throws, three free throws, three free throws. Fred fed Ted bread, and Ted fed Fred bread. Thin \
+         sticks, thick bricks. I thought a thought, but the thought I thought was not the thought I thought I thought. \
+         Theophilus Thistle, the successful thistle sifter, sifted a sieve full of unsifted thistles. Lesser leather \
+         never weathered wetter weather better. Fuzzy Wuzzy was a bear, Fuzzy Wuzzy had no hair. Moses supposes his \
+         toeses are roses, but Moses supposes erroneously.",
+    ),
+    classic(
+        "The North Wind and the Sun",
+        "The North Wind and the Sun were arguing about which of them was the stronger. Just then a traveller came along \
+         the road, wrapped in a warm cloak. They agreed that whoever first made the traveller take his cloak off should \
+         be called the stronger. The North Wind blew as hard as he could, but the harder he blew, the more tightly the \
+         traveller pulled the cloak around him. At last the North Wind gave up. Then the Sun shone out warmly, and the \
+         traveller took off his cloak at once. So the North Wind had to admit that the Sun was the stronger of the two.",
     ),
     everyday(
         "The plan for the week",
@@ -404,6 +459,12 @@ const SPANISH: &[Reading] = &[
          Hablamos de verdad con toda la libertad del mundo. El agua del lago está helada en agosto. Dime si el médico ha \
          llegado ya a la clínica.",
     ),
+    classic(
+        "Trabalenguas",
+        "Tres tristes tigres tragaban trigo en un trigal. El perro de San Roque no tiene rabo porque Ramón Ramírez se lo \
+         ha cortado. Pablito clavó un clavito. ¿Qué clavito clavó Pablito? Como poco coco como, poco coco compro. Pepe \
+         Pecas pica papas con un pico. Erre con erre, cigarro; erre con erre, barril.",
+    ),
     everyday(
         "The plan for the week",
         "Esta mañana nos reunimos para hablar del plan de la semana. Había tres cosas en la lista: la versión que \
@@ -450,6 +511,12 @@ const FRENCH: &[Reading] = &[
          habitent près de la rivière depuis longtemps. Elle préfère le café très chaud avec du lait. Vous avez acheté \
          trop de fruits et de légumes. Le premier train part tôt, le dernier très tard. Ces petits enfants sont contents \
          de leurs cadeaux. Je me lève de bonne heure quand le temps est beau.",
+    ),
+    classic(
+        "Virelangues",
+        "Les chaussettes de l'archiduchesse sont-elles sèches, archisèches ? Un chasseur sachant chasser doit savoir \
+         chasser sans son chien. Si six scies scient six cyprès, six cents scies scient six cents cyprès. Trois tortues \
+         trottaient sur un trottoir très étroit. Je veux et j'exige d'exquises excuses. Ton thé t'a-t-il ôté ta toux ?",
     ),
     everyday(
         "The plan for the week",
@@ -500,6 +567,13 @@ const GERMAN: &[Reading] = &[
          ganz still auf dem Sofa. Bitte schließen Sie das Fenster, es zieht sehr. Am Samstag spielen wir zusammen Fußball \
          im Stadion. Der Zug nach Salzburg ist um sechs schon abgefahren.",
     ),
+    classic(
+        "Zungenbrecher",
+        "Fischers Fritz fischt frische Fische, frische Fische fischt Fischers Fritz. Blaukraut bleibt Blaukraut und \
+         Brautkleid bleibt Brautkleid. Zehn zahme Ziegen zogen zehn Zentner Zucker zum Zoo. Zwischen zwei \
+         Zwetschgenzweigen zwitschern zwei Schwalben. Der Cottbuser Postkutscher putzt den Cottbuser Postkutschkasten. \
+         Wenn Fliegen hinter Fliegen fliegen, fliegen Fliegen Fliegen nach.",
+    ),
     everyday(
         "The plan for the week",
         "Heute Morgen hat sich das Team getroffen, um über den Plan für die Woche zu sprechen. Drei Dinge standen auf \
@@ -547,6 +621,12 @@ const ITALIAN: &[Reading] = &[
          I gelati di questa città piacciono a tutti gli amici. Cerchiamo una chiave piccola per la macchina. La scienza e \
          la coscienza non sempre si incontrano. Mangiamo gli gnocchi con il sugo di funghi. A giugno andiamo in spiaggia \
          con gli zaini leggeri.",
+    ),
+    classic(
+        "Scioglilingua",
+        "Trentatré trentini entrarono a Trento, tutti e trentatré trotterellando. Sopra la panca la capra campa, sotto la \
+         panca la capra crepa. Apelle, figlio di Apollo, fece una palla di pelle di pollo. Tre tigri contro tre tigri. \
+         Sul tagliere l'aglio taglia, non tagliare la tovaglia. Porta aperta per chi porta, chi non porta parta pure.",
     ),
     everyday(
         "The plan for the week",
@@ -597,6 +677,11 @@ const PORTUGUESE: &[Reading] = &[
          Zé trouxe dez peixes frescos do mercado. O hotel tem um jardim legal e um sol maravilhoso. Vocês vão viajar de \
          avião ou de carro?",
     ),
+    classic(
+        "Trava-línguas",
+        "O rato roeu a roupa do rei de Roma. Três pratos de trigo para três tigres tristes. A aranha arranha a rã, a rã \
+         arranha a aranha. O peito do pé de Pedro é preto. Sabia que o sabiá sabia assobiar? Bagre branco, branco bagre.",
+    ),
     everyday(
         "The plan for the week",
         "Hoje de manhã a equipe se reuniu para conversar sobre o plano da semana. Havia três coisas na lista: a versão \
@@ -643,6 +728,12 @@ const RUSSIAN: &[Reading] = &[
          утро добрым. Через четыре часа начнётся вечерний концерт. Отец купил цветы и целую корзину яиц. Учитель часто \
          читает нам чудесные рассказы. Корабль медленно плыл вдоль холодного берега. Говорите, пожалуйста, чуть громче и \
          не торопитесь.",
+    ),
+    classic(
+        "Скороговорки",
+        "Карл у Клары украл кораллы, а Клара у Карла украла кларнет. Шла Саша по шоссе и сосала сушку. На дворе трава, на \
+         траве дрова. От топота копыт пыль по полю летит. Ехал Грека через реку, видит Грека, в реке рак. Четыре \
+         чёрненьких чумазеньких чертёнка чертили чёрными чернилами чертёж.",
     ),
     everyday(
         "The plan for the week",
