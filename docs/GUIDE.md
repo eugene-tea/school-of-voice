@@ -391,8 +391,9 @@ five panes.
   sure of, it has a choice of **Headphones** and **Speakers**.
 - **Apps:** the apps on your Mac by how you are recorded in them: dictation, meetings, and
   the private calls that never are. Each but the last has a switch. **Add App…** puts one
-  on the list, and asks what you use it for. An app that had the microphone and is not
-  known comes first, as not recorded yet.
+  on the list, and asks what you use it for. An app that used the microphone and that nobody has
+  decided about comes first, under **New Apps**: it is recorded only while it is in front, and you
+  can make it one for dictation or for meetings, or never record it.
 - **Scoring:** the language you practise, the scoring engine, and when the day's speech is
   scored. When the engine chosen is not on the Mac, a row under it says so and has
   **Install**; while an engine is being updated for a new version of the app, the row

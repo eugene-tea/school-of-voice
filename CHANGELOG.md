@@ -65,7 +65,10 @@ What changed, for someone who uses the app. Newest first.
   have your side of one recorded on headphones. The switch is gone, and a choice made
   with it before no longer holds.
 - **The apps in Settings are in parts by how you are recorded in them**: dictation,
-  meetings, and private calls. An app that had the microphone and is not known comes first.
+  meetings, and private calls. An app that used the microphone and that nobody has decided about comes
+  first, with a choice of **Only While in Front**, **Dictation**, **Meetings** and **Never**. It had a switch
+  that stood at off, while it was recorded whenever it was in front, and the only way to **Never** was
+  to turn it on first.
 - **Check Now answers where you press it**, and a newer version is offered in a sheet on
   Settings. An offer that arrives after you closed the window waits for the next time you
   open it: it could come up over another app.

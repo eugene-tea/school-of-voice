@@ -639,7 +639,9 @@ const MEETINGS_HELP: &str = "Your microphone only, in the apps under Apps, and o
 /// The parts of the list of apps, by how a person is recorded in them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// Had the microphone and was not recorded, since nobody has said what it is.
+    /// Nobody has said what it is: it had the microphone and was not in front. Were it in
+    /// front it would be recorded (`policy::AppRules::evaluate`), so it has no switch to
+    /// stand at off: a switch that is off is a promise.
     New,
     Dictation,
     Meetings,
@@ -665,7 +667,7 @@ impl Kind {
     /// Its heading. `meetings`: whether they are recorded at all.
     fn heading(self, meetings: bool) -> &'static str {
         match self {
-            Kind::New => "Not Recorded Yet",
+            Kind::New => "New Apps",
             Kind::Dictation => "Dictation",
             Kind::Meetings if meetings => "Meetings, on Headphones Only",
             Kind::Meetings => "Meetings, Turned Off Under Recording",
@@ -677,38 +679,63 @@ impl Kind {
 /// What an app's row says under its name, where its part of the list does not say it all.
 pub fn app_detail(row: &AppRow) -> Option<String> {
     match (Kind::of(row), row.role) {
-        (Kind::New, _) if row.unrecorded == 1 => Some("Had the microphone once this week".to_owned()),
-        (Kind::New, _) => Some(format!("Had the microphone {} times this week", row.unrecorded)),
+        (Kind::New, _) if row.unrecorded == 1 => Some("Used the microphone once this week".to_owned()),
+        (Kind::New, _) => Some(format!("Used the microphone {} times this week", row.unrecorded)),
         (Kind::Dictation, Some(Role::Tool)) => Some("In any app".to_owned()),
         (Kind::Dictation, None) => Some("While it is in front".to_owned()),
         _ => None,
     }
 }
 
+/// What there is to choose for an app nobody has decided about, and the role each gives it.
+/// The first is how it is recorded as things stand, and gives none.
+pub const NEW_CHOICES: [(&str, Option<Role>); 4] =
+    [("Only While in Front", None), ("Dictation", Some(Role::Dictation)), ("Meetings", Some(Role::Meeting)), ("Never", Some(Role::Never))];
+
+/// What an app's row has to set it by.
+#[derive(Clone)]
+pub enum AppControl {
+    Switch(Retained<NSSwitch>),
+    Choice(Retained<NSPopUpButton>),
+}
+
 /// The pane of the apps: the ones on this Mac that the capture knows or met, in parts by how
 /// a person is recorded in them, each with its switch, as System Settings lists apps under
-/// Privacy. An app for private calls has none.
+/// Privacy. An app nobody has decided about has a choice, and one for private calls nothing.
 ///
 /// The list is one form and what adds to it another: a long list scrolls, and the button
-/// that adds an app stays in sight under it. The switches come back in the order of
+/// that adds an app stays in sight under it. The controls come back in the order of
 /// `values.apps`.
-fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> (Form, Form, Vec<Option<Retained<NSSwitch>>>) {
+fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> (Form, Form, Vec<Option<AppControl>>) {
     let mut form = Form::new(mtm, WIDTH);
-    let mut switches: Vec<Option<Retained<NSSwitch>>> = vec![None; values.apps.len()];
+    let mut switches: Vec<Option<AppControl>> = vec![None; values.apps.len()];
     if !values.running {
         form.group(vec![stopped_row()]);
     }
     for kind in Kind::ALL {
         let mut rows = Vec::new();
         for (index, app) in values.apps.iter().enumerate().filter(|(_, app)| Kind::of(app) == kind) {
-            let switch = (kind != Kind::Calls).then(|| {
-                let switch = form::switch(mtm, app.is_on(), target, tag::APP + index as isize);
-                switch.setEnabled(values.running && (kind != Kind::Meetings || values.meetings));
-                switch
+            let tag = tag::APP + index as isize;
+            let switch = match kind {
+                Kind::Calls => None,
+                Kind::New => {
+                    let choice = form::popup(mtm, &NEW_CHOICES.map(|(name, _)| name.to_owned()), 0, target, tag);
+                    choice.setEnabled(values.running);
+                    Some(AppControl::Choice(choice))
+                }
+                Kind::Dictation | Kind::Meetings => {
+                    let switch = form::switch(mtm, app.is_on(), target, tag);
+                    switch.setEnabled(values.running && (kind != Kind::Meetings || values.meetings));
+                    Some(AppControl::Switch(switch))
+                }
+            };
+            let control = switch.as_ref().map(|control| match control {
+                AppControl::Switch(switch) => view(switch),
+                AppControl::Choice(choice) => view(choice),
             });
             // An app that is no longer on this Mac keeps its place in the column of pictures.
             let icon = app.path.as_deref().map(crate::apps::icon).or_else(crate::apps::no_icon);
-            let mut row = Row::new(&app.name, switch.as_ref().map(view)).help(kind.heading(values.meetings));
+            let mut row = Row::new(&app.name, control).help(kind.heading(values.meetings));
             row.detail = app_detail(app);
             if let Some(icon) = icon {
                 row = row.icon(icon);
@@ -751,7 +778,7 @@ struct Controls {
     retention: Retained<NSPopUpButton>,
     nightly: Retained<NSDatePicker>,
     /// The switches of the apps, in the order of the values: none for one for private calls.
-    apps: Vec<Option<Retained<NSSwitch>>>,
+    apps: Vec<Option<AppControl>>,
     language: Retained<NSPopUpButton>,
     scorer: Retained<NSPopUpButton>,
     meetings: Retained<NSSwitch>,
@@ -928,10 +955,15 @@ fn clicked(tag: isize) {
     }
     if let Some(index) = tag.checked_sub(tag::APP).and_then(|index| usize::try_from(index).ok()) {
         let row = OPEN.with(|open| open.borrow().as_ref().and_then(|open| open.shown.apps.get(index).cloned()));
-        DispatchQueue::main().exec_async(move || {
-            if let (Some(row), Some(mtm)) = (row, MainThreadMarker::new()) {
-                toggle_app(mtm, &row, index);
-            }
+        // The choice of an app nobody has decided about says the role itself.
+        let chosen = OPEN.with(|open| match open.borrow().as_ref().and_then(|open| open.controls.apps.get(index).cloned().flatten()) {
+            Some(AppControl::Choice(choice)) => Some(NEW_CHOICES.get(choice.indexOfSelectedItem().max(0) as usize).and_then(|(_, role)| *role)),
+            _ => None,
+        });
+        DispatchQueue::main().exec_async(move || match (row, chosen, MainThreadMarker::new()) {
+            (Some(row), None, Some(mtm)) => toggle_app(mtm, &row, index),
+            (Some(row), Some(Some(role)), _) => deliver(Change::App(row.bundle_id, role)),
+            _ => {}
         });
         return;
     }
@@ -957,7 +989,7 @@ fn toggle_app(mtm: MainThreadMarker, row: &AppRow, index: usize) {
         Some(role) => deliver(Change::App(id.clone(), role)),
         // Nothing was chosen: the switch goes back to where it was.
         None => OPEN.with(|open| {
-            if let Some(switch) = open.borrow().as_ref().and_then(|open| open.controls.apps.get(index).cloned().flatten()) {
+            if let Some(AppControl::Switch(switch)) = open.borrow().as_ref().and_then(|open| open.controls.apps.get(index).cloned().flatten()) {
                 form::set_switch(&switch, was_on);
             }
         }),
@@ -1635,12 +1667,25 @@ mod tests {
         // Under a name only what the heading does not say.
         assert_eq!(app_detail(&row("com.apple.Safari", Some(Role::Meeting), 0)), None);
         assert_eq!(app_detail(&row("com.superduper.superwhisper", Some(Role::Tool), 0)).as_deref(), Some("In any app"));
-        assert_eq!(app_detail(&row("com.openai.chat", None, 1)).as_deref(), Some("Had the microphone once this week"));
-        assert_eq!(app_detail(&row("com.openai.chat", None, 3)).as_deref(), Some("Had the microphone 3 times this week"));
+        assert_eq!(app_detail(&row("com.openai.chat", None, 1)).as_deref(), Some("Used the microphone once this week"));
+        assert_eq!(app_detail(&row("com.openai.chat", None, 3)).as_deref(), Some("Used the microphone 3 times this week"));
         assert!(row("x", Some(Role::Tool), 0).is_on() && !row("x", None, 3).is_on() && !row("x", Some(Role::Never), 0).is_on());
         // A new app that was recorded in front says so and is on, whatever it missed behind the others.
         let new = AppRow { recorded: true, ..row("com.openai.chat", None, 2) };
         assert_eq!((Kind::of(&new), app_detail(&new).as_deref(), new.is_on()), (Kind::Dictation, Some("While it is in front"), true));
+
+        // One nobody has decided about has no switch, and the choice it stands on says what is so:
+        // in front with the microphone it is recorded, and from Never on it is not.
+        let id = "com.openai.chat";
+        let holder = || sov_platform::MicHolder { pid: 1, app_bundle_id: Some(id.into()), process_bundle_id: Some(id.into()), executable: None };
+        let recorded = |settings: &Settings, front: &str| {
+            matches!(settings.rules.evaluate(&[holder()], Some(front), sov_core::policy::Meetings::Off), sov_core::policy::Verdict::Record { .. })
+        };
+        let mut settings = Settings::default();
+        assert_eq!(NEW_CHOICES[0], ("Only While in Front", None));
+        assert!(recorded(&settings, id) && !recorded(&settings, "com.apple.finder"));
+        Change::App(id.into(), NEW_CHOICES[3].1.expect("a role")).apply_to(&mut settings, None);
+        assert_eq!((NEW_CHOICES[3].0, recorded(&settings, id)), ("Never", false));
 
         let mut settings = Settings::default();
         Change::App("com.openai.chat".into(), Role::Dictation).apply_to(&mut settings, None);
