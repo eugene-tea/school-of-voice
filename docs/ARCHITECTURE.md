@@ -730,11 +730,9 @@ the one to work on marked, how that sound is made, and the sentences it was said
   ended and a sentence kept each change the ink of a line where it stands
   (`page::restyle`), and the page is laid out again only when the microphone closes or
   something has to be told. A sentence kept has its own rating after it (a line read
-  back, `session::Line`, has its clip's), and the rating of the whole is set large over
-  the text, where the eye is, from before the first word (a dash holds its place) and is
-  set again where it stands (`page::set_place`, `report_model::rated_so_far`); the chart
-  of minutes is under the text here, so that the text is as near the microphone as it
-  can be. While the microphone is open the sentence to read has a bar in the column's
+  back, `session::Line`, has its clip's), and the rating of the session, beside the
+  microphone, is set again where it stands (`page::set_place`, `report_model::rated_now`).
+  While the microphone is open the sentence to read has a bar in the column's
   margin (`page::now_mark`), a view the column does not arrange, so that it comes and
   goes without moving a line. (The first build enlarged the sentence to read and laid the
   page out at each sentence: a reader who did not pause saw the page a second or two
@@ -768,18 +766,20 @@ the one to work on marked, how that sound is made, and the sentences it was said
   line just said is always in one place; its weak words underlined by the night's bar and
   the night's rule of what counts (`report::counts`, `report::is_weak`). The lines are a
   log of everything said into the page that is still kept, each with its day and time,
-  twenty listed at a time. The numbers are of the session alone, since the microphone was
-  last opened, and before that since the day began: the engine's ratings of its clips,
-  weighted by their words, set large as the Summary sets the rating of speech, over a
-  chart with a bar for each minute something was said in (`session::Minute`: a minute
-  begins with a stretch, so the time between two readings leaves no hole). The chart is
-  counted from a moment of its own (`session::Since`), the start of the day, and holds
-  the last sixty of those minutes: a reading of half a minute is one bar, and held
-  against nothing unless the readings before it stand beside it. So the page keeps its
-  chart when the microphone is opened again, under a dash until the session has a
-  number. It stands beside the
-  same number of the last seven days' speech (`week_rating`). A week of practice in one
-  number would say nothing of the reading just done.
+  twenty listed at a time. There are two numbers, each
+  with one meaning and one place, the same in every way to practise
+  (`session::Tally`: the engine's ratings of the clips, weighted by their words). The
+  session's, counted since the microphone was last opened, is at the end of the
+  microphone's row, with a dash until something is rated (`report_model::rated_now`). The
+  day's is under How it went (`report_model::practice_day`), as the Summary sets a day of
+  speech: the average over the chart it is the average of, which has a bar for each
+  minute something was said in (`session::Minute`: a minute begins with a stretch, so the
+  time between two readings leaves no hole) and holds the last sixty of them. (One number
+  for both, of the session over a chart of the day, and moved over the text while one was
+  read, was not to be told apart.) A reading of half a minute is one bar, and held
+  against nothing unless the readings before it stand beside it; a week of practice in
+  one number would say nothing of the reading just done. The note under the chart has the
+  rating of the last seven days' speech (`week_rating`).
 - **A weak word of a line opens its page.** A line is a label, which says nothing of
   where its letters are: a click is found in the text by laying the text out again as the
   label's cell draws it (`parts::text_index_at`; the press is held back from the label

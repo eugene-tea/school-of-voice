@@ -10,16 +10,17 @@ What changed, for someone who uses the app. Newest first.
   text, the text is set on the page in grey and stays where it is; as you read, each word
   turns to full ink a moment after you have said it well, one sentence after another
   without waiting, and when a sentence is over the words of it that did not come out
-  well are underlined and its rating is set after it. The rating of all you have read
-  stands large over the text and changes with each sentence, and a bar in the margin
+  well are underlined and its rating is set after it. A bar in the margin
   marks the sentence to read from the moment the microphone opens. Nothing has to be
   written down first, so what you meant is what
   you are scored against.
-- **The chart on the Practice page is of the day's practice.** It showed the minutes
-  since the microphone was last pressed, so someone who read a text several times saw
-  one bar each time. It now has a bar for each minute practised today (the last hour of
-  practice at the most), each with its time under it, and stays where it is when the
-  microphone is pressed again; the number set large is still of the session.
+- **Practice has two numbers, each in a place of its own.** The rating of this session,
+  what you said since you last pressed the microphone, stands large beside the
+  microphone and changes as you go. **How it went** is of the whole day: the average of
+  today's practice over a chart with a bar for each minute of it (the last hour of
+  practice at the most), each with its time under it. Both are the same in all three ways
+  to practise. Before, one number stood for the session or for the day, and the chart
+  showed only the minutes since the microphone was last pressed.
 - **Readings that come with the app.** Under **Readings** a list has them in four kinds:
   single sentences that each lean on a sound (th, w and v, r and l, the ends of words,
   word stress, numbers and more); the classics of speech practice (the quick brown fox

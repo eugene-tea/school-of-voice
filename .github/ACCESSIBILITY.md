@@ -23,16 +23,17 @@ where it stands and how to report a barrier.
   was read says its rating and names its weak words after itself. The dot beside a
   rating repeats the number in colour and is not read; the bar in the margin beside the
   sentence to read is a shape, in the accent colour, and VoiceOver is told the same by
-  the sentence's help; the rating set large over the
-  text is one sentence with what it is of, and is set again without being spoken while
+  the sentence's help; the rating beside the
+  microphone is one sentence with what it is of ("86, this session", or "No rating, this
+  session"), and is set again without being spoken while
   the microphone is open. While a sentence is read, the words said
   well turn from grey to full ink, and the sentences still to come are in a lighter grey:
   differences of how dark the ink is, not of colour, in a text of one size that does not
   move. VoiceOver is not told word by word, since it would
   speak into the reading. On the
   Practice page the microphone is called by what it does and says Stop while it is open;
-  what is going on is text beside it; the rating set large reads as one sentence with
-  what it is of, and its chart as another; each line of what was said reads whole and then
+  what is going on is text beside it; the rating of the day's practice reads as one
+  sentence with what it is of, and its chart as another; each line of what was said reads whole and then
   names its weak words, which the page underlines, and has an action for each of them in
   VoiceOver's Actions menu ("Open rough") that opens the word's page as a click on the
   word does; and how the session came out is spoken

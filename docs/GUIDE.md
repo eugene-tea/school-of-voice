@@ -121,9 +121,8 @@ still speak, and you can read straight on from one sentence to the next: the pag
 on the next sentence as soon as the last word of one is said, or a short pause follows
 it. A word that stays grey has no verdict yet: when its sentence is over, the words that
 did not come out well are underlined, and the sentence has its own rating after it,
-with a dot of the colour that number has on a chart. Over the text the rating of all you
-have read is set large, as it is under **How it went** when you speak freely, and it
-changes as each sentence is rated. The chart, which stands under the text here, and the
+with a dot of the colour that number has on a chart. The rating beside the microphone
+changes as each sentence is rated; **How it went** and the
 lines under **What you said** are brought up to date when you stop. If you say something else, or the recording cannot be judged
 (too much noise, too quiet), nothing is kept, the line beside the microphone says so,
 and the sentence waits to be read again; if that happens twice it is passed over. The
@@ -157,17 +156,16 @@ open.
 Reading a text is the first engine's part: with OpenPronounce chosen there is no bar,
 and the page is for speaking freely.
 
-Under **How it went** the rating of what you have said is set large, out of 100, so that
-you can read it at a glance from a book, with how many of its words came out weak. The
-chart under it has a bar for each minute, on the scale of the chart of speech, and the
-note under the chart gives the rating of your speech this week to hold it against. The
-number is of the session: what you said since you last pressed the microphone, and when
-the window opens, what you said into the page today. The chart is of the whole day's
-practice, the last hour of it at the most, so that a reading stands beside the ones
-before it; a minute in which nothing was said has no bar, and each bar has its time
-under it. When you press the microphone
-again the number starts over, with a dash until something is rated, and the chart
-stays. Most people
+The page has two numbers, and they are the same in all three ways to practise. Beside the
+microphone is the rating of **this session**, out of 100: what you said since you last
+pressed the microphone, set large so that you can read it at a glance from a book. When
+you press the microphone again it starts over, with a dash until something is rated.
+Under **How it went** is the average of the whole day's practice, with how many of its
+words came out weak, over a chart with a bar for each minute, on the scale of the chart of
+speech: a reading stands there beside the ones before it. The chart holds the last hour of
+practice at the most; a minute in which nothing was said has no bar, and each bar has its
+time under it. The
+note under the chart gives the rating of your speech this week to hold it against. Most people
 read aloud more carefully than they talk in the middle of work, so expect the reading to
 rate higher: the gap is what attention does. The words on the page are the ones the
 transcriber heard, so a word said badly enough to be heard as another shows as that other

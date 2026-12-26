@@ -545,9 +545,27 @@ impl RatingValue {
         if let Some(grade) = grade {
             self.dot.setTextColor(Some(&chart::graded(grade)));
         }
-        // One thing to VoiceOver: "84, average of the week".
+        // One thing to VoiceOver: "84, average of the week". A dash is not a word.
+        let value = if grade.is_some() { value } else { "No rating" };
         self.row.setAccessibilityLabel(Some(&ns(&format!("{value}, {}", detail.replace(" · ", ", ")))));
     }
+}
+
+/// The rating beside the microphone: the same number and dot, at the row's end, with what
+/// it is of under them, so that it keeps its place whatever the lines before it say.
+fn rating_now(mtm: MainThreadMarker, now: &report_model::Rated) -> RatingValue {
+    let rating = rating_value(mtm, &now.value, now.grade, &now.detail);
+    rating.detail.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+    rating.row.removeArrangedSubview(&rating.detail);
+    rating.detail.removeFromSuperview();
+    let number = row_of(mtm, &[&**rating.value as &NSView, &**rating.dot as &NSView], 6.0, NSLayoutAttribute::FirstBaseline);
+    rating.row.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    rating.row.setAlignment(NSLayoutAttribute::Trailing);
+    rating.row.setSpacing(0.0);
+    rating.row.addArrangedSubview(&number);
+    rating.row.addArrangedSubview(&rating.detail);
+    hide_from_voiceover(&number);
+    rating
 }
 
 fn rating_value(mtm: MainThreadMarker, value: &str, grade: Option<f64>, detail: &str) -> RatingValue {
@@ -998,13 +1016,14 @@ fn section_part(column: &Column, section: &Section, first: usize) {
     }
 }
 
-/// The Practice page: the microphone, with what to do or what is going on beside it; how
-/// the session came out, as the Summary sets the rating of speech; and under it what was
-/// said, the newest stretch first, as a word's page lists where the word was said.
+/// The Practice page: the microphone, with what to do or what is going on beside it and
+/// how the session is coming out at the row's end; how the day's practice came out, as the
+/// Summary sets the rating of speech; and under it what was said, the newest stretch first, as a word's page lists where the word was said.
 fn speak_part(column: &Column, page: &Page, speak: &Speak) {
     let (mtm, controller) = (column.mtm, column.controller);
     // What every way to practise has comes first and stays where it is: the microphone,
-    // and beside it what to do or what is going on, over what no button says. What
+    // beside it what to do or what is going on, over what no button says, and the rating
+    // of the session, which is read at a glance from a book or from the text. What
     // differs between the ways is under the bar that chooses one, next to what it chooses.
     let (what, says) = if speak.open { (Round::Stop, "Stop recording") } else { (Round::Say, "Record yourself reading aloud or talking") };
     let mic = round_button(mtm, controller, what, sel!(speak:), says);
@@ -1013,8 +1032,20 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
     note.setFont(Some(&NSFont::systemFontOfSize_weight(13.0 * SCALE.get(), unsafe { NSFontWeightSemibold })));
     let under = text(mtm, "What you say here is practice and is not counted in your speech.", 11.0, true);
     let lines = column_of(mtm, &[(&**note as &NSView, 3.0), (&**under as &NSView, 0.0)]);
-    column.add(&row_of(mtm, &[&**mic as &NSView, &**lines as &NSView], 12.0, NSLayoutAttribute::CenterY), 18.0);
-    READING.with(|reading| reading.borrow_mut().note = Some(note));
+    let now = rating_now(mtm, &speak.now);
+    // The lines have the room between the two, and wrap in it.
+    let across = objc2_app_kit::NSLayoutConstraintOrientation::Horizontal;
+    lines.setContentHuggingPriority_forOrientation(1.0, across);
+    for line in [&note, &under] {
+        line.setContentHuggingPriority_forOrientation(1.0, across);
+        line.setContentCompressionResistancePriority_forOrientation(250.0, across);
+    }
+    column.add_wide(&row_of(mtm, &[&**mic as &NSView, &**lines as &NSView, &**now.row as &NSView], 12.0, NSLayoutAttribute::CenterY), 18.0);
+    READING.with(|reading| {
+        let mut reading = reading.borrow_mut();
+        reading.note = Some(note);
+        reading.rating = Some(now);
+    });
     if let Some(bar) = &speak.texts {
         // The ways to practise, as the Summary has its spans: a bar to choose one of.
         let names = report_model::Mode::ALL.map(report_model::Mode::name);
@@ -1034,14 +1065,6 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
     }
     if let Some(reading) = &speak.reading {
         column.part("Read Aloud");
-        // The rating stands over the text, where the eye is while it is read, and is set
-        // again there as each sentence is rated; its chart keeps its place under the
-        // text, so that the text is as near the microphone as it can be.
-        if let Some(rated) = &speak.rated {
-            let value = rating_value(mtm, &rated.value, rated.grade, &rated.detail);
-            column.add(&value.row, 6.0);
-            READING.with(|reading| reading.borrow_mut().rating = Some(value));
-        }
         let place = text(mtm, &reading.place, 11.0, true);
         column.add(&place, 10.0);
         // The sentences have a holder of their own: a text of one's own is set again in it
@@ -1060,7 +1083,9 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
             reading.lines = lines;
         });
     }
-    rated_part(column, speak, speak.reading.is_none());
+    if let Some(day) = &speak.day {
+        day_part(column, day);
+    }
     if !page.sentences.is_empty() {
         column.part("What you said");
         sentence_lines(column, page);
@@ -1074,21 +1099,17 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
     }
 }
 
-/// How the practice came out, as the Summary sets the rating of speech: a number to read
-/// from where a book is held (`large`; over a text to read it is set there instead), and
-/// under it how it went, a minute at a time.
-fn rated_part(column: &Column, speak: &Speak, large: bool) {
-    let Some((rated, chart)) = speak.rated.as_ref().and_then(|rated| Some((rated, rated.chart.as_ref()?))) else { return };
+/// How the day's practice came out, as the Summary sets a day of speech: its rating, and
+/// under it how it went, a minute at a time. The same in every way to practise.
+fn day_part(column: &Column, day: &report_model::PracticeDay) {
     let mtm = column.mtm;
     column.part("How it went");
-    if large {
-        column.add(&rating_value(mtm, &rated.value, rated.grade, &rated.detail).row, 4.0);
-    }
-    let view = ChartView::new(mtm, chart.clone());
+    column.add(&rating_value(mtm, &day.rated.value, day.rated.grade, &day.rated.detail).row, 4.0);
+    let view = ChartView::new(mtm, day.chart.clone());
     view.setTranslatesAutoresizingMaskIntoConstraints(false);
-    activate(&[view.heightAnchor().constraintEqualToConstant(chart.height())]);
+    activate(&[view.heightAnchor().constraintEqualToConstant(day.chart.height())]);
     column.add_wide(&view, 8.0);
-    column.add(&text(mtm, &rated.note, 11.0, true), 22.0);
+    column.add(&text(mtm, &day.note, 11.0, true), 22.0);
 }
 
 /// The place a text of one's own is written into: typed, pasted with the keyboard or with
@@ -1199,7 +1220,7 @@ struct Reading {
     /// the marks beside the sentences.
     holder: Option<Retained<NSStackView>>,
     column: Option<Retained<NSStackView>>,
-    /// The rating of what was read, set large over the text.
+    /// The rating of the session, set large beside the microphone.
     rating: Option<RatingValue>,
     /// "Sentence 3 of 8".
     place: Option<Retained<NSTextField>>,

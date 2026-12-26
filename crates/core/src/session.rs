@@ -119,8 +119,17 @@ pub struct Said {
     /// Every stretch still kept, in the order said: the page is a log of the practice, and
     /// goes with the retention as the clips do.
     pub lines: Vec<Line>,
-    /// How what was said from a moment on came out (the numbers below are of that alone):
-    /// the engine's ratings of its clips, as their sum over `rated` words.
+    /// How the session came out, and the day it is part of ([`Since`]).
+    pub session: Tally,
+    pub day: Tally,
+    /// The day's rating a minute at a time, in the order said: what a chart of it draws.
+    pub minutes: Vec<Minute>,
+}
+
+/// How what was said from a moment on came out.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+pub struct Tally {
+    /// The engine's ratings of its clips, as their sum over `rated` words.
     pub rating_sum: f64,
     pub rated: u32,
     /// The words that count as evidence, and how many of them came out weak.
@@ -128,9 +137,6 @@ pub struct Said {
     pub weak: u32,
     /// The stretches that were left out: too unclear to write down or to judge.
     pub unclear: u32,
-    /// The rating a minute at a time, in the order said: what a chart of it draws. They
-    /// are counted from a moment of their own ([`Since`]), which may be earlier.
-    pub minutes: Vec<Minute>,
 }
 
 /// A minute of practice: the ratings of the stretches begun within a minute of its first.
@@ -153,9 +159,8 @@ impl Minute {
 
 const MINUTE_MS: i64 = 60_000;
 
-impl Said {
-    /// The engine's rating of what was said from that moment on, 0 to 1. `None`: nothing of
-    /// it is rated.
+impl Tally {
+    /// The engine's rating of it, 0 to 1. `None`: nothing of it is rated.
     pub fn rating(&self) -> Option<f64> {
         (self.rated > 0).then(|| self.rating_sum / f64::from(self.rated))
     }
@@ -164,30 +169,31 @@ impl Said {
 /// The moments a reading back of practice counts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Since {
-    /// The numbers are of what was said from here on: a session.
-    pub numbers: UnixMillis,
-    /// The minutes are of what was said from here on: the day the session is part of, so
-    /// that a reading stands beside the ones before it.
-    pub minutes: UnixMillis,
+    /// When the session began: the reading under way, or the last one.
+    pub session: UnixMillis,
+    /// When the day it is part of began, so that a reading stands beside the ones before it.
+    pub day: UnixMillis,
 }
 
 impl Since {
-    /// Numbers and minutes from one moment on.
+    /// A session that is all there is of its day.
     pub fn one(at: UnixMillis) -> Self {
-        Self { numbers: at, minutes: at }
+        Self { session: at, day: at }
     }
 }
 
 /// What was said into the Practice page and is still kept, in the language and by the
 /// engine of `by` (a stretch heard as another language is none of it), with how what was
-/// said from `since` on came out: a person holds one reading against another, and a
-/// week's practice in one number would say nothing of either.
+/// said since the session and since the day began came out: a person holds one reading
+/// against another, and a week's practice in one number would say nothing of either.
 pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<Said> {
     let mut said = Said::default();
     for clip in db.clips_of_app_since(APP, 0)? {
-        let counted = clip.started_at >= since.numbers;
+        let of_day = clip.started_at >= since.day;
+        let of_session = clip.started_at >= since.session;
         if clip.status == "dropped" {
-            said.unclear += u32::from(counted);
+            said.day.unclear += u32::from(of_day);
+            said.session.unclear += u32::from(of_session);
             continue;
         }
         if clip.language != Some(by.language) {
@@ -196,7 +202,7 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
         let Some(transcript) = db.transcript(clip.id)? else { continue };
         let rows = db.scored_words_in(by, clip.id)?;
         let rating = db.clip_rating(clip.id, by)?.filter(|(_, words)| *words > 0);
-        if let Some((sum, words)) = rating.filter(|_| clip.started_at >= since.minutes) {
+        if let Some((sum, words)) = rating.filter(|_| of_day) {
             match said.minutes.last_mut() {
                 Some(minute) if clip.started_at < minute.at + MINUTE_MS => {
                     minute.rating_sum += sum;
@@ -205,14 +211,14 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
                 _ => said.minutes.push(Minute { at: clip.started_at, rating_sum: sum, rated: words }),
             }
         }
-        if counted {
+        for tally in [(&mut said.day, of_day), (&mut said.session, of_session)].into_iter().filter_map(|(tally, of)| of.then_some(tally)) {
             if let Some((sum, words)) = rating {
-                said.rating_sum += sum;
-                said.rated += words;
+                tally.rating_sum += sum;
+                tally.rated += words;
             }
             for row in rows.iter().filter(|row| report::counts(row, by.language, settings)) {
-                said.words += 1;
-                said.weak += u32::from(report::is_weak(row));
+                tally.words += 1;
+                tally.weak += u32::from(report::is_weak(row));
             }
         }
         let mut line = Line {
@@ -427,9 +433,9 @@ mod tests {
         let line = &back.lines[0];
         assert_eq!((line.text.as_str(), line.start_ms, line.end_ms), ("I think the weather is fine.", 0, 2_800));
         assert_eq!(line.weak, [WeakWord { at: 12, long: 7, word: "weather".into() }]);
-        assert!((back.rating().unwrap() - 0.82).abs() < 1e-9);
+        assert!((back.session.rating().unwrap() - 0.82).abs() < 1e-9);
         assert!((line.rating.unwrap() - 0.82).abs() < 1e-9, "the sentence's own rating, to set beside it");
-        assert_eq!((back.words, back.weak), (3, 1), "think, weather and fine are words of content");
+        assert_eq!((back.session.words, back.session.weak), (3, 1), "think, weather and fine are words of content");
         // And it goes with the retention as any clip does: the rows are the clip's.
         assert_eq!(home.db.scored_words_in(by, id).unwrap().len(), 6);
     }
@@ -461,11 +467,11 @@ mod tests {
         // A weak word is named as it is scored: that is the word its page is of.
         assert_eq!(line.weak.iter().map(|weak| weak.word.as_str()).collect::<Vec<_>>(), ["think", "weather"]);
         // The numbers are of what was said from the moment asked for, and not of the log.
-        assert!((said.rating().unwrap() - 0.8).abs() < 1e-9);
-        assert_eq!(said.rated, 12);
-        assert_eq!(said.weak, 2);
-        assert!(said.words >= 2 && said.words < 12, "the small words of grammar are no evidence: {}", said.words);
-        assert_eq!(said.unclear, 1);
+        let session = said.session;
+        assert!((session.rating().unwrap() - 0.8).abs() < 1e-9);
+        assert_eq!((session.rated, session.weak, session.unclear), (12, 2, 1));
+        assert!(session.words >= 2 && session.words < 12, "the small words of grammar are no evidence: {}", session.words);
+        assert_eq!(said.day, session, "a session that is all there is of its day");
         assert_eq!(said.minutes, [Minute { at: NOON, rating_sum: 0.8 * 12.0, rated: 12 }]);
         // A line has its own rating, counted into those numbers or not.
         assert!((line.rating.unwrap() - 0.8).abs() < 1e-9);
@@ -488,11 +494,11 @@ mod tests {
         let minutes: Vec<(UnixMillis, u32)> = said.minutes.iter().map(|minute| (minute.at, minute.rated)).collect();
         assert_eq!(minutes, [(NOON, 3), (NOON + 61_000, 3), (NOON + 30 * MINUTE_MS, 1)]);
         assert!(said.minutes.iter().all(|minute| (minute.rating().unwrap() - 0.8).abs() < 1e-9));
-        assert_eq!(said.minutes.iter().map(|minute| minute.rated).sum::<u32>(), said.rated);
+        assert_eq!(said.minutes.iter().map(|minute| minute.rated).sum::<u32>(), said.day.rated);
         assert_eq!(said.lines.len(), 5, "the log is of everything kept");
-        // The minutes of a day stand behind the numbers of its last session.
-        let last = super::said(&home.db, FIRST, Since { numbers: NOON + 30 * MINUTE_MS, minutes: NOON }, &Settings::default()).unwrap();
-        assert_eq!((last.rated, last.minutes.len()), (1, 3));
+        // The day's last session has numbers of its own, and the day keeps all of it.
+        let last = super::said(&home.db, FIRST, Since { session: NOON + 30 * MINUTE_MS, day: NOON }, &Settings::default()).unwrap();
+        assert_eq!((last.session.rated, last.day.rated, last.minutes.len()), (1, 7, 3));
     }
 
     #[test]

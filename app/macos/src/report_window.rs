@@ -229,11 +229,11 @@ fn midnight() -> sov_core::UnixMillis {
 struct Spoken {
     /// Which of the sessions it is: what an earlier one still says is not this one's.
     number: u64,
-    /// The page's rating is of what was said from here on: since the microphone was last
-    /// opened, and before that since the day began. Its lines are of all that is kept.
+    /// When the microphone was last opened: the rating beside it is of what was said since.
+    /// Before it is opened in the window that is when the window was, so there is none.
     since: sov_core::UnixMillis,
-    /// When the day began: the page's chart is of the day's practice, so that a reading
-    /// stands beside the ones before it.
+    /// When the day began: the page's chart and the rating over it are of the day's
+    /// practice, so that a reading stands beside the ones before it.
     day: sov_core::UnixMillis,
     /// The microphone, while it is open.
     open: Option<Session>,
@@ -250,12 +250,11 @@ struct Spoken {
 impl Spoken {
     /// What the page's numbers and its chart are counted from.
     fn counted(&self) -> sov_core::session::Since {
-        sov_core::session::Since { numbers: self.since, minutes: self.day }
+        sov_core::session::Since { session: self.since, day: self.day }
     }
 
     fn new() -> Self {
-        let since = midnight();
-        Self { number: 0, since, day: since, open: None, scoring: false, problem: None, transcriber: SharedEngine::default(), shown: report_model::LINES_STEP }
+        Self { number: 0, since: now_ms(), day: midnight(), open: None, scoring: false, problem: None, transcriber: SharedEngine::default(), shown: report_model::LINES_STEP }
     }
 
     fn speaking(&self) -> Speaking {
@@ -1103,7 +1102,6 @@ fn page_now(state: &State) -> Page {
             let of = report_model::Practising {
                 said: &said,
                 speaking: state.spoken.speaking(),
-                session: state.spoken.number > 0,
                 by,
                 week: week_rating(state),
                 problem: state.spoken.problem.as_deref(),
@@ -1972,7 +1970,7 @@ fn spoke(number: u64, event: session::Event) {
             let kept = said.as_ref().and_then(|said| report_model::kept_of(&text, index, said, by));
             page::restyle(index, &report_model::read_state(&text, index, kept));
         }
-        let rated = said.as_ref().and_then(|said| report_model::rated_so_far(said, by, true));
+        let rated = said.as_ref().map(|said| report_model::rated_now(said, by));
         page::set_place(&report_model::reading_place(state.text.at, state.text.sentences.len(), state.text.cut), rated.as_ref());
         None
     })
@@ -2247,6 +2245,11 @@ pub fn prepared(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) 
             state.text.read = (0..state.text.at)
                 .filter_map(|sentence| kept.lines.iter().rev().find(|line| line.text == state.text.sentences[sentence]).map(|line| (sentence, line.clip_id)))
                 .collect();
+            // The session is of the sentences before it.
+            let read: Vec<i64> = state.text.read.iter().map(|(_, clip)| *clip).collect();
+            if let Some(first) = kept.lines.iter().filter(|line| read.contains(&line.clip_id)).map(|line| line.said_at - line.start_ms).min() {
+                state.spoken.since = first;
+            }
         });
     }
     if let Some(query) = query {

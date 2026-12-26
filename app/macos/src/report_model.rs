@@ -9,7 +9,7 @@ use sov_core::history::{self, Marked, Standing, WordOrder, WordStanding};
 use sov_core::nightly::{Progress, Stage, word_key};
 use sov_core::report::{FocusWord, Occurrence, Report, STRESS, SoundHabit, Trouble};
 use sov_core::search::{Found, FoundSentence};
-use sov_core::session::Said;
+use sov_core::session::{Said, Tally};
 use sov_core::sounds;
 use sov_core::trend::{self, Span, Trend, WordRank};
 
@@ -444,9 +444,11 @@ pub struct Page {
 pub struct Speak {
     pub open: bool,
     pub note: String,
-    /// How what was said came out, set large over its chart, to be read at a glance from a
-    /// book. None until something of it is rated.
-    pub rated: Option<Rated>,
+    /// How the session is coming out, set large beside the microphone, to be read at a
+    /// glance from a book.
+    pub now: Rated,
+    /// How the day's practice came out. None until something of it is rated.
+    pub day: Option<PracticeDay>,
     /// The same in a sentence or two, which VoiceOver is told when the microphone closes.
     pub said: String,
     /// The lines still kept that the page does not list yet.
@@ -717,17 +719,23 @@ pub fn reading_part(text: &TextRead, said: &Said, by: Scoring) -> Option<Reading
     Some(ReadingPart { place: reading_place(text.at, count, text.cut), lines })
 }
 
-/// A rating of practice with what stands around it, as the chart of speech has it.
+/// A rating set large, with what it is of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rated {
-    /// "86".
+    /// "86", or a dash while nothing of it is rated.
     pub value: String,
     /// Where it stands between poor and fluent, 0 to 1, for its colour.
     pub grade: Option<f64>,
-    /// "this session · 2 of 6 words came out weak"
+    /// "this session"
     pub detail: String,
-    /// A bar for each minute of it. None where nothing is rated.
-    pub chart: Option<Chart>,
+}
+
+/// The day's practice, as the Summary has a day's speech: its rating over a chart of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PracticeDay {
+    pub rated: Rated,
+    /// A bar for each minute of it.
+    pub chart: Chart,
     /// Under the chart: what a bar is, and the speech to hold it against.
     pub note: String,
 }
@@ -736,8 +744,6 @@ pub struct Rated {
 pub struct Practising<'a> {
     pub said: &'a Said,
     pub speaking: Speaking,
-    /// Whether the numbers are of a session of this window; else they are of the day so far.
-    pub session: bool,
     pub by: Scoring,
     /// The rating of the week's speech, to hold the practice against.
     pub week: Option<f64>,
@@ -768,7 +774,7 @@ pub enum Speaking {
 /// How a practice session came out, in a sentence or two: its rating, how many of its
 /// words came out weak, and the week's speech to hold it against. Empty before anything
 /// of it is scored.
-pub fn said_summary(said: &Said, week: Option<f64>) -> String {
+pub fn said_summary(said: &Tally, week: Option<f64>) -> String {
     let mut parts = Vec::new();
     if let Some(rating) = said.rating() {
         parts.push(format!("Rated {}.", hundred(rating)));
@@ -787,73 +793,70 @@ pub fn said_summary(said: &Said, week: Option<f64>) -> String {
     parts.join(" ")
 }
 
-/// The rating of practice as it stands, set large, with no chart: what stands over a text
-/// to read, and is set again there as each sentence is rated. `session`: the
-/// numbers are of a session of the window, else of the day. None while nothing is rated.
-pub fn rated_so_far(said: &Said, by: Scoring, session: bool) -> Option<Rated> {
-    let rating = said.rating()?;
-    let whose = if session { "this session" } else { "today’s practice" };
-    let detail = match (said.words, said.weak) {
-        (0, _) => whose.to_owned(),
-        (words, 0) => format!("{whose} · none of {} came out weak", count(words as usize, "word", "words")),
-        (words, weak) => format!("{whose} · {weak} of {} came out weak", count(words as usize, "word", "words")),
-    };
-    Some(Rated { value: hundred(rating).to_string(), grade: Some(by.grade(rating)), detail, chart: None, note: String::new() })
+/// How the session is coming out: one number in one place in every way to practise, from
+/// before the first word (a dash) to the last, and set again there as each sentence is
+/// rated. What it is of is all that is said beside it: it is read at a glance, and the
+/// words that came out weak are underlined where they were said.
+pub fn rated_now(said: &Said, by: Scoring) -> Rated {
+    let rating = said.session.rating();
+    Rated {
+        value: rating.map_or_else(|| "–".to_owned(), |rating| hundred(rating).to_string()),
+        grade: rating.map(|rating| by.grade(rating)),
+        detail: "this session".to_owned(),
+    }
 }
 
 /// The bars the chart of practice has at the most: an hour of it, the last.
 const CHART_MINUTES: usize = 60;
 
-/// How practice came out: the rating of the session set large, over a chart of the day's
-/// practice a minute at a time, so that a reading stands beside the ones before it. None
-/// while nothing is rated, but where there is a text to read or the day has practice in
-/// it: there the place of the number is held from the start, with a dash in it. `time`
-/// writes a time of day.
-fn rated(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<Rated> {
-    let said = of.said;
-    let reads = of.text.as_ref().is_some_and(|text| text.own || !text.sentences.is_empty());
-    let all: Vec<(UnixMillis, f64)> = said.minutes.iter().filter_map(|minute| Some((minute.at, minute.rating()?))).collect();
+/// How the day's practice came out: its rating over a chart of it a minute at a time, so
+/// that a reading stands beside the ones before it. Number and chart are of the same day,
+/// as on the Summary; the session's own number is beside the microphone. None while
+/// nothing of the day is rated. `time` writes a time of day.
+fn practice_day(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<PracticeDay> {
+    let day = &of.said.day;
+    let rating = day.rating()?;
+    let all: Vec<(UnixMillis, f64)> = of.said.minutes.iter().filter_map(|minute| Some((minute.at, minute.rating()?))).collect();
     let minutes = &all[all.len().saturating_sub(CHART_MINUTES)..];
-    let head = match rated_so_far(said, of.by, of.session) {
-        Some(head) => head,
-        None if reads || !minutes.is_empty() => {
-            let detail = if reads { "nothing read yet" } else { "nothing said yet" };
-            Rated { value: "–".to_owned(), grade: None, detail: detail.to_owned(), chart: None, note: String::new() }
-        }
-        None => return None,
+    let whose = "average of today’s practice";
+    let words = if day.words == 1 { "1 word".to_owned() } else { format!("{} words", thousands(day.words)) };
+    let rated = Rated {
+        value: hundred(rating).to_string(),
+        grade: Some(of.by.grade(rating)),
+        detail: match (day.words, day.weak) {
+            (0, _) => whose.to_owned(),
+            (_, 0) => format!("{whose} · none of {words} came out weak"),
+            (_, weak) => format!("{whose} · {} of {words} came out weak", thousands(weak)),
+        },
     };
-    if minutes.is_empty() {
-        return Some(head);
-    }
     let fluent = of.by.fluent_rating();
     // Each bar has its time under it: the bars of a day are minutes apart or hours, and
     // nothing else says which. The chart leaves out the ones it has no room for.
     let ticks: Vec<(usize, String)> = minutes.iter().enumerate().map(|(slot, (at, _))| (slot, time(*at))).collect();
-    let (sum, rated) = said.minutes.iter().fold((0.0, 0), |(sum, rated), minute| (sum + minute.rating_sum, rated + minute.rated));
-    let day = sum / f64::from(rated.max(1));
     let lowest = minutes.iter().map(|(_, rating)| *rating).min_by(f64::total_cmp);
     let highest = minutes.iter().map(|(_, rating)| *rating).max_by(f64::total_cmp);
     let spoken = match (lowest, highest) {
         (Some(lowest), Some(highest)) if minutes.len() > 1 => format!(
             "Today’s practice: {} over {}. Lowest {}, highest {}, the last {}.",
-            hundred(day),
+            hundred(rating),
             count(minutes.len(), "minute", "minutes"),
             hundred(lowest),
             hundred(highest),
             hundred(minutes[minutes.len() - 1].1)
         ),
-        _ => format!("Today’s practice: {}.", hundred(day)),
+        _ => format!("Today’s practice: {}.", hundred(rating)),
     };
     let mut note = format!("A bar is a minute of today’s practice. The dashed line is a fluent voice ({}); nobody gets 100.", hundred(fluent));
     if let Some(week) = of.week {
         note.push_str(&format!(" Your speech this week is rated {}.", hundred(week)));
     }
-    if let Some(unclear) = unclear(said) {
+    if let Some(unclear) = unclear(day) {
         note.push(' ');
         note.push_str(&unclear);
     }
-    Some(Rated {
-        chart: Some(Chart {
+    Some(PracticeDay {
+        rated,
+        chart: Chart {
             // The scale of the chart of speech: a minute here reads as a day does there.
             low: fluent - 0.4,
             high: 1.0,
@@ -863,14 +866,13 @@ fn rated(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<Rated> 
             spoken,
             values: minutes.iter().map(|(_, rating)| Some(*rating)).collect(),
             ..Chart::default()
-        }),
+        },
         note,
-        ..head
     })
 }
 
 /// That stretches were left out, when any was.
-fn unclear(said: &Said) -> Option<String> {
+fn unclear(said: &Tally) -> Option<String> {
     match said.unclear {
         0 => None,
         1 => Some("One stretch was not clear enough to score.".to_owned()),
@@ -878,14 +880,14 @@ fn unclear(said: &Said) -> Option<String> {
     }
 }
 
-/// The Practice page: a microphone; how what was said into it came out, set large over a
-/// chart of its minutes; and under them a log of everything said into it that is still
+/// The Practice page: a microphone, with the rating of the session beside it; how the day's
+/// practice came out, over a chart of its minutes; and under them a log of everything said into it that is still
 /// kept, a line for each stretch between two pauses, the newest first, each with its weak
 /// words underlined and when it was said. A weak word opens its page. `clock` writes a day
 /// and a time, `time` a time of day.
 pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time: impl Fn(UnixMillis) -> String) -> Page {
     let said = of.said;
-    let rated = rated(of, &time);
+    let day = practice_day(of, &time);
     let reading = of.text.as_ref().and_then(|text| reading_part(text, said, of.by));
     let read_to_the_end = of.text.as_ref().is_some_and(|text| !text.sentences.is_empty() && text.at >= text.sentences.len());
     // Whether there is a text to read, and whether it has a sentence in it.
@@ -900,7 +902,7 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
         (Speaking::Over, Some(problem)) => problem.to_owned(),
         (Speaking::Over, None) if read_to_the_end => "Read to the end. Press the microphone to read it again.".to_owned(),
         // With no chart to say it under, that stretches were left out is said here.
-        (Speaking::Over, None) => match unclear(said).filter(|_| rated.as_ref().is_none_or(|rated| rated.chart.is_none())) {
+        (Speaking::Over, None) => match unclear(&said.session).filter(|_| day.is_none()) {
             Some(unclear) => unclear,
             None => idle_note(text).to_owned(),
         },
@@ -932,8 +934,9 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
         speak: Some(Speak {
             open: of.speaking == Speaking::Open,
             note,
-            rated,
-            said: said_summary(said, of.week),
+            now: rated_now(said, of.by),
+            day,
+            said: said_summary(&said.session, of.week),
             more: said.lines.len().saturating_sub(of.shown),
             texts: of.texts.as_ref().map(|texts| text_bar(texts, of.speaking == Speaking::Open)),
             reading,
@@ -4094,16 +4097,14 @@ mod tests {
             weak: weak.iter().map(|(at, long, word)| WeakWord { at: *at, long: *long, word: (*word).into() }).collect(),
             rating: Some(0.9 - 0.08 * nth as f64),
         };
+        let session = Tally { rating_sum: 8.6, rated: 10, words: 6, weak: 2, unclear: 0 };
         Said {
             lines: vec![
                 line(0, "The ferry leaves at nine.", &[]),
                 line(1, "It’s a rough crossing, they say.", &[(9, 5, "rough"), (15, 8, "crossing")]),
             ],
-            rating_sum: 8.6,
-            rated: 10,
-            words: 6,
-            weak: 2,
-            unclear: 0,
+            session,
+            day: session,
             minutes: vec![Minute { at: 1_000, rating_sum: 4.5, rated: 5 }, Minute { at: 71_000, rating_sum: 4.1, rated: 5 }],
         }
     }
@@ -4111,7 +4112,7 @@ mod tests {
     const BY: Scoring = Scoring::new(Language::English, ScorerKind::Pronunciada);
 
     fn practising(said: &Said, speaking: Speaking) -> Practising<'_> {
-        Practising { said, speaking, session: true, by: BY, week: Some(0.78), problem: None, shown: LINES_STEP, texts: None, text: None }
+        Practising { said, speaking, by: BY, week: Some(0.78), problem: None, shown: LINES_STEP, texts: None, text: None }
     }
 
     fn practice(of: &Practising) -> Page {
@@ -4178,16 +4179,9 @@ mod tests {
         // Rough and crossing, as AppKit counts the text; and its own rating, to set after it.
         let rated = Some((82, BY.grade(said.lines[1].rating.unwrap())));
         assert_eq!(part.lines[1].state, ReadState::Read { weak: vec![(7, 5), (13, 8)], rated });
-        // The rating of the whole is the one the page sets again over the text as a
-        // sentence is rated.
-        let over = speak.rated.unwrap();
-        assert_eq!((over.value.as_str(), over.detail.as_str()), ("86", "this session · 2 of 6 words came out weak"));
-        assert_eq!(rated_so_far(&said, BY, true), Some(Rated { chart: None, note: String::new(), ..over }));
-        // Its place is held before anything is read, so that the text does not move.
-        let nothing = Said::default();
-        let fresh = practice(&Practising { text: text(0, &[]), ..practising(&nothing, Speaking::Open) }).speak.unwrap().rated.unwrap();
-        assert_eq!((fresh.value.as_str(), fresh.grade, fresh.detail.as_str(), fresh.chart.is_none()), ("–", None, "nothing read yet", true));
-        assert_eq!(rated_so_far(&nothing, BY, true), None);
+        // The rating of the session is the one the page sets again beside the microphone
+        // as a sentence is rated.
+        assert_eq!(speak.now, rated_now(&said, BY));
         assert_eq!(part.lines[2], ReadLine { text: "Now this one, please.".into(), state: ReadState::Now { said: vec![(0, 3), (4, 4)], listening: true } });
         assert_eq!(part.lines[3].state, ReadState::Next, "a reader who does not pause is on it before the page knows");
         assert!(part.lines[4..].iter().all(|line| line.state == ReadState::Ahead));
@@ -4225,7 +4219,6 @@ mod tests {
         let blank = practice(&Practising { text: Some(mine), ..practising(&Said::default(), Speaking::Over) }).speak.unwrap();
         assert_eq!(blank.note, "Type or paste a text below, then press the microphone and read it aloud.");
         assert_eq!(blank.reading, Some(ReadingPart { place: "Nothing to read yet".into(), lines: Vec::new() }));
-        assert_eq!(blank.rated.unwrap().detail, "nothing read yet", "the place of the number is held");
         assert_eq!(reading_place(2, 120, true), "Sentence 3 of 120 · the beginning of your text: it is longer than one reading");
         assert_eq!((idle_note(None), idle_note(Some(true))), ("Press the microphone and read aloud, or just talk.", "Press the microphone and read the text aloud."));
         // A text with no sentence in it is no text.
@@ -4279,48 +4272,63 @@ mod tests {
     }
 
     #[test]
-    fn practice_is_rated_large_over_a_chart_of_its_minutes() {
+    fn the_session_and_the_day_have_each_a_number_in_a_place_of_its_own() {
+        // The session is the last reading of a day that had others.
+        let said = Said { day: Tally { rating_sum: 1_040.0, rated: 1_300, words: 1_200, weak: 14, unclear: 0 }, ..session() };
+        let readings = sov_core::readings::of(Language::English);
+        let sentences = vec!["The ferry leaves at nine.".to_owned()];
+        let texts = |mode| Some(Texts { readings, mode, reading: 0, own: "", copied: false });
+        let read = |own| Some(TextRead { sentences: &sentences, at: 0, said: &[], listening: true, own, cut: false, read: &[], told: None, pending: None });
+        let of = |said: &Said, mode, text| practice(&Practising { texts: texts(mode), text, ..practising(said, Speaking::Open) }).speak.unwrap();
+        let free = of(&said, Mode::Free, None);
+        assert_eq!((free.now.value.as_str(), free.now.detail.as_str()), ("86", "this session"));
+        let day = free.day.as_ref().unwrap();
+        assert_eq!((day.rated.value.as_str(), day.rated.detail.as_str()), ("80", "average of today’s practice · 14 of 1,200 words came out weak"));
+        // Both are the same in every way to practise.
+        for other in [of(&said, Mode::Readings, read(false)), of(&said, Mode::Own, read(true))] {
+            assert_eq!((&other.now, &other.day), (&free.now, &free.day));
+        }
+
+        // The microphone has just been opened again: the session has a dash in the
+        // number's place, and the day is as it was.
+        let opened = Said { session: Tally::default(), ..said.clone() };
+        let again = of(&opened, Mode::Free, None);
+        assert_eq!((again.now.value.as_str(), again.now.grade, again.now.detail.as_str()), ("–", None, "this session"));
+        assert_eq!(again.day, free.day);
+        // With no practice in the day, its place on the page is not taken.
+        let nothing = of(&Said::default(), Mode::Free, None);
+        assert_eq!((nothing.now.value.as_str(), nothing.day), ("–", None));
+    }
+
+    #[test]
+    fn a_days_practice_is_rated_over_a_chart_of_its_minutes() {
         let said = session();
         let page = practice(&practising(&said, Speaking::Open));
         assert_eq!(page.summary, "", "the rating is set large, and not in the line under the title");
-        let rated = page.speak.as_ref().unwrap().rated.as_ref().unwrap();
-        let chart = rated.chart.as_ref().unwrap();
-        assert_eq!((rated.value.as_str(), rated.detail.as_str()), ("86", "this session · 2 of 6 words came out weak"));
+        let day = page.speak.as_ref().unwrap().day.as_ref().unwrap();
+        let chart = &day.chart;
+        assert_eq!((day.rated.value.as_str(), day.rated.detail.as_str()), ("86", "average of today’s practice · 2 of 6 words came out weak"));
         assert_eq!(chart.values, [Some(0.9), Some(0.82)]);
         // The scale and the line of the chart of speech.
         let fluent = BY.fluent_rating();
         assert_eq!((chart.mark, chart.high), (Some(fluent), 1.0));
         assert_eq!(chart.ticks, [(0, "t1000".to_owned()), (1, "t71000".to_owned())], "each bar says when it was");
-        // The chart is of the day's practice, whatever the number is of.
         assert_eq!(chart.spoken, "Today’s practice: 86 over 2 minutes. Lowest 82, highest 90, the last 82.");
-        assert!(rated.note.starts_with("A bar is a minute of today’s practice."));
-        assert!(rated.note.ends_with("Your speech this week is rated 78."), "{}", rated.note);
+        assert!(day.note.starts_with("A bar is a minute of today’s practice."));
+        assert!(day.note.ends_with("Your speech this week is rated 78."), "{}", day.note);
+        let alone = practice(&Practising { week: None, ..practising(&said, Speaking::Over) }).speak.unwrap().day.unwrap();
+        assert!(!alone.note.contains("Your speech"));
 
-        // Before the microphone is pressed in a window, the numbers are of the day.
-        let today = practice(&Practising { session: false, week: None, ..practising(&said, Speaking::Over) });
-        let rated = today.speak.unwrap().rated.unwrap();
-        assert_eq!(rated.detail, "today’s practice · 2 of 6 words came out weak");
-        assert!(!rated.note.contains("Your speech"));
-
-        let clean = Said { weak: 0, unclear: 2, ..session() };
-        let rated = practice(&practising(&clean, Speaking::Over)).speak.unwrap().rated.unwrap();
-        assert_eq!(rated.detail, "this session · none of 6 words came out weak");
-        assert!(rated.note.ends_with("2 stretches were not clear enough to score."));
+        let clean = Said { day: Tally { weak: 0, unclear: 2, ..said.day }, ..session() };
+        let day = practice(&practising(&clean, Speaking::Over)).speak.unwrap().day.unwrap();
+        assert_eq!(day.rated.detail, "average of today’s practice · none of 6 words came out weak");
+        assert!(day.note.ends_with("2 stretches were not clear enough to score."));
 
         // Of a long day the chart holds the last hour of practice.
         let minute = |nth: i64| sov_core::session::Minute { at: nth * 60_000, rating_sum: 0.8, rated: 1 };
         let longer = Said { minutes: (0..75).map(minute).collect(), ..session() };
-        let chart = practice(&practising(&longer, Speaking::Open)).speak.unwrap().rated.unwrap().chart.unwrap();
+        let chart = practice(&practising(&longer, Speaking::Open)).speak.unwrap().day.unwrap().chart;
         assert_eq!((chart.values.len(), chart.ticks[0].1.as_str()), (60, "t900000"));
-
-        // The microphone has just been opened again: the session has no number yet, and
-        // the day's chart stays under a dash, so that the page does not jump.
-        let again = Said { rating_sum: 0.0, rated: 0, words: 0, weak: 0, ..session() };
-        let rated = practice(&practising(&again, Speaking::Open)).speak.unwrap().rated.unwrap();
-        assert_eq!((rated.value.as_str(), rated.grade, rated.detail.as_str(), rated.chart.unwrap().values.len()), ("–", None, "nothing said yet", 2));
-        // With no practice in the day either, there is nothing to set.
-        let nothing = Said::default();
-        assert!(practice(&practising(&nothing, Speaking::Open)).speak.unwrap().rated.is_none());
     }
 
     #[test]
@@ -4340,7 +4348,7 @@ mod tests {
         let page = practice(&practising(&nothing, Speaking::Over));
         let speak = page.speak.as_ref().unwrap();
         assert_eq!(speak.note, "Press the microphone and read aloud, or just talk.");
-        assert!(speak.rated.is_none() && speak.said.is_empty(), "the week's speech is said only beside practice to hold against it");
+        assert!(speak.day.is_none() && speak.said.is_empty(), "the week's speech is said only beside practice to hold against it");
         assert!(page.sentences.is_empty() && page.empty.is_none());
 
         let said = session();
@@ -4352,11 +4360,12 @@ mod tests {
         let failed = practice(&Practising { problem: Some("The engines are not installed yet."), ..practising(&nothing, Speaking::Over) });
         assert_eq!(failed.speak.unwrap().note, "The engines are not installed yet.");
 
-        let clean = Said { weak: 0, unclear: 2, ..session() };
+        let clean = Tally { weak: 0, unclear: 2, ..said.session };
         assert_eq!(said_summary(&clean, None), "Rated 86. None of 6 words came out weak. 2 stretches were not clear enough to score.");
         // With no rating to say it under, a stretch left out is said beside the microphone.
-        let unheard = Said { unclear: 1, ..Said::default() };
-        assert_eq!(said_summary(&unheard, Some(0.78)), "One stretch was not clear enough to score.");
+        let one = Tally { unclear: 1, ..Tally::default() };
+        let unheard = Said { session: one, day: one, ..Said::default() };
+        assert_eq!(said_summary(&one, Some(0.78)), "One stretch was not clear enough to score.");
         assert_eq!(practice(&practising(&unheard, Speaking::Over)).speak.unwrap().note, "One stretch was not clear enough to score.");
     }
 }
