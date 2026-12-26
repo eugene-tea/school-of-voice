@@ -67,6 +67,8 @@ pub struct Trend {
     pub bars: Vec<Bar>,
     /// The rating of the whole stretch, and the words behind it.
     pub average: Option<f64>,
+    /// The rating of the stretch before, to hold it against.
+    pub before: Option<f64>,
     pub words: u32,
     /// How many days of the stretch have a rating.
     pub days: u32,
@@ -289,7 +291,8 @@ pub fn words(span: Span, end: NaiveDate, words: &[WordStanding], days: &[DayPoin
 }
 
 /// The order of [`WordRank::Changed`]: the word that moved furthest first, and a word with
-/// nothing to compare after every word that has.
+/// nothing to compare after every word that has. Of words alike in that, the one that came
+/// out right least often is first, as the lists of words to work on have it.
 fn most_changed(a: &WordTrend, b: &WordTrend) -> std::cmp::Ordering {
     let moved = |word: &WordTrend| word.change().map(f64::abs);
     match (moved(a), moved(b)) {
@@ -298,6 +301,7 @@ fn most_changed(a: &WordTrend, b: &WordTrend) -> std::cmp::Ordering {
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     }
+    .then(a.right().total_cmp(&b.right()))
     .then(b.weak.cmp(&a.weak))
     .then(a.word.cmp(&b.word))
 }
@@ -405,11 +409,18 @@ pub fn trend(span: Span, end: NaiveDate, today: NaiveDate, days: &[DayPoint], ho
             .collect(),
     };
     let (sum, words) = inside.iter().fold((0.0, 0), |(sum, words), day| (sum + day.score_sum, words + day.score_words));
+    let before = start.pred_opt().and_then(|end| {
+        let (start, end) = period(span, end);
+        let (first, last) = (write(start), write(end));
+        let (sum, words) = days.iter().filter(|day| day.date >= first && day.date <= last).fold((0.0, 0), |(sum, words), day| (sum + day.score_sum, words + day.score_words));
+        rated(sum, words)
+    });
     let latest = rated_day(days, today).filter(|day| period(span, *day) != (start, end));
     Trend {
         span,
         bars,
         average: rated(sum, words),
+        before,
         words,
         days: inside.iter().filter(|day| day.score_words > 0).count() as u32,
         earlier: days.iter().any(|day| day.score_words > 0 && day.date < first),

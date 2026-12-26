@@ -56,12 +56,12 @@ cargo run -p school-of-voice -- mic
 | `glyph DIR` | Draws the menu bar glyph's four forms into `DIR` as PNG files, 16 pixels to the point, for looking at them larger than the menu bar shows them. |
 | `icon DIR` | Draws the app icon into `DIR` in the sizes of an icon set. `make icon` runs it and makes `packaging/AppIcon.icns`, which is committed and which the bundle carries for systems before macOS 26. |
 | `icon-document DIR` | Writes the app icon into `DIR` as an Icon Composer document: `icon.json` and its layers as SVG. `make icon` runs it into `packaging/AppIcon.icon` and compiles that into `packaging/Assets.car` (needs Xcode 26 or later); both are committed. |
-| `window FILE [ROW [QUERY]] [--dark\|--light] [--height N]` | Draws the report window into `FILE` as a PNG without showing it (`N` points tall, to have a long page whole), on row `ROW` of its list, with `QUERY` searched for, in the appearance named (the Mac's own when none is). The picture holds a person's own words: keep it out of the repository. |
+| `window FILE [ROW [QUERY]] [--press NAME]… [--dark\|--light] [--height N]` | Draws the report window into `FILE` as a PNG without showing it (`N` points tall, to have a long page whole), on row `ROW` of its list, with `QUERY` searched for, in the appearance named (the Mac's own when none is). `--press` presses the button or the segment of that name first, as a click does, and can be given more than once: only what goes about the window, nothing that records, plays, scores, downloads or writes to the clipboard. The picture holds a person's own words: keep it out of the repository. |
 | `settings FILE [PANE] [--dark\|--light]` | Draws the Settings window into `FILE` as a PNG without showing it, on `PANE` (`general`, `recording`, `apps`, `scoring` or `storage`). The picture names the Mac's microphones and where its sound goes: keep it out of the repository. |
 | `about FILE [--dark\|--light]` | Draws the About panel into `FILE` as a PNG. Outside a bundle it shows the crate's version and a plain icon. |
 | `alert FILE update\|download\|newest\|unreachable\|failed\|refused\|role\|clear [--dark\|--light]` | Draws an alert into `FILE` as a PNG: one of those about updates, with a made-up newer version, or one of the two questions Settings asks (what a person does in an app, whether to clear the history). In the app each is a sheet on its window. |
 | `alert-keys update\|download\|newest\|unreachable\|failed\|refused\|role\|clear` | Says which button Return and Escape each answer in that alert, tried on the alert as AppKit builds it, and fails when a key answers another than the rule gives it (`alert::keys`). An alert's only button answers both; a button that takes something away is not answered by Return. |
-| `voiceover report [ROW [QUERY]]`, `voiceover settings [PANE]`, `voiceover about` | Prints what the window hands to VoiceOver, a line for each thing it stops on: the kind, the name in double quotes, what it holds in single quotes, the help in brackets. A control without a name is marked `NO NAME` and the command fails. Of the report it also fails when an underlined word that opens its page would not be found by a click on it (on Practice, `voiceover report 2` in a folder that has practice). Run it after a change to a window. The output holds a person's own words. |
+| `voiceover report [ROW [QUERY]] [--press NAME]…`, `voiceover settings [PANE]`, `voiceover about` | Prints what the window hands to VoiceOver, a line for each thing it stops on: the kind, the name in double quotes, what it holds in single quotes, the help in brackets. A control without a name is marked `NO NAME` and the command fails. Of the report it also fails when an underlined word that opens its page would not be found by a click on it (on Practice, `voiceover report 2` in a folder that has practice). Run it after a change to a window. The output holds a person's own words. |
 
 ## Environment
 
@@ -301,6 +301,15 @@ folder (`school-of-voice read` reads them into it):
 school-of-voice window reading.png 2 read:0:3:4 --light
 ```
 
+For a word's page with the result of a try, it takes `tried:FILE`, a recording (16 kHz mono
+WAV) scored as a try of the word, or `said:FILE`, as a try of its first sentence. The engine
+chosen scores it and nothing is kept:
+
+```sh
+say -o think.wav --data-format=LEI16@16000 think
+school-of-voice window tried.png 16 tried:think.wav --light
+```
+
 The terminal it is run from needs the permission to record the screen. The pictures of
 the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 
@@ -308,18 +317,16 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 
 - [ ] **Open School of Voice** in the menu shows the Summary, on the stretch that has come
       since the window was last opened (the day the same day or the day after, the week up
-      to a week later). The sidebar is Summary and Bookmarks (each with a symbol), then
+      to a week later). The sidebar is Summary, Bookmarks and Practice (each with a symbol), then
       **Words to work on**, twenty at most, the one that comes out right least often first,
       each with its percentage and a small microphone if it was practised that week, and
-      **Sounds**, and can be dragged wider; under the title are the count of weak words
-      and "scored by" with the engine. Opening the app again from the Finder shows the
+      **Sounds**, each with its percentage, and can be dragged wider. Opening the app again from the Finder shows the
       same window, on the same row.
-- [ ] With a list longer than the window, Summary and Bookmarks stay in sight while the
+- [ ] With a list longer than the window, the three places stay in sight while the
       rest scrolls, and the arrow keys go from one part into the other.
 - [ ] The words and sounds of the sidebar stay as they are while the Summary goes to
-      another stretch. The pointer over **Words to work on** or **Sounds** names the seven
-      days they are of.
-- [ ] With clips that wait, the sidebar's foot counts them (**3 clips to score**) with
+      another stretch, and the headings name the seven days they are of.
+- [ ] With clips that wait, the sidebar's foot counts them (**3 new recordings**) with
       **Score Now** beside it on one line, under a hairline that runs from edge to edge;
       pressed, the foot names the clip in hand, and both are gone when none waits. A line
       too long for that (the engines are not installed) has its button under it.
@@ -329,7 +336,7 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       than 680 points.
 - [ ] **Search** (⌘F): typing puts words and sentences in the sidebar; a sentence whose
       match is not among its first words is shown from the word before it, after "…", with
-      the whole sentence under the pointer; a word never weak still has a page with its
+      the whole sentence under the pointer, and says where and when it was said on a second line; a word never weak still has a page with its
       sentences; a sentence's page names the app and the time once, under its title, and
       plays it with the ones around it; clearing the field brings the list back.
 - [ ] **Back and forward** (⌘[ and ⌘]) go through the pages visited, across
@@ -337,29 +344,24 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 - [ ] **Make Text Bigger and Smaller** (⌘+ and ⌘-, in the View menu; the toolbar has no
       control for it) change the page and not the sidebar, and are kept after a quit.
 - [ ] The bookmark beside a word's name fills, the word's row in the sidebar gets the
-      mark, and the word is on the **Bookmarks** page under its first letter; a click on it
+      mark, and the word is on the **Bookmarks** page with the same number as in the sidebar; a click on it
       there opens its page. Taken off, the mark goes and the word leaves that page.
-- [ ] After a try that is the best of its word, "best try rated" and its rating appear
-      beside the word under **Say it**, with the speaking figure at the line's end playing
-      it; a lesser try leaves it alone and says what the best is.
-- [ ] A word's page: the sound to work on is heavier and underlined; beside the word,
-      the loudspeaker says it in the Mac's voice and the speaking figure plays it from the clip;
-      under **Say it**, each line ends with the same two, the speaker saying the line and
-      the figure playing the sentence as it was said, and each shows a stop from the
-      moment it is pressed until its sound ends, the Mac's voice at its first use too. All
-      are round buttons of one size, the microphones in the accent colour. No button of
+- [ ] A word's page: the sound to work on is heavier and underlined in the word's sounds;
+      under them **Record**, **Mac's Voice** and **Your Voice**, and **Best Try** after a
+      first try. Each that sounds shows a stop from the
+      moment it is pressed until its sound ends, the Mac's voice at its first use too. The
+      sound to work on has a mark that leads to its page when it is in the sidebar. No button of
       the page or of the sidebar's foot is glass.
-- [ ] A try at the word alone (the microphone before it, or ⌘R): the microphone turns to
-      Stop and the other microphones wait, "Listening…" shows under the line, the try ends
-      by itself after the word (or at Stop), "Scoring…" shows, and the verdict opens under
-      the line: the engine's name, a rating, a grade, what a fluent voice gets, the sounds
-      to work on, and the word's sounds with those marked. Under a try that came out weak
-      in a sound the page does not explain: how that sound is made, for two sounds at
+- [ ] A try at the word alone (**Record**, or ⌘R): the button turns to a red
+      Stop and the other microphones wait, the level beside it moves with the voice, the try ends
+      by itself after the word (or at Stop), "Scoring…" shows, and the result opens under
+      the buttons: a number, a dot and a word, the last try and the best at the line's end, the word's sounds with the weak ones marked, and how
+      each of those is made, for two sounds at
       most. The speaking figure at the left of the result plays the try back. Nothing is
-      recorded as a clip meanwhile.
+      recorded as a clip meanwhile. A try that beats the best says "new best", and **Best Try** plays it.
 - [ ] A try at a sentence: it ends after a second and a half of silence or at Stop, a
       pause inside the sentence does not end it, and the result opens under the sentence:
-      how the word came out, against how it came out in speech, and the line again with
+      a tick or a cross with two or three words, and the line again with
       the word heavier and the other weak words underlined. Of a stretch of several
       sentences only the one around the word is asked for, and the rest is dimmed. The day gets its
       microphone in the chart; the word's rating and best try do not change.
@@ -376,21 +378,29 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 - [ ] **Summary**, at the top of the sidebar: the chart of speech changes with Day, Week,
       Month and Year, each ending with the newest day that has a score whatever day of
       the week or the month it is, and goes to the stretch before and after (the arrows,
-      or **Earlier** and **Later** in the View menu), and **Your words** under it
-      follows: the words said in that stretch, the lowest percentage first, each with its
-      arrow or its ring, a small microphone after the ones practised in it. **Changed
-      Most** puts the furthest moved first,
-      **Show 20 More** lengthens the list. On **Day** the words are the ones that came out
-      weak on that day, and under them are the apps the speech came from and the apps
-      that had the microphone and were not recorded. A row is lit under the pointer; a click
+      or **Earlier** and **Later** in the View menu), and **What Changed** under it
+      follows: the words that moved since the stretch before, the furthest first, each with an
+      arrow, where it stood and where it stands. **Show More** goes on to the others, the
+      lowest percentage first. On **Day** the words are the ones that came out
+      weak on that day. Under them are the apps the speech came from and, with **Record…** and **Never**, the apps
+      that had the microphone and were not recorded. The pointer over a bar says its day in
+      full. A row is lit under the pointer; a click
       anywhere on it opens the word's page from its top, with Summary still chosen in the
       sidebar, and Back returns to the list where it was left. In dark mode nothing is
       drawn in black on dark.
-- [ ] A word that was said or practised in the last 30 days opens with **In your speech**
-      under its name: a bar for each day it was said, on a scale from 0% to 100%, and a
+- [ ] A word that was said or practised in the last 30 days ends with a chart of them: a bar
+      for each day it was said, as tall as the times, green for the ones that came out right and
+      outlined in red for the others, and a
       small microphone under each day it was practised, today's appearing with the first
-      try; with twelve days or fewer each bar has its count over it and its date under
-      it. A try that beats the word's best says so.
+      try.
+- [ ] **Practice**: the way and the reading are the ones last chosen, after a quit too. The
+      microphone opened and closed moves no line of the text; while it is open the level
+      moves, and stops with it. Of a text of one's own the box gives way to its sentences, and **Edit Text**
+      brings it back with the text in it; with nothing written the microphone cannot be pressed.
+- [ ] With no engine installed Practice asks for it and has **Install**; the foot of the
+      sidebar does not say it a second time.
+- [ ] A first start (`SCHOOL_OF_VOICE_HOME` of an empty folder, signed build): macOS does not ask for the microphone
+      until **Allow…** is pressed.
 - [ ] A sound's page lists the words with it, each with its percentage; a click on one
       opens the word's page with the sound still chosen in the sidebar, and Back returns
       to the sound.

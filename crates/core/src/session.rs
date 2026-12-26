@@ -27,7 +27,12 @@ const TRIGGER: &str = "practice";
 
 /// Whether a clip was said into the Practice page.
 pub fn is_of(clip: &Clip) -> bool {
-    clip.bundle_id.as_deref() == Some(APP)
+    clip.bundle_id.as_deref().is_some_and(is_here)
+}
+
+/// Whether what was said for the app `bundle_id` was said to this one: practice.
+pub fn is_here(bundle_id: &str) -> bool {
+    bundle_id == APP
 }
 
 /// Keeps a stretch of a session (`pcm`, 16 kHz, begun at `started_at`) as a clip, and
@@ -104,6 +109,24 @@ pub struct Line {
     pub weak: Vec<WeakWord>,
     /// The engine's rating of the clip it is, 0 to 1. None where the engine rated none of it.
     pub rating: Option<f64>,
+    /// The words that rating is of: what it weighs in the rating of several lines.
+    pub rated: u32,
+}
+
+/// Lines said one after another belong to one sitting while no more than this passes
+/// between two of them.
+const SITTING_MS: i64 = 10 * MINUTE_MS;
+
+/// The lines, in the order said, as the sittings they were said in: a log of forty lines is
+/// read by when a person sat down to it.
+pub fn sittings(lines: &[Line]) -> Vec<&[Line]> {
+    lines.chunk_by(|a, b| b.said_at - a.said_at <= SITTING_MS).collect()
+}
+
+/// The engine's rating of several lines together, 0 to 1. None where none is rated.
+pub fn rating_of(lines: &[Line]) -> Option<f64> {
+    let (sum, words) = lines.iter().filter_map(|line| Some((line.rating?, line.rated))).fold((0.0, 0), |(sum, words), (rating, rated)| (sum + rating * f64::from(rated), words + rated));
+    (words > 0).then(|| sum / f64::from(words))
 }
 
 /// A word of a line that came out weak: where it is in the line's text, as a place and a
@@ -233,6 +256,7 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
             end_ms: 0,
             weak: Vec::new(),
             rating: rating.map(|(sum, words)| sum / f64::from(words)),
+            rated: rating.map_or(0, |(_, words)| words),
         };
         for (index, segment) in transcript.segments.iter().enumerate() {
             let text = segment.text.trim();
@@ -539,5 +563,25 @@ mod tests {
         assert!(!home.db.has_scores(FIRST, &date).unwrap());
         assert_eq!(home.db.sources_from(Language::English, &date, &date).unwrap(), None);
         assert!(crate::history::hours(&home.db, FIRST, &date).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_log_is_read_by_the_sittings_it_was_said_in() {
+        let line = |minute: i64, rating: Option<f64>, rated| Line {
+            clip_id: minute,
+            said_at: NOON + minute * MINUTE_MS,
+            text: "So.".into(),
+            start_ms: 0,
+            end_ms: 900,
+            weak: Vec::new(),
+            rating,
+            rated,
+        };
+        let lines = [line(0, Some(0.9), 1), line(9, Some(0.6), 2), line(30, None, 0), line(31, Some(0.8), 5)];
+        let sittings = sittings(&lines);
+        assert_eq!(sittings.iter().map(|lines| lines.len()).collect::<Vec<_>>(), [2, 2]);
+        // Every line weighs what it has of words, as in the rating of a session.
+        assert!((rating_of(sittings[0]).unwrap() - 0.7).abs() < 1e-9);
+        assert_eq!((rating_of(sittings[1]), rating_of(&lines[2..3])), (Some(0.8), None));
     }
 }

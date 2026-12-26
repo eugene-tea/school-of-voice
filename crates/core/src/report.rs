@@ -102,11 +102,21 @@ pub struct SoundHabit {
     /// Times said in the days of evidence, and times weak.
     pub said: u32,
     pub weak: u32,
-    /// The person's own words in which it was weak, the most often said first.
-    pub words: Vec<String>,
+    /// The person's own words in which it was weak the most often, the one that came out
+    /// right least often first.
+    pub words: Vec<HabitWord>,
     /// What an engine that names it heard in its place, and how often, the most often
     /// first; empty for "nothing". The engine's hearing, not a fact.
     pub heard: Vec<(String, u32)>,
+}
+
+/// A word a sound that is a habit was weak in, with how the word itself came out over the
+/// same days: it can come out right as a word with the sound weak in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HabitWord {
+    pub word: String,
+    pub said: u32,
+    pub weak: u32,
 }
 
 /// What to work on in a word.
@@ -473,6 +483,10 @@ pub fn build_with(rows: &[WordRow], date: &str, by: Scoring, settings: &Settings
             .filter(|sound| sound.said >= MIN_SOUND_SAID)
             .and_then(|sound| level_of_share(lower_share(sound.weak, sound.said)))
     };
+    let habit_word = |word: &str| {
+        let (said, weak) = rows.iter().filter(|row| row.word == word).fold((0, 0), |(said, weak), row| (said + 1, weak + u32::from(is_weak(row))));
+        HabitWord { word: word.to_owned(), said, weak }
+    };
     let mut habits: Vec<SoundHabit> = sounds
         .iter()
         .filter_map(|(ipa, sound)| {
@@ -481,7 +495,11 @@ pub fn build_with(rows: &[WordRow], date: &str, by: Scoring, settings: &Settings
                 level: sound_level(ipa)?,
                 said: sound.said,
                 weak: sound.weak,
-                words: most_often(&sound.words).into_iter().take(8).map(|(word, _)| word.to_owned()).collect(),
+                words: {
+                    let mut words: Vec<HabitWord> = most_often(&sound.words).into_iter().take(8).map(|(word, _)| habit_word(word)).collect();
+                    words.sort_by(|a, b| right_share(a.weak, a.said).total_cmp(&right_share(b.weak, b.said)).then(b.weak.cmp(&a.weak)));
+                    words
+                },
                 heard: most_often(&sound.heard).into_iter().take(3).map(|(heard, count)| (heard.to_owned(), count)).collect(),
             })
         })
@@ -816,7 +834,10 @@ mod tests {
         assert_eq!(report.sounds.len(), 1);
         let th = &report.sounds[0];
         assert_eq!((th.ipa.as_str(), th.level, th.said, th.weak), ("θ", 1, 12, 9));
-        assert_eq!(th.words[0], "think", "the word it was weak in most often comes first");
+        let shares: Vec<f64> = th.words.iter().map(|word| right_share(word.weak, word.said)).collect();
+        assert!(shares.is_sorted(), "the word that came out right least often comes first: {shares:?}");
+        let think = th.words.iter().find(|word| word.word == "think").unwrap();
+        assert_eq!((think.said, think.weak), (5, 3), "with how the word came out, whatever its sound did");
 
         // "both" was weak once, which alone is level 4; its weak sound is the habit.
         let both = word(&report, "both");

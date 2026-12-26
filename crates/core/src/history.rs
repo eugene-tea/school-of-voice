@@ -171,22 +171,23 @@ pub enum WordOrder {
     /// By the word, as a dictionary has them.
     #[default]
     Alphabet,
-    /// By how often the word came out right in speech, the least often first.
+    /// By how often the word came out right in speech, the least often first. Settings of
+    /// 0.3.0 can name the reverse of it: a word this app does not know would have all of
+    /// them read as none.
+    #[serde(alias = "highest")]
     Lowest,
-    /// The same, the most often first.
-    Highest,
 }
 
 impl WordOrder {
-    pub const ALL: [WordOrder; 3] = [WordOrder::Alphabet, WordOrder::Lowest, WordOrder::Highest];
+    pub const ALL: [WordOrder; 2] = [WordOrder::Alphabet, WordOrder::Lowest];
 }
 
 /// A bookmarked word and how it comes out in speech.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Marked {
     pub word: String,
-    /// Over every day kept: the times said and counted, and the times weak. Both 0 for a
-    /// word the history has nothing of.
+    /// Over the days asked for: the times said and counted, and the times weak. Both 0 for
+    /// a word not said in them.
     pub said: u32,
     pub weak: u32,
 }
@@ -197,23 +198,25 @@ impl Marked {
     }
 }
 
-/// The bookmarked words in `order`. A word not said in what is kept has nothing to be
-/// placed by: it comes after the others, by the word.
-pub fn marked(standing: &Standing, order: WordOrder) -> Vec<Marked> {
+/// The bookmarked words in `order`, each as it came out on the days from `first` to `last`:
+/// the week the list of words to work on is of, so that a word has one number wherever it is
+/// shown. A word not said in them has nothing to be placed by: it comes after the others,
+/// by the word.
+pub fn marked(standing: &Standing, order: WordOrder, first: &str, last: &str) -> Vec<Marked> {
     let mut words: Vec<Marked> = standing
         .bookmarks
         .iter()
         .map(|word| {
-            let known = standing.word(word);
-            Marked { word: word.clone(), said: known.map_or(0, |known| known.said), weak: known.map_or(0, |known| known.weak) }
+            let days = standing.word(word).map_or(&[][..], |known| &known.days);
+            let (said, weak) = days.iter().filter(|day| day.date.as_str() >= first && day.date.as_str() <= last).fold((0, 0), |(said, weak), day| (said + day.said, weak + day.weak));
+            Marked { word: word.clone(), said, weak }
         })
         .collect();
     let by_word = |a: &Marked, b: &Marked| a.word.to_lowercase().cmp(&b.word.to_lowercase());
     match order {
         WordOrder::Alphabet => words.sort_by(by_word),
-        WordOrder::Lowest | WordOrder::Highest => words.sort_by(|a, b| match (a.right(), b.right()) {
-            (Some(x), Some(y)) if order == WordOrder::Lowest => x.total_cmp(&y).then_with(|| by_word(a, b)),
-            (Some(x), Some(y)) => y.total_cmp(&x).then_with(|| by_word(a, b)),
+        WordOrder::Lowest => words.sort_by(|a, b| match (a.right(), b.right()) {
+            (Some(x), Some(y)) => x.total_cmp(&y).then_with(|| by_word(a, b)),
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (None, None) => by_word(a, b),
@@ -1217,14 +1220,16 @@ mod tests {
         ];
         let mut standing = standing(ENGINE, &rows, &[], "2026-12-09");
         standing.bookmarks = vec!["width".into(), "thorough".into(), "morning".into(), "Author".into()];
-        let words = |order| marked(&standing, order).into_iter().map(|word| word.word).collect::<Vec<_>>();
+        let (first, last) = ("2026-12-03", "2026-12-09");
+        let words = |order| marked(&standing, order, first, last).into_iter().map(|word| word.word).collect::<Vec<_>>();
 
         assert_eq!(words(WordOrder::Alphabet), ["Author", "morning", "thorough", "width"], "whatever the case");
         assert_eq!(words(WordOrder::Lowest), ["Author", "thorough", "morning", "width"], "the unsaid last, by the word");
-        assert_eq!(words(WordOrder::Highest), ["thorough", "Author", "morning", "width"]);
-        let thorough = &marked(&standing, WordOrder::Highest)[0];
+        let thorough = &marked(&standing, WordOrder::Lowest, first, last)[1];
         assert_eq!((thorough.said, thorough.weak, thorough.right()), (8, 2, Some(0.75)), "every time alike, not every day");
-        assert_eq!(marked(&standing, WordOrder::Alphabet)[3].right(), None);
+        assert_eq!(marked(&standing, WordOrder::Alphabet, first, last)[3].right(), None);
+        // Of the days asked for alone.
+        assert_eq!(marked(&standing, WordOrder::Lowest, last, last)[1].said, 4);
     }
 
     #[test]

@@ -79,9 +79,10 @@ Looking closer:
   school-of-voice glyph DIR          draw the menu bar glyph's four forms into DIR, large
   school-of-voice icon DIR           draw the app icon into DIR, in the sizes of an icon set
   school-of-voice icon-document DIR  write the app icon into DIR as an Icon Composer document
-  school-of-voice window FILE [ROW [QUERY]] [--dark|--light] [--height N] [--on-screen|--show SECONDS]
+  school-of-voice window FILE [ROW [QUERY]] [--press NAME]... [--dark|--light] [--height N] [--on-screen|--show SECONDS]
                                      draw the report window into FILE (PNG), on ROW of its list,
-                                     with QUERY searched for; N points tall, for a long page;
+                                     with QUERY searched for, after the buttons called NAME are
+                                     pressed; N points tall, for a long page;
                                      --on-screen shows it for a moment and photographs it, as
                                      the screen draws it; --show keeps it on the screen and
                                      writes its number into FILE, for scripts/picture.sh,
@@ -97,7 +98,7 @@ Looking closer:
   school-of-voice alert-keys update|download|newest|unreachable|failed|refused|role|clear
                                      the button Return and Escape each answer in that alert;
                                      fails when a key answers another than it should
-  school-of-voice voiceover report [ROW [QUERY]] | settings [PANE] | about
+  school-of-voice voiceover report [ROW [QUERY]] [--press NAME]... | settings [PANE] | about
                                      what a window hands to VoiceOver: each thing it stops on,
                                      with its kind, its name and what it holds; a control
                                      without a name is marked, and fails the command
@@ -691,7 +692,7 @@ fn report(args: &[String]) -> Outcome {
                 name(&sound.ipa),
                 sound.weak,
                 sound.said,
-                sound.words.join(", ")
+                sound.words.iter().map(|word| word.word.as_str()).collect::<Vec<_>>().join(", ")
             );
         }
     }
@@ -978,14 +979,26 @@ fn practice(args: &[String]) -> Outcome {
 
 /// The report window built but not shown, on the row and with the search the arguments name.
 fn report_window(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWindow>, String> {
-    let (row, query) = match args {
+    let mut args = args.to_vec();
+    let mut presses = Vec::new();
+    while let Some(found) = args.iter().position(|arg| arg == "--press") {
+        args.remove(found);
+        presses.push(if found < args.len() { args.remove(found) } else { return Err("--press takes the name of a button".into()) });
+    }
+    let (row, query) = match args.as_slice() {
         [] => (None, None),
         [row] => (Some(row), None),
         [row, query] => (Some(row), Some(query.as_str())),
         _ => return Err("the report window takes a row of its list and, after it, what to search for".into()),
     };
     let row = row.map(|row| row.parse().map_err(|_| format!("not a row: {row}"))).transpose()?;
-    crate::report_window::prepared(mtm, row, query).ok_or_else(|| "the window could not be built".into())
+    let window = crate::report_window::prepared(mtm, row, query).ok_or("the window could not be built")?;
+    for name in presses {
+        crate::report_window::press(&window, &name)?;
+        // What a press leads to is done once the click is over.
+        objc2_foundation::NSRunLoop::currentRunLoop().runUntilDate(&objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(0.3));
+    }
+    Ok(window)
 }
 
 /// The Settings window built but not shown, on the pane the arguments name.
@@ -1108,7 +1121,7 @@ fn show(mtm: MainThreadMarker, window: &NSWindow, file: &str, seconds: f64) -> O
 }
 
 fn window(args: &[String]) -> Outcome {
-    draw(args, "window FILE [ROW [QUERY]] [--dark|--light] [--height N] [--on-screen|--show SECONDS]", report_window)
+    draw(args, "window FILE [ROW [QUERY]] [--press NAME]... [--dark|--light] [--height N] [--on-screen|--show SECONDS]", report_window)
 }
 
 fn settings_window(args: &[String]) -> Outcome {
@@ -1172,7 +1185,7 @@ fn about(args: &[String]) -> Outcome {
 }
 
 fn voiceover(args: &[String]) -> Outcome {
-    const USAGE: &str = "usage: school-of-voice voiceover report [ROW [QUERY]] | settings [PANE] | about";
+    const USAGE: &str = "usage: school-of-voice voiceover report [ROW [QUERY]] [--press NAME]... | settings [PANE] | about";
     let Some((which, rest)) = args.split_first() else { return Err(USAGE.into()) };
     let mtm = main_thread()?;
     let window = match which.as_str() {

@@ -79,9 +79,11 @@ pub struct Settings {
     /// The order the bookmarked words are listed in.
     #[serde(deserialize_with = "known")]
     pub bookmarks_order: crate::history::WordOrder,
-    /// The order the Summary lists a stretch's words in.
+    /// The way chosen to practise, and the reading chosen, by its title: a choice, which
+    /// says nothing of what was said. A text of a person's own is not kept.
     #[serde(deserialize_with = "known")]
-    pub words_rank: crate::trend::WordRank,
+    pub practice_way: crate::readings::Way,
+    pub practice_reading: Option<String>,
     /// The day the report was last opened, as a local date: the Summary opens on the
     /// stretch that has come since ([`crate::trend::span_since`]).
     pub last_look: Option<String>,
@@ -113,7 +115,8 @@ impl Default for Settings {
             speech_span: crate::trend::Span::default(),
             last_look: None,
             bookmarks_order: crate::history::WordOrder::default(),
-            words_rank: crate::trend::WordRank::default(),
+            practice_way: crate::readings::Way::default(),
+            practice_reading: None,
         }
     }
 }
@@ -253,6 +256,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_of_an_earlier_version_are_read_whole_whatever_choice_is_gone_since() {
+        // As 0.3.0 wrote them: an order of the bookmarks and two settings that are no more.
+        let kept = r#"{"bookmarks_order":"highest","words_rank":"changed","pause_in_menu":false,"text_size":3,"record_meetings":false}"#;
+        let settings: Settings = serde_json::from_str(kept).unwrap();
+        assert_eq!((settings.bookmarks_order, settings.text_size, settings.record_meetings), (crate::history::WordOrder::Lowest, 3, false));
+        assert_eq!((settings.practice_way, settings.practice_reading), (crate::readings::Way::Free, None));
+    }
+
+    #[test]
     fn retention_is_a_week_unless_chosen_and_never_longer_than_three() {
         assert_eq!(Settings::default().retention_days, 7);
         let settings = Settings { retention_days: 30, ..Settings::default() }.sanitized();
@@ -367,11 +379,11 @@ mod tests {
 
     #[test]
     fn a_choice_a_newer_build_wrote_reads_as_the_default_and_the_rest_still_loads() {
-        let stored = r#"{"speech_span":"decade","bookmarks_order":"newest","words_rank":"loudest","scorer":7,"record_meetings":true}"#;
+        let stored = r#"{"speech_span":"decade","bookmarks_order":"newest","practice_way":"singing","scorer":7,"record_meetings":true}"#;
         let settings: Settings = serde_json::from_str(stored).unwrap();
         assert_eq!(settings.speech_span, crate::trend::Span::default());
         assert_eq!(settings.bookmarks_order, crate::history::WordOrder::default());
-        assert_eq!(settings.words_rank, crate::trend::WordRank::default());
+        assert_eq!(settings.practice_way, crate::readings::Way::default());
         assert_eq!(settings.scorer, ScorerKind::default());
         assert!(settings.record_meetings);
 

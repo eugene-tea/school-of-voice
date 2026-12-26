@@ -265,10 +265,6 @@ the first four real clips. None of it has been heard by a person yet.
       from and which had the microphone unrecorded, with the choice there (asking whether
       the person dictates in it or talks with others, which decides headphones only); and
       the setup before the first report naming an unrecorded app.
-- [ ] **One way to show a word.** The Summary's row (the word, the arrow from the stretch
-      before, how often right, the practice mark) on the Summary's Day and the Bookmarks too,
-      and a day as the Summary's layout for one day: its rating, the chart by the
-      hour, the words against the week before.
 - [ ] **The languages other than English, with people who learn them.** Spanish, French,
       German, Italian, Portuguese and Russian were checked with the Mac's voices alone:
       clips are transcribed and scored, a native voice's sentences pass, and each has its

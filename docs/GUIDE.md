@@ -40,25 +40,26 @@ The sidebar starts with three rows that stay in sight while the list under them 
 **Summary** (where you stand, by the day, the week, the month or the year),
 **Bookmarks** and **Practice**. Under them are the **words to work on**, twenty at most, and the **sounds**
 that are habits. Both are of the seven days up to the newest day scored, whatever stretch
-the Summary is on, and each heading says which days those are under the pointer. Beside
-each word is how often it came out right in those days, and a small microphone after it if
-you practised it in them. While clips wait to be scored, the foot of the sidebar counts
-them (**12 clips to score**) beside **Score Now**, which scores them without waiting for
+the Summary is on, and those days stand beside each heading. Beside
+each word and each sound is how often it came out right in those days, and a small microphone after a word if
+you practised it in them. While recordings wait to be scored, the foot of the sidebar counts
+them (**12 new recordings**) beside **Score Now**, which scores them without waiting for
 the night.
 
 The window opens on the Summary, on what has come since you last looked: the day if that
 was today or yesterday, the week after up to a week away, then the month, then the year.
-Its **Day** shows one day: the score by the hour, the words that came out weak on that
-day, each counted over the week up to it, the apps you spoke in, each with how long and in
-how many clips, and the apps that had the microphone and were not recorded. The week, the
-month and the year list their apps too, as far back as the recordings are kept: which app
-you spoke in is not kept longer than they are.
+Its **Day** shows one day: the score by the hour, and the words that came out weak on that
+day, each counted over the week up to it. Under the words, whatever the stretch, is where
+you spoke: the apps, each with how long, and under them the ones that had the microphone
+and were not recorded, each with **Record…** and **Never**. The apps go as far back as the
+recordings are kept: which app you spoke in is not kept longer than they are.
 
 The toolbar has **back and forward** along the pages you visited and **search**: type a
 word or a phrase to find it among the words scored and in what was written down of your
 speech, as far back as recordings are kept. A word that is found has a page like any
 other, with every time you said it. A sentence that is found is listed from the words
-around what you typed, and its page plays it, with the ones around it.
+around what you typed, with where and when you said it under it, and its page plays it,
+with the ones around it.
 
 A day of dictation is thousands of words, and any scoring engine marks some of a fluent
 speaker's words down by chance, so a word said often collects weak marks by being said. The
@@ -66,40 +67,44 @@ list is short and chosen by evidence: the words that came out weak more often th
 words usually do, over the last seven days. Of those, the one that came out right least
 often is first. A word weak a single time is as likely the engine's doubt as yours.
 
-A word's page has what there is to hear beside the word itself, as two small buttons: the
-loudspeaker is the Mac's voice and the speaking figure is yours (the word cut out of your own
-clip), to hear one against the other. The same two stand wherever there is something to
-hear, and a microphone wherever there is something to say. The
-sound to work on is marked in the word's sounds. Then comes **In
-your speech**: a chart of the last 30 days, a bar for how often the word came out right in
-each day's speech, in percent, with the count over it ("3 of 4") wherever there is room,
-and a small microphone under the days you practised it.
+A word's page says how often the word came out right, and under that has everything that can
+be done with it, by name: **Record** takes a try of the word, **Mac's Voice** says it, and
+**Your Voice** plays it as you said it (cut out of your own recording), to hear one against
+the other. **Best Try** is there once you have made one, while it is kept.
 
-**Say it** is everything you can say of the word, one line under another: the word alone,
-then each sentence you said it in, the newest first, a line said twice in the same words
-once. Under a sentence are the app, the day and the time it was said at. A line begins with a microphone, which takes a try of
-it, and ends with what there is to hear: the speaker, where the Mac's voice says the line,
-and the speaking figure, with the best try of the word that is still kept or the sentence as
-you said it. While either sounds, the same button shows a stop and stops it. The result of
-a try opens under its own line, with a speaking figure before it that plays the try back.
+A try is rated on the spot: a number out of 100 and one word, clean, close or not yet,
+beside your last try and your best. Under that is the word in its sounds with the ones that
+came out weak marked, and how each of them is made. They need not be the sound your speech
+went wrong in. The figure before the number plays the try back.
 
-- A try at **the word alone** is graded on the spot: a rating out of 100, clean, close or
-  not yet, the sounds the try came out weak in, and how each of them is made. They need
-  not be the sound your speech went wrong in.
-- A try at **a sentence** says the sentence again and shows how the word came out in it
-  this time, against how it came out when you first said it, with the other words that
-  came out weak underlined. Of a long stretch only the sentence around the word is asked
-  for, fifteen words at the most; the rest stands beside it in grey.
+Then come **The Sound to Work On**, with how it is made and, when that sound is a habit of
+yours, a way to its page; and the **Sentences** you said the word in, the newest first, a
+line said twice in the same words once, each with the app, the day and the time. The
+microphone before a sentence takes a try of it, which says whether the word came out right
+in it this time and underlines the other words that came out weak. Of a long stretch only
+the sentence around the word is asked for, fifteen words at the most; the rest stands
+beside it in grey. After the sentence are the loudspeaker, where the Mac's voice says it,
+and the speaking figure, which plays it as you said it. The same two symbols stand wherever
+there is something to hear, and while either sounds the button is a stop.
 
-Both are practice. A sentence read back on purpose is easier than the same words in the
-middle of a conversation, so neither counts in your speech: a day you practised on gets
-its microphone in the chart, and that is all. How the sound to work on is made is at the foot of the page.
+Tries are practice. A word said on purpose is easier than the same word in the middle of a
+conversation, so none counts in your speech: a day you practised on gets a small microphone
+in the chart, and that is all.
 
-**Practice** is a page to speak into, in one of three ways. Under its title is what all
-three have: the microphone, and beside it what to do or what is going on, over a line
-that says practice is not counted in your speech. The bar under that chooses
-between the ways, **Speak Freely**, **Readings** and **Your Text**, and what belongs to
-one of them (the list of readings, the box for a text of your own) is under the bar.
+The chart, **Last 30 Days**, is last on the page. A bar is as tall as the times you said
+the word that day: green for the times it came out right, and a red outline for the times
+it did not. A day under the pointer says its numbers.
+
+A sound's page has the same: how often it came out right, how it is made, and your words
+with it, the one that comes out right least often first. **Read Sentences with This Sound**
+opens a text on the Practice page that leans on it, where there is one.
+
+**Practice** is a page to speak into, in one of three ways: **Speak Freely**, **Readings**
+and **Your Text**. Under the bar that chooses between them is the microphone, with what to
+do beside it and, once something is rated, the rating of the session at the end of the row.
+While the microphone is open a bar beside it shows how loud it hears you, and the choices
+that wait for it to close are out of sight. The page opens on the way and the reading you
+last used.
 
 With **Speak Freely**, press the microphone and read aloud from a book of your own, or
 just talk, for as long as you like; press it again to stop. What you say is written down
@@ -107,31 +112,29 @@ and scored while you go on: each stretch appears a moment after the pause that e
 the newest first, with the words that came out weak underlined. The line says how far off a word was: solid
 and red, a listener would not have taken it for the word; dotted and orange, the word came
 across, but not as a native speaker says it. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
-speaking figure, which plays it as you said it, and under each line the day and the time
-it was said. A click on an underlined word opens that word's page, with every time it is
+speaking figure, which plays it as you said it. The lines are in parts by when you said
+them, each with its own rating. A click on an underlined word opens that word's page, with every time it is
 still kept, the sound that went wrong and a microphone to try it again; Back, or a click
 on Practice in the sidebar, returns to the page.
 
-With **Readings** or **Your Text**, a text is set on the page under **Read Aloud**, whole,
-and stays where it is while you read. The sentence to read and the one after it are in a
-darker grey than the rest. Press the microphone and read: from that moment a bar in the
+With **Readings** or **Your Text**, a text is set on the page, whole, and stays where it is
+while you read. Press the microphone and read: from that moment a bar in the
 margin marks the sentence to read, before you have said a word of it, and it moves on
-with you. Each word turns to full ink
+with you, and what is still to come turns grey. Each word turns to full ink
 about half a second after you have said it well, so you see how you are doing while you
 still speak, and you can read straight on from one sentence to the next: the page is
 on the next sentence as soon as the last word of one is said, or a short pause follows
 it. A word that stays grey has no verdict yet: when its sentence is over, the words that
-did not come out well are underlined as they are under **What you said**, and the sentence has its own rating after it,
+did not come out well are underlined, and the sentence has its own rating after it,
 with a dot of the colour that number has on a chart. The rating beside the microphone
-changes as each sentence is rated; **How it went** and the
-lines under **What you said** are brought up to date when you stop. If you say something else, or the recording cannot be judged
+changes as each sentence is rated. If you say something else, or the recording cannot be judged
 (too much noise, too quiet), nothing is kept, the line beside the microphone says so,
-and the sentence waits to be read again; if that happens twice it is passed over. The
-microphone closes by itself after the last sentence, and pressing it again reads the
-text from the start. Each sentence read is a line under **What you said** like any
-other, to hear again and to open its weak words from.
+and the sentence waits to be read again; if that happens twice it is skipped, and says so. The
+microphone closes by itself after the last sentence. Then each sentence can be heard and
+its weak words opened where it stands, how many words came out weak is beside the
+microphone, and pressing it again reads the text from the start.
 
-**Readings** are the texts that come with the app, in a list under the bar, in four
+**Readings** are the texts that come with the app, in a list over the text, in four
 kinds. **Short Sentences**, eight to a reading, each reading leaning on sounds that
 learners of the language find hard (in English: th, w and v, r and l, long and short
 vowels, s and sh, the ends of words, word stress, numbers, words that run together, and
@@ -145,13 +148,13 @@ classics were written for the app; the classics are old enough to be nobody's, a
 passages that are somebody's own text are not among them.
 
 **Your Text** is for a text of your own. Type it into the box, or paste it there as you
-paste anywhere (⌘V); **Paste Text** under the box puts whatever text is on the clipboard
-in place of what is written. The text is set under **Read Aloud** as you write, cut into
-its sentences, and a long one is read from its beginning, which the line over it says.
-**Copy Prompt** puts a request on the clipboard that names the language, the words your
+paste anywhere (⌘V), and press the microphone: the text takes the place of the box, cut into
+its sentences, and **Edit Text** brings the box back. A long text is read from its beginning,
+which the page says.
+**Copy a Request for an AI Assistant** puts a request on the clipboard that names the language, the words your
 week came out weak on and the sounds you are working on, and asks for a text to read:
 paste it into any assistant, copy what it writes, and paste that into the box. The app
-sends nothing; you carry both. A text chosen or written lasts as long as the window is
+sends nothing; you carry both. A text of your own lasts as long as the window is
 open.
 
 Reading a text is the first engine's part: with OpenPronounce chosen there is no bar,
@@ -165,16 +168,15 @@ sounds of words: the melody and the rhythm of an accent are not in them. The rat
 engine's own and forgives an accent that is easy to follow, so the underlined words say
 more than the number does.
 
-The page has two numbers, and they are the same in all three ways to practise. Beside the
-microphone is the rating of **this session**, out of 100: what you said since you last
+Beside the microphone is the rating of the **session**, out of 100: what you said since you last
 pressed the microphone, set large so that you can read it at a glance from a book. When
-you press the microphone again it starts over, with a dash until something is rated.
-Under **How it went** is the average of the whole day's practice, with how many of its
-words came out weak, over a chart with a bar for each minute, on the scale of the chart of
-speech: a reading stands there beside the ones before it. The chart holds the last hour of
+you press the microphone again it starts over.
+Under **Today**, once the day's practice has taken more than a minute, is the average of the
+whole day over a chart with a bar for each minute: a reading stands there beside the ones
+before it. The chart holds the last hour of
 practice at the most; a minute in which nothing was said has no bar, and each bar has its
-time under it. The
-note under the chart gives the rating of your speech this week to hold it against. Most people
+time under it. The number under the pointer says how many words came out weak and what your
+speech this week is rated, to hold it against. Most people
 read aloud more carefully than they talk in the middle of work, so expect the reading to
 rate higher: the gap is what attention does. The words on the page are the ones the
 transcriber heard, so a word said badly enough to be heard as another shows as that other
@@ -182,14 +184,14 @@ word.
 
 The lines are a log of your practice: they stay as long as your recordings do, twenty
 listed at first and more with **Show More**. What you say there is kept with your
-recordings, and a search finds it, as said in School of Voice. It counts for nothing in
+recordings, and a search finds it. It counts for nothing in
 your speech: not in the Summary, the words to work on, the charts or the history. The
 microphone closes when you leave the page.
 
-The bookmark beside a word's name puts the word on the **Bookmarks** page: a glossary of
-the words you are keeping an eye on, under their first letters as a dictionary has them,
-each with how often it came out right in your speech. The same words can be listed by that
-number, lowest or highest first. A click on a word opens its page. A bookmarked word is followed in
+The bookmark beside a word's name puts the word on the **Bookmarks** page: a list of
+the words you are keeping an eye on, from A to Z or the weakest first, each with how often it
+came out right this week, the number the sidebar has for it too. From twenty-five words on
+they are under their first letters. A click on a word opens its page. A bookmarked word is followed in
 your history from then on, whether or not it gives trouble.
 
 ## Progress
@@ -207,9 +209,9 @@ included. No recording and no sentence is part of it.
   said, as one number out of 100 on the scale of a practice try. It can be looked at by
   the **day**, the **week**, the **month** or the **year**, and opens on the one that holds
   what has come since you last looked. A week, a month and a year have a bar for each day
-  or month, coloured from
-  red through yellow to green where a fluent voice is (about 90), with the average of the
-  stretch above it. Each is counted back from the newest day that has a score, and is not
+  or month, red, orange or
+  green by how near it is to a fluent voice (about 90, the line across the chart), with the average of the
+  stretch above it and how that stands against the stretch before. Each is counted back from the newest day that has a score, and is not
   cut by the calendar: the last seven days, the last month, the last twelve months, so
   that a week is a whole week on a Monday too. The arrows go a whole stretch back and
   forward, and **Latest** goes to the newest day that has a score, from wherever you are
@@ -218,16 +220,13 @@ included. No recording and no sentence is part of it.
   to a day of the month, a day of the week. The day's number is kept until you clear the history, so the
   chart goes back as far as you have used the app; the hours of a day go with its
   recordings.
-- **Your words**, for the same stretch as the chart: every word of your history that you
-  said in it, 20 at a time. The ones put first are those that came out weak more often
-  than your words usually do, and what is shown is set out by how often each came out
-  right, the lowest first. Each has an arrow from how often it came out right in the
-  stretch before (out of 100) to how often in this one, so a word getting better points
-  right and one getting worse points left. A word said fewer than three times on either
-  side has a ring where it stands and no arrow. A small microphone after a word says you
-  practised it in the stretch: where you put your attention, next to what it did. The list
-  can also be ordered by how far the words moved. A click on a word's row opens the word's
-  page. Practice has no number here: a word said well for the microphone is not yet a word
+- **What Changed**, for the same stretch as the chart: the words that moved furthest since
+  the stretch before, each with where it stood, where it stands and an arrow for the way it
+  went. **Show More** goes on to every other word of your history that you
+  said in the stretch, the one that came out right least often first. A word said fewer than
+  three times on either side has nothing to compare and has its number alone. A click on a
+  word's row opens the word's page. On **Day** the words are the ones that came out weak on
+  that day. Practice has no number here: a word said well for the microphone is not yet a word
   said well.
 
 Two things are kept and never mixed. Speech is what the nightly run found: the same words,
@@ -404,10 +403,10 @@ What a control does beyond its name is said under the pointer, and to VoiceOver.
 
 The report window works from the keyboard: ⌘F searches, ⌘[ and ⌘] go back and forward, ⌥⌘[
 and ⌥⌘] take the Summary to the earlier and the later stretch and ⌥⌘L to the latest, ⌘E is
-Hear It, ⌘R is Practice, ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- make the
+Hear It, ⌘R is Record and then Stop (a try on a word's page, the microphone on the Practice
+page), ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- make the
 page's text bigger and smaller. macOS gives an app no text size of the system's to follow,
-so the app keeps its own. With the app in the Dock the same commands are in its menus. The Practice page's
-microphone is a button like them. The other
+so the app keeps its own. With the app in the Dock the same commands are in its menus. The other
 buttons (your own recording of the word, the tries, a line's loudspeaker and speaking figure) are standard ones, reached
 with Full Keyboard Access or VoiceOver.
 
@@ -417,10 +416,12 @@ what works and what does not yet.
 
 ## First launch
 
-macOS asks once for the **microphone**. Without it there is nothing to record. The app asks
-at its first launch, so the question does not come up in the middle of your dictation.
-The window opens with what is left to set up (the microphone, the engines) each time the
-app starts, until both are in place. After that a start shows the menu bar item only.
+The window opens with what is to be set up, a line for each: the language, the
+**microphone**, the scoring engines, your side of meetings and opening at login. macOS asks for
+the microphone when you press **Allow…**, and not before you have read what it is for.
+Without it there is nothing to record. The page is there each time the
+app starts, until the microphone and the engines are in place; from then on **Try Practice
+Now** at its foot is a way to a first rating before the first night. After that a start shows the menu bar item only.
 macOS may ask once more, for iCloud Drive, when you turn the copy of the history on.
 
 ## Licences

@@ -4,6 +4,44 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+- **The pages explain themselves.** Every page of the window was gone over for text that told
+  how to read it, and what the text explained was changed until it needed none. The legends
+  under the charts and the notes under the controls are gone; what a number is made of is
+  under the pointer, and read by VoiceOver.
+- **A word's page is in the order you use it.** Under the word is how often it came out right,
+  then **Record**, **Mac's Voice**, **Your Voice** and **Best Try** by name, then the sound to
+  work on, the sentences, and the chart last. A sound that is a habit leads to its page.
+- **The result of a try is read at a glance**: a number and a word (**82 Close**) with your last
+  try and your best beside it, or for a sentence a tick or a cross and two or three words.
+- **A word's chart shows how often you said it.** Its bars are as tall as the times you said the
+  word that day, green for the times it came out right and outlined in red for the others. A
+  day it went wrong its one time used to have no bar at all.
+- **The Summary leads with what changed.** The rating says how it stands against the stretch
+  before, and under the chart are the words that moved, with where each was and is (**50% →
+  20%**). The arrows through time and **Latest** are one control. Your own week is the
+  same seven days in the Summary, the sidebar, the bookmarks and Practice: a word has one
+  number wherever it is shown.
+- **Practice is calmer.** The microphone is large, and red with its stop while it is open; a level
+  beside it shows that it hears you. Nothing moves when it opens or closes. A text is in full ink
+  until you read it, each sentence is rated where it stands and can be heard and opened there
+  afterwards, one you skipped says so, and "3 of 8" says where you are. The log is in sittings, each with
+  its rating. The page opens on the way and the reading you last used.
+- **Your Text cannot be recorded before it is written.** With an empty box the microphone took
+  what you said as free speech. The box says what it is for, the text takes its place when you
+  record, and **Edit Text** brings it back.
+- **A sound's page leads to a text for it**: **Read Sentences with This Sound**. The sounds in the
+  sidebar have their percentage as the words have.
+- **The first start is one page.** The language, the microphone, the engines, your side of meetings
+  and opening at login each have their control at the line's end, and macOS asks for the
+  microphone when you press **Allow…**, not before the page has said what it is for. When all is in
+  place, **Try Practice Now** gives you a first rating before the first night. Practice with an
+  engine or the microphone missing says so and has the button for it.
+- **Easier to read.** What is still to be read, the yellow of a middling bar and other faint
+  greys had too little contrast; bars are red, orange or green, and up to twelve have their value
+  under them. Text made bigger with ⌘+ now makes the charts and ratings bigger too.
+- Search keeps Summary, Bookmarks and Practice in sight, and a sentence it finds says where and
+  when you said it. Sentences you practised are said in **Practice**, not in School of Voice.
+- ⌘R is **Record**, on the Practice page too.
 - **Settings says less and shows more.** The paragraphs under the switches are gone: a row
   has a grey line only where it says how things stand, or what a choice does that its name
   does not. What else there is to know is under the pointer, and read by VoiceOver.

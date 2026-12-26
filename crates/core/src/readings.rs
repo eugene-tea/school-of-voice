@@ -19,6 +19,23 @@ use serde::Serialize;
 
 use crate::Language;
 
+/// How a person practises: one of three ways.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Way {
+    /// Whatever is said is written down: a book of one's own, or just talking.
+    #[default]
+    Free,
+    /// One of the readings that come with the app.
+    Readings,
+    /// A text the person writes or pastes.
+    Own,
+}
+
+impl Way {
+    pub const ALL: [Way; 3] = [Way::Free, Way::Readings, Way::Own];
+}
+
 /// How hard a reading is to say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Kind {
@@ -68,6 +85,31 @@ const fn everyday(title: &'static str, text: &'static str) -> Reading {
 
 const fn dense(title: &'static str, text: &'static str) -> Reading {
     Reading { kind: Kind::Dense, title, text }
+}
+
+/// The reading of English that leans on each sound, by its title. The other languages'
+/// readings lean on several sounds each and are not looked up by one.
+const LEANS_ON: &[(&str, &[&str])] = &[
+    ("The two th sounds", &["θ", "ð"]),
+    ("w and v", &["w", "v"]),
+    ("r and l", &["ɹ", "r", "l", "ɫ"]),
+    ("Long and short vowels", &["i", "iː", "ɪ", "u", "uː", "ʊ"]),
+    ("s, z and sh", &["s", "z", "ʃ"]),
+    ("ch, j and y", &["tʃ", "dʒ", "j"]),
+    ("h, and letters that are silent", &["h"]),
+    ("p, t and k", &["p", "t", "k"]),
+    ("n, m and ng", &["n", "m", "ŋ"]),
+    ("Word stress", &[crate::report::STRESS]),
+];
+
+/// The reading to practise a sound with, by its place among the language's. None where no
+/// reading was written for it.
+pub fn for_sound(language: Language, ipa: &str) -> Option<usize> {
+    if language != Language::English {
+        return None;
+    }
+    let (title, _) = LEANS_ON.iter().find(|(_, sounds)| sounds.contains(&ipa))?;
+    of(language).iter().position(|reading| reading.title == *title)
 }
 
 /// The readings of `language`, the easiest kind first.
@@ -801,6 +843,18 @@ pub fn prompt(language: Language, words: &[String], sounds: &[String]) -> String
 mod tests {
     use super::*;
     use crate::reading::sentences;
+
+    #[test]
+    fn a_sound_leads_to_the_reading_written_for_it() {
+        for (title, sounds) in LEANS_ON {
+            for sound in *sounds {
+                let reading = for_sound(Language::English, sound).map(|at| of(Language::English)[at].title);
+                assert_eq!(reading, Some(*title), "{sound}");
+            }
+        }
+        assert_eq!(for_sound(Language::English, "ʒ"), None, "no reading leans on it");
+        assert_eq!(for_sound(Language::German, "s"), None);
+    }
 
     #[test]
     fn every_language_has_a_reading_of_each_kind_the_easiest_first() {

@@ -7,7 +7,7 @@
 //! A line is practice as a word alone is: it says how the word came out this once, said on
 //! purpose, and counts for nothing in the speech the nights score.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -494,6 +494,19 @@ fn remember(word: &str, score: f64, pcm: &[f32], by: &Judge, paths: &DataPaths) 
     })
 }
 
+/// How loud the last of what the open microphone heard was, for the page to show that it
+/// hears: a level as [`Listening`] measures it, kept as its bits. One microphone of the
+/// app's is open at a time.
+static HEARD: AtomicU32 = AtomicU32::new(0);
+
+/// That level, 0 to 1, as an ear takes it: from a whisper to a voice raised at the
+/// microphone. Nothing is measured while no microphone of the app's is open.
+pub fn heard_now() -> f64 {
+    let level = f64::from(f32::from_bits(HEARD.load(Ordering::Relaxed)));
+    let decibels = 20.0 * level.max(1e-6).log10();
+    ((decibels + 55.0) / 45.0).clamp(0.0, 1.0)
+}
+
 /// Hears when what is said is over: speech, then a while without it.
 pub struct Listening {
     frame: usize,
@@ -511,6 +524,7 @@ const ENOUGH_SPEECH_MS: u32 = 160;
 impl Listening {
     /// `silence_ms`: how long without speech, after speech, is the end.
     pub fn new(sample_rate: u32, silence_ms: u32) -> Self {
+        HEARD.store(0, Ordering::Relaxed);
         Self {
             frame: (sample_rate * FRAME_MS / 1000).max(1) as usize,
             pending: Vec::new(),
@@ -527,6 +541,7 @@ impl Listening {
         for frame in self.pending[..whole].chunks_exact(self.frame) {
             let level = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
             self.floor = self.floor.min(level);
+            HEARD.store(level.to_bits(), Ordering::Relaxed);
             // Speech is well above the room, and above what any microphone hums at.
             if level > (self.floor * 4.0).max(0.004) {
                 self.heard_ms += FRAME_MS;
