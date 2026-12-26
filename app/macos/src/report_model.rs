@@ -937,10 +937,11 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
     let sentence_of = |line: &sov_core::session::Line| Sentence {
         text: line.text.clone(),
         mark: None,
-        others: line.weak.iter().map(|weak| WeakPlace::of(&line.text, weak)).collect(),
+        weak_places: line.weak.iter().map(|weak| WeakPlace::of(&line.text, weak)).collect(),
         open: line.weak.iter().map(|weak| weak.word.clone()).collect(),
         // The sitting it is under says when.
         source: String::new(),
+        app: None,
         clip_id: line.clip_id,
         start_ms: line.start_ms,
         end_ms: line.end_ms,
@@ -1032,7 +1033,7 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
 /// The word that the place `at` of a sentence's text opens (in UTF-16 units, as AppKit
 /// counts a text): one of its weak words that has a page to go to.
 pub fn word_opened(sentence: &Sentence, at: usize) -> Option<&str> {
-    let nth = sentence.others.iter().position(|weak| (weak.at..weak.at + weak.long).contains(&at))?;
+    let nth = sentence.weak_places.iter().position(|weak| (weak.at..weak.at + weak.long).contains(&at))?;
     sentence.open.get(nth).map(String::as_str)
 }
 
@@ -1708,14 +1709,16 @@ pub struct Sentence {
     pub text: String,
     /// Where the page's word is in `text`, in UTF-16 units: a place and a length.
     pub mark: Option<(usize, usize)>,
-    /// The other words of it that came out weak, as places in `text`: underlined, as in
-    /// a try of a line.
-    pub others: Vec<WeakPlace>,
-    /// The word each of `others` opens the page of, as it is scored, in their order; empty
+    /// The words of it that came out weak, as places in `text`: underlined, as in a try of
+    /// a line. On a word's page the page's word alone is looked at.
+    pub weak_places: Vec<WeakPlace>,
+    /// The word each of `weak_places` opens the page of, as it is scored, in their order; empty
     /// where they open nothing.
     pub open: Vec<String>,
     /// "Claude · 20:48".
     pub source: String,
+    /// The app the words were for, by its identifier, when that is known.
+    pub app: Option<String>,
     pub clip_id: i64,
     /// The sentence in its clip, to play.
     pub start_ms: i64,
@@ -1734,10 +1737,10 @@ pub struct Sentence {
 /// A sentence as VoiceOver says it, when it has weak words underlined: the sentence, then
 /// those words by name.
 pub fn sentence_spoken(sentence: &Sentence) -> Option<String> {
-    if sentence.others.is_empty() {
+    if sentence.weak_places.is_empty() {
         return None;
     }
-    Some(format!("{}{}", sentence.text, weak_spoken(&sentence.text, &sentence.others)))
+    Some(format!("{}{}", sentence.text, weak_spoken(&sentence.text, &sentence.weak_places)))
 }
 
 /// A word of a text that came out weak, as the page underlines it: where it is, in UTF-16
@@ -2065,11 +2068,12 @@ fn sentence(
     Some(Sentence {
         text: segment.text.clone(),
         mark,
-        others: Vec::new(),
+        weak_places: mark.filter(|_| occurrence.weak).map(|(at, long)| WeakPlace { at, long, how: Weakness::Word }).into_iter().collect(),
         open: Vec::new(),
         weak: occurrence.weak,
         line: mark.map(|mark| line_of(&segment.text, mark)),
         source,
+        app: occurrence.bundle_id.clone(),
         clip_id: occurrence.clip_id,
         start_ms: segment.start_ms,
         end_ms: segment.end_ms,
@@ -2332,24 +2336,14 @@ fn explains(page: &Page, name: &str) -> bool {
     page.sections.iter().any(|section| section.lead.as_ref().is_some_and(|lead| lead.name == name))
 }
 
-/// How a word came out, wherever it is judged: each has a mark of its own shape, which its
-/// colour repeats.
+/// How a try came out. Its line says it in words, and a dot before them has the colour of
+/// the rating, as a sentence that was read has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdicts {
     Right,
     /// A listener would follow, and something of it was off.
     Almost,
     Wrong,
-}
-
-impl Verdicts {
-    pub fn symbol(self) -> &'static str {
-        match self {
-            Verdicts::Right => "checkmark.circle.fill",
-            Verdicts::Almost => "circle.lefthalf.filled",
-            Verdicts::Wrong => "xmark.circle",
-        }
-    }
 }
 
 /// What a try came to, on one line: a mark, a few words, and at the line's end the rating
@@ -2705,9 +2699,10 @@ pub fn found_sentence_page(
                 .map(|(hit, segment)| Sentence {
                     text: segment.text.trim().to_owned(),
                     mark: if hit { found_at(segment.text.trim(), query) } else { None },
-                    others: Vec::new(),
+                    weak_places: Vec::new(),
                     open: Vec::new(),
                     source: String::new(),
+                    app: None,
                     clip_id: found.clip_id,
                     start_ms: segment.start_ms,
                     end_ms: segment.end_ms,
@@ -3813,9 +3808,10 @@ mod tests {
         let line = |text: &str, clip_id| Sentence {
             text: text.into(),
             mark: None,
-            others: Vec::new(),
+            weak_places: Vec::new(),
             open: Vec::new(),
             source: String::new(),
+            app: None,
             clip_id,
             start_ms: 0,
             end_ms: 0,
@@ -3895,6 +3891,7 @@ mod tests {
         assert_eq!((sentence.start_ms, sentence.end_ms), (2_000, 3_500));
         assert_eq!((sentence.word_start_ms, sentence.word_end_ms), (2_400, 2_900));
         assert_eq!(sentence.mark, Some((2, 5)), "the word is marked in its sentence");
+        assert_eq!(sentence.weak_places, [WeakPlace { at: 2, long: 5, how: Weakness::Word }], "and underlined where it came out weak");
         assert_eq!((sentence.weak, sentence.line), (true, Some((0, 11))), "a short sentence is said again whole");
 
         // A try at the word alone asks for the word; one at the sentence, for its line,
@@ -4402,7 +4399,7 @@ mod tests {
         assert_eq!(texts, ["It’s a rough crossing, they say.", "The ferry leaves at nine."]);
         assert_eq!((speak.live, speak.log.len()), (2, 0), "what was said since the microphone was opened, and nothing else");
         // The weak words are where AppKit counts them: the apostrophe is three bytes and one unit.
-        assert_eq!(page.sentences[0].others, weak_two());
+        assert_eq!(page.sentences[0].weak_places, weak_two());
         assert_eq!(sentence_spoken(&page.sentences[0]).as_deref(), Some("It’s a rough crossing, they say. Very weak: crossing. Weak: rough."));
         assert_eq!(sentence_spoken(&page.sentences[1]), None);
         // The Mac says a sentence whole, and the person's own is played from its clip.

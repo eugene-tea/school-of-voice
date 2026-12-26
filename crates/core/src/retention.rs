@@ -64,6 +64,8 @@ pub fn purge(db: &Db, paths: &DataPaths, now: UnixMillis, retention_days: u32) -
     // Which app someone worked in on a day: it goes with that day's clips.
     report.unrecorded_apps = conn.execute("DELETE FROM unrecorded_apps WHERE date <= ?1", [local_date(cutoff)])? as u64;
 
+    crate::history::forget_sounds(conn)?;
+
     let known: HashSet<String> = {
         let mut stmt = conn.prepare("SELECT path FROM clips")?;
         stmt.query_map([], |row| row.get::<_, String>(0))?
@@ -440,6 +442,36 @@ mod tests {
         // Clearing is the person's, and takes all of it.
         crate::history::clear(&mut fx.db, "2026-01-01").unwrap();
         assert_eq!((fx.count("word_days"), fx.count("day_totals"), fx.count("progress_stats")), (0, 0, 0));
+    }
+
+    #[test]
+    fn the_sounds_of_a_word_stay_no_longer_than_the_word_does() {
+        struct Dictionary;
+        impl crate::engine::Speller for Dictionary {
+            fn sounds(&mut self, words: &[String], _: Language) -> Result<Vec<Vec<String>>> {
+                Ok(words.iter().map(|word| word.chars().map(String::from).collect()).collect())
+            }
+        }
+        let mut fx = fixture();
+        let old = local_date(NOW - 300 * DAY_MS);
+        crate::history::record_try(&fx.db, &old, FIRST, "thorough", 0.7).unwrap();
+        for word in ["method", "rather"] {
+            crate::history::set_bookmark(&fx.db, FIRST.language, word, true, NOW).unwrap();
+        }
+        for (language, words) in crate::history::unspelled(&fx.db).unwrap() {
+            crate::history::spell(&mut fx.db, language, &words, &mut Dictionary).unwrap();
+        }
+        let kept = |fx: &Fixture| ["thorough", "method", "rather"].map(|word| crate::history::sounds_of(&fx.db, FIRST.language, word).unwrap().is_some());
+
+        purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+        assert_eq!(kept(&fx), [true, true, true], "of the history and the bookmarks, whatever their age");
+
+        crate::history::set_bookmark(&fx.db, FIRST.language, "rather", false, NOW).unwrap();
+        purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+        assert_eq!(kept(&fx), [true, true, false], "a bookmark that was taken off");
+
+        crate::history::clear(&mut fx.db, "2026-01-01").unwrap();
+        assert_eq!(kept(&fx), [false, true, false], "clearing takes it at once, and leaves the bookmarks");
     }
 
     #[test]

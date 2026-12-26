@@ -28,7 +28,7 @@ use crate::report_model::{
 use super::Controller;
 use super::row::{OpenRow, Plate};
 use super::parts::{
-    QUIET, Round, SCALE, accented, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, prose, quiet_button, read_line,
+    cut_at_the_end, QUIET, Round, SCALE, accented, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, prose, quiet_button, read_line,
     recording_ink, round_button, row_of, rule, said_line, sentence_line, serif, set_read, sounds_line, target, text,
 };
 
@@ -207,6 +207,18 @@ fn lay_out_page(mtm: MainThreadMarker, stack: &NSStackView, controller: &Control
     SCALE.set(1.0);
 }
 
+/// The icon of an app, to stand before its name, which says the same.
+fn app_picture(mtm: MainThreadMarker, bundle_id: Option<&str>, side: f64) -> Retained<NSImageView> {
+    let icon = match bundle_id.and_then(crate::apps::icon_of).or_else(crate::apps::no_icon) {
+        Some(image) => NSImageView::imageViewWithImage(&image, mtm),
+        None => NSImageView::new(mtm),
+    };
+    let side = side * SCALE.get();
+    activate(&[icon.widthAnchor().constraintEqualToConstant(side), icon.heightAnchor().constraintEqualToConstant(side)]);
+    hide_from_voiceover(&icon);
+    icon
+}
+
 /// The apps the speech came from, as a table: each with its icon, its name and how long the
 /// person spoke in it, the columns in line. A row is read as one. Under them the apps that
 /// had the microphone and were not recorded, each with the button that asks what the person
@@ -214,16 +226,7 @@ fn lay_out_page(mtm: MainThreadMarker, stack: &NSStackView, controller: &Control
 fn sources_part(column: &Column, sources: Option<&Sources>, unrecorded: &[Unrecorded]) {
     let (mtm, controller) = (column.mtm, column.controller);
     column.part("Where You Spoke");
-    let picture = |bundle_id: Option<&str>| {
-        let icon = match bundle_id.and_then(crate::apps::icon_of).or_else(crate::apps::no_icon) {
-            Some(image) => NSImageView::imageViewWithImage(&image, mtm),
-            None => NSImageView::new(mtm),
-        };
-        let side = 20.0 * SCALE.get();
-        activate(&[icon.widthAnchor().constraintEqualToConstant(side), icon.heightAnchor().constraintEqualToConstant(side)]);
-        hide_from_voiceover(&icon);
-        icon
-    };
+    let picture = |bundle_id: Option<&str>| app_picture(mtm, bundle_id, 20.0);
     // One line each: a cell of a table is not a paragraph to wrap.
     let cell = |words: &str, size: f64, secondary: bool| {
         let label = NSTextField::labelWithString(&ns(words), mtm);
@@ -772,9 +775,9 @@ fn word_list(column: &Column, words: &[WordRow], first: usize) {
 }
 
 /// Where a list's numbers end, so that they stand in one column near their words.
-const NUMBERS: f64 = 300.0;
+const NUMBERS: f64 = 330.0;
 /// The room of a number: "100%", or of a day "12 of 14".
-const NUMBER: f64 = 62.0;
+const NUMBER: f64 = 56.0;
 
 /// One word of a list: its name and its sounds; how often it comes out right; and the times
 /// it was said, with how that is against the stretch before. The whole row opens the word's
@@ -815,6 +818,7 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
         sounds.setSelectable(false);
         sounds.setMaximumNumberOfLines(1);
         sounds.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        cut_at_the_end(&sounds);
         sounds.setContentCompressionResistancePriority_forOrientation(200.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
         hide_from_voiceover(&sounds);
         name.push(Retained::into_super(Retained::into_super(sounds)));
@@ -865,14 +869,16 @@ fn say_part(column: &Column, shown: &Shown) {
         words.setAlignment(NSLayoutAttribute::Leading);
         words.setSpacing(3.0);
         // A person's own sentence, set as a dictionary sets its examples.
-        words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, &sentence.others, sentence.line, 16.0));
+        words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, &sentence.weak_places, sentence.line, 16.0));
         if !sentence.source.is_empty() {
-            // How the word came out in it, before where and when it was said.
             let source = text(mtm, &sentence.source, 11.0, true);
-            let came = if sentence.weak { report_model::Verdicts::Wrong } else { report_model::Verdicts::Right };
+            // How the word came out is an underline to the eye, which is not read aloud.
             source.setAccessibilityLabel(Some(&ns(&format!("{}, {}", if sentence.weak { "Weak" } else { "Right" }, sentence.source))));
-            match verdict_mark(mtm, came, 10.0) {
-                Some(mark) => words.addArrangedSubview(&row_of(mtm, &[&**mark as &NSView, &**source as &NSView], 4.0, NSLayoutAttribute::CenterY)),
+            match &sentence.app {
+                Some(app) => {
+                    let icon = app_picture(mtm, Some(app), 14.0);
+                    words.addArrangedSubview(&row_of(mtm, &[&**icon as &NSView, &**source as &NSView], 5.0, NSLayoutAttribute::CenterY));
+                }
                 None => words.addArrangedSubview(&source),
             }
         }
@@ -965,9 +971,10 @@ fn hearing(mtm: MainThreadMarker) -> Retained<NSTextField> {
     text(mtm, super::halo::LISTENING, 13.0, true)
 }
 
-/// The mark of how a word came out, in the size of the words beside it.
+/// The dot of how a try came out, before the words that say it: as a sentence that was read
+/// has before its rating.
 fn verdict_mark(mtm: MainThreadMarker, verdict: report_model::Verdicts, size: f64) -> Option<Retained<NSImageView>> {
-    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(verdict.symbol()), None)?;
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("circle.fill"), None)?;
     let mark = NSImageView::imageViewWithImage(&image, mtm);
     // SAFETY: a constant of AppKit.
     mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(size * SCALE.get(), unsafe { NSFontWeightMedium })));
@@ -989,7 +996,7 @@ fn try_plate(mtm: MainThreadMarker, controller: &Controller, outcome: &Outcome, 
     let came_to = report_model::verdicted(outcome);
     let across = objc2_app_kit::NSLayoutConstraintOrientation::Horizontal;
     let mut head: Vec<Retained<NSView>> = Vec::new();
-    if let Some(mark) = came_to.mark.and_then(|mark| verdict_mark(mtm, mark, 15.0)) {
+    if let Some(mark) = came_to.mark.and_then(|mark| verdict_mark(mtm, mark, 9.0)) {
         head.push(Retained::into_super(Retained::into_super(mark)));
     }
     // The words wrap where they are a sentence: what went wrong with a try that has no verdict.
@@ -1690,7 +1697,7 @@ fn opens_words(mtm: MainThreadMarker, controller: &Controller, line: &NSTextFiel
     line.setTag(index as NSInteger);
     // What the lines under its words say, and that they lead somewhere.
     let words = &sentence.open;
-    line.setToolTip(Some(&ns(&format!("{} Click a word to open its page.", report_model::weak_spoken(&sentence.text, &sentence.others).trim()))));
+    line.setToolTip(Some(&ns(&format!("{} Click a word to open its page.", report_model::weak_spoken(&sentence.text, &sentence.weak_places).trim()))));
     // SAFETY: the controller outlives the page's views, and the action takes its sender.
     let click = unsafe { NSClickGestureRecognizer::initWithTarget_action(NSClickGestureRecognizer::alloc(mtm), target(controller), Some(sel!(openSpoken:))) };
     // The line's text can be selected, and a label that is given the press follows the
@@ -1723,7 +1730,7 @@ fn sentence_line_of(column: &Column, page: &Page, index: usize) {
     // One that was looked for is what its page is for, and is set as a text to read is.
     let size = if sentence.mark.is_some() { READ_SIZE } else { 16.0 };
     // A person's own sentence, set as a dictionary sets its examples.
-    let said = sentence_line(mtm, &sentence.text, sentence.mark, &sentence.others, sentence.line, size);
+    let said = sentence_line(mtm, &sentence.text, sentence.mark, &sentence.weak_places, sentence.line, size);
     // An underline is not read aloud: the weak words are named after the sentence.
     if let Some(spoken) = report_model::sentence_spoken(sentence) {
         said.setAccessibilityLabel(Some(&ns(&spoken)));

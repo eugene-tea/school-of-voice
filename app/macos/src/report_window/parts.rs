@@ -11,7 +11,7 @@ use objc2_app_kit::{
     NSAccessibility, NSBezelStyle, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl, NSControlBorderShape, NSControlSize, NSFont,
     NSFontAttributeName, NSForegroundColorAttributeName, NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
     NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSKernAttributeName, NSLayoutAttribute,
-    NSLayoutConstraint, NSLayoutManager, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextContainer, NSTextField, NSTextStorage,
+    NSLayoutConstraint, NSLayoutManager, NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextContainer, NSTextField, NSTextStorage,
     NSTintProminence,
     NSToolbarItem, NSUnderlineColorAttributeName, NSUnderlineStyle, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
 };
@@ -311,6 +311,20 @@ pub(super) fn sounds_line(mtm: MainThreadMarker, text: &str, marks: &[(usize, us
     label
 }
 
+/// Has a line of set text end in an ellipsis where it is cut. A text with attributes breaks
+/// as its own paragraph says and not as its label does, and by itself it goes on to a line
+/// that is not shown: what is missing would not be seen to be.
+pub(super) fn cut_at_the_end(label: &NSTextField) {
+    let string = NSMutableAttributedString::initWithAttributedString(NSMutableAttributedString::alloc(), &label.attributedStringValue());
+    let paragraph = NSMutableParagraphStyle::new();
+    paragraph.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    let whole = NSRange::new(0, string.length());
+    // SAFETY: the attribute's name is AppKit's, the value is of the class it takes, and the
+    // range is the string's.
+    unsafe { string.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, whole) };
+    label.setAttributedStringValue(&string);
+}
+
 /// Sets a line whose words are not all set alike. A label that can be selected is given an
 /// editor by the first click on it, which shows the text in one plain style (and leaves it
 /// so) unless the label allows a text to have styles of its own.
@@ -321,22 +335,22 @@ fn set_styled(label: &NSTextField, string: &NSAttributedString) {
 
 /// A person's own sentence, set as a dictionary sets its examples, with the page's word
 /// heavier where it was said, as a dictionary sets the headword in an example: marked by
-/// its weight, not by colour. The underline is kept for the sound that came out weak.
+/// its weight, not by colour.
 ///
 /// `line` is the part of it to say again in a practice try: where that is not the whole,
 /// the rest stands back in grey, as what was said around it.
 ///
-/// `others` are the other words of it that came out weak, underlined as in a try of a line.
+/// `weak` are the words of it that came out weak, underlined as in a try of a line.
 pub(super) fn sentence_line(
     mtm: MainThreadMarker,
     text: &str,
     mark: Option<(usize, usize)>,
-    others: &[WeakPlace],
+    weak: &[WeakPlace],
     line: Option<(usize, usize)>,
     size: f64,
 ) -> Retained<NSTextField> {
     let label = prose(mtm, text, size, true);
-    if mark.is_none() && line.is_none() && others.is_empty() {
+    if mark.is_none() && line.is_none() && weak.is_empty() {
         return label;
     }
     let size = size * SCALE.get();
@@ -356,7 +370,7 @@ pub(super) fn sentence_line(
             string.addAttribute_value_range(NSForegroundColorAttributeName, &grey, NSRange::new(from + long, whole.length - from - long));
         }
     }
-    underline(&string, others);
+    underline(&string, weak);
     set_styled(&label, &string);
     label
 }

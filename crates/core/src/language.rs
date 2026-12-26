@@ -117,7 +117,29 @@ impl Language {
             Some((_, after)) if self.elides() => after,
             _ => word,
         };
-        !word.is_empty() && word.chars().all(char::is_alphabetic) && !self.grammar_words().contains(&word)
+        !word.is_empty() && word.chars().all(char::is_alphabetic) && !self.grammar_words().contains(&word) && !self.is_shorthand(word)
+    }
+
+    /// Whether `word` (lower case) stands for something that is said otherwise than it is
+    /// written: a letter by itself, or a short form of another word ("Dr."). Its full stop is
+    /// not kept with a word, and without one an engine takes it for something else ("dr" is
+    /// the "drive" of an address), so nobody can be told how they say it.
+    pub fn is_shorthand(self, word: &str) -> bool {
+        word.chars().count() == 1 || self.short_forms().contains(&word)
+    }
+
+    /// The short forms a transcriber writes in running speech, lower case and without
+    /// their full stops.
+    fn short_forms(self) -> &'static [&'static str] {
+        match self {
+            Language::English => &["dr", "mr", "mrs", "ms", "st", "jr", "sr", "prof", "mc", "vs", "etc"],
+            Language::Spanish => &["dr", "dra", "sr", "sra", "srta", "ud", "uds", "etc"],
+            Language::French => &["dr", "mme", "mlle", "st", "ste", "etc"],
+            Language::German => &["dr", "hr", "fr", "prof", "bzw", "usw", "etc"],
+            Language::Italian => &["dott", "sig", "prof", "ecc"],
+            Language::Portuguese => &["dr", "dra", "sr", "sra", "prof", "etc"],
+            Language::Russian => &["др", "тд", "тп"],
+        }
     }
 }
 
@@ -299,6 +321,23 @@ mod tests {
             for word in language.grammar_words() {
                 assert_eq!(*word, word.to_lowercase(), "words are compared in lower case");
                 assert!(word.chars().all(char::is_alphabetic), "{word}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_said_otherwise_than_it_is_written_is_no_word() {
+        for short in ["dr", "ms", "vs", "d", "x"] {
+            assert!(Language::English.is_shorthand(short) && !Language::English.is_content(short), "{short}");
+        }
+        for word in ["doctor", "pdf", "pr", "go", "ox"] {
+            assert!(!Language::English.is_shorthand(word) && Language::English.is_content(word), "{word}");
+        }
+        assert!(Language::German.is_shorthand("usw") && !Language::English.is_shorthand("usw"));
+        for language in Language::ALL {
+            for short in language.short_forms() {
+                assert_eq!(*short, crate::nightly::word_key(short), "as a word is kept");
+                assert!(!language.grammar_words().contains(short), "{short}");
             }
         }
     }

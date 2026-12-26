@@ -42,6 +42,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::db::WordRow;
+use crate::engine::Speller;
 use crate::{Db, IoContext, Language, Result, Scoring, Settings, UnixMillis, report};
 
 /// The file a copy of the history is kept in.
@@ -336,7 +337,7 @@ pub fn load(db: &Db, settings: &Settings, today: &str) -> Result<Standing> {
 /// are left out here too.
 pub fn load_by(db: &Db, settings: &Settings, today: &str, by: Scoring) -> Result<Standing> {
     let mut rows = word_days(db, by)?;
-    rows.retain(|row| !settings.ignores(&row.word));
+    rows.retain(|row| !settings.ignores(&row.word) && !by.language.is_shorthand(&row.word));
     let totals = day_totals(db, by)?;
     let mut standing = standing(by, &rows, &totals, today);
     standing.bookmarks = bookmarks(db, by.language)?;
@@ -348,6 +349,63 @@ pub fn bookmarks(db: &Db, language: Language) -> Result<Vec<String>> {
     let mut stmt = db.conn().prepare("SELECT word FROM bookmarks WHERE language = ?1 AND marked = 1 ORDER BY word")?;
     let rows = stmt.query_map([language.id()], |row| row.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The words the history and the bookmarks hold whose sounds have not been looked up, by
+/// language.
+pub fn unspelled(db: &Db) -> Result<Vec<(Language, Vec<String>)>> {
+    let mut stmt = db.conn().prepare(
+        "SELECT word FROM (SELECT word FROM word_days WHERE language = ?1
+                           UNION SELECT word FROM bookmarks WHERE language = ?1 AND marked = 1)
+          WHERE word NOT IN (SELECT word FROM word_sounds WHERE language = ?1) ORDER BY word",
+    )?;
+    let mut all = Vec::new();
+    for language in Language::ALL {
+        let mut words: Vec<String> = stmt.query_map([language.id()], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+        words.retain(|word| !language.is_shorthand(word));
+        if !words.is_empty() {
+            all.push((language, words));
+        }
+    }
+    Ok(all)
+}
+
+/// Looks up the sounds of `words` and keeps them beside the history, so that a word is
+/// written out in them after its recordings have gone. A word the dictionary has not got is
+/// kept with none, and is not asked about again.
+pub fn spell(db: &mut Db, language: Language, words: &[String], speller: &mut dyn Speller) -> Result<()> {
+    let sounds = speller.sounds(words, language)?;
+    let tx = db.conn_mut().transaction()?;
+    {
+        let mut insert = tx.prepare("INSERT OR REPLACE INTO word_sounds (language, word, sounds) VALUES (?1, ?2, ?3)")?;
+        for (word, sounds) in words.iter().zip(&sounds) {
+            insert.execute(params![language.id(), word, serde_json::to_string(sounds)?])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// The sounds of a word as they were looked up, where the dictionary had it.
+pub fn sounds_of(db: &Db, language: Language, word: &str) -> Result<Option<Vec<String>>> {
+    let kept: Option<String> = db
+        .conn()
+        .query_row("SELECT sounds FROM word_sounds WHERE language = ?1 AND word = ?2", params![language.id(), word], |row| row.get(0))
+        .optional()?;
+    let sounds: Option<Vec<String>> = kept.map(|json| serde_json::from_str(&json)).transpose()?;
+    Ok(sounds.filter(|sounds| !sounds.is_empty()))
+}
+
+/// Takes away the sounds of the words that neither the history nor the bookmarks hold any
+/// longer: a word that is listed nowhere else is not to be found here.
+pub(crate) fn forget_sounds(conn: &rusqlite::Connection) -> Result<()> {
+    conn.execute(
+        "DELETE FROM word_sounds
+          WHERE NOT EXISTS (SELECT 1 FROM word_days d WHERE d.language = word_sounds.language AND d.word = word_sounds.word)
+            AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.language = word_sounds.language AND b.word = word_sounds.word AND b.marked = 1)",
+        [],
+    )?;
+    Ok(())
 }
 
 /// Puts a bookmark on a word of a language, or takes it off.
@@ -661,6 +719,7 @@ pub fn clear(db: &mut Db, today: &str) -> Result<usize> {
     let mut gone = tx.execute("DELETE FROM word_days", [])?;
     gone += tx.execute("DELETE FROM day_totals", [])?;
     gone += tx.execute("DELETE FROM progress_stats", [])?;
+    forget_sounds(&tx)?;
     // Kept with the clearing: what was cleared would else come back from the recordings
     // still kept ([`catch_up`]) and from a copy written before ([`merge`]).
     tx.execute(
@@ -910,6 +969,55 @@ pub fn remove_copy(folder: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A dictionary that has every word but one, and remembers what it was asked.
+    #[derive(Default)]
+    struct Dictionary(Vec<(Language, Vec<String>)>);
+
+    impl Speller for Dictionary {
+        fn sounds(&mut self, words: &[String], language: Language) -> Result<Vec<Vec<String>>> {
+            self.0.push((language, words.to_vec()));
+            Ok(words.iter().map(|word| if word == "kubectl" { Vec::new() } else { word.chars().map(String::from).collect() }).collect())
+        }
+    }
+
+    fn spell_all(db: &mut Db) -> Vec<(Language, Vec<String>)> {
+        let mut dictionary = Dictionary::default();
+        for (language, words) in unspelled(db).unwrap() {
+            spell(db, language, &words, &mut dictionary).unwrap();
+        }
+        dictionary.0
+    }
+
+    #[test]
+    fn the_sounds_of_the_historys_words_and_the_bookmarks_are_looked_up_once() {
+        let mut db = Db::open_in_memory().unwrap();
+        record_try(&db, "2026-12-07", ENGINE, "think", 0.7).unwrap();
+        record_try(&db, "2026-12-07", ENGINE, "kubectl", 0.7).unwrap();
+        record_try(&db, "2026-12-08", SECOND, "think", 0.7).unwrap();
+        record_try(&db, "2026-12-07", GERMAN, "die", 0.7).unwrap();
+        set_bookmark(&db, Language::English, "schedule", true, 1).unwrap();
+        set_bookmark(&db, Language::English, "rather", false, 1).unwrap();
+        record_try(&db, "2026-12-07", ENGINE, "dr", 0.7).unwrap();
+
+        let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        assert_eq!(spell_all(&mut db), [(Language::English, words(&["kubectl", "schedule", "think"])), (Language::German, words(&["die"]))]);
+        assert_eq!(spell_all(&mut db), [], "a word the dictionary has not got is not asked about every night");
+
+        assert_eq!(sounds_of(&db, Language::English, "schedule").unwrap(), Some(words(&["s", "c", "h", "e", "d", "u", "l", "e"])));
+        assert_eq!(sounds_of(&db, Language::English, "kubectl").unwrap(), None, "a guess is not shown");
+        assert_eq!(sounds_of(&db, Language::English, "die").unwrap(), None, "a word of another language");
+    }
+
+    #[test]
+    fn a_short_form_the_history_took_in_is_not_among_the_words() {
+        let db = Db::open_in_memory().unwrap();
+        for word in ["dr", "d", "doctor"] {
+            record_try(&db, "2026-12-07", ENGINE, word, 0.7).unwrap();
+        }
+        let standing = load(&db, &Settings::default(), "2026-12-08").unwrap();
+        assert_eq!(standing.words.iter().map(|word| word.word.as_str()).collect::<Vec<_>>(), ["doctor"]);
+    }
 
     use crate::engine::ScorerKind;
 

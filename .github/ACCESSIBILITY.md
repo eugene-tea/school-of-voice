@@ -79,7 +79,7 @@ where it stands and how to report a barrier.
   item differ by shape. The sound to work on is heavier and underlined. The
   red, orange and green of a rating repeat its number and its bar's height; where there are too few words to grade there is their count and no bar; in a word's chart the
   times it came out right are full bars and the others outlines; a practised day has a dot under it, in a row that is called
-  Practiced. How a word came out has a mark of its own shape (a tick, a half-filled circle, a cross). That a word went up or down is said in words. The line under a
+  Practiced. How a try came out is said in words, and the dot before them repeats it. That a word went up or down is said in words. The line under a
   weak word is solid or dotted, so that its red and orange repeat what its shape says. While a
   text is read, what is still to be said is greyer than what was said: a difference of how
   dark the ink is, and the sentence to read has a bar beside it.

@@ -19,6 +19,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_7.sql"),
     include_str!("schema_8.sql"),
     include_str!("schema_9.sql"),
+    include_str!("schema_10.sql"),
 ];
 
 pub struct Db {
@@ -798,7 +799,8 @@ mod tests {
                 "transcripts",
                 "unrecorded_apps",
                 "word_days",
-                "word_scores"
+                "word_scores",
+                "word_sounds"
             ]
         );
         let version: i64 = db.conn().pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();

@@ -1181,11 +1181,19 @@ fn with_sounds(state: &State, rows: &mut [report_model::WordRow], of_sound: bool
         row.sounds = match listed {
             Some(word) => Some(report_model::word_sounds(word)),
             None => state.db.as_ref().and_then(|db| report::find_word(db, &row.word, &by_the_days).ok().flatten()).as_ref().map(report_model::word_sounds),
-        };
+        }
+        .or_else(|| looked_up(state, &row.word));
         if let Some((_, marks)) = row.sounds.as_mut().filter(|_| !of_sound && row.now.as_deref() == Some("100%")) {
             marks.clear();
         }
     }
+}
+
+/// The sounds of a word as they were looked up, none of them marked: for one with no
+/// recording to read them from.
+fn looked_up(state: &State, word: &str) -> Option<(String, Vec<(usize, usize)>)> {
+    let sounds = history::sounds_of(state.db.as_ref()?, state.settings.language, word).ok().flatten()?;
+    Some(report_model::sounds_text(&sounds, &[]))
 }
 
 /// The times a word was said in the week the lists are of, and the times weak, where its
@@ -1229,7 +1237,8 @@ fn page_of_word(state: &State, word: &str) -> Page {
                 })
         }
     };
-    report_model::word_with_history(word, said, history, Engines { chosen, day: day_engine(state) }, &today, &kept)
+    let page = report_model::word_with_history(word, said, history, Engines { chosen, day: day_engine(state) }, &today, &kept);
+    Page { sounds: page.sounds.or_else(|| looked_up(state, word)), ..page }
 }
 
 /// Fills the page on the right from the state.

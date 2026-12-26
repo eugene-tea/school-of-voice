@@ -80,7 +80,7 @@ speech went wrong in: then how to make it is under the line.
 
 Then come **The Sound to Work On**, with how it is made and, when that sound is a habit of
 yours, a way to its page; and the **Sentences** you said the word in, the ones it was weak in first and
-then the newest, a line said twice in the same words once, each with a mark for right or weak, the app, the day and the time. The
+then the newest, a line said twice in the same words once, each with the app, the day and the time. The word is underlined in the ones it was weak in. The
 microphone before a sentence takes a try of it, which says whether the word came out right
 in it this time and underlines the other words that came out weak. Of a long stretch only
 the sentence around the word is asked for, fifteen words at the most; the rest stands

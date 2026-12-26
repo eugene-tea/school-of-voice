@@ -11,9 +11,10 @@ What changed, for someone who uses the app. Newest first.
 - **A word's page is in the order you use it.** Under the word is how often it came out right,
   then **Record**, **Mac's Voice**, **Your Voice** and **Best Try** by name, then the sound to
   work on, the sentences, and the chart last. A sound that is a habit leads to its page.
-- **The result of a try is one line**: a mark, what was off (**Almost: the th was weak**), the number
+- **The result of a try is one line**: what was off (**Almost: the th was weak**), the number
   with your last try and your best, and **This Try**, which plays it. Nothing under it repeats what
-  the page has already. A sentence of the page has the same marks: whether the word was right or weak in it.
+  the page has already. In the sentences of the page the word is underlined where it came out weak, as weak
+  words are in a text you read, and each names its app with the app's icon.
 - **A word's chart shows each time you said it** as a block: green where it came out right, outlined
   in red where it did not. There is no scale to read, and a day it went wrong its one time, which
   used to have no bar at all, has its block. The chart of a day's practice has the scale of the
@@ -33,6 +34,11 @@ What changed, for someone who uses the app. Newest first.
   record, and **Edit Text** brings it back.
 - **A page passes under the toolbar's glass** as it scrolls, as in the Mac's own apps. It was cut off in a
   straight line below it.
+- A word keeps its sounds in the lists and on its page after its recordings are gone, and a bookmarked
+  word you have not said yet has them too. They are looked up when your speech is next scored. The
+  sounds of a long word have more room, and one that is still too long says so with "…".
+- Short forms such as "Dr." and single letters are no longer among your words. They are said otherwise
+  than they are written, and were held to the sounds of another word.
 - The times a word went wrong no longer shout down the times it was right: their outline is thinner and
   softer, in the lists and on a word's chart, and the blocks of a list are squares, where their round corners made rings.
 - **You see the request for an AI assistant before you copy it.** Under **Your Text**, **Get a Text from an

@@ -351,7 +351,8 @@ into an answer. An answer says whether a failure is this request's (a recording 
 cannot be read; the run goes on) or the setup's (a model or a package that is missing; the
 run ends, and the clips wait).
 
-The core sees two traits, `Transcriber` and `Scorer`. Another engine, or one that runs in
+The core sees two traits, `Transcriber` and `Scorer`, and beside them `Speller`, which gives the sounds of words
+nobody has said (`history::spell`, below). Another engine, or one that runs in
 the app's own process, is a new implementation of a trait.
 
 ### Two scorers (`ScorerKind`)
@@ -497,7 +498,7 @@ the leave-out list is gone from it at once.
 ## The history (`history.rs`)
 
 A clip lives a week; a word takes longer than that to change. What outlives the week is
-numbers, in three tables:
+numbers, in three tables, and beside them the sounds of their words:
 
 - **`word_days`**: a word, a day, an engine. From the day's speech: times said and counted,
   times weak. From the day's practice: the tries, the sum of their ratings, the best, the
@@ -510,10 +511,25 @@ numbers, in three tables:
   then weak once is six of seven that week, here as in the sidebar's list, which is
   counted from the recordings themselves. Only a day the word has no speech on is
   written, and no day from before the history was cleared.
+  A short form ("Dr.") and a letter by itself are no words (`Language::is_shorthand`): kept
+  without its full stop, "dr" is read as "drive". They do not count, and one that is in
+  the table already is left out as it is read.
 - **`day_totals`**: a day, an engine, the words that counted and how many a listener would
   accept, and the day's rating (below). It names no word, and is kept whether or not a
   history of words is.
 - **`progress_stats`**: the averages by sound.
+
+Beside them is **`word_sounds`**: how each word of `word_days` and each bookmarked one is
+made of sounds. A word's sounds are read from its recordings while there are any; when they
+have gone, and for a bookmarked word that was never said, a list and the word's page have
+the ones of this table, with none marked. They are the first engine's dictionary's
+(`sounds` of the script), whichever engine scores: after a run has scored what waited, the
+words that have no row yet are asked about in one request, which loads no model, and no process
+starts where there is no such word. A word the dictionary has not got is kept with no
+sounds, since what the engine would guess for it is no help to anyone. The table is of
+words and says nothing of the person, and a row goes with its word: when the history is
+cleared, and with the purge after a bookmark is taken off (`history::forget_sounds`).
+The history's copy does not hold it.
 
 **The day's rating** is the number meant to be looked at years later. An engine rates each
 stretch of a clip it scores (up to 15 seconds, read against its transcript) on the scale of
@@ -866,7 +882,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   as in the same one, and the name of a sound alone is no direction.
 - **A result opens under its line**, on a plate of its own, and the lines under it move
   down for it: it belongs to the line, and a place kept empty for it under every line
-  would be most of the page. It is to be taken in at a glance (`report_model::verdicted`): on one line a mark, what was off,
+  would be most of the page. It is to be taken in at a glance (`report_model::verdicted`): on one line what was off, after a dot in the colour of the rating,
   and at its end for a word the rating with the last try and the best; of a sentence two or three words. The line as said is under it only where another word of it came out weak. The
   whole of it as sentences (`outcome_text`) is VoiceOver's. **This Try** at the line's end plays the try back, named as **Your Voice** is. The last try stays there,
   dimmed, while the next one is
@@ -1182,6 +1198,7 @@ whatever is chosen for the recordings, since it says nothing of what was said.
 | progress_stats | date, sound, average score, count | until cleared |
 | day_totals | date, engine, words counted, words accepted, the day's rating as a sum and its words | until cleared |
 | word_days | date, engine, word, said, weak, tries, sum of ratings, best, last | until cleared; written only while a history is kept |
+| word_sounds | word, its sounds by the engine's dictionary | as long as the word is in word_days or bookmarked |
 | settings | one JSON value | |
 
 `engine` is in the keys of everything scored, so two engines can score the same day side by

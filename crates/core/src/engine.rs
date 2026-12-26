@@ -257,6 +257,13 @@ pub trait Scorer {
     fn score(&mut self, wav: &Path, text: &str, language: Language, aim: Aim) -> Result<Scored>;
 }
 
+/// Tells how words are made of sounds, as a dictionary does: nobody says them.
+pub trait Speller {
+    /// The sounds of each of `words` by itself, in their order. A word with none is one the
+    /// dictionary has not got: what an engine would guess for it is not its sounds.
+    fn sounds(&mut self, words: &[String], language: Language) -> Result<Vec<Vec<String>>>;
+}
+
 /// What a recording is held to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aim {
@@ -768,6 +775,13 @@ impl Scorer for Sidecar {
         let request = json!({"op": "score", "wav": wav, "text": text, "language": language, "strictness": aim.strictness()});
         let answer = self.call(request, CALL_TIMEOUT)?;
         Ok(serde_json::from_value(answer)?)
+    }
+}
+
+impl Speller for Sidecar {
+    fn sounds(&mut self, words: &[String], language: Language) -> Result<Vec<Vec<String>>> {
+        let answer = self.call(json!({"op": "sounds", "words": words, "language": language}), CALL_TIMEOUT)?;
+        Ok(serde_json::from_value(answer["sounds"].clone())?)
     }
 }
 
