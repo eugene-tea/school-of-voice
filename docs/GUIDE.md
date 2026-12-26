@@ -158,9 +158,9 @@ passages that are somebody's own text are not among them.
 paste anywhere (⌘V), and press the microphone: the text takes the place of the box, cut into
 its sentences, and **Edit Text** brings the box back. A long text is read from its beginning,
 which the page says.
-**Copy a Request for an AI Assistant** puts a request on the clipboard that names the language, the words your
-week came out weak on and the sounds you are working on, and asks for a text to read:
-paste it into any assistant, copy what it writes, and paste that into the box. The app
+**Get a Text from an AI Assistant**, under the box, opens on a request for a text to read. It names
+the language, the words your week came out weak on and the sounds you are working on, and you see
+all of it before **Copy** puts it on the clipboard. Paste it into any assistant, and what it writes into the box. The app
 sends nothing; you carry both. A text of your own lasts as long as the window is
 open.
 

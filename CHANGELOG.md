@@ -31,6 +31,9 @@ What changed, for someone who uses the app. Newest first.
 - **Your Text cannot be recorded before it is written.** With an empty box the microphone took
   what you said as free speech. The box says what it is for, the text takes its place when you
   record, and **Edit Text** brings it back.
+- **You see the request for an AI assistant before you copy it.** Under **Your Text**, **Get a Text from an
+  AI Assistant** opens on the whole of it, your words to work on among it, with **Copy** beside it. The button
+  used to copy it without showing what it said.
 - **A sound's page leads to a text for it**: **Read Sentences with This Sound**. The sounds in the
   sidebar have their percentage as the words have.
 - **The first start is one page.** The language, the microphone, the engines, your side of meetings

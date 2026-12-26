@@ -179,9 +179,9 @@ struct Text {
     mode: Mode,
     /// The reading last chosen, by its place among the language's.
     reading: usize,
-    /// Whether the prompt was just put on the clipboard, which the page says until
-    /// something else is done.
-    copied: bool,
+    /// The request for an assistant, while the page shows it: as it was when it was opened,
+    /// so that what is read is what is copied.
+    request: Option<String>,
     sentences: Vec<String>,
     /// The sentence to read; the number of sentences once all are read.
     at: usize,
@@ -219,7 +219,7 @@ impl Text {
         self.cut = mode == Mode::Own && self.sentences.len() >= sov_core::reading::MOST_SENTENCES;
         self.mode = mode;
         self.writing = mode == Mode::Own;
-        self.copied = false;
+        self.request = None;
         self.at = 0;
         self.said.clear();
         self.read.clear();
@@ -875,10 +875,22 @@ define_class!(
             open_practice(self.mtm(), reading);
         }
 
-        /// A prompt for an assistant is to go on the clipboard.
-        #[unsafe(method(copyPrompt:))]
-        fn copy_prompt(&self, _sender: Option<&AnyObject>) {
-            prompt_copied(self.mtm());
+        /// The request for an assistant is to be shown, or to be closed.
+        #[unsafe(method(turnRequest:))]
+        fn turn_request(&self, _sender: Option<&AnyObject>) {
+            with_state(|state| state.text.request = if state.text.request.is_some() { None } else { Some(request_for(state)) });
+            show_page(self.mtm());
+        }
+
+        /// The request shown is to go on the clipboard.
+        #[unsafe(method(copyRequest:))]
+        fn copy_request(&self, _sender: Option<&AnyObject>) {
+            let Some(request) = with_state(|state| state.text.request.clone()).flatten() else { return };
+            let board = NSPasteboard::generalPasteboard();
+            board.clearContents();
+            // SAFETY: a constant of AppKit.
+            board.setString_forType(&ns(&request), unsafe { NSPasteboardTypeString });
+            page::say_copied();
         }
 
         /// The language chosen in the first report's setup.
@@ -1292,7 +1304,7 @@ fn page_now(state: &State) -> Page {
                     reading: state.text.reading,
                     own: state.text.pasted.as_deref().unwrap_or_default(),
                     writing: state.text.writing,
-                    copied: state.text.copied,
+                    request: state.text.request.as_deref(),
                 }),
                 text: (follows && state.text.mode != Mode::Free).then(|| report_model::TextRead {
                     sentences: &state.text.sentences,
@@ -2061,37 +2073,17 @@ fn own_text_changed(written: String) {
     }
 }
 
-/// Puts a prompt on the clipboard that asks an assistant for a text to read, made of the
-/// words the week came out weak on and the sounds to work on. The page says that it did.
-fn prompt_copied(mtm: MainThreadMarker) {
-    let prompt = with_state(|state| {
-        let language = state.settings.language;
-        let report = state.report.as_ref();
-        let words: Vec<String> = report.map(|report| report.focus.iter().map(|word| word.word.clone()).collect()).unwrap_or_default();
-        let sounds: Vec<String> = report
-            .map(|report| {
-                let named = report.sounds.iter().filter(|sound| sound.ipa != sov_core::report::STRESS);
-                named.take(3).map(|sound| sov_core::sounds::label(language, &sound.ipa)).collect()
-            })
-            .unwrap_or_default();
-        state.text.copied = true;
-        sov_core::readings::prompt(language, &words, &sounds)
-    });
-    if let Some(prompt) = prompt {
-        let board = NSPasteboard::generalPasteboard();
-        board.clearContents();
-        // SAFETY: a constant of AppKit.
-        board.setString_forType(&ns(&prompt), unsafe { NSPasteboardTypeString });
-    }
-    show_page(mtm);
-    // The button says so for a moment, and is itself again.
-    let when = dispatch2::DispatchTime::try_from(std::time::Duration::from_secs(2)).unwrap_or(dispatch2::DispatchTime::NOW);
-    let _ = DispatchQueue::main().after(when, || {
-        let Some(mtm) = MainThreadMarker::new() else { return };
-        if with_state(|state| std::mem::take(&mut state.text.copied)) == Some(true) {
-            show_page(mtm);
-        }
-    });
+/// What a person can ask any assistant for a text to read with: made of the words the week
+/// came out weak on and the sounds to work on. The app sends it nowhere.
+fn request_for(state: &State) -> String {
+    let language = state.settings.language;
+    let report = state.report.as_ref();
+    let words: Vec<String> = report.map(|report| report.focus.iter().map(|word| word.word.clone()).collect()).unwrap_or_default();
+    let named = |report: &Report| -> Vec<String> {
+        let sounds = report.sounds.iter().filter(|sound| sound.ipa != sov_core::report::STRESS);
+        sounds.take(3).map(|sound| sov_core::sounds::label(language, &sound.ipa)).collect()
+    };
+    sov_core::readings::prompt(language, &words, &report.map(named).unwrap_or_default())
 }
 
 /// Session `number` says something of itself, on the main thread.
@@ -2491,7 +2483,7 @@ pub fn press(window: &NSWindow, name: &str) -> Result<(), String> {
     fn within(view: &NSView, found: &mut dyn FnMut(&NSView) -> bool) -> bool {
         !view.isHidden() && (found(view) || view.subviews().iter().any(|inner| within(&inner, found)))
     }
-    let goes: [Sel; 13] = [
+    let goes: [Sel; 14] = [
         sel!(openWord:),
         sel!(openSound:),
         sel!(openReading:),
@@ -2499,6 +2491,7 @@ pub fn press(window: &NSWindow, name: &str) -> Result<(), String> {
         sel!(moreWords:),
         sel!(moreSaid:),
         sel!(turnSitting:),
+        sel!(turnRequest:),
         sel!(toggleBookmark:),
         sel!(orderChanged:),
         sel!(spanChanged:),

@@ -867,7 +867,7 @@ const MOST_WORDS: usize = 8;
 pub fn prompt(language: Language, words: &[String], sounds: &[String]) -> String {
     let name = language.name();
     let mut lines = vec![
-        format!("I am practising my {name} pronunciation by reading aloud. Write a text in {name} for me to read."),
+        format!("I am practicing my {name} pronunciation by reading aloud. Write a text in {name} for me to read."),
         String::new(),
         "- About 150 words in three short paragraphs, as plain text: no title, no list, no formatting.".to_owned(),
         format!("- Everyday spoken {name}, the way a person talks at work, in sentences of 8 to 16 words."),
@@ -942,7 +942,7 @@ mod tests {
         let words: Vec<String> = ["think", "version", "three"].iter().map(|word| (*word).to_owned()).collect();
         let sounds = vec!["th as in think".to_owned(), "v as in very".to_owned()];
         let prompt_text = prompt(Language::English, &words, &sounds);
-        assert!(prompt_text.starts_with("I am practising my English pronunciation by reading aloud. Write a text in English for me to read."));
+        assert!(prompt_text.starts_with("I am practicing my English pronunciation by reading aloud. Write a text in English for me to read."));
         assert!(prompt_text.contains("- Use each of these words at least twice, spread through the text: think, version, three."));
         assert!(prompt_text.contains("use other common words that have them too: th as in think, v as in very."));
         assert!(prompt_text.ends_with("Reply with the text only."));

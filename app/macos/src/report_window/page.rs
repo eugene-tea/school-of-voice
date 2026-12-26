@@ -1312,12 +1312,7 @@ fn sitting_row(mtm: MainThreadMarker, controller: &Controller, sitting: &report_
         number.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(14.0 * scale, unsafe { NSFontWeightMedium })));
         parts.extend([dot, number].map(|label| Retained::into_super(Retained::into_super(label))));
     }
-    let mark = NSImageView::new(mtm);
-    mark.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(if sitting.lines.is_some() { "chevron.down" } else { "chevron.right" }), None).as_deref());
-    // SAFETY: a constant of AppKit.
-    mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(10.0 * scale, unsafe { NSFontWeightSemibold })));
-    mark.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
-    let wide = mark.widthAnchor().constraintEqualToConstant(12.0 * scale);
+    let mark = turned_mark(mtm, sitting.lines.is_some());
     parts.push(Retained::into_super(Retained::into_super(mark)));
     for part in &parts[1..] {
         hide_from_voiceover(part);
@@ -1325,12 +1320,13 @@ fn sitting_row(mtm: MainThreadMarker, controller: &Controller, sitting: &report_
     hide_from_voiceover(&when);
     let views: Vec<&NSView> = parts.iter().map(|view| &**view).collect();
     let line = row_of(mtm, &views, 6.0, NSLayoutAttribute::CenterY);
-    activate(&[wide, line.heightAnchor().constraintEqualToConstant(52.0 * scale)]);
+    activate(&[line.heightAnchor().constraintEqualToConstant(52.0 * scale)]);
     OpenRow::new(mtm, &line, &open)
 }
 
 /// The place a text of one's own is written into, typed or pasted as into any text, with
-/// what it is for in it until something is. The button under it asks an assistant for one.
+/// what it is for in it until something is. A row under it opens on what an assistant can be
+/// asked for one with.
 /// The text takes its place as sentences when the microphone opens.
 fn own_part(column: &Column, own: &report_model::OwnText) {
     let (mtm, controller) = (column.mtm, column.controller);
@@ -1364,17 +1360,96 @@ fn own_part(column: &Column, own: &report_model::OwnText) {
         empty.topAnchor().constraintEqualToAnchor_constant(&area.topAnchor(), 9.0),
     ]);
     column.add_wide(&scroll, 10.0);
-    let title = if own.copied { "Copied" } else { "Copy a Request for an AI Assistant" };
-    let ask = button(mtm, controller, title, None, sel!(copyPrompt:), title);
-    let what = "It asks for a text made of your words to work on. Paste it into any assistant, and the answer here.";
-    ask.setToolTip(Some(&ns(what)));
-    ask.setAccessibilityHelp(Some(&ns(what)));
-    column.add(&ask, 10.0);
+    column.add_wide(&request_row(mtm, controller, own.request.is_some()), 0.0);
+    if let Some(request) = &own.request {
+        column.space(4.0);
+        column.add_wide(&request_plate(mtm, controller, request), 10.0);
+    }
     READING.with(|reading| {
         let mut reading = reading.borrow_mut();
         reading.area = Some(area);
         reading.empty = Some(empty);
     });
+}
+
+/// The row that opens on the request for an assistant, as a row of the log opens on its lines.
+fn request_row(mtm: MainThreadMarker, controller: &Controller, shown: bool) -> Retained<OpenRow> {
+    let scale = SCALE.get();
+    let name = "Get a Text from an AI Assistant";
+    let open = button(mtm, controller, name, None, sel!(turnRequest:), name);
+    open.setBordered(false);
+    let title = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(name));
+    let whole = NSRange::new(0, title.length());
+    // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
+    unsafe {
+        title.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(13.0 * scale), whole);
+        title.addAttribute_value_range(objc2_app_kit::NSForegroundColorAttributeName, &NSColor::labelColor(), whole);
+    }
+    open.setAttributedTitle(&title);
+    open.setAccessibilityHelp(Some(&ns(if shown { "Closes the request" } else { "Shows a request to copy, with your words to work on" })));
+    let filler = NSView::new(mtm);
+    filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+    let mark = turned_mark(mtm, shown);
+    let line = row_of(mtm, &[&*flush(mtm, &open, 2.0) as &NSView, &filler, &**mark as &NSView], 6.0, NSLayoutAttribute::CenterY);
+    activate(&[line.heightAnchor().constraintEqualToConstant(34.0 * scale)]);
+    OpenRow::new(mtm, &line, &open)
+}
+
+/// The request, whole, with the button that copies it beside it. The answer goes into the
+/// box over it, which stays in sight.
+fn request_plate(mtm: MainThreadMarker, controller: &Controller, request: &str) -> Retained<Plate> {
+    let words = text(mtm, request, 13.0, false);
+    words.setSelectable(true);
+    words.setAccessibilityLabel(Some(&ns("The request")));
+    let copy = button(mtm, controller, COPIED, Some("doc.on.doc"), sel!(copyRequest:), COPY_REQUEST);
+    // As wide as what it says once it has: the text beside it does not move.
+    let wide = copy.fittingSize().width.ceil();
+    copy.setTitle(&ns(COPY));
+    copy.setAccessibilityLabel(Some(&ns(COPY_REQUEST)));
+    activate(&[copy.widthAnchor().constraintEqualToConstant(wide)]);
+    let help = "Paste it into any assistant, and its answer into the box above";
+    copy.setToolTip(Some(&ns(help)));
+    copy.setAccessibilityHelp(Some(&ns(help)));
+    READING.with(|reading| reading.borrow_mut().copy = Some(copy.clone()));
+    let line = row_of(mtm, &[&**words as &NSView, &**copy as &NSView], 14.0, NSLayoutAttribute::Top);
+    line.setDistribution(objc2_app_kit::NSStackViewDistribution::Fill);
+    words.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+    Plate::new(mtm, &line)
+}
+
+const COPY: &str = "Copy";
+const COPIED: &str = "Copied";
+const COPY_REQUEST: &str = "Copy the request";
+
+/// The button that copied says so for a moment, where it stands, and is itself again.
+pub(super) fn say_copied() {
+    let says = |title: &str, spoken: &str| {
+        READING.with(|reading| {
+            if let Some(copy) = &reading.borrow().copy {
+                copy.setTitle(&ns(title));
+                copy.setAccessibilityLabel(Some(&ns(spoken)));
+            }
+        });
+    };
+    says(COPIED, COPIED);
+    let window = READING.with(|reading| reading.borrow().copy.as_ref().and_then(|copy| copy.window()));
+    if let Some(window) = window {
+        super::parts::announce(&window, COPIED);
+    }
+    let when = dispatch2::DispatchTime::try_from(std::time::Duration::from_secs(2)).unwrap_or(dispatch2::DispatchTime::NOW);
+    let _ = dispatch2::DispatchQueue::main().after(when, move || says(COPY, COPY_REQUEST));
+}
+
+/// The mark at the end of a row that opens in place: it points down while the row is open.
+fn turned_mark(mtm: MainThreadMarker, open: bool) -> Retained<NSImageView> {
+    let mark = NSImageView::new(mtm);
+    mark.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(if open { "chevron.down" } else { "chevron.right" }), None).as_deref());
+    // SAFETY: a constant of AppKit.
+    mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(10.0 * SCALE.get(), unsafe { NSFontWeightSemibold })));
+    mark.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
+    activate(&[mark.widthAnchor().constraintEqualToConstant(12.0 * SCALE.get())]);
+    hide_from_voiceover(&mark);
+    mark
 }
 
 /// What an empty place for a text of one's own says.
@@ -1464,6 +1539,8 @@ struct Reading {
     /// The place a text of one's own is typed into, and its words while it is empty.
     area: Option<Retained<NSTextView>>,
     empty: Option<Retained<NSTextField>>,
+    /// The button that copies the request for an assistant, while that is shown.
+    copy: Option<Retained<NSButton>>,
     /// The rating of the session, set large beside the microphone.
     rating: Option<RatingValue>,
     /// "3 of 8".

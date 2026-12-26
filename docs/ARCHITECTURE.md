@@ -772,8 +772,9 @@ the one to work on marked, how that sound is made, and the sentences it was said
   microphone opens (`Text::writing`). While it is typed only the microphone and the line
   beside it follow (`page::set_ready`): the view being typed in is
   not rebuilt, so it keeps the keyboard, its undo and a half-typed accent. The request for an assistant (`readings::prompt`: the
-  language, the week's weak words, the sounds to work on) is put on the clipboard for
-  the person to carry. A text of one's own is the window's and is gone with it.
+  language, the week's weak words, the sounds to work on) is shown
+  whole on the page, in a row that opens in place, with the button that puts it on the clipboard beside it (`page::request_plate`):
+  the person sees which of their words they carry out, and what is copied is what was shown. A text of one's own is the window's and is gone with it.
 - **The Practice page is spoken into** (`session.rs` in the app and in the core). Its
   microphone stays open until it is pressed again or the page is left. While it is open a
   ring round its button swells with the voice (`report_window/halo.rs` over `practice::heard_now`, looked at thirty times

@@ -560,14 +560,14 @@ pub struct TextBar {
     pub place: String,
 }
 
-/// The place a text of one's own is typed or pasted into, with the button that asks an
-/// assistant for one under it.
+/// The place a text of one's own is typed or pasted into, and under it what an assistant
+/// can be asked for one with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OwnText {
     /// What is in it.
     pub text: String,
-    /// Whether the request for an assistant was just put on the clipboard.
-    pub copied: bool,
+    /// The request, whole, while it is shown: what goes on the clipboard is seen before it does.
+    pub request: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -665,8 +665,8 @@ pub struct Texts<'a> {
     pub own: &'a str,
     /// Whether that text is being written, and not set to be read.
     pub writing: bool,
-    /// Whether the request for an assistant was just put on the clipboard.
-    pub copied: bool,
+    /// The request for an assistant, while it is shown.
+    pub request: Option<&'a str>,
 }
 
 fn text_bar(texts: &Texts, open: bool, place: String) -> TextBar {
@@ -692,7 +692,7 @@ fn text_bar(texts: &Texts, open: bool, place: String) -> TextBar {
         mode: texts.mode,
         enabled: !open,
         list,
-        own: (own && texts.writing).then(|| OwnText { text: texts.own.to_owned(), copied: texts.copied }),
+        own: (own && texts.writing).then(|| OwnText { text: texts.own.to_owned(), request: texts.request.map(str::to_owned) }),
         edit: own && !texts.writing,
         place,
     }
@@ -4284,7 +4284,7 @@ mod tests {
     fn the_practice_page_has_a_bar_of_the_three_ways_to_practise() {
         let said = session();
         let readings = sov_core::readings::of(Language::English);
-        let texts = |mode| Texts { readings, bookmarked: false, mode, reading: 2, own: "", writing: false, copied: false };
+        let texts = |mode| Texts { readings, bookmarked: false, mode, reading: 2, own: "", writing: false, request: None };
         let page = |texts, speaking| practice(&Practising { texts: Some(texts), ..practising(&said, speaking) }).speak.unwrap();
         assert_eq!(Mode::ALL.map(mode_name), ["Speak Freely", "Readings", "Your Text"]);
 
@@ -4308,8 +4308,8 @@ mod tests {
 
         // A text of one's own is a place to write it into until it is read, and then a text
         // with a way back to writing.
-        let written = page(Texts { own: "Mine. All of it.", writing: true, copied: true, ..texts(Mode::Own) }, Speaking::Over).texts.unwrap();
-        assert_eq!((written.own, written.edit, written.list), (Some(OwnText { text: "Mine. All of it.".into(), copied: true }), false, None));
+        let written = page(Texts { own: "Mine. All of it.", writing: true, request: Some("Write a text."), ..texts(Mode::Own) }, Speaking::Over).texts.unwrap();
+        assert_eq!((written.own, written.edit, written.list), (Some(OwnText { text: "Mine. All of it.".into(), request: Some("Write a text.".into()) }), false, None));
         let set = page(Texts { own: "Mine. All of it.", ..texts(Mode::Own) }, Speaking::Over).texts.unwrap();
         assert_eq!((set.own, set.edit), (None, true));
         // Where the engine does not follow a reading, there is no bar.
@@ -4324,7 +4324,7 @@ mod tests {
             .map(|sentence| (*sentence).to_owned())
             .collect();
         let readings = sov_core::readings::of(Language::English);
-        let bar = || Some(Texts { readings, bookmarked: false, mode: Mode::Readings, reading: 0, own: "", writing: false, copied: false });
+        let bar = || Some(Texts { readings, bookmarked: false, mode: Mode::Readings, reading: 0, own: "", writing: false, request: None });
         // The second was kept as the session's second line, whose weak words are known.
         let read = [(0, 77), (1, said.lines[1].clip_id)];
         let now = [0..3, 4..8];
@@ -4461,7 +4461,7 @@ mod tests {
         let readings = sov_core::readings::of(Language::English);
         let sentences = vec!["The ferry leaves at nine.".to_owned()];
         let of = |said: &Said, mode, speaking| {
-            let texts = Some(Texts { readings, bookmarked: false, mode, reading: 0, own: "", writing: false, copied: false });
+            let texts = Some(Texts { readings, bookmarked: false, mode, reading: 0, own: "", writing: false, request: None });
             let text = (mode != Mode::Free).then(|| TextRead { sentences: &sentences, at: 0, said: &[], listening: true, cut: false, read: &[], told: None, pending: None });
             practice(&Practising { texts, text, ..practising(said, speaking) }).speak.unwrap()
         };
