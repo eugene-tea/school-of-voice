@@ -16,7 +16,7 @@ use objc2_app_kit::{
     NSToolbarItem, NSUnderlineColorAttributeName, NSUnderlineStyle, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSInteger, NSMutableAttributedString, NSNumber, NSObjectProtocol, NSPoint, NSRange, NSSize, NSString,
+    MainThreadMarker, NSArray, NSAttributedString, NSInteger, NSMutableAttributedString, NSNumber, NSObjectProtocol, NSPoint, NSRange, NSSize, NSString,
 };
 
 use sov_core::engine::Weakness;
@@ -294,7 +294,16 @@ pub(super) fn sounds_line(mtm: MainThreadMarker, text: &str, marks: &[(usize, us
     let label = NSTextField::labelWithAttributedString(&string, mtm);
     label.setTextColor(Some(&NSColor::secondaryLabelColor()));
     label.setSelectable(true);
+    label.setAllowsEditingTextAttributes(true);
     label
+}
+
+/// Sets a line whose words are not all set alike. A label that can be selected is given an
+/// editor by the first click on it, which shows the text in one plain style (and leaves it
+/// so) unless the label allows a text to have styles of its own.
+fn set_styled(label: &NSTextField, string: &NSAttributedString) {
+    label.setAllowsEditingTextAttributes(true);
+    label.setAttributedStringValue(string);
 }
 
 /// A person's own sentence, set as a dictionary sets its examples, with the page's word
@@ -335,7 +344,7 @@ pub(super) fn sentence_line(
         }
     }
     underline(&string, others);
-    label.setAttributedStringValue(&string);
+    set_styled(&label, &string);
     label
 }
 
@@ -417,7 +426,7 @@ pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_mo
         string.addAttribute_value_range(NSForegroundColorAttributeName, &of_number, number);
     }
     underline(&string, weak);
-    label.setAttributedStringValue(&string);
+    set_styled(label, &string);
 }
 
 /// The place in a label's text that the point `at` of the label is on, in UTF-16 units; none
@@ -508,7 +517,7 @@ pub(super) fn said_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, 
         }
     }
     underline(&string, weak);
-    label.setAttributedStringValue(&string);
+    set_styled(&label, &string);
     label
 }
 

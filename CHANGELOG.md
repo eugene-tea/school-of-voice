@@ -44,6 +44,8 @@ What changed, for someone who uses the app. Newest first.
 - **Latest, on the Summary.** A button beside the arrows goes straight to the newest day
   that has a score (or the week, month or year up to it), from wherever you are. It is
   also in the View menu, as ⌥⌘L.
+- **Fixed:** a click on a sentence took its underlines, its heavier word and its rating's
+  colour away, on every page that shows one. It keeps them now.
 - Reading a text is the first scoring engine's own part: with OpenPronounce chosen, the
   page is for speaking freely.
 

@@ -288,9 +288,6 @@ the first four real clips. None of it has been heard by a person yet.
       0.7 s is the pause of a person's sentences, and how long after a sentence its line
       appears. The microphone hears the room: with others talking nearby, their words are
       written down and rated as the reader's.
-- [ ] Selecting text in a sentence takes its underlines and its heavier word off until the
-      selection is let go (a label that can be selected shows plain text while it is):
-      on every page that sets a sentence, not Practice alone.
 - [ ] A weak word of a line of practice has no way to its page from the keyboard alone:
       a click opens it, and VoiceOver has an action for it, but Full Keyboard Access
       reaches it only by typing the word into the search. Not seen with VoiceOver on: the
