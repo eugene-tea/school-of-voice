@@ -205,7 +205,8 @@ included. No recording and no sentence is part of it.
   stretch above it. Each is counted back from the newest day that has a score, and is not
   cut by the calendar: the last seven days, the last month, the last twelve months, so
   that a week is a whole week on a Monday too. The arrows go a whole stretch back and
-  forward. **Day** shows one day by the hour, to see whether the morning goes
+  forward, and **Latest** goes to the newest day that has a score, from wherever you are
+  (not to today, which is scored tonight); it is grey while you are there. **Day** shows one day by the hour, to see whether the morning goes
   better than the evening. A click on a bar goes into it: a month of the year, the week up
   to a day of the month, a day of the week. The day's number is kept until you clear the history, so the
   chart goes back as far as you have used the app; the hours of a day go with its
@@ -389,7 +390,7 @@ five panes.
 ## Keyboard and accessibility
 
 The report window works from the keyboard: ⌘F searches, ⌘[ and ⌘] go back and forward, ⌥⌘[
-and ⌥⌘] take the Summary to the earlier and the later stretch, ⌘E is
+and ⌥⌘] take the Summary to the earlier and the later stretch and ⌥⌘L to the latest, ⌘E is
 Hear It, ⌘R is Practice, ⌘D puts the bookmark on or takes it off, and ⌘+ and ⌘- make the
 page's text bigger and smaller. macOS gives an app no text size of the system's to follow,
 so the app keeps its own. With the app in the Dock the same commands are in its menus. The Practice page's

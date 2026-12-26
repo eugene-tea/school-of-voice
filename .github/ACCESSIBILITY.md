@@ -57,6 +57,7 @@ where it stands and how to report a barrier.
   | ⌘F | Search |
   | ⌘[ and ⌘] | Back and forward |
   | ⌥⌘[ and ⌥⌘] | The Summary's earlier and later stretch |
+  | ⌥⌘L | The Summary's latest stretch |
   | ⌘E | Hear It |
   | ⌘R | Practice, and Stop |
   | ⌘D | Add or remove the bookmark |

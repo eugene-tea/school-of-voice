@@ -1138,6 +1138,9 @@ pub struct Speech {
     /// Whether there is an earlier stretch to go to, and a later one.
     pub earlier: bool,
     pub later: bool,
+    /// The newest day that has a rating, while the stretch shown is not the one that ends
+    /// with it.
+    pub latest: Option<NaiveDate>,
     /// For each bar, the narrower stretch a click on it opens: how much time, and the day
     /// it ends with. None for a bar with nothing rated, and for the hours of a day.
     pub opens: Vec<Option<(Span, NaiveDate)>>,
@@ -1292,6 +1295,7 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
         period,
         earlier: trend.earlier,
         later: trend.later,
+        latest: trend.latest.as_deref().and_then(parse_day),
         opens: trend.bars.iter().map(|bar| trend::inside(trend.span, bar)).collect(),
     }
 }
@@ -1666,13 +1670,6 @@ pub fn spot_of(page: &Page, asked: &Asked) -> Option<Spot> {
             .position(|sentence| sentence.clip_id == line.clip_id && sentence.word_start_ms == line.at_ms)
             .map(Spot::Sentence),
     }
-}
-
-/// The day the chart of speech opens ending with: the newest one up to `end` that has a
-/// rating. Today's speech is rated tonight, so today would open empty every time.
-pub fn rated_day(standing: &Standing, end: NaiveDate) -> Option<NaiveDate> {
-    let end = end.format("%Y-%m-%d").to_string();
-    standing.days.iter().rev().find(|day| day.score_words > 0 && day.date <= end).and_then(|day| parse_day(&day.date))
 }
 
 /// The line under the window's title: how much there is to work on, and whose judgment it
@@ -3476,6 +3473,8 @@ mod tests {
         assert_eq!(of(Span::Month, "2027-01-10", "2027-01-10").period, "11 December 2026 – 10 January 2027");
         assert_eq!(of(Span::Week, "2026-12-03", "2026-12-11").period, "27 November – 3 December 2026");
         assert_eq!(of(Span::Week, "2027-01-02", "2027-01-02").period, "27 December 2026 – 2 January 2027");
+        // From a stretch before it, the way to the newest day that has a rating.
+        assert_eq!(of(Span::Week, "2026-12-03", "2026-12-11").latest, Some(day("2026-12-10")));
         // A bar opens the stretch that ends with it: the month's 8th, the week up to the 8th.
         assert_eq!(month.opens[26], Some((Span::Week, day("2026-12-08"))));
         assert_eq!(year.opens[11], Some((Span::Month, day("2026-12-31"))), "the month that is not over, which is shown up to today");
@@ -3498,10 +3497,8 @@ mod tests {
         assert!(!shown.note.contains("go with its recordings"));
         assert!(shown.later);
 
-        // A day by the hour opens on the newest day that has a rating: today's comes tonight.
-        assert_eq!(rated_day(&standing, day("2026-12-11")), Some(day("2026-12-10")));
-        assert_eq!(rated_day(&standing, day("2026-12-09")), Some(day("2026-12-08")));
-        assert_eq!(rated_day(&standing, day("2026-12-07")), None, "nothing rated that early: the day asked for");
+        // The newest day with a rating is the one shown: there is no way to it to offer.
+        assert_eq!(shown.latest, None);
 
         let gone = sov_core::trend::trend(Span::Day, day("2026-12-08"), day("2026-12-11"), &standing.days, &[]);
         let shown = speech(&gone, scorer, &hour, 7, true);

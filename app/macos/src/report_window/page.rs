@@ -478,6 +478,19 @@ fn speech_steps(mtm: MainThreadMarker, controller: &Controller, speech: &Speech)
     steps
 }
 
+/// The way to the newest numbers, from wherever the arrows have led. Not "Today": today's
+/// speech is rated tonight, so today is the one day that is sure to be empty.
+fn latest_button(mtm: MainThreadMarker, controller: &Controller, speech: &Speech) -> Retained<NSButton> {
+    let where_to = match speech.span {
+        Span::Day => "The latest day that has a rating".to_owned(),
+        span => format!("The {} up to the latest day that has a rating", report_model::span_name(span).to_lowercase()),
+    };
+    let latest = button(mtm, controller, "Latest", None, sel!(latestStretch:), &where_to);
+    latest.setToolTip(Some(&ns(&where_to)));
+    latest.setEnabled(speech.latest.is_some());
+    latest
+}
+
 /// The chart of speech: what it holds and of when, its rating set large, the chart, and
 /// what the number is.
 fn speech_part(column: &Column, speech: &Speech) {
@@ -500,9 +513,10 @@ fn speech_part(column: &Column, speech: &Speech) {
 }
 
 /// Over the chart of speech: how much time it holds, and the stretch shown with the way to
-/// the one before and the one after.
+/// the one before, to the one after and to the latest.
 fn speech_controls(mtm: MainThreadMarker, controller: &Controller, speech: &Speech) -> Retained<NSStackView> {
     let steps = speech_steps(mtm, controller, speech);
+    let latest = latest_button(mtm, controller, speech);
     let period = NSTextField::labelWithString(&ns(&speech.period), mtm);
     // SAFETY: a constant of AppKit.
     period.setFont(Some(&NSFont::systemFontOfSize_weight(13.0, unsafe { NSFontWeightSemibold })));
@@ -510,7 +524,7 @@ fn speech_controls(mtm: MainThreadMarker, controller: &Controller, speech: &Spee
     let names: Vec<&str> = Span::ALL.iter().map(|span| report_model::span_name(*span)).collect();
     let chosen = Span::ALL.iter().position(|span| *span == speech.span).unwrap_or(0);
     let spans = choice(mtm, controller, &names, chosen, sel!(spanChanged:), "How much time the chart holds");
-    row_of(mtm, &[&**spans as &NSView, &**steps as &NSView, &**period as &NSView], 12.0, NSLayoutAttribute::CenterY)
+    row_of(mtm, &[&**spans as &NSView, &**steps as &NSView, &**latest as &NSView, &**period as &NSView], 12.0, NSLayoutAttribute::CenterY)
 }
 
 /// A rating set large, with a dot of its colour and what it is of; its parts are kept, for

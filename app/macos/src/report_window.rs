@@ -626,6 +626,13 @@ define_class!(
             step_stretch(self.mtm(), later);
         }
 
+        /// The stretch that ends with the newest day that has a rating.
+        #[unsafe(method(latestStretch:))]
+        fn latest_stretch(&self, _sender: Option<&AnyObject>) {
+            // The button goes with the page that is built again.
+            after_the_click(show_latest);
+        }
+
         #[unsafe(method(hearBest:))]
         fn hear_best(&self, sender: Option<&AnyObject>) {
             let button = sender.and_then(|sender| sender.downcast_ref::<NSButton>());
@@ -948,7 +955,7 @@ fn settle_speech(state: &mut State) {
     if std::mem::replace(&mut state.speech_settled, true) {
         return;
     }
-    if let Some(day) = state.standing.as_ref().and_then(|standing| report_model::rated_day(standing, state.speech_anchor)) {
+    if let Some(day) = state.standing.as_ref().and_then(|standing| trend::rated_day(&standing.days, state.speech_anchor)) {
         state.speech_anchor = day;
     }
 }
@@ -1598,6 +1605,8 @@ pub enum Command {
     /// The stretch before the one the Summary shows, and the one after: what its arrows do.
     Earlier,
     Later,
+    /// The stretch that ends with the newest day that has a rating.
+    Latest,
     /// The page's word said by the Mac.
     HearIt,
     /// Starts a practice try of the page's word, or stops the one going on.
@@ -1608,7 +1617,7 @@ pub enum Command {
 
 impl Command {
     /// Every command; a menu item names one by its place here.
-    pub const ALL: [Command; 10] = [
+    pub const ALL: [Command; 11] = [
         Command::Back,
         Command::Forward,
         Command::LargerText,
@@ -1616,6 +1625,7 @@ impl Command {
         Command::Find,
         Command::Earlier,
         Command::Later,
+        Command::Latest,
         Command::HearIt,
         Command::Practise,
         Command::Bookmark,
@@ -1634,6 +1644,7 @@ pub fn command(mtm: MainThreadMarker, command: Command) {
         }
         Command::Earlier => step_stretch(mtm, false),
         Command::Later => step_stretch(mtm, true),
+        Command::Latest => show_latest(mtm),
         Command::HearIt => hear_it(),
         Command::Practise => practise(mtm, Spot::Word),
         Command::Bookmark => toggle_bookmark(mtm),
@@ -1654,6 +1665,7 @@ pub fn offer(command: Command) -> (bool, Option<String>) {
             Command::Find => (true, None),
             Command::Earlier => (state.page.speech.as_ref().is_some_and(|speech| speech.earlier), None),
             Command::Later => (state.page.speech.as_ref().is_some_and(|speech| speech.later), None),
+            Command::Latest => (state.page.speech.as_ref().is_some_and(|speech| speech.latest.is_some()), None),
             Command::HearIt => (state.page.say.is_some(), None),
             Command::Practise => (word.is_some(), Some(if state.practice.is_recording() { "Stop" } else { "Practice" }.to_owned())),
             Command::Bookmark => {
@@ -1682,6 +1694,18 @@ fn step_stretch(mtm: MainThreadMarker, later: bool) {
         state.words_shown = report_model::WORDS_STEP;
     });
     show_page(mtm);
+}
+
+/// Moves the Summary to the stretch that ends with the newest day that has a rating.
+fn show_latest(mtm: MainThreadMarker) {
+    let moved = with_state(|state| {
+        state.speech_anchor = state.page.speech.as_ref()?.latest?;
+        state.words_shown = report_model::WORDS_STEP;
+        Some(())
+    });
+    if moved.flatten().is_some() {
+        show_page(mtm);
+    }
 }
 
 /// Starts a practice try at `spot` of the page (its word alone, or one of its sentences),

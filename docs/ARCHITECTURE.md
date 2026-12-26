@@ -522,7 +522,8 @@ clip that has scores and no rating is scored once more at the next run, for its 
 
 `trend.rs` lays the days out as a UI shows them: a day by its hours, a week or a month by
 its days, a year by its months, each with the rating of the whole stretch, and whether
-there is an earlier and a later stretch to go to. A stretch is counted back from the day
+there is an earlier and a later stretch to go to, and the newest day that has a rating while
+the stretch is not the one that ends with it (`Trend::latest`). A stretch is counted back from the day
 it ends with and is not cut by the calendar (`trend::period`): seven days, a month from the
 day after the same day a month before, twelve whole months. Cut by the calendar, each
 would begin again with a single day in it, and its words would be held against a whole
@@ -841,7 +842,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   (`parts::accented`).
 - **The summary** is a page of the `Standing`. It opens with the chart of speech
   (`report_model::speech` over a `Trend`): a choice of Day, Week, Month and Year, the way
-  to the stretch before and after, the stretch's rating set large, and bars on one scale
+  to the stretch before and after and to the latest, the stretch's rating set large, and bars on one scale
   whatever the stretch (forty points under a fluent voice to 100), coloured by
   `ScorerKind::grade` from the system's red through orange and yellow to its green, with a
   dashed line at a fluent voice. The window opens on the span that holds what has come
@@ -971,8 +972,8 @@ window into a PNG without showing it.
   button was pressed; the window posts it as an announcement. Nothing is announced while a
   try is being recorded, since the microphone would hear it.
 - **The keyboard.** What the report window does most, a menu entry does too
-  (`report_window::Command`: search, back and forward, the Summary's earlier and later
-  stretch, the size of the text, Hear It, Practice, the bookmark), and the entry is offered only
+  (`report_window::Command`: search, back and forward, the Summary's earlier, later and
+  latest stretch, the size of the text, Hear It, Practice, the bookmark), and the entry is offered only
   while the window can do it (`report_window::offer`, through the menu target's
   `validateMenuItem:`). The other buttons are standard controls, reached with Full
   Keyboard Access.

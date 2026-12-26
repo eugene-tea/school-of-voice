@@ -35,6 +35,9 @@ What changed, for someone who uses the app. Newest first.
   assistant on the clipboard: a text in your language made of the words your week came
   out weak on and the sounds you are working on. Paste what it writes. The app itself
   sends nothing anywhere.
+- **Latest, on the Summary.** A button beside the arrows goes straight to the newest day
+  that has a score (or the week, month or year up to it), from wherever you are. It is
+  also in the View menu, as ⌥⌘L.
 - Reading a text is the first scoring engine's own part: with OpenPronounce chosen, the
   page is for speaking freely.
 
