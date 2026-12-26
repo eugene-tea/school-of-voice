@@ -569,10 +569,11 @@ pub const LANGUAGE_DETAIL: &str = "Speech in other languages is ignored.";
 const LANGUAGE_HELP: &str =
     "Speech in any other language is left out: it is not written down or scored. Each language keeps its own history.";
 
-/// The engines a person can choose between for `language`. The pane has a row for the
-/// choice only where there is one.
-fn engines_for(language: Language) -> Vec<ScorerKind> {
-    Scoring::all(language).map(|by| by.scorer).filter(|scorer| ScorerKind::OFFERED.contains(scorer)).collect()
+/// The engines a person can choose between for `language`: those offered, and the one that
+/// scores now (`chosen`), when a command chose another. The pane has a row for the choice
+/// only where there is one, which so is the way back.
+fn engines_for(language: Language, chosen: ScorerKind) -> Vec<ScorerKind> {
+    Scoring::all(language).map(|by| by.scorer).filter(|scorer| *scorer == chosen || ScorerKind::OFFERED.contains(scorer)).collect()
 }
 
 /// How the pop-up names an engine: the second with what sets it apart, where it is chosen.
@@ -926,7 +927,7 @@ fn change_for(open: &Open, tag: isize) -> Option<Change> {
             Change::NightlyAt(hour, minute)
         }
         tag::LANGUAGE => Change::Language(*Language::ALL.get(index(&controls.language))?),
-        tag::SCORER => Change::Scorer(*engines_for(open.shown.language).get(index(&controls.scorer))?),
+        tag::SCORER => Change::Scorer(*engines_for(open.shown.language, open.shown.scorer).get(index(&controls.scorer))?),
         tag::INSTALL => Change::Install,
         tag::MEETINGS => Change::Meetings(form::is_on(&controls.meetings)),
         tag::HEADPHONES => Change::Headphones(index(controls.worn.as_ref()?) == 0),
@@ -1154,7 +1155,7 @@ const UPDATES_HELP: &str = "Asks GitHub when you open the School of Voice window
                             you. Nothing is installed until you choose to.";
 
 fn scorer_index(scorer: ScorerKind, language: Language) -> usize {
-    engines_for(language).iter().position(|kind| *kind == scorer).unwrap_or(0)
+    engines_for(language, scorer).iter().position(|kind| *kind == scorer).unwrap_or(0)
 }
 
 fn language_index(language: Language) -> usize {
@@ -1219,7 +1220,7 @@ fn scoring(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     let nightly = time_field(mtm, values.nightly_at, target);
     let languages: Vec<String> = Language::ALL.iter().map(|language| language.name().to_owned()).collect();
     let language = form::popup(mtm, &languages, language_index(values.language), target, tag::LANGUAGE);
-    let engines: Vec<String> = engines_for(values.language).into_iter().map(scorer_title).collect();
+    let engines: Vec<String> = engines_for(values.language, values.scorer).into_iter().map(scorer_title).collect();
     let scorer = form::popup(mtm, &engines, scorer_index(values.scorer, values.language), target, tag::SCORER);
     for control in [&**nightly as &objc2_app_kit::NSControl, &**language, &**scorer] {
         control.setEnabled(values.running);
@@ -1652,11 +1653,13 @@ mod tests {
         assert_eq!((settings.language, settings.scorer), (Language::German, ScorerKind::Pronunciada));
         assert_eq!(Change::Language(Language::German).kind(), "language", "the log names no language");
 
-        // The engines offered are those that score the language. With one there is nothing
-        // to choose, and no engine is spoken of that is not offered.
+        // With one engine offered there is nothing to choose, and none is spoken of that is
+        // not offered. One that a command chose is in the row, beside the way back.
         for language in Language::ALL {
-            assert_eq!(engines_for(language), ScorerKind::OFFERED.into_iter().filter(|kind| kind.scores(language)).collect::<Vec<_>>());
+            assert_eq!(engines_for(language, ScorerKind::Pronunciada), ScorerKind::OFFERED);
         }
+        assert_eq!(engines_for(Language::English, ScorerKind::OpenPronounce), ScorerKind::ALL);
+        assert_eq!(scorer_index(ScorerKind::OpenPronounce, Language::English), 1);
         assert_eq!(scorer_index(ScorerKind::OpenPronounce, Language::German), 0);
         assert!(!scorer_help(ScorerKind::Pronunciada, Language::German).contains("OpenPronounce"));
 

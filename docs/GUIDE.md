@@ -260,7 +260,15 @@ Transcribing is done by Whisper (through faster-whisper, MIT), and scoring by
 **[Pronunciada](https://github.com/moglearn/Pronunciada)** (its code Apache-2.0; its speech model,
 ZIPA by Zhu et al., CC BY 4.0). It judges whether a listener would take each word and each
 sound, and whether a consonant came out as itself or as its nearest twin ("sink" for
-"think"). Every number is kept with the name of the engine that gave it.
+"think"). Every number is kept with the name
+of the engine that gave it.
+
+Another engine can take its place. For English there is [OpenPronounce](https://github.com/OpenPronounce/OpenPronounce)
+(AGPL-3.0 or later), which names the sound it heard in place of one it would not accept. It does not hear
+an accent and does not score a text while it is read, so Settings do not offer it. With the app
+closed, `school-of-voice engines use openpronounce` (the program is inside the app, under
+`Contents/MacOS`) chooses it; Settings then have the choice, and the button that installs it, a
+download of 2.3 GB. It is never part of the app or shipped with it, and runs on your Mac as a program of its own.
 
 ### Languages
 

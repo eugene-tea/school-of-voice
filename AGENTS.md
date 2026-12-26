@@ -74,9 +74,9 @@ Notes for anyone changing this code, people and coding agents alike.
   version of one, is measured on them before it is pinned: a person's score may move by a
   point or two and not from the seventies to the eighties. An engine that lacks something
   the scale needs (OpenPronounce hears no accent) has that part measured by another.
-- **Never one engine only.** People are offered one (`ScorerKind::OFFERED`) and choose
-  nothing, but the second is kept in working order, in the tests and from the command
-  line, so that nothing comes to depend on there being one: no engine's name, scale or
+- **Never one engine only.** People are offered one (`ScorerKind::OFFERED`): Settings and the
+  website speak of no choice, and the README says how to make it by a command. The second is
+  kept in working order, in the tests and in use, so that nothing comes to depend on there being one: no engine's name, scale or
   quirk is assumed outside its own part (`Scoring`, `ScorerKind`, its script). What one
   engine can do and another cannot is asked of it (`ScorerKind::follows`). When either gets
   better it is measured again, and may be offered again.

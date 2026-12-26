@@ -50,6 +50,8 @@ The nightly run and the report:
                                      the data folder (downloads)
   school-of-voice engines install openpronounce
                                      install the second scoring engine beside them
+  school-of-voice engines use ENGINE score with ENGINE (pronunciada, openpronounce) from now on;
+                                     quit the app first, and open it again after
   school-of-voice nightly            transcribe and score the clips that are waiting, now
   school-of-voice nightly --again    the same for every clip, forgetting earlier results
   school-of-voice report [DATE]      what to work on, for the newest day with scores or DATE
@@ -597,6 +599,16 @@ fn engines(args: &[String]) -> Outcome {
                 ),
             }
             println!("Scoring with {}", settings.scorer.name());
+            Ok(())
+        }
+        [choose, engine] if choose == "use" => {
+            let scorer = ScorerKind::from_id(engine).ok_or_else(|| format!("not a scoring engine: {engine}"))?;
+            if !scorer.scores(settings.language) {
+                return Err(format!("{} does not score {}", scorer.name(), settings.language.name()));
+            }
+            let (_, db) = existing_db()?;
+            db.save_settings(&Settings { scorer, ..settings }).map_err(text)?;
+            println!("Scoring with {}. The recordings still kept are scored by it at the next run.", scorer.name());
             Ok(())
         }
         [install] if install == "install" => {

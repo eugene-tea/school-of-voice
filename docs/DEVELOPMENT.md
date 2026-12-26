@@ -44,7 +44,7 @@ cargo run -p school-of-voice -- mic
 | `purge` | Removes what is older than the retention, now. |
 | `devices` | The input devices, and where the sound goes: its name, its ID (what the settings keep when a person says it is headphones) and whether it counts as headphones. |
 | `paths` | Where the data and the logs are. |
-| `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores; where the engines are an earlier version's, what the update brings and how large it is. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. |
+| `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores; where the engines are an earlier version's, what the update brings and how large it is. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. `engines use ENGINE` chooses the one that scores, with the app closed. |
 | `nightly` | Transcribes and scores the clips that are waiting, now. `nightly --again` forgets every transcript and score first and does all the clips again: for after the model or an engine changed. |
 | `report [DATE]` | What to work on, for the newest day with scores or `DATE`. |
 | `progress [ENGINE] [LANGUAGE] [--json]` | Where the person stands over the weeks in the language practised or named, from the history: how the speech of the week, the month and the year was said, and each word by its speech (the ones weak most often first) with the days it was practised on. `--json` prints the whole model (`history::Standing`), the same data the Summary page is laid out from. |
@@ -366,7 +366,7 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       sentences only the one around the word is asked for, and the rest is dimmed. The day gets its
       microphone in the chart; the word's rating and best try do not change.
       `score-line FILE WORD LINE` does the same on a recording.
-- [ ] (With `openpronounce` named in `ScorerKind::OFFERED`, for this one and the next.) With an engine chosen that is not installed, Settings shows a row under it with
+- [ ] (After `engines use openpronounce`, for this one and the next.) With an engine chosen that is not installed, Settings shows a row under it with
       Install; pressed, the row names the steps beside a spinner and goes away when the
       engine is there. With the Mac offline the row says in red that uv could not be
       downloaded and offers Try Again.

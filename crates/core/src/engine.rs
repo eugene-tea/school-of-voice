@@ -42,8 +42,9 @@ impl ScorerKind {
 
     /// The engines a person is offered. The second hears no accent, does not follow a
     /// reading and knows one language, and which engine scores is not a question for
-    /// someone who came to work on how they speak. It is kept in working order: named
-    /// here, it is a choice again.
+    /// someone who came to work on how they speak. It is kept in working order, and who
+    /// wants it has it by a command (`school-of-voice engines use`): named here, it is a
+    /// choice for everyone again.
     pub const OFFERED: [ScorerKind; 1] = [ScorerKind::Pronunciada];
 
     /// The name scores are stored under.

@@ -359,10 +359,9 @@ the app's own process, is a new implementation of a trait.
 
 The settings name the scorer: Pronunciada, or OpenPronounce. A person is offered the first
 alone (`ScorerKind::OFFERED`): the second hears no accent, does not follow a reading and
-scores English only, and with one engine the Settings have no row for a choice. It is
-kept working, for its tests and for the day another engine is worth offering, and
-settings that name an engine not offered are read as the first. What follows is how it runs
-when it is offered. The second is under the AGPL,
+scores English only, and with one engine the Settings have no row for a choice. It is kept working, for its tests, for who
+chooses it with `school-of-voice engines use openpronounce` (the row is there then), and
+for the day another engine is worth offering. The second is under the AGPL,
 so it is kept apart in every way. It has a project of its own (`scoring/openpronounce/`,
 with its own lock file), an environment of its own (`engines/openpronounce/` in the data
 folder, sharing only the Python that uv installed), is downloaded only when a person has

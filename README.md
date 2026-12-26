@@ -76,10 +76,21 @@ check for a new version on GitHub, which Settings turns off.
 
 ## The engines
 
-The transcriber is Whisper. Scoring is done by
+The transcriber is Whisper. The main scoring engine is
 [Pronunciada](https://github.com/moglearn/Pronunciada). Neither is part of the app: **Install** in the app downloads them, about
-1.9 GB, of which Whisper's 1.5 GB is skipped when its model is on the Mac already. Nothing
-has to be on the Mac beforehand.
+1.9 GB, of which Whisper's 1.5 GB is skipped when its model is on the Mac already. Nothing has to be on the Mac beforehand.
+
+The app is not tied to one engine. For English,
+[OpenPronounce](https://github.com/OpenPronounce/OpenPronounce) can score instead. It is not
+offered in Settings, since it does not hear an accent or score a text while it is read; to try it, quit the app and
+run
+
+```sh
+"/Applications/School of Voice.app/Contents/MacOS/school-of-voice" engines use openpronounce
+```
+
+then open the app again: Settings now have the choice of engine and the button that installs
+it (2.3 GB).
 
 ## First launch
 
