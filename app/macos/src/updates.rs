@@ -7,9 +7,11 @@
 //! - **Asked when the window is opened**, at most once a day, and when the menu's Check for
 //!   Updates is chosen. Never on a timer and never while the app only records: a person who
 //!   does not open the window is told nothing and nothing is asked for them.
-//! - **Said in a sheet on that window**, as Stage Manager says it: the standard alert, with
-//!   Install and Relaunch, Later and Skip This Version. What goes on meanwhile (the
-//!   download, the wait for a recording to end) is a line at the foot of the sidebar.
+//! - **Said in a sheet on the window it was asked from**, as Stage Manager says it: the
+//!   standard alert, with Install and Relaunch, Later and Skip This Version. An answer that
+//!   comes when that window is closed waits for the next time it is opened, and is never
+//!   shown over anything else. What goes on meanwhile (the download, the wait for a
+//!   recording to end) is a line at the foot of the sidebar.
 //! - **Put in on a click, and never under a recording.** A version that is ready while the
 //!   person is being recorded waits for the recording to end.
 
@@ -27,6 +29,7 @@ use objc2_foundation::{NSString, NSURL};
 use sov_platform_macos::data_dir;
 
 use crate::alert::{self, AlertSpec};
+use crate::settings_window::Checked;
 
 /// What the app is called.
 pub const NAME: &str = "School of Voice";
@@ -89,14 +92,14 @@ pub fn line(update: &Update) -> String {
     }
 }
 
-/// What installing does, after the versions: the app is gone for a moment.
-const INSTALL_SENTENCE: &str = "School of Voice quits, and opens again as the new version.";
-
 /// The alert that offers `release`: Install and Relaunch when this copy can replace itself
 /// (`install` is `Ok`), else Download with the reason. Later answers Escape.
 pub fn offer_spec(release: &Release, install: Result<(), &Refusal>) -> AlertSpec {
-    let more = install.err().map_or_else(|| INSTALL_SENTENCE.to_owned(), refusal_words);
-    let mut text = format!("School of Voice {} is available — you have {}. {more}", release.version, release::current());
+    let mut text = format!("You have {}.", release::current());
+    if let Err(refusal) = install {
+        text.push(' ');
+        text.push_str(&refusal_words(refusal));
+    }
     let notes = release::notes_summary(&release.notes);
     if !notes.is_empty() {
         text.push_str("\n\n");
@@ -105,12 +108,13 @@ pub fn offer_spec(release: &Release, install: Result<(), &Refusal>) -> AlertSpec
     let first = if install.is_ok() { "Install and Relaunch" } else { "Download" };
     AlertSpec {
         key: KEY,
-        title: "A new version of School of Voice is available".into(),
+        title: format!("School of Voice {} is available", release.version),
         text,
         buttons: vec![first.into(), "Later".into(), "Skip This Version".into()],
         cancel: Some(1),
         warning: false,
         destructive: None,
+        to_choose: false,
         activate: WAITS,
     }
 }
@@ -184,7 +188,7 @@ fn note_words(note: &Note) -> String {
 }
 
 fn told(title: String, text: String, warning: bool) -> AlertSpec {
-    AlertSpec { key: KEY, title, text, buttons: vec!["OK".into()], cancel: Some(0), warning, destructive: None, activate: WAITS }
+    AlertSpec { key: KEY, title, text, buttons: vec!["OK".into()], cancel: Some(0), warning, destructive: None, to_choose: false, activate: WAITS }
 }
 
 /// The answer to a person who asked, when nothing is newer.
@@ -214,10 +218,11 @@ pub fn failed_spec(version: &str, cause: &Cause) -> (AlertSpec, bool) {
         key: KEY,
         title: format!("School of Voice {version} couldn’t be installed"),
         text,
-        buttons: if by_hand { vec!["Download".into(), "OK".into()] } else { vec!["OK".into()] },
+        buttons: if by_hand { vec!["Download".into(), "Cancel".into()] } else { vec!["OK".into()] },
         cancel: Some(if by_hand { 1 } else { 0 }),
         warning: true,
         destructive: None,
+        to_choose: false,
         activate: WAITS,
     };
     (spec, by_hand)
@@ -256,6 +261,16 @@ pub fn parse_running(text: &str) -> Option<Running> {
     Some(Running { pid, version })
 }
 
+/// The window a person asked from, which is where the answer is said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asker {
+    Report,
+    Settings,
+}
+
+/// What an alert does with the button clicked.
+type OnButton = Box<dyn Fn(usize)>;
+
 #[derive(Default)]
 struct Run {
     update: Update,
@@ -263,8 +278,10 @@ struct Run {
     prepared: Option<Prepared>,
     /// GitHub is being asked.
     asking: bool,
-    /// The person asked: the answer is said whatever it is.
-    asked: bool,
+    /// The person asked, and from where: the answer is said whatever it is.
+    asked: Option<Asker>,
+    /// An alert there was no window for, until one is opened.
+    held: Option<(AlertSpec, OnButton)>,
     /// A newer version is offered and the person has not answered: it is not asked about
     /// or offered a second time meanwhile.
     offered: bool,
@@ -292,10 +309,20 @@ pub fn state() -> Update {
     with(|run| run.update.clone())
 }
 
-/// Shows an alert on the window, or by itself when the window is gone.
-fn present(spec: AlertSpec, on_button: impl Fn(usize) + 'static) {
+/// Shows an alert as a sheet on the window of `asker`, or on the app's window when that one
+/// is gone. With neither there it is kept until the window is opened again: an answer from
+/// the network, or the end of a download, never comes up over what a person is doing.
+fn present(asker: Asker, spec: AlertSpec, on_button: impl Fn(usize) + 'static) {
     let Some(mtm) = MainThreadMarker::new() else { return };
-    alert::present(mtm, spec, crate::report_window::window().as_deref(), on_button);
+    let room = |window: Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>| window.filter(|window| alert::has_room(window, spec.key));
+    let own = (asker == Asker::Settings).then(crate::settings_window::window).flatten();
+    match room(own).or_else(|| room(crate::report_window::window())) {
+        Some(window) => alert::present(mtm, spec, Some(&window), on_button),
+        None => {
+            tracing::info!("what there is to say about updates waits for the window");
+            with(|run| run.held = Some((spec, Box::new(on_button))));
+        }
+    }
 }
 
 fn now_secs() -> u64 {
@@ -349,8 +376,12 @@ pub fn launched() -> bool {
 /// The window was opened or brought forward, by the person (`asked`) or by the app. A note
 /// the helper left is said now. A person's opening asks GitHub when that is due ([`asks`]).
 pub fn window_opened(asked: bool, enabled: bool) {
+    if let Some((spec, on_button)) = with(|run| run.held.take()) {
+        present(Asker::Report, spec, on_button);
+        return;
+    }
     if let Some(note) = with(|run| run.note.take()) {
-        present(note_spec(&note), |_| {});
+        present(Asker::Report, note_spec(&note), |_| {});
         return;
     }
     let ask = asked
@@ -365,22 +396,28 @@ pub fn window_opened(asked: bool, enabled: bool) {
     }
 }
 
-/// The menu's Check for Updates: asks now, and the window says what came of it, whatever
-/// that is. A question already on its way is the one that gets answered.
-pub fn check_now() {
+/// Asks now, and says what came of it, whatever that is, where it was asked: the menu's
+/// Check for Updates on the app's window, Check Now in Settings beside the button. A
+/// question already on its way is the one that gets answered. False when a newer version is
+/// offered already, or on its way in: the app's window says that.
+pub fn check_now(asker: Asker) -> bool {
     let ask = with(|run| {
         if run.offered || (run.update != Update::Quiet && run.update != Update::Checking) {
             return None;
         }
-        run.asked = true;
+        run.asked = Some(asker);
         Some(!std::mem::replace(&mut run.asking, true))
     });
-    let Some(ask) = ask else { return };
+    let Some(ask) = ask else { return false };
+    if asker == Asker::Settings {
+        crate::settings_window::set_checked(Checked::Asking);
+    }
     set(Update::Checking);
     if ask {
         tracing::info!("asking GitHub for the newest version, as asked");
         check::check(answered);
     }
+    true
 }
 
 /// GitHub's answer. Nothing newer is said only to a person who asked, and so is a version
@@ -393,20 +430,29 @@ fn answered(outcome: Outcome) {
     if state() == Update::Checking {
         set(Update::Quiet);
     }
-    if is_the_days(&outcome, asked) {
+    if is_the_days(&outcome, asked.is_some()) {
         checked_now();
     }
+    // Beside the button in Settings, whatever the answer: a sheet says only what there is
+    // something to do about.
+    crate::settings_window::set_checked(match (&outcome, asked) {
+        (Outcome::UpToDate, Some(Asker::Settings)) => Checked::Newest,
+        (Outcome::Failed(_), Some(Asker::Settings)) => Checked::NoAnswer,
+        _ => Checked::Not,
+    });
     match outcome {
-        Outcome::Available(release) if asked || release::worth_telling(&release, skipped().as_deref()) => offer(release),
+        Outcome::Available(release) if asked.is_some() || release::worth_telling(&release, skipped().as_deref()) => {
+            offer(release, asked.unwrap_or(Asker::Report));
+        }
         Outcome::Available(_) | Outcome::UpToDate => {
-            if asked {
-                present(newest_spec(), |_| {});
+            if asked == Some(Asker::Report) {
+                present(Asker::Report, newest_spec(), |_| {});
             }
         }
         Outcome::Failed(why) => {
             tracing::info!("the update check got no answer: {why}");
-            if asked {
-                present(no_answer_spec(), |_| {});
+            if asked == Some(Asker::Report) {
+                present(Asker::Report, no_answer_spec(), |_| {});
             }
         }
     }
@@ -414,7 +460,7 @@ fn answered(outcome: Outcome) {
 
 /// A newer release is out: offered once it is known whether this copy can put it in
 /// itself, which takes a look at its own signature.
-fn offer(release: Release) {
+fn offer(release: Release, asker: Asker) {
     tracing::info!(version = %release.version, "a newer version is out");
     with(|run| run.offered = true);
     let spawned = std::thread::Builder::new().name("update-offer".into()).spawn(move || {
@@ -423,7 +469,7 @@ fn offer(release: Release) {
             // A copy that cannot write its folder can still prove the version and open its
             // disk image; any other refusal leaves the download in the browser.
             let verifiable = install.as_ref().map_or_else(Refusal::opens_disk_image, |()| true);
-            present(offer_spec(&release, install.as_ref().copied()), move |button| {
+            present(asker, offer_spec(&release, install.as_ref().copied()), move |button| {
                 with(|run| run.offered = false);
                 match button {
                     0 if verifiable => install_release(release.clone()),
@@ -474,13 +520,13 @@ fn install_release(release: Release) {
         Err(PrepareError::Manual(refusal, disk_image)) => {
             set(Update::Quiet);
             updater::open_disk_image(&disk_image);
-            present(by_hand_spec(&version, &refusal), |_| {});
+            present(Asker::Report, by_hand_spec(&version, &refusal), |_| {});
         }
         Err(PrepareError::Failed(Failure { cause, detail })) => {
             set(Update::Quiet);
             tracing::warn!(?cause, %detail, "the newer version was not made ready");
             let (spec, by_hand) = failed_spec(&version, &cause);
-            present(spec, move |button| {
+            present(Asker::Report, spec, move |button| {
                 if by_hand && button == 0 {
                     open(&page);
                 }
@@ -565,10 +611,8 @@ mod tests {
     #[test]
     fn a_newer_version_is_offered_with_three_answers() {
         let spec = offer_spec(&release(), Ok(()));
-        assert_eq!(spec.title, "A new version of School of Voice is available");
-        assert!(spec.text.starts_with(&format!("School of Voice 9.9.0 is available — you have {}.", env!("CARGO_PKG_VERSION"))));
-        assert!(spec.text.contains("quits, and opens again"), "{}", spec.text);
-        assert!(spec.text.ends_with("• Fewer words"), "the release's notes follow");
+        assert_eq!(spec.title, "School of Voice 9.9.0 is available");
+        assert_eq!(spec.text, format!("You have {}.\n\n• Fewer words", env!("CARGO_PKG_VERSION")), "the release's notes follow");
         assert_eq!(spec.buttons, ["Install and Relaunch", "Later", "Skip This Version"]);
         assert_eq!(spec.cancel, Some(1), "Escape, and a window closed under it, are Later");
         // A copy that cannot replace itself says why and offers the download.
@@ -584,7 +628,7 @@ mod tests {
         assert_eq!(spec.title, "School of Voice 9.9.0 couldn’t be installed");
         assert!(spec.text.starts_with("The new version could not be downloaded. Nothing was changed"), "{}", spec.text);
         assert!(spec.text.ends_with("from GitHub instead."), "{}", spec.text);
-        assert_eq!((spec.buttons.as_slice(), spec.cancel, by_hand), (["Download".to_owned(), "OK".to_owned()].as_slice(), Some(1), true));
+        assert_eq!((spec.buttons.as_slice(), spec.cancel, by_hand), (["Download".to_owned(), "Cancel".to_owned()].as_slice(), Some(1), true));
         assert!(spec.warning);
         // What was refused is not offered again by hand: the page has the same file.
         for refused in [Rejection::Team(None), Rejection::NotNotarized(None), Rejection::NotNewer("0.0.1".into())] {

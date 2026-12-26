@@ -730,7 +730,7 @@ define_class!(
                 return crate::app::choose_app(app.bundle_id, Role::Never);
             }
             let id = app.bundle_id;
-            crate::settings_window::ask_role(self.mtm(), window().as_deref(), "role-report", &app.name, false, move |role| {
+            crate::settings_window::ask_role(self.mtm(), window().as_deref(), "role-report", &app.name, move |role| {
                 if let Some(role) = role {
                     crate::app::choose_app(id.clone(), role);
                 }
@@ -1832,6 +1832,7 @@ fn text_pasted(mtm: MainThreadMarker) {
             buttons: vec!["OK".into()],
             cancel: Some(0),
             destructive: None,
+            to_choose: false,
             warning: false,
             activate: false,
         };

@@ -407,8 +407,9 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 - [ ] A switch, a pop-up and the time each keep what they were set to after the window is
       closed and opened again, and after the app is quit and opened again.
 - [ ] A new time for the nightly run (Scoring): the log says "nightly run scheduled" with it.
-- [ ] A Bluetooth headset put on while the Recording pane shows: the row names the headset,
-      its switch is on, and the line under it says a meeting would be recorded.
+- [ ] A Bluetooth headset put on while the Recording pane shows: the row under the meetings
+      names the headset, its pop-up says Headphones, and the line says a meeting would be
+      recorded. Taken off, the row names the Mac's speakers and has no pop-up.
 - [ ] The menu bar glyph has the colour of the items beside it in all four forms, over a
       light wallpaper and over a dark one.
 - [ ] **Show in the Dock**: the icon appears at once and the Settings window stays in
@@ -420,16 +421,19 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       Login Items & Extensions, and after logging out and in the menu bar item is there
       with no window. Turned off there, the switch is off the next time Settings comes to
       the front.
-- [ ] **Show Pause in the menu** turned off: the three pauses are gone from the menu the
-      next time it opens. Turned off during a pause, the menu still has **Resume**.
+- [ ] The menu's **Pause** opens on three lengths; while paused it is **Resume**.
 - [ ] **Show in Finder** on Storage opens the folder of the clips.
-- [ ] **Check Now** on General opens the School of Voice window, which says what came of
-      it. The menu bar item's menu has no entry for it; with the app in the Dock, the
-      app's own menu has **Check for Updates…**.
+- [ ] **Check Now** on General turns into a spinner, and the row says what came of it; with
+      a newer version out, the offer is a sheet on Settings. The menu bar item's menu has
+      no entry for it; with the app in the Dock, the app's own menu has **Check for
+      Updates…**, whose answer is a sheet on the School of Voice window.
+- [ ] The School of Voice window opened with a newer version out and closed at once: nothing
+      comes up over other apps, and the offer is there when the window is opened again.
 - [ ] **Keep a copy in iCloud Drive**: macOS may ask once for iCloud Drive; then
       `School of Voice/history.json` is there in the Finder. Refused, the row says in red
       where to allow it. **Clear…** asks first, and with a copy kept removes the file too.
-- [ ] With VoiceOver each control reads its row's title, and the row's grey line as help.
+- [ ] With VoiceOver each control reads its row's title, and what there is to know of it as
+      help, which is under the pointer too.
 
 ## Checking capture by hand
 
@@ -445,10 +449,11 @@ What the tests cannot cover is the real microphone and real dictation. With a si
       meeting in …", and the clip has one voice in it.
 - [ ] Taking the headset off in the meeting ends the recording; the menu says "Not
       recording in … while the sound is on speakers". Putting it back on starts the next.
-- [ ] Headphones in the Mac's own jack are not known by themselves: **Treat “…” as
-      headphones** is off until it is turned on, stays on when they are plugged in again,
-      and does not turn on for the Mac's speakers.
-- [ ] A FaceTime call is not recorded with meetings on and the headset on.
+- [ ] Headphones in the Mac's own jack are not known by themselves: their row says Speakers
+      until **Headphones** is chosen, says Headphones when they are plugged in again, and
+      the Mac's own speakers offer no choice.
+- [ ] A FaceTime call is not recorded with meetings on and the headset on, and FaceTime has
+      no switch in Settings.
 - [ ] In a meeting that is being recorded, bringing Telegram (or another call app) to the
       front does not end the recording. Dictating into Telegram is not recorded ("Not
       recording while Telegram is in use"), and going to Notes with the dictation tool

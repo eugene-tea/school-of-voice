@@ -2,6 +2,32 @@
 
 What changed, for someone who uses the app. Newest first.
 
+## Unreleased
+
+- **Settings says less and shows more.** The paragraphs under the switches are gone: a row
+  has a grey line only where it says how things stand, or what a choice does that its name
+  does not. What else there is to know is under the pointer, and read by VoiceOver.
+- **Whether a meeting would be recorded now is said where you turn meetings on.** Under
+  **Record my side of meetings** is the output your sound goes to and what follows from it.
+  For headphones the Mac cannot recognise, that row has a choice of **Headphones** and
+  **Speakers**. The Mac's own speakers can no longer be called headphones.
+- **Private calls cannot be turned on.** The guide said that FaceTime and calls in
+  messengers are never recorded, whatever is turned on, while a switch in Settings could
+  have your side of one recorded on headphones. The switch is gone, and a choice made
+  with it before no longer holds.
+- **The apps in Settings are in parts by how you are recorded in them**: dictation,
+  meetings, and private calls. An app that had the microphone and is not known comes first.
+- **Check Now answers where you press it**, and a newer version is offered in a sheet on
+  Settings. An offer that arrives after you closed the window waits for the next time you
+  open it: it could come up over another app.
+- **Pause is one entry of the menu**, with an hour, until tomorrow and until you resume
+  inside it, and the setting that took the pauses out of the menu is gone. **Open School
+  of Voice** comes first.
+- When you add an app, Return no longer answers what you use it for, and the question is
+  in plainer words. So is the one before the history is cleared, which now says that
+  recordings and bookmarks stay.
+- Safari's icon in the list of apps no longer has the arrow of a link.
+
 ## 0.3.0 — 2026-12-25
 
 - **Practice with a text on the page, scored while you read.** The Practice page has a

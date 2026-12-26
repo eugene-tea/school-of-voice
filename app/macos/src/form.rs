@@ -183,8 +183,11 @@ pub fn popup(mtm: MainThreadMarker, items: &[String], selected: usize, target: &
 pub struct Row {
     /// The leading title.
     pub title: String,
-    /// Grey text under the title.
+    /// Grey text under the title: how things stand, or what the choice does that its name
+    /// does not say.
     pub detail: Option<String>,
+    /// More about the control than the row says: under the pointer, and to VoiceOver.
+    pub help: Option<String>,
     /// The detail in this colour instead of grey (something is wrong).
     pub detail_color: Option<Retained<NSColor>>,
     /// Controls at the trailing edge, left to right.
@@ -196,7 +199,7 @@ pub struct Row {
 impl Row {
     /// A row with a title and one trailing control.
     pub fn new(title: &str, control: Option<Retained<NSView>>) -> Self {
-        Self { title: title.into(), detail: None, detail_color: None, trailing: control.into_iter().collect(), icon: None }
+        Self { title: title.into(), detail: None, help: None, detail_color: None, trailing: control.into_iter().collect(), icon: None }
     }
 
     /// With a picture before the title.
@@ -210,6 +213,12 @@ impl Row {
         self.detail = Some(text.into());
         self
     }
+
+    /// With more about its control, which the row does not show.
+    pub fn help(mut self, text: impl Into<String>) -> Self {
+        self.help = Some(text.into());
+        self
+    }
 }
 
 /// Window edge to the rows' text and controls.
@@ -221,6 +230,8 @@ const ICON_GAP: f64 = 10.0;
 const PAD_Y: f64 = 9.0;
 /// A row's least height: a one-line title with a switch.
 const ROW_MIN: f64 = 40.0;
+/// The same in a list of apps, whose rows are many and of one kind.
+const LISTED_MIN: f64 = 36.0;
 /// Space after a group.
 pub const GROUP_GAP: f64 = 14.0;
 /// Space under the last thing; a group's own gap gives way to it.
@@ -254,6 +265,8 @@ pub struct RowSizes {
     pub title_h: f64,
     /// The detail's height at the text width, if any.
     pub detail_h: Option<f64>,
+    /// The row is one of a list.
+    pub listed: bool,
 }
 
 /// Where one row's parts go, relative to its group's top-left.
@@ -279,7 +292,11 @@ pub fn row_layout(width: f64, top: f64, sizes: &RowSizes) -> RowLayout {
     let text_w = text_width(width, &sizes.trailing);
     let text_h = sizes.title_h + sizes.detail_h.map_or(0.0, |h| 2.0 + h);
     let trailing_h = sizes.trailing.iter().fold(0.0_f64, |a, (_, h)| a.max(*h));
-    let height = (text_h.max(trailing_h) + 2.0 * PAD_Y).max(ROW_MIN);
+    let height = if sizes.listed {
+        (text_h + 2.0 * PAD_Y).max(LISTED_MIN)
+    } else {
+        (text_h.max(trailing_h) + 2.0 * PAD_Y).max(ROW_MIN)
+    };
     let mid = top + height / 2.0;
     let title = Frame { x: 0.0, y: mid - text_h / 2.0, w: text_w, h: sizes.title_h };
     let detail = sizes.detail_h.map(|h| Frame { x: 0.0, y: title.y + sizes.title_h + 2.0, w: text_w, h });
@@ -383,7 +400,7 @@ impl Form {
             .iter()
             .map(|control| {
                 let size = control.frame().size;
-                (size.width, size.height)
+                (size.width - 2.0 * empty_side(control), size.height)
             })
             .collect();
         let text_w = text_width(width, &trailing);
@@ -396,7 +413,7 @@ impl Form {
             wrapping(self.mtm, text, text_w, 11.0, &color)
         });
         let sizes =
-            RowSizes { trailing, title_h: height_of(&title, text_w), detail_h: detail.as_ref().map(|(_, h)| *h) };
+            RowSizes { trailing, title_h: height_of(&title, text_w), detail_h: detail.as_ref().map(|(_, h)| *h), listed: row.icon.is_some() };
         let at = row_layout(width, top, &sizes);
         let moved = |mut rect: NSRect| {
             rect.origin.x += indent;
@@ -419,9 +436,12 @@ impl Form {
             content.addSubview(&detail);
         }
         for (control, frame) in row.trailing.iter().zip(&at.trailing) {
-            control.setFrame(moved(frame.rect()));
+            // Placed by what is seen of it, so that a switch ends where the buttons over and
+            // under it do.
+            let side = empty_side(control);
+            control.setFrame(moved(Frame { x: frame.x - side, w: frame.w + 2.0 * side, ..*frame }.rect()));
             content.addSubview(control);
-            describe_control(control, &row.title, row.detail.as_deref());
+            describe_control(control, &row);
         }
         at.height
     }
@@ -434,17 +454,41 @@ impl Form {
     }
 }
 
+/// How wide a small switch is drawn since macOS 26, whose frame has room beside it for the
+/// knob to grow into while it is dragged, and which no property of it tells.
+const SWITCH_SEEN: f64 = 36.0;
+
+/// The empty room at each side of a control's frame.
+fn empty_side(control: &NSView) -> f64 {
+    if control.isKindOfClass(NSSwitch::class()) { ((control.frame().size.width - SWITCH_SEEN) / 2.0).max(0.0) } else { 0.0 }
+}
+
 /// What VoiceOver reads for a row's control: a switch, a pop-up or a time field has no words
-/// of its own, so it takes the row's title (System Settings' rows read so); the row's grey
-/// explanation is every control's help. A push button keeps its own title.
-fn describe_control(control: &NSView, title: &str, detail: Option<&str>) {
+/// of its own, so it takes the row's title (System Settings' rows read so); the row's help,
+/// or else its grey line, is every control's help. A push button keeps its own title, and
+/// one that was given help of its own keeps that.
+fn describe_control(control: &NSView, row: &Row) {
     let push_button = control.isKindOfClass(NSButton::class()) && !control.isKindOfClass(NSPopUpButton::class());
     if !push_button {
-        control.setAccessibilityLabel(Some(&NSString::from_str(title)));
+        control.setAccessibilityLabel(Some(&NSString::from_str(&row.title)));
     }
-    if let Some(detail) = detail {
-        control.setAccessibilityHelp(Some(&NSString::from_str(detail)));
+    if push_button && control.toolTip().is_some() {
+        return;
     }
+    if let Some(help) = row.help.as_deref() {
+        control.setToolTip(Some(&NSString::from_str(help)));
+    }
+    if let Some(help) = row.help.as_deref().or(row.detail.as_deref()) {
+        control.setAccessibilityHelp(Some(&NSString::from_str(help)));
+    }
+}
+
+/// Gives a push button that shares its row with another control words of its own: what it
+/// is called to VoiceOver, and what it does, under the pointer too.
+pub fn describe_button(button: &NSButton, name: &str, help: &str) {
+    button.setAccessibilityLabel(Some(&NSString::from_str(name)));
+    button.setAccessibilityHelp(Some(&NSString::from_str(help)));
+    button.setToolTip(Some(&NSString::from_str(help)));
 }
 
 thread_local! {
@@ -474,13 +518,13 @@ mod tests {
 
     #[test]
     fn a_row_centres_its_text_and_controls_on_its_middle() {
-        let one_line = RowSizes { trailing: vec![(40.0, 20.0)], title_h: 16.0, detail_h: None };
+        let one_line = RowSizes { trailing: vec![(40.0, 20.0)], title_h: 16.0, ..RowSizes::default() };
         let at = row_layout(536.0, 100.0, &one_line);
         assert_eq!(at.height, ROW_MIN, "a one-line row is the least height");
         assert_eq!(at.title, Frame { x: 0.0, y: 112.0, w: 488.0, h: 16.0 });
         assert_eq!(at.trailing, [Frame { x: 496.0, y: 110.0, w: 40.0, h: 20.0 }], "flush with the trailing edge");
 
-        let two = RowSizes { trailing: vec![(100.0, 24.0), (120.0, 24.0)], title_h: 16.0, detail_h: Some(28.0) };
+        let two = RowSizes { trailing: vec![(100.0, 24.0), (120.0, 24.0)], title_h: 16.0, detail_h: Some(28.0), listed: false };
         let at = row_layout(536.0, 0.0, &two);
         assert_eq!(at.height, 16.0 + 2.0 + 28.0 + 2.0 * PAD_Y, "taller than the least: text plus padding");
         assert_eq!(at.detail, Some(Frame { x: 0.0, y: PAD_Y + 18.0, w: 536.0 - 236.0, h: 28.0 }));

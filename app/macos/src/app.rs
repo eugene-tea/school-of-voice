@@ -357,7 +357,11 @@ impl App {
         } else if change == Change::ShowRecordings {
             self.show_recordings();
         } else if change == Change::CheckNow {
-            self.on_action(MenuAction::CheckForUpdates);
+            // Answered where it was asked. An offer that waits for an answer waits on the
+            // other window, which is shown again.
+            if !crate::updates::check_now(crate::updates::Asker::Settings) {
+                self.open_report();
+            }
         } else if let Change::Login(on) = change {
             self.login = login_item::set(on);
             tracing::info!(on, now = ?self.login, "opening at login was changed in Settings");
@@ -375,10 +379,6 @@ impl App {
                 Change::Dock(on) => {
                     show_in_dock(self.mtm, *on);
                     self.state.in_dock = *on;
-                    self.refresh();
-                }
-                Change::Pauses(on) => {
-                    self.state.pauses = *on;
                     self.refresh();
                 }
                 Change::History(_) | Change::RetentionDays(_) | Change::App(..) => {
@@ -504,7 +504,7 @@ impl App {
             MenuAction::OpenMicrophoneSettings => mic_access::open_settings(),
             MenuAction::OpenReport => self.open_report(),
             MenuAction::CheckForUpdates => {
-                crate::updates::check_now();
+                crate::updates::check_now(crate::updates::Asker::Report);
                 self.open_report();
             }
             MenuAction::About => crate::about::show(self.mtm),
@@ -844,7 +844,6 @@ pub fn run() -> ExitCode {
     };
 
     let settings = Db::open(&paths.db()).and_then(|db| db.load_settings()).unwrap_or_default();
-    state.pauses = settings.pause_in_menu;
     state.in_dock = settings.show_in_dock;
     let mut this = App {
         mtm,

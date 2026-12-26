@@ -203,9 +203,11 @@ fn entries(folder: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(folder).map(|entries| entries.flatten().map(|entry| entry.path()).collect()).unwrap_or_default()
 }
 
-/// The icon of the app at `path`, as the Finder shows it.
+/// The icon of the app at `path`, as the Finder shows it. Of an app that is a link (Safari
+/// is, to where the system keeps it) it is the app's own, without a link's arrow.
 pub fn icon(path: &str) -> Retained<NSImage> {
-    NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path))
+    let real = std::fs::canonicalize(path).ok().and_then(|real| real.to_str().map(str::to_owned));
+    NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(real.as_deref().unwrap_or(path)))
 }
 
 /// The icon of the app `bundle_id` names, when it is on this Mac.

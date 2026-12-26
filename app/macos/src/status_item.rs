@@ -160,8 +160,6 @@ pub struct MenuState {
     /// The last thing that went wrong, in words for a person. Gone with the next clip kept.
     pub problem: Option<String>,
     pub mic_access: MicAccess,
-    /// Whether the menu offers the pauses: a person who never pauses can have it without.
-    pub pauses: bool,
     /// Whether the app is in the Dock, where its own menus show beside the Apple menu.
     pub in_dock: bool,
 }
@@ -171,9 +169,8 @@ pub struct MenuState {
 pub enum Item {
     StatusLine,
     Separator(u8),
-    PauseForAnHour,
-    PauseUntilTomorrow,
-    Pause,
+    /// Holds the three pauses.
+    Pauses,
     Resume,
     Problem,
     MicrophoneOff,
@@ -190,37 +187,27 @@ fn all_items() -> Vec<Item> {
     use Item::*;
     vec![
         StatusLine,
-        Separator(0),
-        PauseForAnHour,
-        PauseUntilTomorrow,
-        Pause,
-        Resume,
-        Separator(1),
         Problem,
         MicrophoneOff,
         AllowMicrophone,
         OpenMicrophoneSettings,
-        Separator(2),
+        Separator(0),
         OpenReport,
+        Pauses,
+        Resume,
+        Separator(1),
         Settings,
         About,
-        Separator(3),
+        Separator(2),
         Quit,
     ]
 }
 
-/// The entries that show for `state`, in menu order.
+/// The entries that show for `state`, in menu order: what is going on with what stands in
+/// its way, the window and the pause, and the rest.
 pub fn items(state: &MenuState) -> Vec<Item> {
     use Item::*;
-    let mut out = vec![StatusLine, Separator(0)];
-    // A pause can always be ended here, whether or not the menu offers to start one.
-    if matches!(state.status, Some(Status::Paused { .. })) {
-        out.extend([Resume, Separator(1)]);
-    } else if state.pauses {
-        out.extend([PauseForAnHour, PauseUntilTomorrow, Pause, Separator(1)]);
-    }
-
-    let before = out.len();
+    let mut out = vec![StatusLine];
     if state.problem.is_some() {
         out.push(Problem);
     }
@@ -229,16 +216,19 @@ pub fn items(state: &MenuState) -> Vec<Item> {
         MicAccess::NotAsked => out.push(AllowMicrophone),
         MicAccess::Denied => out.extend([MicrophoneOff, OpenMicrophoneSettings]),
     }
-    if out.len() > before {
-        out.push(Separator(2));
-    }
-    out.extend([OpenReport, Settings]);
+    let paused = matches!(state.status, Some(Status::Paused { .. }));
+    out.extend([Separator(0), OpenReport, if paused { Resume } else { Pauses }, Separator(1), Settings]);
     // In the Dock the app's own menu has About, where every app has it.
     if !state.in_dock {
         out.push(About);
     }
-    out.extend([Separator(3), Quit]);
+    out.extend([Separator(2), Quit]);
     out
+}
+
+/// How long a pause can be, each with what it asks for.
+fn pauses() -> [(&'static str, Sel); 3] {
+    [("For an Hour", sel!(pauseForAnHour:)), ("Until Tomorrow", sel!(pauseUntilTomorrow:)), ("Until I Resume", sel!(pause:))]
 }
 
 pub const MICROPHONE_OFF_LINE: &str = "Microphone access is off";
@@ -334,9 +324,16 @@ fn entry(mtm: MainThreadMarker, which: Item, target: &MenuTarget) -> Retained<NS
     match which {
         Item::StatusLine | Item::Problem => line(""),
         Item::MicrophoneOff => line(MICROPHONE_OFF_LINE),
-        Item::PauseForAnHour => item(mtm, "Pause for an Hour", Some(sel!(pauseForAnHour:)), "", target),
-        Item::PauseUntilTomorrow => item(mtm, "Pause Until Tomorrow", Some(sel!(pauseUntilTomorrow:)), "", target),
-        Item::Pause => item(mtm, "Pause", Some(sel!(pause:)), "", target),
+        Item::Pauses => {
+            let holder = item(mtm, "Pause", None, "", target);
+            let menu = NSMenu::new(mtm);
+            menu.setAutoenablesItems(false);
+            for (title, action) in pauses() {
+                menu.addItem(&item(mtm, title, Some(action), "", target));
+            }
+            holder.setSubmenu(Some(&menu));
+            holder
+        }
         Item::Resume => item(mtm, "Resume", Some(sel!(resume:)), "", target),
         Item::AllowMicrophone => item(mtm, "Allow Microphone Access…", Some(sel!(allowMicrophone:)), "", target),
         Item::OpenMicrophoneSettings => {
@@ -419,7 +416,7 @@ mod tests {
     use chrono::TimeZone;
 
     fn state(status: Status) -> MenuState {
-        MenuState { status: Some(status), mic_access: MicAccess::Allowed, pauses: true, ..MenuState::default() }
+        MenuState { status: Some(status), mic_access: MicAccess::Allowed, ..MenuState::default() }
     }
 
     fn line(status: Status, now: UnixMillis) -> String {
@@ -427,44 +424,27 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_offers_the_three_pauses_while_waiting_and_only_resume_while_paused() {
-        assert_eq!(
-            items(&state(Status::Idle)),
-            [
-                StatusLine,
-                Separator(0),
-                PauseForAnHour,
-                PauseUntilTomorrow,
-                Pause,
-                Separator(1),
-                OpenReport,
-                Settings,
-                About,
-                Separator(3),
-                Quit
-            ]
-        );
+    fn a_pause_can_always_be_started_and_while_paused_only_ended() {
+        let rest = [Separator(1), Settings, About, Separator(2), Quit];
+        let waiting = items(&state(Status::Idle));
+        assert_eq!((&waiting[..4], &waiting[4..]), (&[StatusLine, Separator(0), OpenReport, Pauses][..], &rest[..]));
         let paused = items(&state(Status::Paused { until: None }));
-        assert_eq!(paused[..4], [StatusLine, Separator(0), Resume, Separator(1)]);
-        assert!(!paused.contains(&Pause) && !paused.contains(&PauseForAnHour) && !paused.contains(&PauseUntilTomorrow));
+        assert_eq!((&paused[..4], &paused[4..]), (&[StatusLine, Separator(0), OpenReport, Resume][..], &rest[..]));
     }
 
     #[test]
-    fn a_menu_without_the_pauses_still_ends_one_and_in_the_dock_leaves_about_to_the_apps_menu() {
-        let quiet = MenuState { pauses: false, in_dock: true, ..state(Status::Idle) };
-        assert_eq!(items(&quiet), [StatusLine, Separator(0), OpenReport, Settings, Separator(3), Quit]);
-        // A pause started before the pauses were taken out of the menu.
-        let paused = MenuState { status: Some(Status::Paused { until: None }), ..quiet };
-        assert_eq!(items(&paused)[..4], [StatusLine, Separator(0), Resume, Separator(1)]);
+    fn in_the_dock_the_menu_leaves_about_to_the_apps_own() {
+        let docked = MenuState { in_dock: true, ..state(Status::Idle) };
+        assert!(!items(&docked).contains(&About) && items(&state(Status::Idle)).contains(&About));
     }
 
     #[test]
     fn notices_show_only_when_there_is_something_to_say() {
         let mut waiting = state(Status::Idle);
-        assert!(!items(&waiting).contains(&Separator(2)));
+        assert_eq!(items(&waiting)[..2], [StatusLine, Separator(0)]);
 
         waiting.problem = Some("The microphone stopped".into());
-        assert!(items(&waiting).windows(2).any(|pair| pair == [Problem, Separator(2)]));
+        assert_eq!(items(&waiting)[..3], [StatusLine, Problem, Separator(0)], "right under what is going on");
 
         let asked = MenuState { mic_access: MicAccess::NotAsked, ..state(Status::Idle) };
         assert!(items(&asked).contains(&AllowMicrophone) && !items(&asked).contains(&MicrophoneOff));
@@ -478,9 +458,8 @@ mod tests {
         let all = all_items();
         for status in [Status::Idle, Status::Paused { until: None }, Status::Recording { app: None }] {
             for mic_access in [MicAccess::Allowed, MicAccess::NotAsked, MicAccess::Denied] {
-                for (pauses, in_dock) in [(true, false), (false, true)] {
-                    let state =
-                        MenuState { status: Some(status.clone()), mic_access, problem: Some("x".into()), pauses, in_dock };
+                for in_dock in [false, true] {
+                    let state = MenuState { status: Some(status.clone()), mic_access, problem: Some("x".into()), in_dock };
                     let shown = items(&state);
                     // In the menu's own order, so hiding the rest gives exactly this list.
                     let in_menu: Vec<Item> = all.iter().copied().filter(|which| shown.contains(which)).collect();

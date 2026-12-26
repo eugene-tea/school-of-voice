@@ -190,7 +190,7 @@ fn sound(args: &[String]) -> Outcome {
     let output = sov_platform_macos::sound_output();
     println!(
         "the sound goes to {}",
-        output.as_ref().map_or("no output".to_owned(), |output| format!("{} ({})", output.name, if output.headphones { "headphones" } else { "not known to be headphones" }))
+        output.as_ref().map_or("no output".to_owned(), |output| format!("{} ({})", output.name, if output.headphones { "headphones" } else if output.own_speakers { "the Mac's own speakers" } else { "not known to be headphones" }))
     );
     let mut seen: Vec<(String, u64)> = Vec::new();
     let (mut samples, mut device_on) = (0u64, 0u64);
@@ -1126,7 +1126,7 @@ fn about_panel(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWind
 fn alert_spec(args: &[String]) -> Result<crate::alert::AlertSpec, String> {
     let [which] = args else { return Err(ALERTS.into()) };
     Ok(match which.as_str() {
-        "role" => crate::settings_window::role_spec("role", "ChatGPT", false).0,
+        "role" => crate::settings_window::role_spec("role", "ChatGPT").0,
         "clear" => crate::settings_window::clear_spec(false),
         which => crate::updates::example(which).ok_or(ALERTS)?,
     })
@@ -1148,7 +1148,7 @@ fn alert_keys(args: &[String]) -> Outcome {
         let button = crate::alert::typed(mtm, spec.clone(), escape);
         println!("{name}  {}", button.map_or("nothing", |i| spec.buttons[i].as_str()));
         let count = spec.buttons.len();
-        let meant = (0..count).find(|&i| match crate::alert::keys(count, spec.cancel, spec.destructive, i) {
+        let meant = (0..count).find(|&i| match crate::alert::keys(count, spec.cancel, spec.destructive, spec.to_choose, i) {
             crate::alert::Keys::Both => true,
             crate::alert::Keys::Return => !escape,
             crate::alert::Keys::Escape => escape,

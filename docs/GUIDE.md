@@ -324,12 +324,13 @@ verdict and shows in the rating.
 - **Your own side of meetings.** Meetings are where most people speak most, so **Record
   my side of meetings** is on from the first day, the window says so before the first
   report, and Settings turns it off. A meeting in a browser, Zoom, Teams, Webex or Slack
-  is recorded from your microphone, and only while the sound is on headphones. On speakers the microphone would hear the others, so nothing is recorded and
-  the menu says why. A Bluetooth output is taken for a headset; for anything else (a USB
-  headset, headphones on a cable) Settings has **Treat “…” as headphones**, since the Mac
-  cannot tell those from loudspeakers. Private calls
-  (FaceTime, the phone, WhatsApp, Signal and the like) are never recorded, whatever is
-  turned on.
+  is recorded from your microphone, and only while the sound is on headphones. On speakers
+  the microphone would hear the others, so nothing is recorded and the menu says why. A
+  Bluetooth output is taken for a headset, and the Mac's own speakers for speakers; for
+  anything else (a USB headset, headphones on a cable) the output's row in Settings has a
+  choice of **Headphones** and **Speakers**, since the Mac cannot tell those apart. Private
+  calls (FaceTime, the phone, WhatsApp, Signal and the like) are never recorded, whatever
+  is turned on: Settings lists those apps and has no switch for them.
 - **Silence is cut.** A recording with no speech in it is not kept at all.
 - **A week, unless you choose otherwise.** Clips, their transcripts, scores and reports,
   and the recordings of your best practice tries, are deleted after 7 days. Settings can
@@ -365,10 +366,9 @@ It is the ring of the app icon's θ, and what is inside the ring says what the a
 It has the colour of the items beside it in every state, light or dark by what is behind
 the menu bar.
 
-The menu says the same in words, and has **Pause for an Hour**, **Pause Until Tomorrow**,
-**Pause** (and **Resume** while paused), **Open School of Voice**, **Settings…**, **About
-School of Voice** and **Quit School of Voice**. If you never pause, **Show Pause in the
-menu** in Settings takes the three pauses out; a pause going on can still be ended there.
+The menu says the same in words, and has **Open School of Voice**, **Pause** (for an hour,
+until tomorrow or until you resume; **Resume** while paused), **Settings…**, **About School
+of Voice** and **Quit School of Voice**.
 
 With **Show in the Dock** turned on in Settings the app is in the Dock as well: a click on
 its icon opens the window, and **About School of Voice** and **Check for Updates…** are in
@@ -379,20 +379,26 @@ the app's own menu, where every app has them. The menu bar item stays either way
 **Settings…** in the menu (⌘, while a window of the app is in front) opens a window of
 five panes.
 
-- **General:** **Open at login**, **Show in the Dock**, **Show Pause in the menu** and
-  **Check for updates**. The last row names the version and has **Check Now**, which asks
-  at once.
-- **Recording:** the microphone (the system's default unless you choose one), **Record my
-  side of meetings**, and whether where the sound goes now counts as headphones. A line
-  under them says what would happen to a meeting held now.
-- **Apps:** the apps you are recorded in, each with a switch, and **Add App…**.
+- **General:** **Open at login**, **Show in the Dock** and **Check for updates**. The last
+  row names the version and has **Check Now**, which asks at once and says beside it what
+  came of it; a newer version is offered in a sheet.
+- **Recording:** the microphone (the system's default unless you choose one) and **Record
+  my side of meetings**. While that is on, the row under it names where the sound goes now
+  and says whether a meeting held now would be recorded; for an output the Mac cannot be
+  sure of, it has a choice of **Headphones** and **Speakers**.
+- **Apps:** the apps on your Mac by how you are recorded in them: dictation, meetings, and
+  the private calls that never are. Each but the last has a switch. **Add App…** puts one
+  on the list, and asks what you use it for. An app that had the microphone and is not
+  known comes first, as not recorded yet.
 - **Scoring:** the language you practise, the scoring engine, and when the day's speech is
   scored. When the engine chosen is not on the Mac, a row under it says so and has
   **Install**; while an engine is being updated for a new version of the app, the row
   says what comes and how large it is.
 - **Storage:** under **Recordings**, how long they are kept (a day to a week, or two or
   three weeks) and **Show in Finder**, which opens their folder; under **History**, **Keep
-  a history of words**, **Keep a copy in iCloud Drive**, and **Clear…**.
+  a history of words** with **Clear…**, and **Keep a copy in iCloud Drive**.
+
+What a control does beyond its name is said under the pointer, and to VoiceOver.
 
 ## Keyboard and accessibility
 

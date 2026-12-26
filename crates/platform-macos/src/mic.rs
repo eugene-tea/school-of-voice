@@ -44,6 +44,8 @@ const SETTLE: Duration = Duration::from_millis(150);
 
 /// What the Mac's own jack reports as its source while something is plugged into it.
 const HEADPHONE_JACK: u32 = u32::from_be_bytes(*b"hdpn");
+/// What the Mac's own loudspeakers report as their source.
+const LOUDSPEAKER: u32 = u32::from_be_bytes(*b"ispk");
 
 fn address_in(selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress { mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain }
@@ -172,6 +174,12 @@ fn output_id(uid: String, transport: Option<u32>, source: Option<u32>) -> String
     if transport == Some(kAudioDeviceTransportTypeBuiltIn) && source == Some(HEADPHONE_JACK) { format!("{uid}#jack") } else { uid }
 }
 
+/// Whether an output is the Mac's own loudspeakers: built in, and its source says that it is
+/// the loudspeaker. Anything less certain is left for the person to say.
+fn own_speakers(transport: Option<u32>, source: Option<u32>) -> bool {
+    transport == Some(kAudioDeviceTransportTypeBuiltIn) && source == Some(LOUDSPEAKER)
+}
+
 /// Where the system's sound goes right now.
 pub fn sound_output() -> Option<SoundOutput> {
     let device = read::<AudioObjectID>(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice).filter(|&id| id != 0)?;
@@ -181,6 +189,7 @@ pub fn sound_output() -> Option<SoundOutput> {
     Some(SoundOutput {
         name: read_string(device, kAudioObjectPropertyName).unwrap_or_else(|| uid.clone()),
         headphones: worn(transport),
+        own_speakers: own_speakers(transport, source),
         id: output_id(uid, transport, source),
     })
 }
@@ -428,12 +437,22 @@ mod tests {
 
     #[test]
     fn what_is_said_of_the_jack_is_not_said_of_the_speakers_of_the_same_device() {
-        let (built_in, speakers) = (Some(kAudioDeviceTransportTypeBuiltIn), Some(u32::from_be_bytes(*b"ispk")));
+        let (built_in, speakers) = (Some(kAudioDeviceTransportTypeBuiltIn), Some(LOUDSPEAKER));
         assert_eq!(output_id("BuiltIn".into(), built_in, Some(HEADPHONE_JACK)), "BuiltIn#jack");
         assert_eq!(output_id("BuiltIn".into(), built_in, speakers), "BuiltIn");
         assert_eq!(output_id("BuiltIn".into(), built_in, None), "BuiltIn");
         // Another device keeps its name whatever its source is called.
         assert_eq!(output_id("Headset".into(), Some(u32::from_be_bytes(*b"usb ")), Some(HEADPHONE_JACK)), "Headset");
+    }
+
+    #[test]
+    fn only_the_macs_own_loudspeakers_are_known_as_that() {
+        let built_in = Some(kAudioDeviceTransportTypeBuiltIn);
+        assert!(own_speakers(built_in, Some(LOUDSPEAKER)));
+        // The jack, a source that is not said, and a loudspeaker of another make are the
+        // person's to name.
+        assert!(!own_speakers(built_in, Some(HEADPHONE_JACK)) && !own_speakers(built_in, None));
+        assert!(!own_speakers(Some(u32::from_be_bytes(*b"usb ")), Some(LOUDSPEAKER)));
     }
 
     // These read the real audio system (no microphone is opened, no permission is needed).

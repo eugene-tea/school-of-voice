@@ -83,11 +83,18 @@ impl<'de> Deserialize<'de> for AppRules {
     }
 }
 
+/// Whether `id` is an app for private calls. The one role no choice can change: a person is
+/// told that their private calls are never recorded, whatever is turned on, and the people
+/// they talk with there were asked nothing.
+pub fn is_private_call(id: &str) -> bool {
+    CALL_APPS.iter().any(|pattern| matches(pattern, id))
+}
+
 /// The role the lists the app comes with give `id`, an app's bundle ID or one of the lists'
 /// own patterns. Where other people speak comes first.
 fn built_in(id: &str) -> Option<Role> {
     let among = |list: &[&str]| list.iter().any(|pattern| matches(pattern, id));
-    if among(CALL_APPS) {
+    if is_private_call(id) {
         Some(Role::Never)
     } else if among(MEETING_APPS) || among(BROWSERS) {
         Some(Role::Meeting)
@@ -254,8 +261,12 @@ pub struct Places {
 
 impl AppRules {
     /// The role of the app with bundle ID `id`: what a person chose for it, else what the
-    /// lists give it, else none. Of two choices that fit, the one that records less holds.
+    /// lists give it, else none. Of two choices that fit, the one that records less holds,
+    /// and none holds for a private call.
     pub fn role(&self, id: &str) -> Option<Role> {
+        if is_private_call(id) {
+            return Some(Role::Never);
+        }
         self.choices.iter().filter(|(pattern, _)| matches(pattern, id)).map(|(_, role)| *role).min().or_else(|| built_in(id))
     }
 
@@ -265,10 +276,10 @@ impl AppRules {
     }
 
     /// Gives `id` (a bundle ID or a pattern) the role a person chose for it. Choosing what
-    /// the lists say anyway keeps nothing.
+    /// the lists say anyway keeps nothing, and neither does a choice for a private call.
     pub fn choose(&mut self, id: &str, role: Role) {
         self.forget(id);
-        if built_in(id) != Some(role) {
+        if built_in(id) != Some(role) && !is_private_call(id) {
             self.choices.insert(id.to_owned(), role);
         }
     }
@@ -775,16 +786,26 @@ mod tests {
         // An app of the lists, turned off: nothing is recorded while it has the microphone.
         rules.choose("com.microsoft.VSCode", Role::Never);
         assert!(matches!(rules.evaluate(&[app(1, "com.microsoft.VSCode")], None, Meetings::Off), Verdict::Blocked { .. }));
-        // A private call cannot be chosen into being recorded on speakers: as a meeting place it needs headphones.
-        rules.choose("com.apple.FaceTime", Role::Meeting);
-        assert!(matches!(rules.evaluate(&[app(1, "com.apple.FaceTime")], None, Meetings::Speakers), Verdict::Speakers { .. }));
+        // A private call cannot be chosen into being recorded, by its name or by a pattern
+        // it falls under.
+        for (id, role) in [("com.apple.FaceTime", Role::Meeting), ("com.apple.*", Role::Dictation)] {
+            let mut rules = rules.clone();
+            rules.choose(id, role);
+            for meetings in [Meetings::Off, Meetings::Speakers, Meetings::Headphones] {
+                let verdict = rules.evaluate(&[app(1, "com.apple.FaceTime")], Some("com.apple.FaceTime"), meetings);
+                assert_eq!(verdict, Verdict::Blocked { by: "com.apple.FaceTime".into() }, "{id} {meetings:?}");
+            }
+        }
 
         // Stored and read back, the choices are as they were; choosing what the lists say keeps nothing.
         let read: AppRules = serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
         assert_eq!(read, rules);
         rules.choose("com.microsoft.VSCode", Role::Dictation);
         rules.forget("com.example.rooms");
-        assert_eq!(rules.choices.keys().collect::<Vec<_>>(), ["com.apple.FaceTime", "com.example.NewEditor"]);
+        assert_eq!(rules.choices.keys().collect::<Vec<_>>(), ["com.example.NewEditor"]);
+        // Nor one that an earlier build let a person make and store.
+        let stored: AppRules = serde_json::from_str(r#"{"choices":{"com.apple.FaceTime":"meeting","com.hnc.Discord":"dictation"}}"#).unwrap();
+        assert_eq!(stored, AppRules::default());
 
         // Lists stored whole by an earlier build: what equals the app's own is dropped, the
         // rest is the person's. A role a newer build wrote is passed over.

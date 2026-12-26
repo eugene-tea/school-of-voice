@@ -56,9 +56,6 @@ pub struct Settings {
     pub speakers: Vec<String>,
     /// Whether the app is in the Dock as well as in the menu bar (where there is a Dock).
     pub show_in_dock: bool,
-    /// Whether the menu bar item's menu offers to pause. A pause going on can be ended there
-    /// either way.
-    pub pause_in_menu: bool,
     /// The apps no list names that a person was recorded in while they were in front
     /// (`policy.rs`), by bundle ID, so that Settings goes on listing each one, turned on,
     /// to be turned off. Like the choices it is how the app is set up, and says nothing of
@@ -108,7 +105,6 @@ impl Default for Settings {
             headphones: Vec::new(),
             speakers: Vec::new(),
             show_in_dock: false,
-            pause_in_menu: true,
             met_apps: Vec::new(),
             check_for_updates: true,
             keep_history: true,
@@ -188,7 +184,7 @@ impl Settings {
     /// system knows.
     pub fn is_headphones(&self, output: &SoundOutput) -> bool {
         let said = |list: &[String]| list.contains(&output.id);
-        !said(&self.speakers) && (output.headphones || said(&self.headphones))
+        !output.own_speakers && !said(&self.speakers) && (output.headphones || said(&self.headphones))
     }
 
     /// Keeps what the person said about `output`. Nothing is kept where they agree with
@@ -285,7 +281,7 @@ mod tests {
     }
 
     fn output(id: &str, headphones: bool) -> SoundOutput {
-        SoundOutput { id: id.into(), name: id.into(), headphones }
+        SoundOutput { id: id.into(), name: id.into(), headphones, own_speakers: false }
     }
 
     #[test]
@@ -321,6 +317,12 @@ mod tests {
         assert_eq!(settings.meetings(Some(&headset)), Meetings::Speakers);
         assert_eq!(settings.meetings(Some(&boombox)), Meetings::Headphones);
         assert!(settings.headphones.is_empty() && settings.speakers.is_empty());
+
+        // The call case: the computer's own loudspeakers are heard by the microphone,
+        // whatever was said of them in an earlier version.
+        let own = SoundOutput { own_speakers: true, ..output("built-in", false) };
+        settings.say_headphones(&own, true);
+        assert_eq!(settings.meetings(Some(&own)), Meetings::Speakers);
     }
 
     #[test]
@@ -382,7 +384,6 @@ mod tests {
     fn a_history_is_kept_and_nothing_leaves_the_mac_until_asked() {
         let settings = Settings::default();
         assert!(settings.keep_history && !settings.history_copy && !settings.show_in_dock);
-        assert!(settings.pause_in_menu, "the pauses are a click away until a person says they are in the way");
 
         let odd = Settings { keep_history: false, history_copy: true, ..Settings::default() }.sanitized();
         assert!(!odd.history_copy, "no copy of a history that is not kept");

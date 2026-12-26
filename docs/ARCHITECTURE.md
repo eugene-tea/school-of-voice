@@ -151,7 +151,8 @@ worn on the ears. One kind is taken for that by itself: sound over Bluetooth, wh
 nearly always a headset. A USB headset looks like a display's loudspeakers, and the Mac's
 own jack has loudspeakers on it as often as headphones, so everything else counts as
 speakers until a person says otherwise: an output wrongly taken for headphones would let a
-meeting be recorded with the others in it. What they said is kept by the output's ID, in
+meeting be recorded with the others in it. The Mac's own loudspeakers (built in, with the
+source `ispk`) are the one output nobody can say that of (`SoundOutput::own_speakers`). What they said is kept by the output's ID, in
 both directions (a Bluetooth loudspeaker can be unticked); the jack (the output's source
 is `hdpn`) has an ID apart from its device's, so that what was said of headphones in it
 does not hold for the speakers of the same device. Listeners on the default output and
@@ -193,7 +194,9 @@ comes before them (`AppRules::choices`). Only the choices are stored, so a list 
 newer build adds to reaches a person who has settings already. Of two choices that fit an
 app, the one that records less holds. An app chosen as a place where the person talks with
 others is a meeting place, recorded on headphones only: no choice can have other people
-recorded on speakers.
+recorded on speakers. An app for private calls has the one role no choice changes
+(`policy::is_private_call`): the guide says that they are never recorded, whatever is
+turned on.
 
 A new app a person was recorded in this way is remembered in the settings
 (`Settings::met_apps`, its bundle ID and nothing else), so that Settings lists it, turned
@@ -925,20 +928,26 @@ window lays it out. `school-of-voice window` draws it into a PNG without showing
 ## The Settings window (`settings_window.rs`, `form.rs`)
 
 In the shape of a Mac app's Settings: a toolbar of panes, one shown at a time, the window
-titled after it and as tall as it. A pane is a column of rows: a title, a grey line that
-says what the setting does, and a standard control at the trailing edge.
+titled after it and as tall as it. A pane is a column of rows: a title and a standard
+control at the trailing edge, with a grey line under the title only where it says how
+things stand (a meeting now would not be recorded) or what the choice does that its name
+does not say. What else there is to know of a control is its help (`Row::help`): under the
+pointer, and to VoiceOver.
 
 A pane is one evenly spaced list, or two under small grey headings (`Form::heading`): a
 wider gap that no heading names reads as a slip.
 
 - **General:** how the app itself behaves. Whether it opens at login, whether it is in
-  the Dock, whether the menu offers to pause, whether opening the window asks for a newer
+  the Dock, whether opening the window asks for a newer
   version, and the version with **Check Now**, which asks at once: the one way to ask with
-  the switch off, or with no Dock icon, where the app has no menu of its own.
-- **Recording:** what is recorded. The microphone, whether a person's own
-  side of meetings is recorded, whether where the sound goes now counts as headphones, and
-  a line that says what would happen to a meeting held now.
-- **Apps:** in which apps, each with its switch.
+  the switch off, or with no Dock icon, where the app has no menu of its own. What came of
+  it is said in that row (`Checked`).
+- **Recording:** what is recorded. The microphone, whether a person's own side of meetings
+  is recorded, and while it is, the output that decides it: its name, what would happen to
+  a meeting held now, and for one the Mac cannot be sure of whether it is headphones or
+  speakers. The Mac's own speakers are known for what they are and offer nothing to say.
+- **Apps:** in which apps, in parts by how a person is recorded in them (`Kind`), each with
+  its switch. An app for private calls has none.
 - **Scoring:** how speech is judged. The language, the scoring engine, and the time of
   the nightly run. While what the engine chosen needs is not
   installed, a row under it says so and has an Install button; during the install the row
@@ -947,9 +956,9 @@ wider gap that no heading names reads as a slip.
   only shows it.
 - **Storage:** what is kept and for how long. Under **Recordings**, the days they are
   kept and a button that shows their folder in the Finder; under **History**, whether a
-  history of words is kept, whether a copy of it
-  goes to iCloud Drive (the row says where the file is, or that iCloud Drive is off, or in
-  red why the last copy failed), and a button that clears the history after asking.
+  history of words is kept, with a button that clears it after asking, and whether a copy
+  of it goes to iCloud Drive (the row says that iCloud Drive is off, or in red why the last
+  copy failed).
 
 The window writes nothing. It shows `SettingsValues` and reports each change a person makes
 as a `Change`. The app makes the change in its own copy of the settings, sends the same
@@ -1025,12 +1034,14 @@ What is the app's own is when and where:
 - **GitHub is asked when the window is opened**, if the person has **Check for updates**
   on, nothing is known yet and a day has passed since the last answer (`updates::asks`;
   the time is in `.update-checked` in the data folder). **Check for Updates…** in the
-  app's own menu and **Check Now** in Settings open the window and ask at once; the menu
-  bar item's menu keeps to what is used day to day and has neither. There is no timer: someone
+  app's own menu opens the window and asks at once, and **Check Now** in Settings asks and
+  answers there; the menu bar item's menu keeps to what is used day to day and has neither. There is no timer: someone
   who never opens the window is told nothing, and nothing is asked for them.
-- **It is said in a sheet on the window** (`alert.rs`, Stage Manager's: the standard
-  `NSAlert` begun as a sheet, which runs no modal loop, so the capture service goes on
-  reporting while it waits; with the window gone meanwhile it stands by itself). It
+- **It is said in a sheet on the window it was asked from** (`alert.rs`, Stage Manager's:
+  the standard `NSAlert` begun as a sheet, which runs no modal loop, so the capture service
+  goes on reporting while it waits). With that window gone meanwhile, what there is to say
+  is held until the app's window is opened again (`updates::present`): it never stands by
+  itself over what a person is doing. It
   never brings the app forward: the answer comes from the network when it comes, and an
   alert that took the keyboard from the app a person is dictating into would have its
   first button pressed by their next Return. One
@@ -1073,15 +1084,14 @@ so it has a Dock icon (a click opens the report, through the delegate's reopen) 
 menus show. The bundle stays `LSUIElement`, so nothing flashes in the Dock at launch for a
 person who has it off.
 
-The menu is short: what the app is doing, the three pauses (or **Resume** during one),
-anything that is wrong, **Open School of Voice**, **Settings…**, out of the Dock **About School of Voice**
+The menu is short: what the app is doing with anything that is wrong under it, **Open
+School of Voice**, **Pause** with its three lengths (or **Resume** during one), **Settings…**, out of the Dock **About School of Voice**
 (`about.rs`: AppKit's standard panel, with the version, the build number and the commit
 from the bundle's Info.plist, two links that a click hands to the browser, and
 **Acknowledgements**, which opens the notices of what the app is built from and of the
 engines it installs: `THIRD-PARTY-LICENSES.txt` in the bundle, written by
 `scripts/licenses.py` at each bundle) and
-**Quit**. The pauses show while `pause_in_menu` is set; **Resume** shows during a pause
-whatever is set, so no pause is left without an end. In the Dock the app's own menus show
+**Quit**. In the Dock the app's own menus show
 too (the app menu, File, Edit, View, Word and Window), and About is there, with **Check
 for Updates…**, and not in the item's menu. Which entries show is `status_item::items`, a function of the state.
 

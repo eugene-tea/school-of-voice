@@ -709,7 +709,7 @@ mod tests {
 
     /// The same moment with the sound on headphones, or on speakers.
     fn on(mut snapshot: MicSnapshot, headphones: bool) -> MicSnapshot {
-        snapshot.output = Some(SoundOutput { id: "out".into(), name: "Out".into(), headphones });
+        snapshot.output = Some(SoundOutput { id: "out".into(), name: "Out".into(), headphones, own_speakers: false });
         snapshot
     }
 
