@@ -20,7 +20,7 @@ where it stands and how to report a barrier.
   Every list of words, on the Summary, the Bookmarks page and a sound's page, is of buttons,
   each of which says its whole row: how often the word came out right and of how many times,
   whether that is up or down and from what, and whether it was practised. The row around the
-  word opens the same page for a click; the light under the pointer, the arrow and the mark at the row's end are its picture and are not read.
+  word opens the same page for a click; the light under the pointer, the arrow, the blocks and the mark at the row's end are its picture and are not read.
   The chart of speech says its stretch, its average and its lowest and highest bar. A
   click on one of its bars opens the stretch inside it, which is a shortcut for the
   pointer: the same is done with the choice of span and the steps beside it. The rating over

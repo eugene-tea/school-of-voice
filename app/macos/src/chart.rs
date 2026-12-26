@@ -381,6 +381,99 @@ impl ChartView {
     }
 }
 
+/// The times a word was said in a stretch, in its row of a list: a block for each, as the
+/// chart on the word's page has them, the ones that came out right first. A share of three
+/// times and one of thirty are the same number, and are not the same news.
+pub struct Stretch {
+    times: Times,
+    /// The most times a word of the list was said.
+    most: u32,
+    scale: f64,
+}
+
+/// A block in a row, and the space after it, at the page's usual size.
+const SMALL: f64 = 8.0;
+const APART: f64 = 2.5;
+/// Closer than this the blocks run together: the times are then a bar of two parts.
+const CLOSEST: f64 = 4.0;
+
+/// How far apart the blocks of a list are, whose word said most was said `most` times, in
+/// `room` points: one for the whole list, so that a longer line is a word said more.
+fn pitch(most: u32, room: f64, scale: f64) -> f64 {
+    ((SMALL + APART) * scale).min(room / f64::from(most.max(1)))
+}
+
+define_class!(
+    // SAFETY: NSView has no subclassing requirements; the ivars are plain data.
+    #[unsafe(super = NSView)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "SOVTimesView"]
+    #[ivars = Stretch]
+    pub struct TimesView;
+
+    // SAFETY: NSObjectProtocol has no safety requirements.
+    unsafe impl NSObjectProtocol for TimesView {}
+
+    impl TimesView {
+        // SAFETY: signature matches NSView's `drawRect:`.
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: NSRect) {
+            let Stretch { times, most, scale } = self.ivars();
+            let size = self.bounds().size;
+            // Between the number and its blocks; and with no room for blocks there are none.
+            let from = TimesView::BEFORE * scale;
+            let room = size.width - from;
+            if room < 2.0 * SMALL {
+                return;
+            }
+            let (pitch, tall) = (pitch(*most, room, *scale), SMALL * scale);
+            let y = ((size.height - tall) / 2.0).round();
+            let part = |first: u32, last: u32, gap: f64| {
+                NSRect::new(NSPoint::new(from + f64::from(first) * pitch, y), NSSize::new((f64::from(last - first) * pitch - gap).max(1.0), tall))
+            };
+            let round = |rect: NSRect| {
+                let radius = (rect.size.width / 3.0).min(2.0);
+                NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius)
+            };
+            let full = |rect: NSRect| {
+                NSColor::systemGreenColor().set();
+                round(rect).fill();
+            };
+            let hollow = |rect: NSRect| {
+                NSColor::systemRedColor().set();
+                let inner = NSRect::new(NSPoint::new(rect.origin.x + 0.6, rect.origin.y + 0.6), NSSize::new((rect.size.width - 1.2).max(0.5), rect.size.height - 1.2));
+                let outline = round(inner);
+                outline.setLineWidth(1.2);
+                outline.stroke();
+            };
+            let Times { right, said } = *times;
+            if pitch >= CLOSEST {
+                let gap = APART.min(pitch * 0.25);
+                (0..said).for_each(|nth| if nth < right { full(part(nth, nth + 1, gap)) } else { hollow(part(nth, nth + 1, gap)) });
+            } else {
+                if right > 0 {
+                    full(part(0, right, 0.0));
+                }
+                if said > right {
+                    hollow(part(right, said, 0.0));
+                }
+            }
+        }
+    }
+);
+
+impl TimesView {
+    /// The space before the first block, at the page's usual size.
+    pub const BEFORE: f64 = 14.0;
+
+    /// `most`: the most times a word of the list was said.
+    pub fn new(mtm: MainThreadMarker, times: Times, most: u32, scale: f64) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Stretch { times: Times { right: times.right.min(times.said), ..times }, most, scale });
+        // SAFETY: NSView's init on a freshly allocated instance.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
 /// The colour of a rating that stands at `grade` between poor (0) and fluent (1): the
 /// system's red, orange or green, as the appearance has it. Never one between two of them:
 /// a point more would be another colour, and a colour nobody has a name for.
@@ -667,6 +760,15 @@ mod tests {
         // Said very often the blocks are lower, and the stack has its number, with room for it.
         assert_eq!(tall_of(&said(&[(3, 40)])), STACK);
         assert_eq!((said(&[(3, 6)]).over(), said(&[(3, 7)]).over()), (TOP, TOP + LINE));
+    }
+
+    #[test]
+    fn the_blocks_of_a_list_are_of_one_size_and_fit_the_word_said_most() {
+        assert_eq!(pitch(15, 250.0, 1.0), SMALL + APART, "few enough: as large as they come");
+        assert_eq!(pitch(15, 250.0, 0.8), (SMALL + APART) * 0.8, "with the page's text");
+        assert_eq!(pitch(50, 250.0, 1.0), 5.0, "more of them stand closer");
+        assert!(pitch(200, 250.0, 1.0) < CLOSEST, "and very many are a bar");
+        assert_eq!(pitch(0, 250.0, 1.0), SMALL + APART);
     }
 
     #[test]

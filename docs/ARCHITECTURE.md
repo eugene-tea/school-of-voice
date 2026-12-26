@@ -642,9 +642,12 @@ Dock's menu and VoiceOver, and is not drawn: the page has it in large letters.
 - **A list of words is one thing wherever a page has one** (`report_model::WordRow`,
   `page::word_row`; the Summary, the Bookmarks, a sound's page): the word in the serif
   face and its sounds after it with the one to work on marked (`report_window::with_sounds`: from the week's list, or
-  from what is still kept of the word); at the row's end the share of the times it came out right, after where it stood
-  before and an arrow for the way it went where there is something to hold it against; and
-  the mark of a row that leads somewhere. The word is a button, for the keyboard and
+  from what is still kept of the word); the share of the times it came out right, after where it stood
+  before and an arrow for the way it went where there is something to hold it against; a block for each time it was said
+  (`chart::TimesView`), since a share says nothing of how many times are behind it; and
+  the mark of a row that leads somewhere. The blocks of a list are of one size and of one width of room, so that a longer
+  line is a word said more and the numbers stand in one column; in a narrow window or with large text they give way
+  first, then the sounds, and the word last. The word is a button, for the keyboard and
   VoiceOver, and says the whole row; the row around it (`report_window/row.rs`) takes a
   click anywhere and presses it. Words are in an order the number shows: how far they moved,
   or the one that came out right least often first.

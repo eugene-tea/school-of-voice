@@ -191,8 +191,9 @@ microphone closes when you leave the page.
 
 The bookmark beside a word's name puts the word on the **Bookmarks** page: a list of
 the words you are keeping an eye on, from A to Z or the weakest first, each with its sounds, the
-one to work on marked, and how often it
-came out right this week, after the week before: the number the sidebar has for it too. From twenty-five words on
+one to work on marked, how often it
+came out right this week after the week before, and a block for each time you said it this week, green
+where it came out right and outlined in red where it did not. The number is the one the sidebar has for it. From twenty-five words on
 they are under their first letters. A click on a word opens its page. A bookmarked word is followed in
 your history from then on, whether or not it gives trouble.
 

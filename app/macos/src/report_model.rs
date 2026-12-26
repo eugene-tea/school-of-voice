@@ -1542,6 +1542,9 @@ pub struct WordRow {
     pub before: Option<String>,
     /// Which way it went from there.
     pub turn: Turn,
+    /// The times it was said in those days, and how many of them came out right: how much
+    /// there is behind the share.
+    pub times: Option<Times>,
     /// The word written out in its sounds, and where the one to work on is: what is wrong
     /// with a word beside how often it is. None where nothing of the word is kept.
     pub sounds: Option<(String, Vec<(usize, usize)>)>,
@@ -1562,7 +1565,7 @@ impl WordRow {
     pub fn of(word: &str, said: u32, weak: u32, when: &str) -> Self {
         let now = history::right(said, weak).map(|right| format!("{}%", hundred(right)));
         let spoken = if now.is_some() { format!("{word}: {}", right_of(said, weak, when)) } else { format!("{word}: not said {when}") };
-        WordRow { word: word.to_owned(), now, before: None, turn: Turn::None, sounds: None, spoken }
+        WordRow { word: word.to_owned(), now, before: None, turn: Turn::None, times: (said > 0).then(|| Times { right: said - weak.min(said), said }), sounds: None, spoken }
     }
 
     /// The same held against where it stood `before`, in what `earlier` names.

@@ -41,8 +41,9 @@ What changed, for someone who uses the app. Newest first.
   greys had too little contrast; bars are red, orange or green, and up to twelve have their value
   in them, where it no longer cuts the line of a fluent voice. Text made bigger with ⌘+ now makes the charts and ratings bigger too.
 - **A word in a list is written as a dictionary writes it**, with its sounds and the one to work on
-  marked, on the Summary, the Bookmarks and a sound's page; and a bookmark says where the word stood
-  the week before.
+  marked, on the Summary, the Bookmarks and a sound's page. The rows are larger, the number stands by
+  its word with where it stood the week before, and after it is a block for each time you said the word:
+  67% of three times and 65% of twenty-three looked like the same news.
 - **A word has one number, all day.** The sidebar counted a word from the recordings still kept, and
   the oldest day's go one by one: "thing" could be 56% there and 50% on the Bookmarks page. Both
   count whole days now.

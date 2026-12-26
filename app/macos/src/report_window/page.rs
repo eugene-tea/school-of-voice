@@ -739,20 +739,30 @@ fn flush(mtm: MainThreadMarker, button: &NSButton, room: f64) -> Retained<NSView
 /// A list of words, wherever a page has one: a row for each, all of it the way to the word's
 /// page. `first` is the place of its first word among all the words the page lists.
 fn word_list(column: &Column, words: &[WordRow], first: usize) {
+    let mut lead: Option<Retained<NSView>> = None;
+    let most = words.iter().filter_map(|row| row.times).map(|times| times.said).max().unwrap_or(0);
     for (at, row) in words.iter().enumerate() {
         // A word and its number are far apart: the line between two rows leads from one to
         // the other.
         if at > 0 {
             column.add_within(&rule(column.mtm), 0.0, COLUMN);
         }
-        column.add_within(&word_row(column.mtm, column.controller, row, first + at), 0.0, COLUMN);
+        let (whole, times) = word_row(column.mtm, column.controller, row, first + at, most);
+        column.add_within(&whole, 0.0, COLUMN);
+        // The rows give the times one width, whichever of them has the least room: the numbers
+        // before them stand in one column.
+        match &lead {
+            Some(lead) => activate(&[times.widthAnchor().constraintEqualToAnchor(&lead.widthAnchor())]),
+            None => lead = Some(times),
+        }
     }
 }
 
-/// One word of a list: its name, and at the row's end how often it comes out right, after
-/// where it stood before and an arrow for the way it went. The whole row opens the word's
+/// One word of a list: its name and its sounds; how often it comes out right, after
+/// where it stood before and an arrow for the way it went; and the times it was said, whose
+/// view is given beside the row. The whole row opens the word's
 /// page; the name is the button that does it, and says the row to VoiceOver.
-fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: usize) -> Retained<OpenRow> {
+fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: usize, most: u32) -> (Retained<OpenRow>, Retained<NSView>) {
     let scale = SCALE.get();
     let open = button(mtm, controller, &row.word, None, sel!(openWord:), &row.word);
     open.setBordered(false);
@@ -761,7 +771,7 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
     let whole = NSRange::new(0, title.length());
     // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
     unsafe {
-        title.addAttribute_value_range(NSFontAttributeName, &serif(16.0 * scale, NSFontWeightRegular, false), whole);
+        title.addAttribute_value_range(NSFontAttributeName, &serif(18.0 * scale, NSFontWeightRegular, false), whole);
         title.addAttribute_value_range(objc2_app_kit::NSForegroundColorAttributeName, &NSColor::labelColor(), whole);
     }
     open.setAttributedTitle(&title);
@@ -793,9 +803,10 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
     filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
     let mut parts: Vec<Retained<NSView>> = vec![flush(mtm, &open, 2.0)];
     if let Some((sounds, marks)) = &row.sounds {
-        let sounds = sounds_line(mtm, sounds, marks, 14.0);
+        let sounds = sounds_line(mtm, sounds, marks, 15.0);
         // The row takes the click, wherever on it; and in a narrow window this gives way.
         sounds.setSelectable(false);
+        sounds.setMaximumNumberOfLines(1);
         sounds.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         sounds.setContentCompressionResistancePriority_forOrientation(200.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
         parts.push(Retained::into_super(Retained::into_super(sounds)));
@@ -810,20 +821,32 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
             report_model::Turn::None => NSView::new(mtm),
         };
         widths.push(turn.widthAnchor().constraintEqualToConstant(14.0 * scale));
-        let before = number(&format!("{before} →"), 13.0, false);
-        widths.push(before.widthAnchor().constraintEqualToConstant(58.0 * scale));
+        let before = number(&format!("{before} →"), 14.0, false);
+        widths.push(before.widthAnchor().constraintEqualToConstant(62.0 * scale));
         parts.push(turn);
         parts.push(Retained::into_super(Retained::into_super(before)));
     }
     match &row.now {
         Some(now) => {
-            let now = number(now, 13.0, true);
+            let now = number(now, 14.0, true);
             // Room for "100%".
-            widths.push(now.widthAnchor().constraintEqualToConstant(42.0 * scale));
+            widths.push(now.widthAnchor().constraintEqualToConstant(45.0 * scale));
             parts.push(Retained::into_super(Retained::into_super(now)));
         }
         None => parts.push(Retained::into_super(Retained::into_super(number("not said this week", 11.0, false)))),
     }
+    // What the share is made of, a block for each time: the number is by its word, and how
+    // much there is behind it in the room after them.
+    let times: Retained<NSView> = match row.times {
+        Some(times) => Retained::into_super(chart::TimesView::new(mtm, times, most, scale)),
+        None => NSView::new(mtm),
+    };
+    // In a narrow window these are the first to give way, then the sounds, and the word last.
+    let room = times.widthAnchor().constraintEqualToConstant(240.0 / scale.max(1.0) + chart::TimesView::BEFORE * scale);
+    room.setPriority(150.0);
+    widths.push(room);
+    widths.push(times.heightAnchor().constraintEqualToConstant(20.0 * scale));
+    parts.push(times.clone());
     // The mark of a row that leads somewhere, as a row of System Settings has it.
     let leads = symbol("chevron.right", 10.0, NSColor::tertiaryLabelColor());
     widths.push(leads.widthAnchor().constraintEqualToConstant(10.0 * scale));
@@ -834,11 +857,11 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
     }
     let views: Vec<&NSView> = parts.iter().map(|view| &**view).collect();
     let line = row_of(mtm, &views, 6.0, NSLayoutAttribute::CenterY);
-    widths.push(line.heightAnchor().constraintEqualToConstant(26.0 * scale));
+    widths.push(line.heightAnchor().constraintEqualToConstant(38.0 * scale));
     activate(&widths);
     let whole = OpenRow::new(mtm, &line, &open);
     whole.setToolTip(Some(&ns(&row.spoken)));
-    whole
+    (whole, times)
 }
 
 /// The sentences the page's word was said in, a line for each: a microphone before it, which

@@ -79,10 +79,10 @@ Looking closer:
   school-of-voice glyph DIR          draw the menu bar glyph's four forms into DIR, large
   school-of-voice icon DIR           draw the app icon into DIR, in the sizes of an icon set
   school-of-voice icon-document DIR  write the app icon into DIR as an Icon Composer document
-  school-of-voice window FILE [ROW [QUERY]] [--press NAME]... [--dark|--light] [--height N] [--on-screen|--show SECONDS]
+  school-of-voice window FILE [ROW [QUERY]] [--press NAME]... [--dark|--light] [--width N] [--height N] [--on-screen|--show SECONDS]
                                      draw the report window into FILE (PNG), on ROW of its list,
                                      with QUERY searched for, after the buttons called NAME are
-                                     pressed; N points tall, for a long page;
+                                     pressed; N points wide, or tall, for a long page;
                                      --on-screen shows it for a moment and photographs it, as
                                      the screen draws it; --show keeps it on the screen and
                                      writes its number into FILE, for scripts/picture.sh,
@@ -1032,7 +1032,8 @@ fn main_thread() -> Result<MainThreadMarker, String> {
 fn draw(args: &[String], usage: &str, window: impl FnOnce(MainThreadMarker, &[String]) -> Result<Retained<NSWindow>, String>) -> Outcome {
     let mut args = args.to_vec();
     let appearance = Appearance::take(&mut args);
-    let height = crate::look::take_height(&mut args)?;
+    let height = crate::look::take_size(&mut args, "--height")?;
+    let width = crate::look::take_size(&mut args, "--width")?;
     let on_screen = args.iter().position(|arg| arg == "--on-screen").map(|found| args.remove(found)).is_some();
     let shown = match args.iter().position(|arg| arg == "--show") {
         Some(found) if found + 1 < args.len() => {
@@ -1046,8 +1047,8 @@ fn draw(args: &[String], usage: &str, window: impl FnOnce(MainThreadMarker, &[St
     let Some((file, rest)) = args.split_first() else { return Err(format!("usage: school-of-voice {usage}")) };
     let mtm = main_thread()?;
     let window = window(mtm, rest)?;
-    if let Some(height) = height {
-        crate::look::stretch(&window, height);
+    if width.is_some() || height.is_some() {
+        crate::look::stretch(&window, width, height);
     }
     crate::look::dress(&window, appearance);
     if let Some(seconds) = shown {
@@ -1121,7 +1122,7 @@ fn show(mtm: MainThreadMarker, window: &NSWindow, file: &str, seconds: f64) -> O
 }
 
 fn window(args: &[String]) -> Outcome {
-    draw(args, "window FILE [ROW [QUERY]] [--press NAME]... [--dark|--light] [--height N] [--on-screen|--show SECONDS]", report_window)
+    draw(args, "window FILE [ROW [QUERY]] [--press NAME]... [--dark|--light] [--width N] [--height N] [--on-screen|--show SECONDS]", report_window)
 }
 
 fn settings_window(args: &[String]) -> Outcome {
