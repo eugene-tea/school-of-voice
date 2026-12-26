@@ -590,6 +590,9 @@ fn speech_part(column: &Column, speech: &Speech) {
     filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
     column.add_wide(&row_of(mtm, &[&**spans as &NSView, &filler, &**steps as &NSView], 12.0, NSLayoutAttribute::CenterY), 14.0);
     let rating = rating_value(mtm, &speech.value, speech.grade, &speech.compared);
+    if speech.thin {
+        rating.dot.setTextColor(Some(&chart::ungraded()));
+    }
     rating.row.setToolTip(Some(&ns(&speech.help)));
     rating.row.setAccessibilityHelp(Some(&ns(&speech.help)));
     column.add(&rating.row, 6.0);

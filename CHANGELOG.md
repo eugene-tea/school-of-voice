@@ -39,6 +39,9 @@ What changed, for someone who uses the app. Newest first.
 - **Easier to read.** What is still to be read, the yellow of a middling bar and other faint
   greys had too little contrast; bars are red, orange or green, and up to twelve have their value
   in them, where it no longer cuts the line of a fluent voice. Text made bigger with ⌘+ now makes the charts and ratings bigger too.
+- **An hour you hardly spoke in is no longer your best hour.** A rating of fewer than fifty words is
+  mostly luck, and very short dictations rate high: such a bar is now pale and grey, says "only 21
+  words" under the pointer, and nothing is compared with it.
 - Search keeps Summary, Bookmarks and Practice in sight, and a sentence it finds says where and
   when you said it. Sentences you practised are said in **Practice**, not in School of Voice.
 - ⌘R is **Record**, on the Practice page too.

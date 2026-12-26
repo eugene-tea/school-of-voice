@@ -850,6 +850,8 @@ fn practice_day(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<
         // more, and its ratings stand close together.
         bars: Bars::Ratings {
             values: minutes.iter().map(|(_, rating)| Some(*rating)).collect(),
+            // A text read aloud is the same text each time, and a minute of it is few words.
+            thin: Vec::new(),
             low: fluent - 0.2,
             high: 1.0,
             graded: (fluent - Scoring::PRACTICE_BELOW, fluent),
@@ -1231,6 +1233,8 @@ pub struct Speech {
     pub value: String,
     /// Where that rating stands between poor and fluent, 0 to 1, for its colour.
     pub grade: Option<f64>,
+    /// Whether it has too few words behind it to be graded, and is set without a grade's colour.
+    pub thin: bool,
     /// Beside it, how it stands against the stretch before: "up from 81 the week before".
     pub compared: String,
     /// What the number is, under the pointer and to VoiceOver.
@@ -1360,7 +1364,11 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
         Span::Year => ("month", "months"),
     };
     let whole = span_name(trend.span).to_lowercase();
-    let rated: Vec<(&sov_core::trend::Bar, f64)> = bars.iter().filter_map(|bar| Some((bar, bar.score?))).collect();
+    // The lowest and the highest are told of the bars that can be graded, where there are any.
+    let all: Vec<(&sov_core::trend::Bar, f64)> = bars.iter().filter_map(|bar| Some((bar, bar.score?))).collect();
+    let solid: Vec<(&sov_core::trend::Bar, f64)> = all.iter().filter(|(bar, _)| !bar.is_thin()).copied().collect();
+    let thin = all.len() - solid.len();
+    let rated = if solid.is_empty() { all } else { solid };
     let name = |bar: &sov_core::trend::Bar| bar_name(trend.span, &bar.key, hour_name);
     let spoken = match (trend.average, rated.iter().min_by(|a, b| a.1.total_cmp(&b.1)), rated.iter().max_by(|a, b| a.1.total_cmp(&b.1))) {
         (Some(average), Some(lowest), Some(highest)) if rated.len() > 1 => format!(
@@ -1375,6 +1383,10 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
         (Some(average), ..) => format!("Your speech, {period}: {}.", hundred(average)),
         _ => format!("Your speech, {period}: nothing rated."),
     };
+    let spoken = match thin {
+        0 => spoken,
+        thin => format!("{spoken} {} had too few words to grade.", count(thin, one, many)),
+    };
     let mut notes: Vec<String> = Vec::new();
     if trend.span == Span::Day && rated.is_empty() && trend.average.is_some() {
         notes.push(format!("The hours went with the recordings, after {}. The day’s rating stays.", count(kept_days as usize, "day", "days")));
@@ -1387,11 +1399,14 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
             Span::Week | Span::Month => parse_day(&bar.key).map_or_else(|| bar.key.clone(), |day| dates::day(day, Form::Long)),
             _ => name(bar),
         };
-        format!("{when}: {}, {}", hundred(score), words_said(bar.words))
+        let only = if bar.is_thin() { "only " } else { "" };
+        format!("{when}: {}, {only}{}", hundred(score), words_said(bar.words))
     };
     let compared = match (trend.average.map(hundred), trend.before.map(hundred)) {
         (None, _) if trend.span == Span::Day => "Nothing rated on this day".to_owned(),
         (None, _) => format!("Nothing rated in this {whole}"),
+        // What few words come to is no news, up or down.
+        (Some(_), _) if trend.is_thin() => format!("only {}", words_said(trend.words)),
         (Some(now), Some(before)) if now > before => format!("up from {before} the {whole} before"),
         (Some(now), Some(before)) if now < before => format!("down from {before} the {whole} before"),
         (Some(_), Some(_)) => format!("same as the {whole} before"),
@@ -1409,11 +1424,18 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
         span: trend.span,
         value: trend.average.map_or_else(|| "–".to_owned(), |average| hundred(average).to_string()),
         grade: trend.average.map(|average| by.grade(average)),
+        thin: trend.is_thin(),
         compared,
         help,
         chart: Chart {
             // One scale for every stretch, so that a week and a year read alike.
-            bars: Bars::Ratings { values: bars.iter().map(|bar| bar.score).collect(), low: fluent - 0.4, high: 1.0, graded: (fluent - 0.3, fluent) },
+            bars: Bars::Ratings {
+                values: bars.iter().map(|bar| bar.score).collect(),
+                thin: (0..bars.len()).filter(|slot| bars[*slot].is_thin()).collect(),
+                low: fluent - 0.4,
+                high: 1.0,
+                graded: (fluent - 0.3, fluent),
+            },
             level: Some((fluent, FLUENT)),
             ticks,
             tips: bars.iter().map(|bar| bar.score.map(|score| tip(bar, score))).collect(),
@@ -3432,8 +3454,9 @@ mod tests {
         // what it is made of is its help.
         assert_eq!(shown.compared, "");
         assert_eq!(shown.help, "Your average over 300 words on 2 days. Rated by Pronunciada, out of 100. A fluent voice gets about 90, and nobody 100.");
-        let Bars::Ratings { values, low, high, graded: (red, green) } = &shown.chart.bars else { panic!("ratings") };
+        let Bars::Ratings { values, thin, low, high, graded: (red, green) } = &shown.chart.bars else { panic!("ratings") };
         assert_eq!(*values, [None, None, None, Some(0.82), None, Some(0.88), None]);
+        assert!(thin.is_empty() && !shown.thin);
         let names: Vec<&str> = shown.chart.ticks.iter().map(|(_, name)| name.as_str()).collect();
         assert_eq!(names, ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"], "the days up to the last, whatever day that is");
         // One scale whatever the stretch; red thirty points under a fluent voice, green at it.
@@ -3473,6 +3496,21 @@ mod tests {
         // A bar opens the stretch that ends with it: the month's 8th, the week up to the 8th.
         assert_eq!(month.opens[26], Some((Span::Week, day("2026-12-08"))));
         assert_eq!(year.opens[11], Some((Span::Month, day("2026-12-31"))), "the month that is not over, which is shown up to today");
+    }
+
+    #[test]
+    fn a_rating_of_few_words_says_how_few_and_is_not_the_best_hour() {
+        let days = [history::DayPoint { date: "2026-12-10".into(), spoken: None, score_sum: 170.0, score_words: 221 }, history::DayPoint { date: "2026-12-11".into(), spoken: None, score_sum: 18.0, score_words: 21 }];
+        let at = |hour: u32, rating: f64, words: u32| history::HourPoint { hour, score_sum: rating * f64::from(words), score_words: words };
+        let of = |end: &str, hours: &[history::HourPoint]| speech(&sov_core::trend::trend(Span::Day, day(end), day("2026-12-11"), &days, hours), Scoring::default(), &hour, 7, true, None);
+        let shown = of("2026-12-10", &[at(9, 0.75, 100), at(10, 0.77, 100), at(14, 0.86, 21)]);
+        let Bars::Ratings { thin, .. } = &shown.chart.bars else { panic!("ratings") };
+        assert_eq!((thin.as_slice(), shown.chart.tips[5].as_deref()), (&[5][..], Some("14h: 86, only 21 words")));
+        assert_eq!(shown.chart.tips[0].as_deref(), Some("9h: 75, 100 words"));
+        assert!(shown.chart.spoken.ends_with("Lowest 75 (9h), highest 77 (10h). 1 hour had too few words to grade."), "{}", shown.chart.spoken);
+        // Of a whole day of few words the same is said beside its number, and nothing of up or down.
+        let little = of("2026-12-11", &[at(14, 0.86, 21)]);
+        assert_eq!((little.value.as_str(), little.compared.as_str(), little.thin), ("86", "only 21 words", true));
     }
 
     #[test]
@@ -4319,7 +4357,7 @@ mod tests {
         let chart = &day.chart;
         let fluent = BY.fluent_rating();
         // Half the scale of the chart of speech, and its line.
-        assert_eq!(chart.bars, Bars::Ratings { values: vec![Some(0.9), Some(0.82)], low: fluent - 0.2, high: 1.0, graded: (fluent - Scoring::PRACTICE_BELOW, fluent) });
+        assert_eq!(chart.bars, Bars::Ratings { values: vec![Some(0.9), Some(0.82)], thin: vec![], low: fluent - 0.2, high: 1.0, graded: (fluent - Scoring::PRACTICE_BELOW, fluent) });
         assert_eq!(chart.level, Some((fluent, "Fluent")));
         assert_eq!(chart.ticks, [(0, "t1000".to_owned()), (1, "t71000".to_owned())], "each bar says when it was");
         assert_eq!(chart.tips[1].as_deref(), Some("t71000: 82"));

@@ -879,7 +879,10 @@ the one to work on marked, how that sound is made, and the sentences it was said
   whatever the stretch (forty points under a fluent voice to 100), in the system's red, orange or green by
   where the rating stands (`chart::graded` of `Scoring::grade`), with a
   dashed line at a fluent voice, called so. Three colours and no yellow: a bar of system yellow on white is hardly
-  there. Up to twelve bars have their value written in their top (`chart::ink_on` picks the ink that reads on the bar), where it cuts no line and is plainly the bar's: under the name of the day or the hour it read as a second row of the names. Any bar has it under the pointer. The window opens on the span that holds what has come
+  there. Up to twelve bars have their value written in their top (`chart::ink_on` picks the ink that reads on the bar), where it cuts no line and is plainly the bar's: under the name of the day or the hour it read as a second row of the names. Any bar has it under the pointer. A bar, or a stretch, of fewer than fifty words is
+  grey and paler than any grade, and is held against nothing (`trend::ENOUGH_TO_GRADE`, `Bar::is_thin`): on
+  few words a rating is mostly luck, and the shortest clips rate some ten points over the long ones. It counts in
+  the averages as every word does. The minutes of practice are left as they are: they are of the same texts, read again. The window opens on the span that holds what has come
   since it was last opened (`trend::span_since` over `Settings::last_look`: the day up to
   a day later, the week up to seven, the month up to thirty-one, else the year), so
   someone who looks every morning opens on the day and someone back after a week on the

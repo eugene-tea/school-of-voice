@@ -46,6 +46,13 @@ impl Span {
     pub const ALL: [Span; 4] = [Span::Day, Span::Week, Span::Month, Span::Year];
 }
 
+/// A rating is graded, and held against another, only when this many words are behind it.
+/// On few words it is mostly luck: on a person's recordings a rating of 20 words lay
+/// anywhere in 25 points of 100 nine times in ten, of 50 words in 19 and of 100 in 15; and
+/// the shortest clips, of a word or a few, rated some ten points over the long ones, so that
+/// an hour somebody hardly spoke in stood as their best.
+pub const ENOUGH_TO_GRADE: u32 = 50;
+
 /// One bar: an hour, a day or a month.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Bar {
@@ -55,6 +62,13 @@ pub struct Bar {
     /// nothing was rated.
     pub score: Option<f64>,
     pub words: u32,
+}
+
+impl Bar {
+    /// Whether there is a rating, and too few words behind it to say whether it is good.
+    pub fn is_thin(&self) -> bool {
+        self.score.is_some() && self.words < ENOUGH_TO_GRADE
+    }
 }
 
 /// A stretch of time as a chart: its bars, and the stretch as a whole.
@@ -67,7 +81,8 @@ pub struct Trend {
     pub bars: Vec<Bar>,
     /// The rating of the whole stretch, and the words behind it.
     pub average: Option<f64>,
-    /// The rating of the stretch before, to hold it against.
+    /// The rating of the stretch before, to hold it against; `None` as well when it has too
+    /// few words for that ([`ENOUGH_TO_GRADE`]).
     pub before: Option<f64>,
     pub words: u32,
     /// How many days of the stretch have a rating.
@@ -80,6 +95,13 @@ pub struct Trend {
     /// where a way back to the newest numbers leads. It may lie before this stretch, whose
     /// days may all be waiting for tonight's run.
     pub latest: Option<String>,
+}
+
+impl Trend {
+    /// The same of the stretch as a whole ([`Bar::is_thin`]).
+    pub fn is_thin(&self) -> bool {
+        self.average.is_some() && self.words < ENOUGH_TO_GRADE
+    }
 }
 
 /// The first and the last day of the stretch that ends with `end`. A week is the seven
@@ -413,7 +435,7 @@ pub fn trend(span: Span, end: NaiveDate, today: NaiveDate, days: &[DayPoint], ho
         let (start, end) = period(span, end);
         let (first, last) = (write(start), write(end));
         let (sum, words) = days.iter().filter(|day| day.date >= first && day.date <= last).fold((0.0, 0), |(sum, words), day| (sum + day.score_sum, words + day.score_words));
-        rated(sum, words)
+        rated(sum, words).filter(|_| words >= ENOUGH_TO_GRADE)
     });
     let latest = rated_day(days, today).filter(|day| period(span, *day) != (start, end));
     Trend {
@@ -498,6 +520,20 @@ mod tests {
         assert_eq!(period(Span::Year, date("2026-12-09")), (date("2026-01-01"), date("2026-12-31")));
         assert_eq!(period(Span::Year, date("2027-01-02")), (date("2026-02-01"), date("2027-01-31")));
         assert_eq!(period(Span::Day, date("2026-12-09")), (date("2026-12-09"), date("2026-12-09")));
+    }
+
+    #[test]
+    fn a_rating_of_few_words_is_shown_and_neither_graded_nor_held_against() {
+        let hours = [HourPoint { hour: 9, score_sum: 37.5, score_words: 50 }, HourPoint { hour: 14, score_sum: 18.06, score_words: 21 }];
+        let days = [day("2026-12-08", 0.90, 49), day("2026-12-09", 0.80, 71)];
+        let of = |end: &str, hours: &[HourPoint]| trend(Span::Day, date(end), date("2026-12-09"), &days, hours);
+        let shown = of("2026-12-09", &hours);
+        assert_eq!((shown.bars[9].is_thin(), shown.bars[14].is_thin()), (false, true));
+        assert!(shown.bars[14].score.is_some(), "its rating is still there to see");
+        assert!(!shown.bars[3].is_thin(), "an hour with nothing rated has nothing to grade");
+        assert!(!shown.is_thin());
+        assert_eq!(shown.before, None, "the day before had 49 words");
+        assert!(of("2026-12-08", &[]).is_thin());
     }
 
     #[test]

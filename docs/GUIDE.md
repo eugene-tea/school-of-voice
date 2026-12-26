@@ -211,7 +211,8 @@ included. No recording and no sentence is part of it.
   what has come since you last looked. A week, a month and a year have a bar for each day
   or month, red, orange or
   green by how near it is to a fluent voice (about 90, the line across the chart), with the average of the
-  stretch above it and how that stands against the stretch before. Each is counted back from the newest day that has a score, and is not
+  stretch above it and how that stands against the stretch before. A bar of fewer than fifty words is
+  grey: so few say little of how you speak. Each is counted back from the newest day that has a score, and is not
   cut by the calendar: the last seven days, the last month, the last twelve months, so
   that a week is a whole week on a Monday too. The arrows go a whole stretch back and
   forward, and **Latest** goes to the newest day that has a score, from wherever you are

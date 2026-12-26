@@ -61,8 +61,9 @@ pub struct Times {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Bars {
     /// Ratings from `low` to `high`, each coloured by where it stands between the second
-    /// pair: red at the first of these and below, green at the second and above.
-    Ratings { values: Vec<Option<f64>>, low: f64, high: f64, graded: (f64, f64) },
+    /// pair: red at the first of these and below, green at the second and above. The slots
+    /// in `thin` have too little behind them to be graded, and are pale and grey.
+    Ratings { values: Vec<Option<f64>>, thin: Vec<usize>, low: f64, high: f64, graded: (f64, f64) },
     /// The times a word was said: as tall as they were many, the ones that came out right
     /// full and the others hollow over them. A share of one time is all or nothing, and
     /// drawn as a share a day it came out wrong is a day with no bar.
@@ -367,6 +368,19 @@ pub fn graded(grade: f64) -> Retained<NSColor> {
     }
 }
 
+/// The colour of a rating with too little behind it to be graded: grey, and paler than any
+/// grade, so that it stands back without colour too. It is mixed and not see-through: the
+/// line of the level is behind the bars.
+pub fn ungraded() -> Retained<NSColor> {
+    let grey = NSColor::systemGrayColor();
+    grey.blendedColorWithFraction_ofColor(0.55, &NSColor::textBackgroundColor()).unwrap_or(grey)
+}
+
+/// The colour of a bar of ratings.
+fn bar_color(value: f64, thin: bool, ends: (f64, f64)) -> Retained<NSColor> {
+    if thin { ungraded() } else { graded(grade(value, ends)) }
+}
+
 fn label(text: &str, size: f64, color: &NSColor) -> Retained<NSAttributedString> {
     let font = NSFont::monospacedDigitSystemFontOfSize_weight(size, 0.0);
     // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
@@ -456,10 +470,10 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius)
     };
     match &chart.bars {
-        Bars::Ratings { values, graded: ends, .. } => {
-            for ((middle, top), value) in plot.points.iter().zip(values) {
+        Bars::Ratings { values, thin, graded: ends, .. } => {
+            for (slot, ((middle, top), value)) in plot.points.iter().zip(values).enumerate() {
                 let (Some(top), Some(value)) = (*top, *value) else { continue };
-                graded(grade(value, *ends)).set();
+                bar_color(value, thin.contains(&slot), *ends).set();
                 // A day with something in it always shows, however low it is.
                 rounded(bar_at(*middle, top.min(foot - 2.0), foot)).fill();
             }
@@ -533,11 +547,11 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
     // And the value of each of few bars in its top, where it is the bar's own whatever stands
     // over it: the line of the level is there, and a number on that line cuts it. A bar too
     // short or too thin to hold its number has it over it.
-    if let (true, Bars::Ratings { values, graded: ends, .. }) = (chart.writes(), &chart.bars) {
-        for ((middle, top), value) in plot.points.iter().zip(values) {
+    if let (true, Bars::Ratings { values, thin, graded: ends, .. }) = (chart.writes(), &chart.bars) {
+        for (slot, ((middle, top), value)) in plot.points.iter().zip(values).enumerate() {
             let (Some(top), Some(value)) = (*top, *value) else { continue };
             let top = top.min(foot - 2.0);
-            let bar = graded(grade(value, *ends));
+            let bar = bar_color(value, thin.contains(&slot), *ends);
             let set = |ink: &NSColor| label(&written(value), (TEXT + 1.0) * scale, ink);
             let within = set(&ink_on(&bar));
             let size = within.size();
@@ -556,7 +570,7 @@ mod tests {
     use super::*;
 
     fn ratings(values: Vec<Option<f64>>) -> Chart {
-        Chart { bars: Bars::Ratings { values, low: 0.6, high: 1.0, graded: (0.6, 0.9) }, level: Some((0.85, "Fluent")), ..Chart::default() }
+        Chart { bars: Bars::Ratings { values, thin: Vec::new(), low: 0.6, high: 1.0, graded: (0.6, 0.9) }, level: Some((0.85, "Fluent")), ..Chart::default() }
     }
 
     #[test]

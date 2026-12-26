@@ -77,7 +77,8 @@ where it stands and how to report a barrier.
   no other animation of its own.
 - **Without colour.** Nothing is told by colour alone. The four states of the menu bar
   item differ by shape. The sound to work on is heavier and underlined. The
-  red, orange and green of a rating repeat its number and its bar's height; in a word's chart the
+  red, orange and green of a rating repeat its number and its bar's height; a bar of too few
+  words to grade is grey, paler than the others, and says how few in words; in a word's chart the
   times it came out right are full bars and the others outlines; a practised day has a small
   microphone under its bar, and a practised word one after it in the sidebar. The arrow of a word that changed points
   the way it went and is green or red besides, with both numbers beside it. The line under a
