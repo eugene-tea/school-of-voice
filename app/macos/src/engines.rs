@@ -7,7 +7,7 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 
-use sov_core::engine::{self, EnginePaths, Installed, Launch, Scored, Scorer, ScorerKind, Sidecar, Transcriber, Transcript, Update};
+use sov_core::engine::{self, Aim, EnginePaths, Installed, Launch, Scored, Scorer, ScorerKind, Sidecar, Transcriber, Transcript, Update};
 use sov_core::nightly::{self, Night, Progress, Summary};
 use sov_core::{DataPaths, Db, Language, Settings, now_ms};
 use sov_platform_macos::data_dir;
@@ -505,8 +505,8 @@ impl<P: Transcriber, F: FnMut(Role) -> sov_core::Result<P>> Transcriber for Tran
 struct Scoring<'a, P, F>(&'a RefCell<Turns<P, F>>);
 
 impl<P: Scorer, F: FnMut(Role) -> sov_core::Result<P>> Scorer for Scoring<'_, P, F> {
-    fn score(&mut self, wav: &Path, text: &str, language: Language) -> sov_core::Result<Scored> {
-        self.0.borrow_mut().of(Role::Scorer)?.score(wav, text, language)
+    fn score(&mut self, wav: &Path, text: &str, language: Language, aim: Aim) -> sov_core::Result<Scored> {
+        self.0.borrow_mut().of(Role::Scorer)?.score(wav, text, language, aim)
     }
 }
 
@@ -538,8 +538,8 @@ impl Transcriber for Running {
 }
 
 impl Scorer for Running {
-    fn score(&mut self, wav: &Path, text: &str, language: Language) -> sov_core::Result<Scored> {
-        self.0.score(wav, text, language)
+    fn score(&mut self, wav: &Path, text: &str, language: Language, aim: Aim) -> sov_core::Result<Scored> {
+        self.0.score(wav, text, language, aim)
     }
 }
 
@@ -625,7 +625,7 @@ mod tests {
     }
 
     impl Scorer for Fake<'_> {
-        fn score(&mut self, _wav: &Path, _text: &str, _language: Language) -> sov_core::Result<Scored> {
+        fn score(&mut self, _wav: &Path, _text: &str, _language: Language, _aim: Aim) -> sov_core::Result<Scored> {
             self.1.borrow_mut().push("scores".into());
             Err(sov_core::Error::Engine("no speech".into()))
         }
@@ -644,8 +644,8 @@ mod tests {
             let (mut transcriber, mut scorer) = (Transcribing(&turns), Scoring(&turns));
             let _ = transcriber.transcribe(wav, &[Language::English]);
             let _ = transcriber.transcribe(wav, &[Language::English]);
-            let _ = scorer.score(wav, "so", Language::English);
-            let _ = scorer.score(wav, "so", Language::English);
+            let _ = scorer.score(wav, "so", Language::English, Aim::Understood);
+            let _ = scorer.score(wav, "so", Language::English, Aim::Understood);
         }
         assert_eq!(
             log.borrow().as_slice(),
@@ -659,7 +659,7 @@ mod tests {
                 log.borrow_mut().push(format!("{role:?} starts"));
                 Ok(Fake(role, &log))
             }));
-            let _ = Scoring(&turns).score(wav, "so", Language::English);
+            let _ = Scoring(&turns).score(wav, "so", Language::English, Aim::Understood);
         }
         assert_eq!(log.borrow().as_slice(), ["Scorer starts", "scores", "Scorer ends"]);
     }

@@ -763,12 +763,25 @@ the one to work on marked, how that sound is made, and the sentences it was said
   2026-12-20: 34 s of speech in 6 s, after 6.5 s to load the two models, once). The page
   is read from what is kept (`session::said`): a line for each stretch, whole, since the
   transcriber cuts its segments in the middle of sentences; the newest first, so that the
-  line just said is always in one place; its weak words underlined by the night's bar and
-  the night's rule of what counts (`report::counts`, `report::is_weak`). The line under a word says which half of that rule it
-  fell to (`engine::Weakness`), by its shape and its colour (`parts::underline`): solid and
-  red where the engine does not accept the word, dotted and orange where it does and a
-  consonant came out as another. It is no scale of the word's score, which says little of
-  the second kind: a word can score 0.9 and more with a consonant that was another. The lines are a
+  line just said is always in one place; its weak words underlined. Practice has a
+  rule of its own (`report::practised`), stricter than the night's, since who practises is
+  understood already and wants to lose an accent: the engine is asked with the aim
+  `engine::Aim::Native`, which gives each word a second probability at the strictest the
+  engine takes (`strict`, kept beside the first in `word_scores`, and null for speech) and
+  asks its second question ("was it this sound or its nearest?") of the vowels too; and a
+  word of grammar is evidence, by that second question alone. What a clip is held to
+  follows from whose it is (`session::is_of`), in the one place that scores clips
+  (`nightly::score`), so a night never holds speech to it. The strictest is past the scale
+  the engine's authors describe (1.5, of 0 to 1): at 1 it says almost what it says at the
+  default, and it is no verdict of a rater but a line drawn on from two of theirs. Measured
+  on 2026-12-25 with voices of the Mac reading 16 sentences (`engine::STRICTEST`), 4 to 9%
+  of a native voice's words fall and 52% of a Russian voice's. The line under a word says
+  how far off it was (`engine::Weakness`), by its shape and its colour (`parts::underline`):
+  solid and red where the engine does not accept the word at its default, dotted and orange
+  where it does and the word fell to the rest of the rule. The rating is the engine's one
+  for both, which no strictness moves; it is coloured and drawn on half the scale of speech
+  (`Scoring::practice_grade`), since people's ratings, which it learned, stand close
+  together. The lines are a
   log of everything said into the page that is still kept, each with its day and time,
   twenty listed at a time. There are two numbers, each
   with one meaning and one place, the same in every way to practise

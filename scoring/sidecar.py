@@ -18,6 +18,9 @@ Requests:
   {"op": "follow", "text": "a sentence to be read", "ahead": "what comes next", "language": "en"}
   {"op": "hear", "pcm": "<base64 of 16-bit samples, 16 kHz, one channel>"}
   {"op": "followed"}
+"score" and "followed" take a "strictness" too, for a speaker who is held to more than being
+understood: every word is then also given its probability at that strictness ("strict"), and
+the engine's second question is asked of the vowels as it is of the consonants.
 A reading is followed while it is said: "follow" names the sentence, with the first words
 of what comes after it, and answers with the sentence's words as the engine cuts them;
 each "hear" hands over what was said since the last and answers with which words have
@@ -320,10 +323,10 @@ def transcribe(request):
 
 def score(request):
     wav, text, language = field(request, "wav"), field(request, "text"), field(request, "language")
-    return scored(scorer(language).score(wav, text))
+    return scored(scorer(language), scorer(language).score(wav, text), request.get("strictness"))
 
 
-def scored(result):
+def scored(engine, result, strictness):
     """What the engine made of a recording, as the app reads it."""
     from pronunciada.report import payload
     from pronunciada.text.ipa import is_vowel
@@ -333,11 +336,15 @@ def scored(result):
     # The engine's second question, for each consonant that was said: the probability that it
     # came out as itself and not as the sound nearest to it. Its main score lets a near
     # twin pass ("sink" for "think"); this does not. Which sound the twin was is left out.
+    # Of a vowel it is asked only where the app says how strict to be.
+    strict = None if strictness is None else engine.rescore(result, strictness)
     for wi, word in enumerate(out["words"]):
         if word.get("omitted"):
             continue
+        if strict is not None:
+            word["strict"] = strict.words[wi].prob
         for pi, phone in enumerate(word["phones"]):
-            if not is_vowel(phone["ipa"]):
+            if strict is not None or not is_vowel(phone["ipa"]):
                 phone["distinct"] = result.contrast(wi, pi)["prob"]
     out["engine"] = "pronunciada " + version("pronunciada")
     # The engine's grade of the whole recording, on the raters' scale. Its probabilities are
@@ -375,7 +382,7 @@ def hear(request):
     return {"said": [word.correct for word in state.words], "seconds": state.duration}
 
 
-def followed(_request):
+def followed(request):
     global _following
     if _following is None:
         raise ValueError("no reading is being followed")
@@ -389,7 +396,9 @@ def followed(_request):
     # there to be followed, and scored with it they would count as words left out.
     from pronunciada.audio import load_audio
 
-    return scored(scorer(language).score(load_audio((samples.astype(numpy.float32) / 32768.0, 16000)), text))
+    engine = scorer(language)
+    result = engine.score(load_audio((samples.astype(numpy.float32) / 32768.0, 16000)), text)
+    return scored(engine, result, request.get("strictness"))
 
 
 OPS = {"hello": hello, "prepare": prepare, "transcribe": transcribe, "score": score, "follow": follow, "hear": hear, "followed": followed}

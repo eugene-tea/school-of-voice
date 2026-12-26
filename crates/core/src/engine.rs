@@ -178,6 +178,9 @@ pub struct ScoredWord {
     pub prob: f64,
     pub start: f64,
     pub end: f64,
+    /// The same at [`STRICTEST`], where it was asked for ([`Aim::Native`]).
+    #[serde(default)]
+    pub strict: Option<f64>,
     /// The word was not found in the recording at all.
     #[serde(default)]
     pub omitted: bool,
@@ -194,18 +197,18 @@ pub struct ScoredWord {
 pub enum Weakness {
     /// A listener would not take it for the word.
     Word,
-    /// It came across as the word, and one of its consonants came out as another sound.
-    Sound,
+    /// It came across as the word, and not as a native speaker says it: one of its sounds
+    /// came out as another or, in practice, it falls short of the engine's strictest bar.
+    Accent,
 }
 
 impl Weakness {
     /// Of a word a listener would accept with the probability `accepted`, by the `bar` for
-    /// that; `another` says whether one of its sounds came out as another. `None`: it is
-    /// not weak.
-    pub fn of(accepted: f64, bar: f64, another: bool) -> Option<Self> {
-        match (accepted < bar, another) {
+    /// that; `accent` says whether something else of it was off. `None`: it is not weak.
+    pub fn of(accepted: f64, bar: f64, accent: bool) -> Option<Self> {
+        match (accepted < bar, accent) {
             (true, _) => Some(Self::Word),
-            (false, true) => Some(Self::Sound),
+            (false, true) => Some(Self::Accent),
             (false, false) => None,
         }
     }
@@ -250,8 +253,36 @@ pub trait Transcriber {
 }
 
 pub trait Scorer {
-    /// `wav`: 16 kHz mono, someone saying `text` in `language`.
-    fn score(&mut self, wav: &Path, text: &str, language: Language) -> Result<Scored>;
+    /// `wav`: 16 kHz mono, someone saying `text` in `language`, held to `aim`.
+    fn score(&mut self, wav: &Path, text: &str, language: Language, aim: Aim) -> Result<Scored>;
+}
+
+/// What a recording is held to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aim {
+    /// A listener would take each word: how a person's speech is judged, day after day.
+    Understood,
+    /// A native speaker would have said it so, as far as an engine can tell one: how
+    /// practice is judged. The engine is asked more of it, and what it says of
+    /// [`Aim::Understood`] is there beside it, unchanged.
+    Native,
+}
+
+/// The strictest the first engine can be asked to be. Its scale is written for 0 to 1, from
+/// "understandable" to "fully correct", and it takes up to this, going on along the same
+/// line. Measured on 2026-12-25 with 16 sentences read by voices of the Mac: at 1 it finds
+/// fault with 0 to 0.7% of the words of six voices of English and 14% of a Russian voice's
+/// reading of the English; at 1.5 with 4 to 9% and 52%. An accent is told apart here, and
+/// at 1 hardly.
+const STRICTEST: f64 = 1.5;
+
+impl Aim {
+    fn strictness(self) -> Option<f64> {
+        match self {
+            Self::Understood => None,
+            Self::Native => Some(STRICTEST),
+        }
+    }
 }
 
 /// An engine that follows a text while it is read aloud, a sentence at a time. It tells a
@@ -266,7 +297,7 @@ pub trait Follower {
     /// has been said well so far: the words of the text in their order, then those ahead.
     fn hear(&mut self, pcm: &[f32]) -> Result<Vec<bool>>;
     /// Ends the reading: what [`Scorer::score`] would say of the text in all that was
-    /// handed over.
+    /// handed over, held to [`Aim::Native`], since a reading is practice.
     fn followed(&mut self) -> Result<Scored>;
 }
 
@@ -730,8 +761,9 @@ impl Transcriber for Sidecar {
 }
 
 impl Scorer for Sidecar {
-    fn score(&mut self, wav: &Path, text: &str, language: Language) -> Result<Scored> {
-        let answer = self.call(json!({"op": "score", "wav": wav, "text": text, "language": language}), CALL_TIMEOUT)?;
+    fn score(&mut self, wav: &Path, text: &str, language: Language, aim: Aim) -> Result<Scored> {
+        let request = json!({"op": "score", "wav": wav, "text": text, "language": language, "strictness": aim.strictness()});
+        let answer = self.call(request, CALL_TIMEOUT)?;
         Ok(serde_json::from_value(answer)?)
     }
 }
@@ -753,7 +785,7 @@ impl Follower for Sidecar {
     }
 
     fn followed(&mut self) -> Result<Scored> {
-        let answer = self.call(json!({"op": "followed"}), CALL_TIMEOUT)?;
+        let answer = self.call(json!({"op": "followed", "strictness": Aim::Native.strictness()}), CALL_TIMEOUT)?;
         Ok(serde_json::from_value(answer)?)
     }
 }

@@ -15,7 +15,7 @@ use sov_core::audio::resample::Resampler;
 use sov_core::audio::vad::{EnergyVad, SpeechDetector, trim};
 use sov_core::audio::{self, CLIP_RATE, ms_to_samples};
 use sov_core::db::PracticeAttempt;
-use sov_core::engine::{Launch, Scored, Scorer, ScorerKind, Sidecar, Weakness};
+use sov_core::engine::{Aim, Launch, Scored, Scorer, ScorerKind, Sidecar, Weakness};
 use sov_core::paths::local_date;
 use sov_core::nightly::word_key;
 use sov_core::report::ACCEPT;
@@ -288,7 +288,7 @@ fn scored(text: &str, pcm: &[f32], paths: &DataPaths, by: &Judge, shared: &Share
             Some(sidecar) => Ok(sidecar),
             None => Sidecar::start(&by.engines, &by.launch).map(|sidecar| engine.insert(sidecar)),
         };
-        let scored = started.and_then(|sidecar| sidecar.score(&wav, text, by.language));
+        let scored = started.and_then(|sidecar| sidecar.score(&wav, text, by.language, Aim::Understood));
         if matches!(scored, Err(sov_core::Error::EngineDown(_))) {
             *engine = None;
         }
@@ -577,7 +577,7 @@ mod tests {
             })
             .collect();
         let word =
-            ScoredWord { text: "word".into(), prob, start: 0.0, end: 0.5, omitted: false, stress_prob: None, phones, syllables: vec![] };
+            ScoredWord { text: "word".into(), prob, start: 0.0, end: 0.5, omitted: false, strict: None, stress_prob: None, phones, syllables: vec![] };
         Scored { engine: "test".into(), rating: Some(rating), words: vec![word], warnings: vec![], audio: None }
     }
 
@@ -672,7 +672,7 @@ mod tests {
             .iter()
             .map(|(text, prob, another)| {
                 let phone = ScoredPhone { ipa: "x".into(), prob: 0.9, start: 0.0, end: 0.0, distinct: another.then_some(0.1), heard: None };
-                ScoredWord { text: (*text).into(), prob: *prob, start: 0.0, end: 0.5, omitted: false, stress_prob: None, phones: vec![phone], syllables: vec![] }
+                ScoredWord { text: (*text).into(), prob: *prob, start: 0.0, end: 0.5, omitted: false, strict: None, stress_prob: None, phones: vec![phone], syllables: vec![] }
             })
             .collect();
         Scored { engine: "test".into(), rating: Some(0.8), words, warnings: vec![], audio: None }
@@ -691,7 +691,7 @@ mod tests {
         assert_eq!(verdict, Verdict::Right);
         // "the" is a word of grammar: a low score on it says little, and it is not marked.
         // The one was not taken for the word; of the other one sound came out as another.
-        assert_eq!(weak, [(((12, 6), "second".to_owned()), Weakness::Word), (((19, 6), "option".to_owned()), Weakness::Sound)]);
+        assert_eq!(weak, [(((12, 6), "second".to_owned()), Weakness::Word), (((19, 6), "option".to_owned()), Weakness::Accent)]);
 
         // The same bar as the night's: not accepted, or a sound that came out as another.
         let mut off = right.clone();
@@ -699,7 +699,7 @@ mod tests {
         assert_eq!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().0, Verdict::Weak(Weakness::Word));
         let mut twin = right.clone();
         twin.words[6].phones[0].distinct = Some(0.2);
-        assert_eq!(line_verdicts(&twin, &asked(text, "really"), Language::English).unwrap().0, Verdict::Weak(Weakness::Sound));
+        assert_eq!(line_verdicts(&twin, &asked(text, "really"), Language::English).unwrap().0, Verdict::Weak(Weakness::Accent));
         // The page's word is not among the others, weak or not.
         assert!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().1.iter().all(|((_, word), _)| word != "really"));
 

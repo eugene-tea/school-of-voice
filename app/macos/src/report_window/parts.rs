@@ -350,13 +350,13 @@ pub(super) fn sentence_line(
 
 /// Underlines the words of a text that came out weak: the line says that a word was weak,
 /// and its shape and colour how far off it was. Solid and red, a listener would not have
-/// taken it for the word; dotted and orange, it came across, with one sound that was
-/// another. Two shapes, so that nothing is said by the colour alone.
+/// taken it for the word; dotted and orange, it came across, and not as a native speaker
+/// says it. Two shapes, so that nothing is said by the colour alone.
 fn underline(string: &NSMutableAttributedString, weak: &[WeakPlace]) {
     for place in weak.iter().filter(|place| place.at + place.long <= string.length()) {
         let (style, color) = match place.how {
             Weakness::Word => (NSUnderlineStyle::Thick, NSColor::systemRedColor()),
-            Weakness::Sound => (NSUnderlineStyle::Thick | NSUnderlineStyle::PatternDot, NSColor::systemOrangeColor()),
+            Weakness::Accent => (NSUnderlineStyle::Thick | NSUnderlineStyle::PatternDot, NSColor::systemOrangeColor()),
         };
         let range = NSRange::new(place.at, place.long);
         // SAFETY: the attribute names are AppKit's, each value is of the class its name

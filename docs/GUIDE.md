@@ -104,10 +104,9 @@ one of them (the list of readings, the box for a text of your own) is under the 
 With **Speak Freely**, press the microphone and read aloud from a book of your own, or
 just talk, for as long as you like; press it again to stop. What you say is written down
 and scored while you go on: each stretch appears a moment after the pause that ends it,
-the newest first, with the words that came out weak underlined, by the same bar the nights
-use. The line says how far off a word was: solid and red, a listener would not have taken
-it for the word; dotted and orange, the word came across, but one of its sounds came out
-as another. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
+the newest first, with the words that came out weak underlined. The line says how far off a word was: solid
+and red, a listener would not have taken it for the word; dotted and orange, the word came
+across, but not as a native speaker says it. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
 speaking figure, which plays it as you said it, and under each line the day and the time
 it was said. A click on an underlined word opens that word's page, with every time it is
 still kept, the sound that went wrong and a microphone to try it again; Back, or a click
@@ -157,6 +156,14 @@ open.
 
 Reading a text is the first engine's part: with OpenPronounce chosen there is no bar,
 and the page is for speaking freely.
+
+Practice is held to more than your speech is. Through the day the question is whether a
+listener would accept each word; here the engine is asked at its strictest, vowels are
+checked for having come out as another vowel as consonants are, and the small words
+("the", "this") count where one of their sounds was another. A native voice has about one
+word in fifteen marked this way, so an orange line is a hint, and one that comes back on
+the same word is worth its page. The lines are about the sounds of words: the melody and
+the rhythm of an accent are not in them.
 
 The page has two numbers, and they are the same in all three ways to practise. Beside the
 microphone is the rating of **this session**, out of 100: what you said since you last

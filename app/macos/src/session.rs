@@ -17,7 +17,7 @@ use std::time::Duration;
 use sov_core::audio::resample::Resampler;
 use sov_core::audio::vad::{EnergyVad, SpeechDetector, trim};
 use sov_core::audio::{CLIP_RATE, ms_to_samples, samples_to_ms};
-use sov_core::engine::{Launch, Scored, Scorer, Sidecar, Transcriber, Transcript};
+use sov_core::engine::{Aim, Launch, Scored, Scorer, Sidecar, Transcriber, Transcript};
 use sov_core::nightly;
 use sov_core::reading::{Ear, Reading, Step};
 use sov_core::{DataPaths, Db, Language, Settings, UnixMillis, engine, now_ms};
@@ -475,8 +475,8 @@ impl Transcriber for Pair<'_> {
 }
 
 impl Scorer for Pair<'_> {
-    fn score(&mut self, wav: &std::path::Path, text: &str, language: Language) -> sov_core::Result<Scored> {
-        self.scorer.score(wav, text, language)
+    fn score(&mut self, wav: &std::path::Path, text: &str, language: Language, aim: Aim) -> sov_core::Result<Scored> {
+        self.scorer.score(wav, text, language, aim)
     }
 }
 

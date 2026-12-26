@@ -703,7 +703,7 @@ pub fn kept_of(text: &TextRead, index: usize, said: &Said, by: Scoring) -> Optio
     let kept = said.lines.iter().find(|kept| kept.clip_id == clip && kept.text == *line);
     Some(kept.map_or_else(Kept::default, |kept| Kept {
         weak: kept.weak.iter().map(|weak| WeakPlace::of(line, weak)).collect(),
-        rated: kept.rating.map(|rating| (hundred(rating), by.grade(rating))),
+        rated: kept.rating.map(|rating| (hundred(rating), by.practice_grade(rating))),
     }))
 }
 
@@ -800,7 +800,7 @@ pub fn rated_now(said: &Said, by: Scoring) -> Rated {
     let rating = said.session.rating();
     Rated {
         value: rating.map_or_else(|| "–".to_owned(), |rating| hundred(rating).to_string()),
-        grade: rating.map(|rating| by.grade(rating)),
+        grade: rating.map(|rating| by.practice_grade(rating)),
         detail: "this session".to_owned(),
     }
 }
@@ -821,7 +821,7 @@ fn practice_day(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<
     let words = if day.words == 1 { "1 word".to_owned() } else { format!("{} words", thousands(day.words)) };
     let rated = Rated {
         value: hundred(rating).to_string(),
-        grade: Some(of.by.grade(rating)),
+        grade: Some(of.by.practice_grade(rating)),
         detail: match (day.words, day.weak) {
             (0, _) => whose.to_owned(),
             (_, 0) => format!("{whose} · none of {words} came out weak"),
@@ -856,12 +856,13 @@ fn practice_day(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<
     Some(PracticeDay {
         rated,
         chart: Chart {
-            // The scale of the chart of speech: a minute here reads as a day does there.
-            low: fluent - 0.4,
+            // Half the scale of the chart of speech, as its colours are: practice is held to
+            // more, and its ratings stand close together.
+            low: fluent - 0.2,
             high: 1.0,
             mark: Some(fluent),
             ticks,
-            graded: Some((fluent - 0.3, fluent)),
+            graded: Some((fluent - Scoring::PRACTICE_BELOW, fluent)),
             spoken,
             values: minutes.iter().map(|(_, rating)| Some(*rating)).collect(),
             ..Chart::default()
@@ -1579,7 +1580,7 @@ pub fn weak_spoken(text: &str, weak: &[WeakPlace]) -> String {
             weak.iter().filter(|weak| weak.how == how).filter_map(|weak| units.get(weak.at..weak.at + weak.long)).map(String::from_utf16_lossy).collect();
         if words.is_empty() { String::new() } else { format!(" {called}: {}.", words.join(", ")) }
     };
-    named(Weakness::Word, "Very weak") + &named(Weakness::Sound, "Weak")
+    named(Weakness::Word, "Very weak") + &named(Weakness::Accent, "Weak")
 }
 
 /// A line to say again has this many words at the most: what is said in one breath.
@@ -3865,10 +3866,10 @@ mod tests {
             pcm: Vec::new(),
         };
         assert_eq!(said_text(&said(Verdict::Right, true)), "Pronunciada: ✓ “really” came out right. In your speech it was weak in this line.");
-        assert_eq!(said_text(&said(Verdict::Weak(Weakness::Sound), true)), "Pronunciada: ✗ “really” came out weak, as it did in your speech.");
+        assert_eq!(said_text(&said(Verdict::Weak(Weakness::Accent), true)), "Pronunciada: ✗ “really” came out weak, as it did in your speech.");
         assert_eq!(said_text(&said(Verdict::Right, false)), "Pronunciada: ✓ “really” came out right, as it did in your speech.");
         assert!(said_text(&said(Verdict::Missed, true)).contains("was not heard in this try"));
-        let more = LineTry { weak: vec![(((12, 5), "close".into()), Weakness::Sound)], doubt: Some("clipping".into()), ..said(Verdict::Weak(Weakness::Word), false) };
+        let more = LineTry { weak: vec![(((12, 5), "close".into()), Weakness::Accent)], doubt: Some("clipping".into()), ..said(Verdict::Weak(Weakness::Word), false) };
         assert_eq!(
             outcome_text(&Outcome::Said(more)),
             "Pronunciada: ✗ “really” came out weak. In your speech it was right in this line. Also weak: close. The engine is \
@@ -4125,7 +4126,7 @@ mod tests {
         Said {
             lines: vec![
                 line(0, "The ferry leaves at nine.", &[]),
-                line(1, "It’s a rough crossing, they say.", &[(9, 5, "rough", Weakness::Sound), (15, 8, "crossing", Weakness::Word)]),
+                line(1, "It’s a rough crossing, they say.", &[(9, 5, "rough", Weakness::Accent), (15, 8, "crossing", Weakness::Word)]),
             ],
             session,
             day: session,
@@ -4137,7 +4138,7 @@ mod tests {
 
     /// Rough and crossing in the session's second line, as AppKit counts its text.
     fn weak_two() -> Vec<WeakPlace> {
-        vec![WeakPlace { at: 7, long: 5, how: Weakness::Sound }, WeakPlace { at: 13, long: 8, how: Weakness::Word }]
+        vec![WeakPlace { at: 7, long: 5, how: Weakness::Accent }, WeakPlace { at: 13, long: 8, how: Weakness::Word }]
     }
 
     fn practising(said: &Said, speaking: Speaking) -> Practising<'_> {
@@ -4206,7 +4207,7 @@ mod tests {
         assert_eq!((part.place.as_str(), part.lines.len()), ("Sentence 3 of 8", 8));
         assert_eq!(part.lines[0].state, ReadState::Read { weak: Vec::new(), rated: None }, "read, and what it was kept as is gone");
         // Rough and crossing, as AppKit counts the text; and its own rating, to set after it.
-        let rated = Some((82, BY.grade(said.lines[1].rating.unwrap())));
+        let rated = Some((82, BY.practice_grade(said.lines[1].rating.unwrap())));
         assert_eq!(part.lines[1].state, ReadState::Read { weak: weak_two(), rated });
         // The rating of the session is the one the page sets again beside the microphone
         // as a sentence is rated.

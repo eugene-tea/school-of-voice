@@ -112,11 +112,19 @@ the first four real clips. None of it has been heard by a person yet.
       recording a probability that the speaker sounds native (0.07 to 0.38 on the first
       person's clips), which it says is not for ranking learners and which jumps about on
       single words (0.01 for the Mac's own voice saying "these"). Shown per day it could
-      be the number that moves as an accent does; not used yet.
+      be the number that moves as an accent does; not used yet. Since 2026-12-25 practice is
+      asked at the engine's strictest (ARCHITECTURE.md, "The Practice page is spoken into"),
+      which tells a Russian voice's English from native voices' by their words (52% weak
+      against 4 to 9%). Not known: whether it tells one person's stronger accent from their
+      better one, which is to be tried with the same text read both ways: one sentence that was said to
+      be read with a heavy accent had no word marked. The engine's rating of prosody stood
+      further apart than its rating of sounds (83 against 92 and 93, where the other had 85
+      against 91), and is not shown.
 - [ ] **The night's bar and the first engine's strictness.** The night counts a word weak
       under a verdict of 0.5 at the engine's default strictness, where 3% of the first
       person's words fall. At full strictness it is 7%, and the sounds that fall most are
-      the oʊ of "go", z, the th of "this", and v. A setting, or the stricter one for good?
+      the oʊ of "go", z, the th of "this", and v. Practice has the stricter one; for speech
+      it would cut the history in two: a setting, or never?
 - [ ] **The second engine and the ends of words.** It hears an s for the z at the end of
       "these" and "those" said by the Mac's voice, and a d for the t of "right": 19 of 24
       z's of the first person's clips were weak by it. Is a final z worth a habit of its
@@ -134,10 +142,15 @@ the first four real clips. None of it has been heard by a person yet.
       already marked. Too little to call it.
 - [ ] **The small words of grammar are no evidence at all** (the, to, of: fluent speakers
       shorten them). That also drops the th of "the" and "this", where the th habit lives
-      for many learners. Count their consonants after all?
-- [ ] **Vowels have only the first question.** The second one failed on the Mac's own voice
-      (it called a correct "ship" closer to another vowel), so it is asked of consonants
-      only. "Ship" said as "sheep" was still caught, by the first.
+      for many learners. Practice counts them where a sound came out as another (none of 440
+      sounds in them was called so of five voices of English, 2026-12-25); for speech, count
+      them too?
+- [ ] **The vowels of speech have only the first question.** The second one failed on the
+      Mac's own voice (it called a correct "ship" closer to another vowel), so it is asked
+      of consonants only. With the engine's 1.6.0 and whole sentences it called 0 to 3% of
+      native voices' vowels another in seven languages, and 29% of a Russian voice's in
+      English (2026-12-25), and practice asks it. For speech too, when the engine changes
+      next?
 - [ ] **A transcript as the expected text.** A word the transcriber mishears comes back as a
       mispronunciation that never happened. The large model and the confidence bars removed
       every case in the first clips ("Opus" as "operas" with the small model). A word

@@ -99,7 +99,8 @@ pub struct Line {
     /// What was said, in its clip, to play.
     pub start_ms: i64,
     pub end_ms: i64,
-    /// The words of it that came out weak, by the bar the nights use.
+    /// The words of it that came out weak, held to more than speech is
+    /// ([`report::practised`]).
     pub weak: Vec<WeakWord>,
     /// The engine's rating of the clip it is, 0 to 1. None where the engine rated none of it.
     pub rating: Option<f64>,
@@ -134,7 +135,8 @@ pub struct Tally {
     /// The engine's ratings of its clips, as their sum over `rated` words.
     pub rating_sum: f64,
     pub rated: u32,
-    /// The words that count as evidence, and how many of them came out weak.
+    /// The words that count as evidence, and how many of them came out weak
+    /// ([`report::practised`]).
     pub words: u32,
     pub weak: u32,
     /// The stretches that were left out: too unclear to write down or to judge.
@@ -218,9 +220,9 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
                 tally.rating_sum += sum;
                 tally.rated += words;
             }
-            for row in rows.iter().filter(|row| report::counts(row, by.language, settings)) {
+            for weak in rows.iter().filter_map(|row| report::practised(row, by.language, settings)) {
                 tally.words += 1;
-                tally.weak += u32::from(report::is_weak(row));
+                tally.weak += u32::from(weak.is_some());
             }
         }
         let mut line = Line {
@@ -235,11 +237,8 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
         for (index, segment) in transcript.segments.iter().enumerate() {
             let text = segment.text.trim();
             let all: Vec<&WordRow> = rows.iter().filter(|row| row.segment == index as i64).collect();
-            let weak: Vec<(i64, Weakness)> = all
-                .iter()
-                .filter(|row| report::counts(row, by.language, settings))
-                .filter_map(|row| Some((row.position, report::weakness(row)?)))
-                .collect();
+            let weak: Vec<(i64, Weakness)> =
+                all.iter().filter_map(|row| Some((row.position, report::practised(row, by.language, settings)??))).collect();
             if line.text.is_empty() {
                 line.start_ms = segment.start_ms;
                 line.said_at = clip.started_at + segment.start_ms;
@@ -332,6 +331,7 @@ mod tests {
             position,
             segment,
             score,
+            strict: None,
             start_ms: 100 + position * 300,
             end_ms: 350 + position * 300,
             omitted: false,
@@ -402,6 +402,7 @@ mod tests {
         let heard = |text: &str, prob: f64, index: usize| ScoredWord {
             text: text.into(),
             prob,
+            strict: None,
             start: 0.2 + index as f64 * 0.4,
             end: 0.5 + index as f64 * 0.4,
             omitted: false,
@@ -440,7 +441,7 @@ mod tests {
         assert_eq!(line.weak, [WeakWord { at: 12, long: 7, word: "weather".into(), how: Weakness::Word }]);
         assert!((back.session.rating().unwrap() - 0.82).abs() < 1e-9);
         assert!((line.rating.unwrap() - 0.82).abs() < 1e-9, "the sentence's own rating, to set beside it");
-        assert_eq!((back.session.words, back.session.weak), (3, 1), "think, weather and fine are words of content");
+        assert_eq!((back.session.words, back.session.weak), (6, 1), "in practice every word counts, those of grammar too");
         // And it goes with the retention as any clip does: the rows are the clip's.
         assert_eq!(home.db.scored_words_in(by, id).unwrap().len(), 6);
     }
@@ -475,7 +476,7 @@ mod tests {
         let session = said.session;
         assert!((session.rating().unwrap() - 0.8).abs() < 1e-9);
         assert_eq!((session.rated, session.weak, session.unclear), (12, 2, 1));
-        assert!(session.words >= 2 && session.words < 12, "the small words of grammar are no evidence: {}", session.words);
+        assert_eq!(session.words, 12, "in practice every word counts, those of grammar too");
         assert_eq!(said.day, session, "a session that is all there is of its day");
         assert_eq!(said.minutes, [Minute { at: NOON, rating_sum: 0.8 * 12.0, rated: 12 }]);
         // A line has its own rating, counted into those numbers or not.

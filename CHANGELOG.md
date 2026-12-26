@@ -14,10 +14,18 @@ What changed, for someone who uses the app. Newest first.
   marks the sentence to read from the moment the microphone opens. Nothing has to be
   written down first, so what you meant is what
   you are scored against.
+- **Practice is held to more than speech.** Your speech is judged by whether a listener
+  would accept each word; on the Practice page, where the aim is to sound like a native
+  speaker, the engine is now asked at its strictest. Vowels are checked for having come
+  out as another vowel, as consonants were; the small words ("the", "this") count, where
+  one of their sounds was another; and the colours and the chart of practice are drawn on
+  a narrower scale, since the engine gives a strong accent 76 and a native voice 91. What
+  you say through the day is judged as before, and what you practised before this version
+  keeps the verdicts it had.
 - **An underline says how far off a word was.** On the Practice page a weak word had a
   thin line in the colour of the text, easy to miss while reading. The line is now thicker
   and has two forms: solid and red where a listener would not have taken it for the word,
-  dotted and orange where the word came across but one of its sounds came out as another.
+  dotted and orange where the word came across, but not as a native speaker says it.
   It is the same in the text you read, under **What you said** and in a try of a line.
 - **Practice has two numbers, each in a place of its own.** The rating of this session,
   what you said since you last pressed the microphone, stands large beside the

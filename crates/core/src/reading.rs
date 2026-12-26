@@ -526,6 +526,7 @@ mod tests {
                 .map(|(index, word)| ScoredWord {
                     text: word.clone(),
                     prob: if self.weak.contains(&word.as_str()) { 0.2 } else { 0.9 },
+                    strict: None,
                     start: index as f64 * self.per_word,
                     end: (index + 1) as f64 * self.per_word,
                     omitted: index >= reached,
