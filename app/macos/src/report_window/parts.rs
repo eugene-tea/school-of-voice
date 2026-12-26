@@ -13,13 +13,16 @@ use objc2_app_kit::{
     NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSKernAttributeName, NSLayoutAttribute,
     NSLayoutConstraint, NSLayoutManager, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextContainer, NSTextField, NSTextStorage,
     NSTintProminence,
-    NSToolbarItem, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
+    NSToolbarItem, NSUnderlineColorAttributeName, NSUnderlineStyle, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSInteger, NSMutableAttributedString, NSNumber, NSObjectProtocol, NSPoint, NSRange, NSSize, NSString,
 };
 
+use sov_core::engine::Weakness;
+
 use super::Controller;
+use crate::report_model::WeakPlace;
 
 thread_local! {
     /// How much larger than it comes the page's text is set, while a page is being laid out.
@@ -306,7 +309,7 @@ pub(super) fn sentence_line(
     mtm: MainThreadMarker,
     text: &str,
     mark: Option<(usize, usize)>,
-    others: &[(usize, usize)],
+    others: &[WeakPlace],
     line: Option<(usize, usize)>,
     size: f64,
 ) -> Retained<NSTextField> {
@@ -330,12 +333,30 @@ pub(super) fn sentence_line(
             string.addAttribute_value_range(NSForegroundColorAttributeName, &grey, NSRange::new(0, from));
             string.addAttribute_value_range(NSForegroundColorAttributeName, &grey, NSRange::new(from + long, whole.length - from - long));
         }
-        for (start, length) in others.iter().filter(|(start, length)| start + length <= whole.length) {
-            string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(1), NSRange::new(*start, *length));
-        }
     }
+    underline(&string, others);
     label.setAttributedStringValue(&string);
     label
+}
+
+/// Underlines the words of a text that came out weak: the line says that a word was weak,
+/// and its shape and colour how far off it was. Solid and red, a listener would not have
+/// taken it for the word; dotted and orange, it came across, with one sound that was
+/// another. Two shapes, so that nothing is said by the colour alone.
+fn underline(string: &NSMutableAttributedString, weak: &[WeakPlace]) {
+    for place in weak.iter().filter(|place| place.at + place.long <= string.length()) {
+        let (style, color) = match place.how {
+            Weakness::Word => (NSUnderlineStyle::Thick, NSColor::systemRedColor()),
+            Weakness::Sound => (NSUnderlineStyle::Thick | NSUnderlineStyle::PatternDot, NSColor::systemOrangeColor()),
+        };
+        let range = NSRange::new(place.at, place.long);
+        // SAFETY: the attribute names are AppKit's, each value is of the class its name
+        // takes, and the range is inside the string.
+        unsafe {
+            string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(style.0), range);
+            string.addAttribute_value_range(NSUnderlineColorAttributeName, &color, range);
+        }
+    }
 }
 
 /// A sentence of a text that is read aloud, set by where it stands ([`set_read`]).
@@ -368,13 +389,13 @@ pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_mo
     let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&format!("{text}{mark}")));
     let whole = NSRange::new(0, text.encode_utf16().count());
     let inside = |(start, length): &&(usize, usize)| start + length <= whole.length;
-    // The ink of the whole, the places in full ink, and the places underlined.
+    // The ink of the whole, the places in full ink, and the weak words.
     let none: &[(usize, usize)] = &[];
-    let (ink, full, lined) = match state {
+    let (ink, full, weak) = match state {
         ReadState::Read { weak, .. } => (NSColor::labelColor(), none, weak.as_slice()),
-        ReadState::Now { said, .. } => (NSColor::secondaryLabelColor(), said.as_slice(), none),
-        ReadState::Next => (NSColor::secondaryLabelColor(), none, none),
-        ReadState::Ahead | ReadState::Passed => (NSColor::tertiaryLabelColor(), none, none),
+        ReadState::Now { said, .. } => (NSColor::secondaryLabelColor(), said.as_slice(), &[][..]),
+        ReadState::Next => (NSColor::secondaryLabelColor(), none, &[][..]),
+        ReadState::Ahead | ReadState::Passed => (NSColor::tertiaryLabelColor(), none, &[][..]),
     };
     // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
     // and the ranges are inside the string.
@@ -383,9 +404,6 @@ pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_mo
         string.addAttribute_value_range(NSForegroundColorAttributeName, &ink, whole);
         for (start, length) in full.iter().filter(inside) {
             string.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::labelColor(), NSRange::new(*start, *length));
-        }
-        for (start, length) in lined.iter().filter(inside) {
-            string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(1), NSRange::new(*start, *length));
         }
         // Two spaces, then the dot, a space and the number.
         let (dot, number) = (NSRange::new(whole.length + 2, 1), NSRange::new(whole.length + 4, string.length() - whole.length - 4));
@@ -398,6 +416,7 @@ pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_mo
         string.addAttribute_value_range(NSForegroundColorAttributeName, &of_dot, dot);
         string.addAttribute_value_range(NSForegroundColorAttributeName, &of_number, number);
     }
+    underline(&string, weak);
     label.setAttributedStringValue(&string);
 }
 
@@ -474,7 +493,7 @@ fn laid_out(label: &NSTextField) -> Option<LaidOut> {
 
 /// A line as it was said in a practice try: the page's word heavier, and the other words
 /// that came out weak underlined, as a weak sound is under a headword (not by colour).
-pub(super) fn said_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>, weak: &[(usize, usize)], size: f64) -> Retained<NSTextField> {
+pub(super) fn said_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>, weak: &[WeakPlace], size: f64) -> Retained<NSTextField> {
     let label = prose(mtm, text, size, true);
     let size = size * SCALE.get();
     let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
@@ -487,10 +506,8 @@ pub(super) fn said_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, 
         if let Some((start, length)) = mark.filter(inside) {
             string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightBold, true), NSRange::new(start, length));
         }
-        for (start, length) in weak.iter().filter(|place| inside(place)) {
-            string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(1), NSRange::new(*start, *length));
-        }
     }
+    underline(&string, weak);
     label.setAttributedStringValue(&string);
     label
 }

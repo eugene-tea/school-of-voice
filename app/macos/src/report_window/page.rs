@@ -965,7 +965,7 @@ fn try_views(mtm: MainThreadMarker, outcome: &Outcome, page: Option<&Page>) -> R
     if let Outcome::Said(said) = outcome {
         // The line as it was said this time: the page's word heavier, as in the sentence
         // above, and the other words that came out weak underlined.
-        let weak: Vec<(usize, usize)> = said.weak.iter().map(|(place, _)| *place).collect();
+        let weak: Vec<report_model::WeakPlace> = said.weak.iter().map(|(((at, long), _), how)| report_model::WeakPlace { at: *at, long: *long, how: *how }).collect();
         views.push((said_line(mtm, &said.text, said.mark, &weak, 15.0), 2.0));
     }
     if let Outcome::Scored(attempt) = outcome {
@@ -1268,16 +1268,11 @@ thread_local! {
 fn says_where(label: &NSTextField, text: &str, state: &ReadState) {
     let weak = match state {
         ReadState::Read { weak, rated } => {
-            let units: Vec<u16> = text.encode_utf16().collect();
-            let words: Vec<String> = weak.iter().filter(|(at, long)| at + long <= units.len()).map(|(at, long)| String::from_utf16_lossy(&units[*at..at + long])).collect();
             let mut says = text.to_owned();
             if let Some((rating, _)) = rated {
                 says.push_str(&format!(" Rated {rating}."));
             }
-            if !words.is_empty() {
-                says.push_str(&format!(" Weak: {}.", words.join(", ")));
-            }
-            says
+            says + &report_model::weak_spoken(text, weak)
         }
         _ => text.to_owned(),
     };

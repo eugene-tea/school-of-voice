@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::db::{DailyReport, WordRow};
-use crate::engine::ScorerKind;
+use crate::engine::{ScorerKind, Weakness};
 use crate::{Db, Language, Result, Scoring, Settings, UnixMillis};
 
 /// The engine's bar: below it a listener would probably not accept the word or the sound.
@@ -217,7 +217,12 @@ fn most_often<'a>(counts: &HashMap<&'a str, u32>) -> Vec<(&'a str, u32)> {
 /// Whether a word that counts is something to work on: a listener would not accept it, or
 /// one of its consonants came out as another sound.
 pub(crate) fn is_weak(row: &WordRow) -> bool {
-    row.score < ACCEPT || row.phones.iter().any(|phone| phone.is_another(ACCEPT))
+    weakness(row).is_some()
+}
+
+/// The same, with how far off the word was.
+pub(crate) fn weakness(row: &WordRow) -> Option<Weakness> {
+    Weakness::of(row.score, ACCEPT, row.phones.iter().any(|phone| phone.is_another(ACCEPT)))
 }
 
 /// Whether a scored word is evidence of anything: it was said, the transcriber was sure of
@@ -813,6 +818,10 @@ mod tests {
         sink.phones[0].distinct = Some(0.03);
         let mut fine = think(TODAY, 0.87);
         fine.phones[0].distinct = Some(0.97);
+        assert_eq!((weakness(&sink), weakness(&fine)), (Some(Weakness::Sound), None));
+        // A word no listener would take is that, whatever its sounds came out as.
+        let lost = WordRow { score: 0.2, ..sink.clone() };
+        assert_eq!(weakness(&lost), Some(Weakness::Word));
 
         let report = build(&[sink, fine], TODAY, &[]);
 

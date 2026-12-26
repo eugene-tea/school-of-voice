@@ -317,11 +317,14 @@ the first four real clips. None of it has been heard by a person yet.
         and whether it moving on half a second behind a reader who does not pause reads
         as lag. In a text longer than the
         window the rating goes out of sight with the microphone as the page follows the
-        reader: to be decided with a reader whether it should stay in view, and how. Open with the
-        reader too: whether the underline of a weak word should have the colour of how
-        weak it was (everywhere, or nowhere), which was asked for as a coloured
-        underline; a line under every word was not built, since an underline here means
-        a weak word that opens its page, and colour alone may not carry anything.
+        reader: to be decided with a reader whether it should stay in view, and how. Only a
+        weak word has a line, red or orange by how far off it was; a line under every
+        word was not built, since an underline here means a weak word that opens its page.
+      - A word of a read sentence that the engine did not hear at all (skipped, or
+        swallowed) is no evidence of how it is said and is not underlined, and the
+        sentence is set in full ink when it is over, so nothing says that the word was
+        missed. Five of some five hundred read words on 2026-12-25 were so. Leaving such
+        a word grey would say it in the way the page already has.
       - The readings of the six languages other than English were written by the same
         hand and have not been read by anyone fluent in them (their tongue twisters are
         the languages' own). Each of the ninety readings was put through the engine as

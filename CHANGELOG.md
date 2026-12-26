@@ -14,6 +14,11 @@ What changed, for someone who uses the app. Newest first.
   marks the sentence to read from the moment the microphone opens. Nothing has to be
   written down first, so what you meant is what
   you are scored against.
+- **An underline says how far off a word was.** On the Practice page a weak word had a
+  thin line in the colour of the text, easy to miss while reading. The line is now thicker
+  and has two forms: solid and red where a listener would not have taken it for the word,
+  dotted and orange where the word came across but one of its sounds came out as another.
+  It is the same in the text you read, under **What you said** and in a try of a line.
 - **Practice has two numbers, each in a place of its own.** The rating of this session,
   what you said since you last pressed the microphone, stands large beside the
   microphone and changes as you go. **How it went** is of the whole day: the average of

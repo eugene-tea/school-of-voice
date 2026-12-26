@@ -105,7 +105,9 @@ With **Speak Freely**, press the microphone and read aloud from a book of your o
 just talk, for as long as you like; press it again to stop. What you say is written down
 and scored while you go on: each stretch appears a moment after the pause that ends it,
 the newest first, with the words that came out weak underlined, by the same bar the nights
-use. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
+use. The line says how far off a word was: solid and red, a listener would not have taken
+it for the word; dotted and orange, the word came across, but one of its sounds came out
+as another. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
 speaking figure, which plays it as you said it, and under each line the day and the time
 it was said. A click on an underlined word opens that word's page, with every time it is
 still kept, the sound that went wrong and a microphone to try it again; Back, or a click
@@ -120,7 +122,7 @@ about half a second after you have said it well, so you see how you are doing wh
 still speak, and you can read straight on from one sentence to the next: the page is
 on the next sentence as soon as the last word of one is said, or a short pause follows
 it. A word that stays grey has no verdict yet: when its sentence is over, the words that
-did not come out well are underlined, and the sentence has its own rating after it,
+did not come out well are underlined as they are under **What you said**, and the sentence has its own rating after it,
 with a dot of the colour that number has on a chart. The rating beside the microphone
 changes as each sentence is rated; **How it went** and the
 lines under **What you said** are brought up to date when you stop. If you say something else, or the recording cannot be judged

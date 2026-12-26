@@ -764,7 +764,11 @@ the one to work on marked, how that sound is made, and the sentences it was said
   is read from what is kept (`session::said`): a line for each stretch, whole, since the
   transcriber cuts its segments in the middle of sentences; the newest first, so that the
   line just said is always in one place; its weak words underlined by the night's bar and
-  the night's rule of what counts (`report::counts`, `report::is_weak`). The lines are a
+  the night's rule of what counts (`report::counts`, `report::is_weak`). The line under a word says which half of that rule it
+  fell to (`engine::Weakness`), by its shape and its colour (`parts::underline`): solid and
+  red where the engine does not accept the word, dotted and orange where it does and a
+  consonant came out as another. It is no scale of the word's score, which says little of
+  the second kind: a word can score 0.9 and more with a consonant that was another. The lines are a
   log of everything said into the page that is still kept, each with its day and time,
   twenty listed at a time. There are two numbers, each
   with one meaning and one place, the same in every way to practise

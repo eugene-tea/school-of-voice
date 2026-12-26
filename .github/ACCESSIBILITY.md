@@ -34,7 +34,9 @@ where it stands and how to report a barrier.
   Practice page the microphone is called by what it does and says Stop while it is open;
   what is going on is text beside it; the rating of the day's practice reads as one
   sentence with what it is of, and its chart as another; each line of what was said reads whole and then
-  names its weak words, which the page underlines, and has an action for each of them in
+  names its weak words, which the page underlines (the ones a listener would not have
+  taken for the word first, as "Very weak"; their line is solid and the others' dotted, so
+  that its red and orange repeat what its shape says), and has an action for each of them in
   VoiceOver's Actions menu ("Open rough") that opens the word's page as a click on the
   word does; and how the session came out is spoken
   once the microphone is closed, not while it is open, when the microphone would hear it. A word's chart reads as a sentence: over how many days it was said, the

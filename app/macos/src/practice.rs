@@ -15,7 +15,7 @@ use sov_core::audio::resample::Resampler;
 use sov_core::audio::vad::{EnergyVad, SpeechDetector, trim};
 use sov_core::audio::{self, CLIP_RATE, ms_to_samples};
 use sov_core::db::PracticeAttempt;
-use sov_core::engine::{Launch, Scored, Scorer, ScorerKind, Sidecar};
+use sov_core::engine::{Launch, Scored, Scorer, ScorerKind, Sidecar, Weakness};
 use sov_core::paths::local_date;
 use sov_core::nightly::word_key;
 use sov_core::report::ACCEPT;
@@ -78,8 +78,8 @@ pub type Written = ((usize, usize), String);
 pub enum Verdict {
     /// A listener would take it.
     Right,
-    /// Something to work on, by the bar the nights use.
-    Weak,
+    /// Something to work on, by the bar the nights use, and how far off it was.
+    Weak(Weakness),
     /// The engine did not find it in what was said.
     Missed,
 }
@@ -98,7 +98,7 @@ pub struct LineTry {
     /// Whether the word came out weak in this line in speech: what the try stands against.
     pub was_weak: bool,
     /// The other words that came out weak.
-    pub weak: Vec<Written>,
+    pub weak: Vec<(Written, Weakness)>,
     /// Why the engine doubts its own answer about this recording, when it does.
     pub doubt: Option<String>,
     /// What was said, 16 kHz, silence cut: to hear it back.
@@ -381,16 +381,16 @@ fn written(text: &str) -> Vec<Written> {
 /// The engine answers word by word in the order of the text; where it cut the text into
 /// words otherwise than it is written (a number, a hyphen), each of its words is given to
 /// the next written word of the same letters.
-pub fn line_verdicts(scored: &Scored, line: &Line, language: Language) -> Option<(Verdict, Vec<Written>)> {
+pub fn line_verdicts(scored: &Scored, line: &Line, language: Language) -> Option<(Verdict, Vec<(Written, Weakness)>)> {
     if scored.words.iter().all(|word| word.omitted) {
         return None;
     }
     let written = written(&line.text);
     let mut verdicts: Vec<Option<Verdict>> = vec![None; written.len()];
-    let verdict = |word: &sov_core::engine::ScoredWord| match word {
-        word if word.omitted => Verdict::Missed,
-        word if word.is_weak(ACCEPT) => Verdict::Weak,
-        _ => Verdict::Right,
+    let verdict = |word: &sov_core::engine::ScoredWord| match word.weakness(ACCEPT) {
+        _ if word.omitted => Verdict::Missed,
+        Some(how) => Verdict::Weak(how),
+        None => Verdict::Right,
     };
     if scored.words.len() == written.len() {
         for (place, word) in verdicts.iter_mut().zip(&scored.words) {
@@ -412,8 +412,11 @@ pub fn line_verdicts(scored: &Scored, line: &Line, language: Language) -> Option
         .iter()
         .zip(&verdicts)
         .enumerate()
-        .filter(|(at, ((_, key), verdict))| Some(*at) != target && **verdict == Some(Verdict::Weak) && language.is_content(key))
-        .map(|(_, ((place, key), _))| (*place, key.clone()))
+        .filter(|(at, ((_, key), _))| Some(*at) != target && language.is_content(key))
+        .filter_map(|(_, (written, verdict))| match verdict {
+            Some(Verdict::Weak(how)) => Some((written.clone(), *how)),
+            _ => None,
+        })
         .collect();
     Some((of_the_word, weak))
 }
@@ -687,17 +690,18 @@ mod tests {
         let (verdict, weak) = line_verdicts(&right, &asked(text, "really"), Language::English).unwrap();
         assert_eq!(verdict, Verdict::Right);
         // "the" is a word of grammar: a low score on it says little, and it is not marked.
-        assert_eq!(weak, [((12, 6), "second".to_owned()), ((19, 6), "option".to_owned())]);
+        // The one was not taken for the word; of the other one sound came out as another.
+        assert_eq!(weak, [(((12, 6), "second".to_owned()), Weakness::Word), (((19, 6), "option".to_owned()), Weakness::Sound)]);
 
         // The same bar as the night's: not accepted, or a sound that came out as another.
         let mut off = right.clone();
         off.words[6].prob = 0.4;
-        assert_eq!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().0, Verdict::Weak);
+        assert_eq!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().0, Verdict::Weak(Weakness::Word));
         let mut twin = right.clone();
         twin.words[6].phones[0].distinct = Some(0.2);
-        assert_eq!(line_verdicts(&twin, &asked(text, "really"), Language::English).unwrap().0, Verdict::Weak);
+        assert_eq!(line_verdicts(&twin, &asked(text, "really"), Language::English).unwrap().0, Verdict::Weak(Weakness::Sound));
         // The page's word is not among the others, weak or not.
-        assert!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().1.iter().all(|(_, word)| word != "really"));
+        assert!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().1.iter().all(|((_, word), _)| word != "really"));
 
         // Said without the word: the rest still has its verdicts.
         let mut without = right.clone();
@@ -717,7 +721,7 @@ mod tests {
         let text = "Really, it is 2.5 times - really close.";
         let scored = line(&[("really", 0.9, false), ("it", 0.9, false), ("is", 0.9, false), ("two", 0.9, false), ("five", 0.9, false), ("times", 0.9, false), ("really", 0.3, false), ("close", 0.9, false)]);
         let second = Line { mark: Some((26, 6)), ..asked(text, "Really") };
-        assert_eq!(line_verdicts(&scored, &second, Language::English).unwrap().0, Verdict::Weak);
+        assert_eq!(line_verdicts(&scored, &second, Language::English).unwrap().0, Verdict::Weak(Weakness::Word));
         assert_eq!(line_verdicts(&scored, &asked(text, "Really"), Language::English).unwrap().0, Verdict::Right);
     }
 

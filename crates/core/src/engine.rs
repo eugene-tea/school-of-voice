@@ -188,12 +188,35 @@ pub struct ScoredWord {
     pub syllables: Vec<ScoredSyllable>,
 }
 
+/// How far a weak word was from being right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Weakness {
+    /// A listener would not take it for the word.
+    Word,
+    /// It came across as the word, and one of its consonants came out as another sound.
+    Sound,
+}
+
+impl Weakness {
+    /// Of a word a listener would accept with the probability `accepted`, by the `bar` for
+    /// that; `another` says whether one of its sounds came out as another. `None`: it is
+    /// not weak.
+    pub fn of(accepted: f64, bar: f64, another: bool) -> Option<Self> {
+        match (accepted < bar, another) {
+            (true, _) => Some(Self::Word),
+            (false, true) => Some(Self::Sound),
+            (false, false) => None,
+        }
+    }
+}
+
 impl ScoredWord {
-    /// Whether the word is something to work on, as the night judges one (`report.rs`): a
-    /// listener would not accept it, or one of its sounds came out as another.
-    pub fn is_weak(&self, bar: f64) -> bool {
+    /// Whether the word is something to work on, as the night judges one (`report.rs`),
+    /// and how far off it was.
+    pub fn weakness(&self, bar: f64) -> Option<Weakness> {
         let another = |phone: &ScoredPhone| phone.distinct.is_some_and(|distinct| distinct < bar) || (phone.heard.is_some() && phone.prob < bar);
-        self.prob < bar || self.phones.iter().any(another)
+        Weakness::of(self.prob, bar, self.phones.iter().any(another))
     }
 }
 

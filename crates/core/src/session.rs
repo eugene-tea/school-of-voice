@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::audio::{opus_ogg, samples_to_ms};
 use crate::db::WordRow;
+use crate::engine::Weakness;
 use crate::nightly::word_key;
 use crate::{Clip, DataPaths, Db, IoContext, NewClip, Result, Scoring, Settings, UnixMillis, report};
 
@@ -111,6 +112,7 @@ pub struct WeakWord {
     pub at: usize,
     pub long: usize,
     pub word: String,
+    pub how: Weakness,
 }
 
 /// What was said into the Practice page and is still kept, and how the last of it came out.
@@ -233,8 +235,11 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
         for (index, segment) in transcript.segments.iter().enumerate() {
             let text = segment.text.trim();
             let all: Vec<&WordRow> = rows.iter().filter(|row| row.segment == index as i64).collect();
-            let weak: Vec<&WordRow> =
-                all.iter().copied().filter(|row| report::counts(row, by.language, settings) && report::is_weak(row)).collect();
+            let weak: Vec<(i64, Weakness)> = all
+                .iter()
+                .filter(|row| report::counts(row, by.language, settings))
+                .filter_map(|row| Some((row.position, report::weakness(row)?)))
+                .collect();
             if line.text.is_empty() {
                 line.start_ms = segment.start_ms;
                 line.said_at = clip.started_at + segment.start_ms;
@@ -274,20 +279,20 @@ pub(crate) fn written(text: &str) -> Vec<((usize, usize), String)> {
     words
 }
 
-/// Where the `weak` ones of a sentence's scored words (`all`, in the order said) are in
-/// its `text`. The two run in step; where the engine cut the text into words otherwise
+/// Where the `weak` ones (by their positions) of a sentence's scored words (`all`, in the
+/// order said) are in its `text`. The two run in step; where the engine cut the text into words otherwise
 /// than it is written (a number read out), a scored word is looked for a few written words
 /// on, and one that is not found marks nothing.
-fn places(text: &str, all: &[&WordRow], weak: &[&WordRow]) -> Vec<WeakWord> {
+fn places(text: &str, all: &[&WordRow], weak: &[(i64, Weakness)]) -> Vec<WeakWord> {
     let written = written(text);
     let mut next = 0;
     let mut marks = Vec::new();
     for row in all {
         let Some(found) = (next..written.len().min(next + 4)).find(|&at| written[at].1 == row.word) else { continue };
         next = found + 1;
-        if weak.iter().any(|weak| weak.position == row.position) {
+        if let Some((_, how)) = weak.iter().find(|(position, _)| *position == row.position) {
             let (at, long) = written[found].0;
-            marks.push(WeakWord { at, long, word: row.word.clone() });
+            marks.push(WeakWord { at, long, word: row.word.clone(), how: *how });
         }
     }
     marks
@@ -432,7 +437,7 @@ mod tests {
         assert_eq!(back.lines.len(), 1);
         let line = &back.lines[0];
         assert_eq!((line.text.as_str(), line.start_ms, line.end_ms), ("I think the weather is fine.", 0, 2_800));
-        assert_eq!(line.weak, [WeakWord { at: 12, long: 7, word: "weather".into() }]);
+        assert_eq!(line.weak, [WeakWord { at: 12, long: 7, word: "weather".into(), how: Weakness::Word }]);
         assert!((back.session.rating().unwrap() - 0.82).abs() < 1e-9);
         assert!((line.rating.unwrap() - 0.82).abs() < 1e-9, "the sentence's own rating, to set beside it");
         assert_eq!((back.session.words, back.session.weak), (3, 1), "think, weather and fine are words of content");

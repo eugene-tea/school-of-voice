@@ -4,12 +4,12 @@
 use chrono::NaiveDate;
 use sov_core::{Language, Scoring, UnixMillis};
 use sov_core::db::{StoredSegment, StoredTranscript};
-use sov_core::engine::ScorerKind;
+use sov_core::engine::{ScorerKind, Weakness};
 use sov_core::history::{self, Marked, Standing, WordOrder, WordStanding};
 use sov_core::nightly::{Progress, Stage, word_key};
 use sov_core::report::{FocusWord, Occurrence, Report, STRESS, SoundHabit, Trouble};
 use sov_core::search::{Found, FoundSentence};
-use sov_core::session::{Said, Tally};
+use sov_core::session::{Said, Tally, WeakWord};
 use sov_core::sounds;
 use sov_core::trend::{self, Span, Trend, WordRank};
 
@@ -546,7 +546,7 @@ pub enum ReadState {
     /// Read: with its words that came out weak, to underline, and its rating out of 100
     /// with where that stands between poor and fluent (0 to 1), to set after it. No rating
     /// while it is still being scored.
-    Read { weak: Vec<(usize, usize)>, rated: Option<(i64, f64)> },
+    Read { weak: Vec<WeakPlace>, rated: Option<(i64, f64)> },
     /// Passed over: it was not read so that it could be judged, twice.
     Passed,
     /// The one to read now: with its words said well so far, which stand out from the rest,
@@ -666,7 +666,7 @@ pub fn idle_note(text: Option<bool>) -> &'static str {
 /// in UTF-16 units), and its rating as [`ReadState::Read`] has it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Kept {
-    pub weak: Vec<(usize, usize)>,
+    pub weak: Vec<WeakPlace>,
     pub rated: Option<(i64, f64)>,
 }
 
@@ -698,12 +698,11 @@ pub fn read_state(text: &TextRead, index: usize, kept: Option<Kept>) -> ReadStat
 /// How the sentence `index` of a text came out as it was last kept, if it was read and
 /// kept since the text was chosen. Its rating is graded as `by` grades one.
 pub fn kept_of(text: &TextRead, index: usize, said: &Said, by: Scoring) -> Option<Kept> {
-    let utf16 = |line: &str, at: usize, long: usize| (line[..at].encode_utf16().count(), line[at..at + long].encode_utf16().count());
     let line = &text.sentences[index];
     let clip = text.read.iter().rev().find(|(sentence, _)| *sentence == index).map(|(_, clip)| *clip)?;
     let kept = said.lines.iter().find(|kept| kept.clip_id == clip && kept.text == *line);
     Some(kept.map_or_else(Kept::default, |kept| Kept {
-        weak: kept.weak.iter().map(|weak| utf16(line, weak.at, weak.long)).collect(),
+        weak: kept.weak.iter().map(|weak| WeakPlace::of(line, weak)).collect(),
         rated: kept.rating.map(|rating| (hundred(rating), by.grade(rating))),
     }))
 }
@@ -907,7 +906,6 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
             None => idle_note(text).to_owned(),
         },
     };
-    let utf16 = |text: &str, at: usize, long: usize| (text[..at].encode_utf16().count(), text[at..at + long].encode_utf16().count());
     let sentences = said
         .lines
         .iter()
@@ -916,7 +914,7 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
         .map(|line| Sentence {
             text: line.text.clone(),
             mark: None,
-            others: line.weak.iter().map(|weak| utf16(&line.text, weak.at, weak.long)).collect(),
+            others: line.weak.iter().map(|weak| WeakPlace::of(&line.text, weak)).collect(),
             open: line.weak.iter().map(|weak| weak.word.clone()).collect(),
             source: clock(line.said_at),
             clip_id: line.clip_id,
@@ -948,7 +946,7 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
 /// The word that the place `at` of a sentence's text opens (in UTF-16 units, as AppKit
 /// counts a text): one of its weak words that has a page to go to.
 pub fn word_opened(sentence: &Sentence, at: usize) -> Option<&str> {
-    let nth = sentence.others.iter().position(|(start, long)| (*start..start + long).contains(&at))?;
+    let nth = sentence.others.iter().position(|weak| (weak.at..weak.at + weak.long).contains(&at))?;
     sentence.open.get(nth).map(String::as_str)
 }
 
@@ -1525,7 +1523,7 @@ pub struct Sentence {
     pub mark: Option<(usize, usize)>,
     /// The other words of it that came out weak, as places in `text`: underlined, as in
     /// a try of a line.
-    pub others: Vec<(usize, usize)>,
+    pub others: Vec<WeakPlace>,
     /// The word each of `others` opens the page of, as it is scored, in their order; empty
     /// where they open nothing.
     pub open: Vec<String>,
@@ -1552,10 +1550,36 @@ pub fn sentence_spoken(sentence: &Sentence) -> Option<String> {
     if sentence.others.is_empty() {
         return None;
     }
-    let units: Vec<u16> = sentence.text.encode_utf16().collect();
-    let weak: Vec<String> =
-        sentence.others.iter().filter_map(|(at, long)| units.get(*at..at + long)).map(String::from_utf16_lossy).collect();
-    Some(format!("{} Weak: {}.", sentence.text, weak.join(", ")))
+    Some(format!("{}{}", sentence.text, weak_spoken(&sentence.text, &sentence.others)))
+}
+
+/// A word of a text that came out weak, as the page underlines it: where it is, in UTF-16
+/// units, and how far off it was, which its line says by its shape and its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeakPlace {
+    pub at: usize,
+    pub long: usize,
+    pub how: Weakness,
+}
+
+impl WeakPlace {
+    fn of(text: &str, weak: &WeakWord) -> Self {
+        let units = |part: &str| part.encode_utf16().count();
+        Self { at: units(&text[..weak.at]), long: units(&text[weak.at..weak.at + weak.long]), how: weak.how }
+    }
+}
+
+/// The weak words of `text` by name, for a reader who cannot see their lines, the ones that
+/// were furthest off first and called so: " Very weak: boat. Weak: twelfth." Empty when
+/// there is none.
+pub fn weak_spoken(text: &str, weak: &[WeakPlace]) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let named = |how: Weakness, called: &str| {
+        let words: Vec<String> =
+            weak.iter().filter(|weak| weak.how == how).filter_map(|weak| units.get(weak.at..weak.at + weak.long)).map(String::from_utf16_lossy).collect();
+        if words.is_empty() { String::new() } else { format!(" {called}: {}.", words.join(", ")) }
+    };
+    named(Weakness::Word, "Very weak") + &named(Weakness::Sound, "Weak")
 }
 
 /// A line to say again has this many words at the most: what is said in one breath.
@@ -2224,12 +2248,12 @@ pub fn said_text(said: &LineTry) -> String {
     text.push_str(&match (said.verdict, said.was_weak) {
         (Verdict::Right, true) => format!("✓ “{word}” came out right. In your speech it was weak in this line."),
         (Verdict::Right, false) => format!("✓ “{word}” came out right, as it did in your speech."),
-        (Verdict::Weak, true) => format!("✗ “{word}” came out weak, as it did in your speech."),
-        (Verdict::Weak, false) => format!("✗ “{word}” came out weak. In your speech it was right in this line."),
+        (Verdict::Weak(_), true) => format!("✗ “{word}” came out weak, as it did in your speech."),
+        (Verdict::Weak(_), false) => format!("✗ “{word}” came out weak. In your speech it was right in this line."),
         (Verdict::Missed, _) => format!("“{word}” was not heard in this try. Say the whole line once more."),
     });
     if !said.weak.is_empty() {
-        let others: Vec<&str> = said.weak.iter().map(|(_, word)| word.as_str()).collect();
+        let others: Vec<&str> = said.weak.iter().map(|((_, word), _)| word.as_str()).collect();
         text.push_str(&format!(" Also weak: {}.", others.join(", ")));
     }
     if let Some(doubt) = &said.doubt {
@@ -3841,10 +3865,10 @@ mod tests {
             pcm: Vec::new(),
         };
         assert_eq!(said_text(&said(Verdict::Right, true)), "Pronunciada: ✓ “really” came out right. In your speech it was weak in this line.");
-        assert_eq!(said_text(&said(Verdict::Weak, true)), "Pronunciada: ✗ “really” came out weak, as it did in your speech.");
+        assert_eq!(said_text(&said(Verdict::Weak(Weakness::Sound), true)), "Pronunciada: ✗ “really” came out weak, as it did in your speech.");
         assert_eq!(said_text(&said(Verdict::Right, false)), "Pronunciada: ✓ “really” came out right, as it did in your speech.");
         assert!(said_text(&said(Verdict::Missed, true)).contains("was not heard in this try"));
-        let more = LineTry { weak: vec![((12, 5), "close".into())], doubt: Some("clipping".into()), ..said(Verdict::Weak, false) };
+        let more = LineTry { weak: vec![(((12, 5), "close".into()), Weakness::Sound)], doubt: Some("clipping".into()), ..said(Verdict::Weak(Weakness::Word), false) };
         assert_eq!(
             outcome_text(&Outcome::Said(more)),
             "Pronunciada: ✗ “really” came out weak. In your speech it was right in this line. Also weak: close. The engine is \
@@ -4087,21 +4111,21 @@ mod tests {
 
     /// A session of two sentences, the second with two weak words, in two minutes.
     fn session() -> Said {
-        use sov_core::session::{Line, Minute, WeakWord};
-        let line = |nth: i64, text: &str, weak: &[(usize, usize, &str)]| Line {
+        use sov_core::session::{Line, Minute};
+        let line = |nth: i64, text: &str, weak: &[(usize, usize, &str, Weakness)]| Line {
             clip_id: 7 + nth,
             said_at: 1_000 + nth * 70_000,
             text: text.into(),
             start_ms: 200,
             end_ms: 2_000,
-            weak: weak.iter().map(|(at, long, word)| WeakWord { at: *at, long: *long, word: (*word).into() }).collect(),
+            weak: weak.iter().map(|(at, long, word, how)| WeakWord { at: *at, long: *long, word: (*word).into(), how: *how }).collect(),
             rating: Some(0.9 - 0.08 * nth as f64),
         };
         let session = Tally { rating_sum: 8.6, rated: 10, words: 6, weak: 2, unclear: 0 };
         Said {
             lines: vec![
                 line(0, "The ferry leaves at nine.", &[]),
-                line(1, "It’s a rough crossing, they say.", &[(9, 5, "rough"), (15, 8, "crossing")]),
+                line(1, "It’s a rough crossing, they say.", &[(9, 5, "rough", Weakness::Sound), (15, 8, "crossing", Weakness::Word)]),
             ],
             session,
             day: session,
@@ -4110,6 +4134,11 @@ mod tests {
     }
 
     const BY: Scoring = Scoring::new(Language::English, ScorerKind::Pronunciada);
+
+    /// Rough and crossing in the session's second line, as AppKit counts its text.
+    fn weak_two() -> Vec<WeakPlace> {
+        vec![WeakPlace { at: 7, long: 5, how: Weakness::Sound }, WeakPlace { at: 13, long: 8, how: Weakness::Word }]
+    }
 
     fn practising(said: &Said, speaking: Speaking) -> Practising<'_> {
         Practising { said, speaking, by: BY, week: Some(0.78), problem: None, shown: LINES_STEP, texts: None, text: None }
@@ -4178,7 +4207,7 @@ mod tests {
         assert_eq!(part.lines[0].state, ReadState::Read { weak: Vec::new(), rated: None }, "read, and what it was kept as is gone");
         // Rough and crossing, as AppKit counts the text; and its own rating, to set after it.
         let rated = Some((82, BY.grade(said.lines[1].rating.unwrap())));
-        assert_eq!(part.lines[1].state, ReadState::Read { weak: vec![(7, 5), (13, 8)], rated });
+        assert_eq!(part.lines[1].state, ReadState::Read { weak: weak_two(), rated });
         // The rating of the session is the one the page sets again beside the microphone
         // as a sentence is rated.
         assert_eq!(speak.now, rated_now(&said, BY));
@@ -4191,8 +4220,8 @@ mod tests {
         let finished = TextRead { sentences: &sentences, at: 4, said: &[], listening: true, own: false, cut: false, read: &read, told: None, pending: Some(3) };
         assert_eq!(read_state(&finished, 3, None), ReadState::Read { weak: Vec::new(), rated: None });
         assert_eq!(read_state(&finished, 2, None), ReadState::Passed);
-        assert_eq!(read_state(&finished, 2, Some(Kept { weak: vec![(0, 3)], rated: None })), ReadState::Read { weak: vec![(0, 3)], rated: None });
-        assert_eq!(kept_of(&finished, 1, &said, BY), Some(Kept { weak: vec![(7, 5), (13, 8)], rated }));
+        assert_eq!(read_state(&finished, 2, Some(Kept { weak: weak_two(), rated: None })), ReadState::Read { weak: weak_two(), rated: None });
+        assert_eq!(kept_of(&finished, 1, &said, BY), Some(Kept { weak: weak_two(), rated }));
         assert_eq!(kept_of(&finished, 2, &said, BY), None);
 
         // Before the microphone is pressed, and once the text is read.
@@ -4242,8 +4271,8 @@ mod tests {
         // A log that stays a week says of each line when it was said.
         assert_eq!(page.sentences.iter().map(|sentence| sentence.source.as_str()).collect::<Vec<_>>(), ["d71000", "d1000"]);
         // The weak words are where AppKit counts them: the apostrophe is three bytes and one unit.
-        assert_eq!(page.sentences[0].others, [(7, 5), (13, 8)]);
-        assert_eq!(sentence_spoken(&page.sentences[0]).as_deref(), Some("It’s a rough crossing, they say. Weak: rough, crossing."));
+        assert_eq!(page.sentences[0].others, weak_two());
+        assert_eq!(sentence_spoken(&page.sentences[0]).as_deref(), Some("It’s a rough crossing, they say. Very weak: crossing. Weak: rough."));
         assert_eq!(sentence_spoken(&page.sentences[1]), None);
         // The Mac says a sentence whole, and the person's own is played from its clip.
         assert_eq!(model_says(&page, Some(1)).as_deref(), Some("The ferry leaves at nine."));
