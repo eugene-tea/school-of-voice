@@ -55,7 +55,7 @@ use sov_core::report::{self, Report};
 use sov_core::tries::{self, BestTry};
 use sov_core::trend::{self, Span};
 use sov_core::{DataPaths, Db, Language, Scoring, Settings, audio, now_ms, search};
-use sov_platform_macos::data_dir;
+use sov_platform_macos::{data_dir, is_test_run};
 
 use crate::engines;
 use crate::names::app_name;
@@ -2488,8 +2488,12 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     window.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenNone);
     split.splitView().setPosition_ofDividerAtIndex(SIDEBAR, 0);
     window.center();
-    window.setFrameAutosaveName(&ns("Report"));
-    split.splitView().setAutosaveName(Some(&ns("ReportSidebar")));
+    // A picture of made-up speech is of any size: it neither takes the size a person left
+    // their window at nor leaves its own.
+    if !is_test_run() {
+        window.setFrameAutosaveName(&ns("Report"));
+        split.splitView().setAutosaveName(Some(&ns("ReportSidebar")));
+    }
 
     let paths = DataPaths::new(data_dir());
     let db = Db::open(&paths.db()).ok();
