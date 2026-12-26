@@ -17,7 +17,7 @@ use objc2_foundation::{MainThreadMarker, NSIndexSet, NSInteger, NSPoint, NSRect}
 
 use crate::report_model::{self, Row};
 
-use super::parts::{activate, hide_from_voiceover, ns, practised_mark, serif, target};
+use super::parts::{activate, hide_from_voiceover, ns, serif, target};
 use super::{Controller, Views, views, with_state};
 
 thread_local! {
@@ -197,8 +197,7 @@ pub(super) struct Line {
     title: String,
     /// The row is a word that is bookmarked.
     marked: bool,
-    /// For a word or a sound of the week: how it came out in speech, and whether it was
-    /// practised.
+    /// For a word or a sound of the week: how it came out in speech.
     speech: Option<report_model::WordSpeech>,
     /// For a heading, the days its numbers are of; for a sentence, under it, where and when
     /// it was said.
@@ -262,8 +261,8 @@ pub(super) fn has_two_lines(row: NSInteger) -> bool {
 /// A line of the list, as a sidebar of the Mac's own apps sets one (Mail, the Finder): a
 /// small grey heading over each group; an anchor with its symbol before it; and the words,
 /// which are the person's own and set in the page's serif face. A word to work on has how
-/// often it came out right at its trailing edge, small, and a microphone after it if it
-/// was practised; a bookmarked word has the bookmark before that number.
+/// often it came out right at its trailing edge, small; a bookmarked word has the bookmark
+/// before that number.
 pub(super) fn row_view(mtm: MainThreadMarker, shown: &Line) -> Retained<NSView> {
     let cell = NSTableCellView::new(mtm);
     let symbol = |name: &str, spoken: Option<&str>| {
@@ -332,7 +331,7 @@ pub(super) fn row_view(mtm: MainThreadMarker, shown: &Line) -> Retained<NSView> 
     // The trailing edge: a word's bookmark, or nothing.
     let trailing: Option<Retained<NSView>> = if shown.marked {
         symbol("bookmark.fill", None).map(|mark| {
-            // The row's words say it: one stop for VoiceOver, as for the dot of practice.
+            // The row's words say it: one stop for VoiceOver.
             hide_from_voiceover(&mark);
             mark.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
             mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithScale(objc2_app_kit::NSImageSymbolScale::Small)));
@@ -409,23 +408,7 @@ pub(super) fn row_view(mtm: MainThreadMarker, shown: &Line) -> Retained<NSView> 
         ]);
         (edge, gap) = (view.leadingAnchor(), -4.0);
     }
-    // The mark of a word that was practised, right after the word.
-    let mut end = label.trailingAnchor();
-    if shown.speech.as_ref().is_some_and(|speech| speech.practised) {
-        let dot = practised_mark(mtm);
-        // The row's words say it.
-        hide_from_voiceover(&dot);
-        dot.setTranslatesAutoresizingMaskIntoConstraints(false);
-        cell.addSubview(&dot);
-        // On the word's own line of writing, as a small letter after it would stand: in the
-        // row's middle it rides above the word's letters.
-        constraints.extend([
-            dot.leadingAnchor().constraintEqualToAnchor_constant(&label.trailingAnchor(), 5.0),
-            dot.lastBaselineAnchor().constraintEqualToAnchor(&label.lastBaselineAnchor()),
-        ]);
-        end = dot.trailingAnchor();
-    }
-    constraints.push(end.constraintLessThanOrEqualToAnchor_constant(&edge, gap.min(-4.0)));
+    constraints.push(label.trailingAnchor().constraintLessThanOrEqualToAnchor_constant(&edge, gap.min(-4.0)));
     activate(&constraints);
     Retained::into_super(cell)
 }

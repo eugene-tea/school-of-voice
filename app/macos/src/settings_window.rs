@@ -539,6 +539,7 @@ const HISTORY_HELP: &str = "For each word that gave trouble, was practised or is
                             sentence, an app or a time of day. Turned off, no more is added; what is there stays until \
                             you clear it.";
 /// What clearing takes, and what it leaves.
+const CLEAR_DETAIL: &str = "The words, and each day’s totals, which are kept until then.";
 const CLEAR_HELP: &str = "Removes the history of words, each day's totals and the averages by sound. Recordings and bookmarks stay.";
 
 /// The line under the iCloud switch, when there is something to say, and whether that is
@@ -581,6 +582,9 @@ fn scorer_title(scorer: ScorerKind) -> String {
     }
 }
 
+/// What choosing another engine changes: the numbers are not the ones a person had.
+const SCORER_DETAIL: &str = "Each engine keeps its own scores.";
+
 /// What the scoring engine's pop-up says under the pointer and to VoiceOver.
 pub fn scorer_help(scorer: ScorerKind, language: Language) -> String {
     let engine = scorer_words(scorer);
@@ -593,11 +597,10 @@ pub fn scorer_help(scorer: ScorerKind, language: Language) -> String {
 fn scorer_words(scorer: ScorerKind) -> &'static str {
     match scorer {
         ScorerKind::OpenPronounce => {
-            "Names the sound it heard in place of one it would not accept, and is strict about the ends of words. \
-             Each engine keeps its own scores."
+            "Names the sound it heard in place of one it would not accept, and is strict about the ends of words."
         }
         ScorerKind::Pronunciada => {
-            "Judges whether a listener would understand each word and sound. Each engine keeps its own scores."
+            "Judges whether a listener would understand each word and sound."
         }
     }
 }
@@ -999,7 +1002,7 @@ fn toggle_app(mtm: MainThreadMarker, row: &AppRow, index: usize) {
     }
     match sov_core::policy::AppRules::own_role(&row.bundle_id) {
         Some(own) => settle(Some(own)),
-        None => ask_role(mtm, window().as_deref(), ROLE_KEY, &row.name, settle),
+        None => ask_role(mtm, window().as_deref(), ROLE_KEY, &row.name, false, settle),
     }
 }
 
@@ -1012,28 +1015,36 @@ pub fn window() -> Option<Retained<NSWindow>> {
 const ROLE_KEY: &str = "role";
 
 /// Asks what a person does in an app, which decides how it is recorded, in a sheet on
-/// `window`; `then` gets the answer, none for Cancel.
-pub fn ask_role(mtm: MainThreadMarker, window: Option<&NSWindow>, key: &'static str, name: &str, then: impl Fn(Option<Role>) + 'static) {
-    let (spec, roles) = role_spec(key, name);
+/// `window`; `then` gets the answer, none for Cancel. `never`: whether it is to be asked
+/// about never recording it too, where nothing else on the window says so.
+pub fn ask_role(mtm: MainThreadMarker, window: Option<&NSWindow>, key: &'static str, name: &str, never: bool, then: impl Fn(Option<Role>) + 'static) {
+    let (spec, roles) = role_spec(key, name, never);
     crate::alert::present(mtm, spec, window, move |button| then(roles.get(button).copied()));
 }
 
 /// That question as an alert, and the role each of its buttons before Cancel stands for.
 /// Return answers none of them: an app taken for dictation is recorded on speakers too, and
 /// who talks with others in it is to say so.
-pub fn role_spec(key: &'static str, name: &str) -> (AlertSpec, Vec<Role>) {
+pub fn role_spec(key: &'static str, name: &str, never: bool) -> (AlertSpec, Vec<Role>) {
+    let mut roles = vec![Role::Dictation, Role::Meeting];
+    let mut buttons: Vec<String> = vec!["Dictation".into(), "Meetings".into()];
+    if never {
+        roles.push(Role::Never);
+        buttons.push("Never Record It".into());
+    }
+    buttons.push("Cancel".into());
     let spec = AlertSpec {
         key,
         title: format!("What do you use {name} for?"),
         text: "In meetings only your own voice is recorded, and only on headphones.".into(),
-        buttons: vec!["Dictation".into(), "Meetings".into(), "Cancel".into()],
-        cancel: Some(2),
+        cancel: Some(buttons.len() - 1),
+        buttons,
         warning: false,
         destructive: None,
         to_choose: true,
         activate: true,
     };
-    (spec, vec![Role::Dictation, Role::Meeting])
+    (spec, roles)
 }
 
 /// What a person is told who picks an app for private calls.
@@ -1077,7 +1088,7 @@ fn add_app(mtm: MainThreadMarker) {
                 return crate::alert::present(mtm, never_spec(&app.name), self::window().as_deref(), |_| {});
             }
             let id = app.bundle_id.clone();
-            ask_role(mtm, self::window().as_deref(), ROLE_KEY, &app.name, move |role| {
+            ask_role(mtm, self::window().as_deref(), ROLE_KEY, &app.name, false, move |role| {
                 if let Some(role) = role {
                     deliver(Change::App(id.clone(), role));
                 }
@@ -1217,7 +1228,7 @@ fn scoring(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
         rows.push(stopped_row());
     }
     rows.push(Row::new("Language", Some(view(&language))).detail(LANGUAGE_DETAIL).help(LANGUAGE_HELP));
-    rows.push(Row::new("Scoring engine", Some(view(&scorer))).help(scorer_help(values.scorer, values.language)));
+    rows.push(Row::new("Scoring engine", Some(view(&scorer))).detail(SCORER_DETAIL).help(scorer_help(values.scorer, values.language)));
     if let Some(install) = install_row(values) {
         // An install needs nothing of the capture service, so the button works without it.
         let trailing = match install.button {
@@ -1273,13 +1284,14 @@ fn storage(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     if wrong {
         copy_row.detail_color = Some(NSColor::systemRedColor());
     }
+    let keep = Row::new("Keep a history of words", Some(view(&history))).detail(HISTORY_DETAIL).help(HISTORY_HELP);
+    // On a row of its own: it takes more than the switch over it is about.
     let clear = form::button(mtm, "Clear…", target, tag::CLEAR);
     form::describe_button(&clear, "Clear the history…", CLEAR_HELP);
-    let mut keep = Row::new("Keep a history of words", Some(view(&clear))).detail(HISTORY_DETAIL).help(HISTORY_HELP);
-    keep.trailing.push(view(&history));
+    let clear_row = Row::new("Clear the history", Some(view(&clear))).detail(CLEAR_DETAIL).help(CLEAR_HELP);
     form.heading("History");
-    form.group(vec![keep, copy_row]);
-    form.footnote("Recordings never leave this Mac. Each day’s totals are kept until you clear the history.", None);
+    form.group(vec![keep, copy_row, clear_row]);
+    form.footnote("Recordings never leave this Mac.", None);
     (form, retention, history, copy)
 }
 
@@ -1430,6 +1442,9 @@ pub fn show(mtm: MainThreadMarker, values: SettingsValues, on_change: impl Fn(Ch
     #[allow(deprecated)] // An accessory app is not brought forward by the cooperative call.
     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
     window.makeKeyAndOrderFront(None);
+    // Coming to the front the window gives the keyboard to the first field it finds, which
+    // is the hour of the night's run: it is taken back, as on a change of pane.
+    window.makeFirstResponder(None);
 }
 
 /// Whether the window is on screen.
@@ -1860,9 +1875,11 @@ mod tests {
 
     #[test]
     fn the_questions_of_settings_are_alerts_with_a_way_out() {
-        let (spec, roles) = role_spec("role", "ChatGPT");
+        let (spec, roles) = role_spec("role", "ChatGPT", false);
         assert_eq!((spec.title.as_str(), &spec.buttons[..]), ("What do you use ChatGPT for?", &["Dictation", "Meetings", "Cancel"].map(str::to_owned)[..]));
         assert_eq!((spec.cancel, roles), (Some(2), vec![Role::Dictation, Role::Meeting]));
+        let (asked, roles) = role_spec("role-report", "Notes", true);
+        assert_eq!((asked.buttons[2].as_str(), asked.cancel, roles[2]), ("Never Record It", Some(3), Role::Never), "asked from the Summary, where nothing else says never");
         // The call case: an app taken for dictation is recorded with the sound on speakers.
         assert!(spec.to_choose, "a Return typed too soon does not say that nobody else speaks there");
         assert_eq!(never_spec("FaceTime").buttons, ["OK"], "for a private call there is nothing to choose");

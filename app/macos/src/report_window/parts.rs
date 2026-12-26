@@ -10,7 +10,7 @@ use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAccessibility, NSBezelStyle, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl, NSControlBorderShape, NSControlSize, NSFont,
     NSFontAttributeName, NSForegroundColorAttributeName, NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
-    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSKernAttributeName, NSLayoutAttribute,
+    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSKernAttributeName, NSLayoutAttribute,
     NSLayoutConstraint, NSLayoutManager, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextContainer, NSTextField, NSTextStorage,
     NSTintProminence,
     NSToolbarItem, NSUnderlineColorAttributeName, NSUnderlineStyle, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
@@ -112,20 +112,6 @@ impl Round {
             Round::Stop => STOP,
         }
     }
-}
-
-/// The symbol that says a word was practised: the microphone a try is made with.
-pub(crate) const PRACTISED: &str = "mic.fill";
-
-/// The mark of a word that was practised, after the word in the sidebar: a small microphone,
-/// the symbol of the button a try is made with, in grey.
-pub(super) fn practised_mark(mtm: MainThreadMarker) -> Retained<NSImageView> {
-    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(PRACTISED), None).unwrap_or_default();
-    let mark = NSImageView::imageViewWithImage(&image, mtm);
-    // SAFETY: a constant of AppKit.
-    mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(9.0 * SCALE.get(), unsafe { NSFontWeightRegular })));
-    mark.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
-    mark
 }
 
 /// What a round button shows while what it started goes on, when it is the way to stop it.

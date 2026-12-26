@@ -209,8 +209,8 @@ fn lay_out_page(mtm: MainThreadMarker, stack: &NSStackView, controller: &Control
 
 /// The apps the speech came from, as a table: each with its icon, its name and how long the
 /// person spoke in it, the columns in line. A row is read as one. Under them the apps that
-/// had the microphone and were not recorded, each with the choice: record it from now on
-/// (which asks what the person uses it for) or never.
+/// had the microphone and were not recorded, each with the button that asks what the person
+/// uses it for, which is how it is recorded from then on, or never.
 fn sources_part(column: &Column, sources: Option<&Sources>, unrecorded: &[Unrecorded]) {
     let (mtm, controller) = (column.mtm, column.controller);
     column.part("Where You Spoke");
@@ -268,11 +268,9 @@ fn sources_part(column: &Column, sources: Option<&Sources>, unrecorded: &[Unreco
         let times = cell(&app.detail(), 12.0, true);
         let filler = NSView::new(mtm);
         filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
-        let record = button(mtm, controller, "Record…", None, sel!(appChoice:), &format!("Record in {}", app.name));
-        record.setTag(2 * at as isize);
-        let never = button(mtm, controller, "Never", None, sel!(appChoice:), &format!("Never record in {}", app.name));
-        never.setTag(2 * at as isize + 1);
-        let parts: [&NSView; 6] = [&icon, &name, &times, &filler, &record, &never];
+        let choose = button(mtm, controller, "Set Up…", None, sel!(appChoice:), &format!("Set up recording in {}", app.name));
+        choose.setTag(at as isize);
+        let parts: [&NSView; 5] = [&icon, &name, &times, &filler, &choose];
         column.add_wide(&row_of(mtm, &parts, 10.0, NSLayoutAttribute::CenterY), 8.0);
     }
     column.space(18.0);
@@ -325,6 +323,7 @@ fn empty_part(mtm: MainThreadMarker, stack: &NSStackView, controller: &Controlle
         block.setCustomSpacing_afterView(22.0, &steps);
         let closing = text(mtm, &setup.closing, 13.0, true);
         closing.setAlignment(NSTextAlignment::Center);
+        closing.setHidden(setup.closing.is_empty());
         block.addArrangedSubview(&closing);
         if setup.practice {
             block.setCustomSpacing_afterView(12.0, &closing);
@@ -629,8 +628,10 @@ struct RatingValue {
 }
 
 impl RatingValue {
-    /// The session's rating, where there is one; the row keeps its room without.
-    fn set(&self, rated: Option<&report_model::Rated>) {
+    /// The session's rating, where there is one; while one can come (`keeps`) the row keeps
+    /// its room without.
+    fn set(&self, rated: Option<&report_model::Rated>, keeps: bool) {
+        self.row.setHidden(rated.is_none() && !keeps);
         self.row.setAlphaValue(if rated.is_some() { 1.0 } else { 0.0 });
         self.row.setAccessibilityElement(rated.is_some());
         let Some(rated) = rated else { return };
@@ -644,10 +645,10 @@ impl RatingValue {
 
 /// The rating of the session, beside the microphone: the same number and dot, at the row's
 /// end, in a place of its own whatever stands before it.
-fn rating_now(mtm: MainThreadMarker, now: Option<&report_model::Rated>) -> RatingValue {
+fn rating_now(mtm: MainThreadMarker, now: Option<&report_model::Rated>, keeps: bool) -> RatingValue {
     let rating = rating_value(mtm, "00", Some(1.0), "this session");
     rating.row.setContentHuggingPriority_forOrientation(900.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
-    rating.set(now);
+    rating.set(now, keeps);
     rating
 }
 
@@ -866,7 +867,14 @@ fn say_part(column: &Column, shown: &Shown) {
         // A person's own sentence, set as a dictionary sets its examples.
         words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, &sentence.others, sentence.line, 16.0));
         if !sentence.source.is_empty() {
-            words.addArrangedSubview(&text(mtm, &sentence.source, 11.0, true));
+            // How the word came out in it, before where and when it was said.
+            let source = text(mtm, &sentence.source, 11.0, true);
+            let came = if sentence.weak { report_model::Verdicts::Wrong } else { report_model::Verdicts::Right };
+            source.setAccessibilityLabel(Some(&ns(&format!("{}, {}", if sentence.weak { "Weak" } else { "Right" }, sentence.source))));
+            match verdict_mark(mtm, came, 10.0) {
+                Some(mark) => words.addArrangedSubview(&row_of(mtm, &[&**mark as &NSView, &**source as &NSView], 4.0, NSLayoutAttribute::CenterY)),
+                None => words.addArrangedSubview(&source),
+            }
         }
         let spoken = match sentence.line {
             Some(line) => format!("Record yourself saying: {}", report_model::part_of(&sentence.text, line)),
@@ -957,45 +965,32 @@ fn hearing(mtm: MainThreadMarker) -> Retained<NSTextField> {
     text(mtm, super::halo::LISTENING, 13.0, true)
 }
 
-/// A try's result on a plate of its own, under what it was a try of: on its first line the
-/// button that plays it back, what it came to and what to hold that against; under it the
-/// try as it came out.
+/// The mark of how a word came out, in the size of the words beside it.
+fn verdict_mark(mtm: MainThreadMarker, verdict: report_model::Verdicts, size: f64) -> Option<Retained<NSImageView>> {
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(verdict.symbol()), None)?;
+    let mark = NSImageView::imageViewWithImage(&image, mtm);
+    // SAFETY: a constant of AppKit.
+    mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(size * SCALE.get(), unsafe { NSFontWeightMedium })));
+    let tint = match verdict {
+        report_model::Verdicts::Right => NSColor::systemGreenColor(),
+        report_model::Verdicts::Almost => NSColor::systemOrangeColor(),
+        report_model::Verdicts::Wrong => NSColor::systemRedColor(),
+    };
+    mark.setContentTintColor(Some(&tint));
+    hide_from_voiceover(&mark);
+    Some(mark)
+}
+
+/// A try's result on a plate of its own, under what it was a try of, in one line: how it
+/// came out, its rating with what to hold that against, and the button that plays it back.
+/// Under it only what the page does not have already.
 fn try_plate(mtm: MainThreadMarker, controller: &Controller, outcome: &Outcome, page: &Page) -> Retained<Plate> {
     let scale = SCALE.get();
     let came_to = report_model::verdicted(outcome);
-    let label = |words: &str, size: f64, heavy: bool, secondary: bool| {
-        let label = NSTextField::labelWithString(&ns(words), mtm);
-        // SAFETY: a constant of AppKit.
-        let weight = if heavy { unsafe { NSFontWeightSemibold } } else { 0.0 };
-        label.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(size * scale, weight)));
-        if secondary {
-            label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        }
-        label
-    };
+    let across = objc2_app_kit::NSLayoutConstraintOrientation::Horizontal;
     let mut head: Vec<Retained<NSView>> = Vec::new();
-    if matches!(outcome, Outcome::Scored(_) | Outcome::Said(_)) {
-        head.push(Retained::into_super(Retained::into_super(quiet_button(mtm, controller, Round::Mine, sel!(hearTry:), "Hear the try you just made"))));
-    }
-    if let Some((value, grade)) = &came_to.rated {
-        let number = label(value, 22.0, true, false);
-        let dot = label("●", 11.0, false, false);
-        dot.setTextColor(Some(&chart::graded(*grade)));
-        hide_from_voiceover(&number);
-        hide_from_voiceover(&dot);
-        head.push(Retained::into_super(Retained::into_super(number)));
-        head.push(Retained::into_super(Retained::into_super(dot)));
-    }
-    if let Some(right) = came_to.right {
-        let (name, tint) = if right { ("checkmark.circle.fill", NSColor::systemGreenColor()) } else { ("xmark.circle", NSColor::systemRedColor()) };
-        if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), None) {
-            let mark = NSImageView::imageViewWithImage(&image, mtm);
-            // SAFETY: a constant of AppKit.
-            mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(15.0 * scale, unsafe { NSFontWeightRegular })));
-            mark.setContentTintColor(Some(&tint));
-            hide_from_voiceover(&mark);
-            head.push(Retained::into_super(Retained::into_super(mark)));
-        }
+    if let Some(mark) = came_to.mark.and_then(|mark| verdict_mark(mtm, mark, 15.0)) {
+        head.push(Retained::into_super(Retained::into_super(mark)));
     }
     // The words wrap where they are a sentence: what went wrong with a try that has no verdict.
     let words = text(mtm, &came_to.words, 14.0, false);
@@ -1003,36 +998,53 @@ fn try_plate(mtm: MainThreadMarker, controller: &Controller, outcome: &Outcome, 
     words.setFont(Some(&NSFont::systemFontOfSize_weight(14.0 * scale, unsafe { NSFontWeightSemibold })));
     // VoiceOver has the whole of it here: the number, what it means, and what to work on.
     words.setAccessibilityLabel(Some(&ns(&report_model::outcome_text(outcome))));
+    words.setContentHuggingPriority_forOrientation(200.0, across);
     head.push(Retained::into_super(Retained::into_super(words)));
+    let filler = NSView::new(mtm);
+    filler.setContentHuggingPriority_forOrientation(1.0, across);
+    head.push(filler);
+    let mut aside = |words: &str, size: f64, heavy: bool| {
+        let label = NSTextField::labelWithString(&ns(words), mtm);
+        // SAFETY: a constant of AppKit.
+        let weight = if heavy { unsafe { NSFontWeightSemibold } } else { 0.0 };
+        label.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(size * scale, weight)));
+        if !heavy {
+            label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        }
+        hide_from_voiceover(&label);
+        head.push(Retained::into_super(Retained::into_super(label)));
+    };
+    if let Some(rated) = &came_to.rated {
+        aside(rated, 14.0, true);
+    }
     if !came_to.aside.is_empty() {
-        let filler = NSView::new(mtm);
-        filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
-        head.push(filler);
-        let aside = label(&came_to.aside, 12.0, false, true);
-        hide_from_voiceover(&aside);
-        head.push(Retained::into_super(Retained::into_super(aside)));
+        aside(&came_to.aside, 12.0, false);
+    }
+    if matches!(outcome, Outcome::Scored(_) | Outcome::Said(_)) {
+        // Named as the page's other voices are: Your Voice is how the word was in speech.
+        let hear = button(mtm, controller, "This Try", Some(Round::Mine.symbol()), sel!(hearTry:), "Hear the try you just made");
+        hear.setToolTip(Some(&ns("Hear the try you just made")));
+        head.push(Retained::into_super(Retained::into_super(hear)));
     }
     let views: Vec<&NSView> = head.iter().map(|view| &**view).collect();
     let head = row_of(mtm, &views, 8.0, NSLayoutAttribute::CenterY);
 
     let mut under: Vec<(Retained<NSTextField>, f64)> = Vec::new();
     if let Outcome::Said(said) = outcome {
-        // The line as it was said this time: the page's word heavier, as in the sentence
-        // above, and the other words that came out weak underlined.
+        // The line as it was said this time, where another word of it came out weak: that is
+        // underlined, as on the rest of the page.
         let weak: Vec<report_model::WeakPlace> = said.weak.iter().map(|(((at, long), _), how)| report_model::WeakPlace { at: *at, long: *long, how: *how }).collect();
-        under.push((said_line(mtm, &said.text, said.mark, &weak, 15.0), 0.0));
+        if !weak.is_empty() {
+            under.push((said_line(mtm, &said.text, said.mark, &weak, 15.0), 0.0));
+        }
     }
     if let Outcome::Scored(attempt) = outcome {
-        let (sounds, marks) = report_model::attempt_sounds(attempt);
-        under.push((sounds_line(mtm, &sounds, &marks, 16.0), 8.0));
         for (name, how) in report_model::attempt_advice(attempt, page) {
             let lead = prose(mtm, &name, 15.0, false);
             // SAFETY: a constant of AppKit.
             lead.setFont(Some(&serif(15.0 * scale, unsafe { NSFontWeightSemibold }, false)));
-            under.push((lead, if how.is_empty() { 8.0 } else { 2.0 }));
-            if !how.is_empty() {
-                under.push((prose(mtm, &how, 15.0, false), 8.0));
-            }
+            under.push((lead, 2.0));
+            under.push((prose(mtm, &how, 15.0, false), 8.0));
         }
     }
     let inside = NSStackView::new(mtm);
@@ -1146,7 +1158,7 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
     beside.setContentHuggingPriority_forOrientation(200.0, across);
     let filler = NSView::new(mtm);
     filler.setContentHuggingPriority_forOrientation(1.0, across);
-    let now = rating_now(mtm, speak.now.as_ref());
+    let now = rating_now(mtm, speak.now.as_ref(), speak.open);
     column.add_wide(&row_of(mtm, &[&microphone, &**beside as &NSView, &filler, &**now.row as &NSView], 14.0, NSLayoutAttribute::CenterY), 18.0);
 
     let mut place = None;
@@ -1211,16 +1223,31 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
         column.add(&rating.row, 6.0);
         column.add_wide(&chart_view(mtm, &day.chart, Vec::new()), 8.0);
     }
-    let mut first = 0;
-    for sitting in &speak.log {
-        sitting_part(column, page, sitting, first);
-        first += sitting.lines;
+    if speak.live > 0 {
+        column.space(20.0);
+        (0..speak.live).for_each(|index| sentence_line_of(column, page, index));
+    }
+    if !speak.log.is_empty() {
+        column.part("Recent");
+    }
+    let mut first = speak.live;
+    for (at, sitting) in speak.log.iter().enumerate() {
+        if at > 0 {
+            column.add_wide(&rule(mtm), 0.0);
+        }
+        column.add_wide(&sitting_row(mtm, controller, sitting, at), 0.0);
+        if let Some(lines) = sitting.lines {
+            column.space(6.0);
+            (first..first + lines).for_each(|index| sentence_line_of(column, page, index));
+            column.space(16.0);
+            first += lines;
+        }
     }
     if speak.more > 0 {
-        let step = speak.more.min(report_model::LINES_STEP);
+        let step = speak.more.min(report_model::LOG_STEP);
         let title = format!("Show {step} More");
         let more = button(mtm, controller, &title, None, sel!(moreSaid:), &title);
-        more.setAccessibilityHelp(Some(&ns(&format!("{} more lines of practice are kept", speak.more))));
+        more.setAccessibilityHelp(Some(&ns(&format!("{} more are kept", speak.more))));
         column.space(14.0);
         column.add(&more, 10.0);
     }
@@ -1248,38 +1275,58 @@ fn came_line(mtm: MainThreadMarker, came: report_model::Came) -> Retained<NSText
     super::parts::underlined(mtm, &line, &marks, 12.0)
 }
 
-/// The lines of the log said in one sitting, under when it was and how it was rated.
-fn sitting_part(column: &Column, page: &Page, sitting: &report_model::Sitting, first: usize) {
-    let mtm = column.mtm;
-    column.space(34.0);
+/// A row of the log: what was read, or how what was said begins, over when that was; how it
+/// was rated; and the mark that turns down when the row is open. All of the row is the way
+/// to its lines, which come under it, as a word's row is the way to its page.
+fn sitting_row(mtm: MainThreadMarker, controller: &Controller, sitting: &report_model::Sitting, at: usize) -> Retained<OpenRow> {
     let scale = SCALE.get();
-    let when = text(mtm, &sitting.title, 11.0, true);
-    // SAFETY: a constant of AppKit.
-    when.setFont(Some(&NSFont::systemFontOfSize_weight(11.0 * scale, unsafe { NSFontWeightSemibold })));
+    let across = objc2_app_kit::NSLayoutConstraintOrientation::Horizontal;
+    let open = button(mtm, controller, &sitting.name, None, sel!(turnSitting:), &sitting.spoken);
+    open.setBordered(false);
+    let title = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&sitting.name));
+    let whole = NSRange::new(0, title.length());
+    // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
+    unsafe {
+        // A person's own words are in italics, as their sentences are.
+        title.addAttribute_value_range(NSFontAttributeName, &serif(16.0 * scale, NSFontWeightRegular, sitting.words), whole);
+        title.addAttribute_value_range(objc2_app_kit::NSForegroundColorAttributeName, &NSColor::labelColor(), whole);
+    }
+    open.setAttributedTitle(&title);
+    open.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    open.setTag(at as NSInteger);
+    open.setAccessibilityLabel(Some(&ns(&sitting.spoken)));
+    open.setAccessibilityHelp(Some(&ns(if sitting.lines.is_some() { "Closes it" } else { "Shows what was said" })));
+    // Cut only where the row has no more room: over what the column keeps to its content with.
+    open.setContentCompressionResistancePriority_forOrientation(400.0, across);
+    let when = text(mtm, &sitting.when, 11.0, true);
+    let words = column_of(mtm, &[(&*flush(mtm, &open, 2.0) as &NSView, 1.0), (&**when as &NSView, 0.0)]);
     let filler = NSView::new(mtm);
-    filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
-    let mut line: Vec<Retained<NSView>> = vec![Retained::into_super(Retained::into_super(when.clone())), filler];
+    filler.setContentHuggingPriority_forOrientation(1.0, across);
+    let mut parts: Vec<Retained<NSView>> = vec![Retained::into_super(words), filler];
     if let Some(rated) = &sitting.rated {
-        when.setAccessibilityLabel(Some(&ns(&format!("{}, rated {}", sitting.title, rated.value))));
-        let number = NSTextField::labelWithString(&ns(&rated.value), mtm);
-        // SAFETY: a constant of AppKit.
-        number.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(12.0 * scale, unsafe { NSFontWeightSemibold })));
         let dot = NSTextField::labelWithString(&ns("●"), mtm);
         dot.setFont(Some(&NSFont::systemFontOfSize(8.0 * scale)));
         dot.setTextColor(Some(&chart::graded(rated.grade)));
-        for part in [number, dot] {
-            hide_from_voiceover(&part);
-            line.push(Retained::into_super(Retained::into_super(part)));
-        }
+        let number = NSTextField::labelWithString(&ns(&rated.value), mtm);
+        // SAFETY: a constant of AppKit.
+        number.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(14.0 * scale, unsafe { NSFontWeightMedium })));
+        parts.extend([dot, number].map(|label| Retained::into_super(Retained::into_super(label))));
     }
-    let views: Vec<&NSView> = line.iter().map(|view| &**view).collect();
-    column.add_wide(&row_of(mtm, &views, 5.0, NSLayoutAttribute::CenterY), 5.0);
-    column.add_wide(&rule(mtm), 8.0);
-    for index in first..first + sitting.lines {
-        if index < page.sentences.len() {
-            sentence_line_of(column, page, index);
-        }
+    let mark = NSImageView::new(mtm);
+    mark.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(if sitting.lines.is_some() { "chevron.down" } else { "chevron.right" }), None).as_deref());
+    // SAFETY: a constant of AppKit.
+    mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(10.0 * scale, unsafe { NSFontWeightSemibold })));
+    mark.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
+    let wide = mark.widthAnchor().constraintEqualToConstant(12.0 * scale);
+    parts.push(Retained::into_super(Retained::into_super(mark)));
+    for part in &parts[1..] {
+        hide_from_voiceover(part);
     }
+    hide_from_voiceover(&when);
+    let views: Vec<&NSView> = parts.iter().map(|view| &**view).collect();
+    let line = row_of(mtm, &views, 6.0, NSLayoutAttribute::CenterY);
+    activate(&[wide, line.heightAnchor().constraintEqualToConstant(52.0 * scale)]);
+    OpenRow::new(mtm, &line, &open)
 }
 
 /// The place a text of one's own is written into, typed or pasted as into any text, with
@@ -1522,7 +1569,7 @@ pub(super) fn set_place(place: &str, rated: Option<&report_model::Rated>) {
             label.setAccessibilityLabel(Some(&ns(&place_spoken(place))));
         }
         if let (Some(value), Some(rated)) = (&reading.rating, rated) {
-            value.set(Some(rated));
+            value.set(Some(rated), true);
         }
     });
 }

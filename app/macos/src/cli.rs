@@ -1006,7 +1006,7 @@ fn settings_pane(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWi
     use crate::settings_window::{Microphone, Outside, Pane, SettingsValues, prepared};
     let pane = match args {
         [] => Pane::default(),
-        [pane] => Pane::from_id(pane).ok_or("the panes are general, audio, apps and progress")?,
+        [pane] => Pane::from_id(pane).ok_or("the panes are general, recording, apps, scoring and storage")?,
         _ => return Err("the Settings window takes one pane: general, audio, apps or progress".into()),
     };
     let microphones = input_devices()
@@ -1140,7 +1140,7 @@ fn about_panel(mtm: MainThreadMarker, args: &[String]) -> Result<Retained<NSWind
 fn alert_spec(args: &[String]) -> Result<crate::alert::AlertSpec, String> {
     let [which] = args else { return Err(ALERTS.into()) };
     Ok(match which.as_str() {
-        "role" => crate::settings_window::role_spec("role", "ChatGPT").0,
+        "role" => crate::settings_window::role_spec("role", "ChatGPT", false).0,
         "clear" => crate::settings_window::clear_spec(false),
         which => crate::updates::example(which).ok_or(ALERTS)?,
     })

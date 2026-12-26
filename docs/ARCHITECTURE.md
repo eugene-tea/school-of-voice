@@ -600,9 +600,8 @@ Dock's menu and VoiceOver, and is not drawn: the page has it in large letters.
   worth at a time and not with the page looked at. A heading has at its trailing edge what the numbers under it are, "Right this week" or, where the sidebar is
   too narrow for it, "Right" (`report_model::heading_days`), and under the pointer which days those are and how the rows were chosen. Words, sounds and sentences are the
   person's own speech and are set in the page's serif face. A word and a sound have, small
-  at the trailing edge, how often it came out right in that week; a word has a small microphone
-  after it if it was practised in that week (`parts::practised_mark`: the symbol of the
-  button a try is made with), and its bookmark before the number. Rows are as high as the
+  at the trailing edge, how often it came out right in that week; a word has its bookmark
+  before the number, and that it was practised in that week is under the pointer and said by VoiceOver. Rows are as high as the
   system makes a sidebar's (`NSTableViewRowSizeStyle::Default`), with small grey headings,
   as in Mail and the Finder.
 - **The sidebar's foot** (`report_model::footer`) stays under the list, under a hairline
@@ -674,8 +673,8 @@ the one to work on marked, how that sound is made, and the sentences it was said
   The chart has the hours from the first with a rating to the last (`hours_shown`), and at
   least six, so that one hour does not stand as wide as a day.
 - **Where You Spoke** is under the words of every stretch: the apps the speech came from
-  (`Db::sources`, a table of icon, name and time) and, as rows of the same part, the apps that had the microphone and were not recorded, each with the
-  choice (`unrecorded_of`). Every stretch has its apps, read from the clips: which app a
+  (`Db::sources`, a table of icon, name and time) and, as rows of the same part, the apps that had the microphone and were not recorded, each with
+  a button that asks what the person uses it for or never to record it (`unrecorded_of`, `settings_window::ask_role`). Every stretch has its apps, read from the clips: which app a
   person spoke in is no part of the history, so a stretch longer than the recordings
   says from which day its apps are (`report_model::sources_note`).
 - **A place with nothing in it** (`report_model::Empty`) is a symbol, a title and a
@@ -808,9 +807,10 @@ the one to work on marked, how that sound is made, and the sentences it was said
   solid and red where the engine does not accept the word at its default, dotted and orange
   where it does and a sound of it came out as another. The rating is the engine's one
   for both, which no strictness moves, in the colour a rating has everywhere (`Scoring::grade`). The lines are a
-  log of everything said into the page that is still kept, twenty listed at a time, in sittings
-  (`session::sittings`: lines less than ten minutes apart), each under when it was and with
-  its rating. The session's rating, counted since the microphone was last opened
+  log of everything said into the page that is still kept, a row for each sitting, ten listed at a time, which opens in place on its lines in the order said
+  (`session::sittings`: a new one begins after ten minutes, with another text, and with the same text begun again). A sitting goes by
+  its reading's name where its lines are of one of the app's, which a sentence that was read is known by, being kept in the
+  text's own words, else by the first words said. The one just said is open and the others are closed, until the person turns one over (`Practising::turned`). The session's rating, counted since the microphone was last opened
   (`session::Tally`: the engine's ratings of the clips, weighted by their words), is at the end of the
   microphone's row once something is rated (`report_model::rated_now`), the same in every way to practise. The
   day's is under **Today** (`report_model::practice_day`), as the Summary sets a day of
@@ -840,7 +840,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
 - **A try at a sentence is practice and nothing else.** Reading one's own words back is
   easier than saying them in the middle of something, so the try counts for nothing in
   speech. With a history kept, the day becomes one the word was practised on
-  (`history::note_practice`), which is the microphone under it; no rating is kept of it, since
+  (`history::note_practice`), which is the dot under it; no rating is kept of it, since
   the engine's rating is of the line, and nothing of the line is written anywhere.
 - **A try shows the engine's rating, and has three grades.** The night asks whether a
   listener would take a word at all (a verdict of 0.5), which keeps the morning's list
@@ -848,7 +848,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   against. A try is *not yet* when the engine would not accept the word, *clean* when its
   rating reaches the engine's bar (0.85 and 0.7, where the lowest tenth of a fluent voice's
   words began) with every sound accepted and every consonant come out as itself, and
-  *close* otherwise. A try that is not clean names the sounds the engine would not accept,
+  *close* otherwise; a person reads Not yet, Right and Almost, with a cross, a tick and a half-filled circle. A try that is not clean names the sounds the engine would not accept,
   with what the second engine heard in their place, or the lowest sound when it accepted
   all of them, and says what a fluent voice gets. When the engine doubts the recording
   itself, the try says so. The grade is against the bar; the rating of the try before, by
@@ -856,15 +856,13 @@ the one to work on marked, how that sound is made, and the sentences it was said
   score differently through two microphones.
 - **Under a try, how to make the sounds it came out weak in**
   (`report_model::attempt_advice`): for two sounds at most, each by its name with what an
-  engine that names it heard there; of a sound the page
-  explains already, the name alone. A try goes wrong in another sound than the day's speech did as often
+  engine that names it heard there, unless the page explains the sound already. A try goes wrong in another sound than the day's speech did as often
   as in the same one, and the name of a sound alone is no direction.
 - **A result opens under its line**, on a plate of its own, and the lines under it move
   down for it: it belongs to the line, and a place kept empty for it under every line
-  would be most of the page. It is to be taken in at a glance (`report_model::verdicted`): of a word a number, a dot and one word, with the last try
-  and the best at the line's end; of a sentence a tick or a cross and two or three words. The
-  whole of it as sentences (`outcome_text`) is VoiceOver's. The plate begins with the speaking figure that plays the try
-  back. The last try stays there,
+  would be most of the page. It is to be taken in at a glance (`report_model::verdicted`): on one line a mark, what was off,
+  and at its end for a word the rating with the last try and the best; of a sentence two or three words. The line as said is under it only where another word of it came out weak. The
+  whole of it as sentences (`outcome_text`) is VoiceOver's. **This Try** at the line's end plays the try back, named as **Your Voice** is. The last try stays there,
   dimmed, while the next one is
   said, with "Listening" and then "Scoring…" over it.
 - **One symbol for each thing done, wherever it stands** (`parts::Round`): the
@@ -916,7 +914,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   sentences, and last its history (`Page::history`): a chart of
   its last 30 days with a slot for every day up to today, and in it where the word was said
   a stack of blocks, one for each time it was said, full where it came out right and an outline
-  where it did not (`chart::Bars::Said`), and a small microphone under
+  where it did not (`chart::Bars::Said`), and a dot under
   each day it was practised on. (A bar as tall as the share that came out right had no bar at all on
   a day the word went wrong its one time.) The sound to work on leads to its page where it
   is a habit and has one. A word of the history with nothing kept of its
@@ -933,7 +931,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   writes one fixed way, so that no test depends on the Mac it runs on; the system's way
   is tested for regions named in the tests.
 - **A chart** (`chart.rs`) is a view that draws plain data: a bar for each day that has a
-  value, and a small microphone under each day that is marked. It reads without colour: the scale's two
+  value, and a dot under each day that is marked, in a row with its name at the end. It reads without colour: the scale's two
   ends and the level to reach (dashed) are written as numbers, and VoiceOver gets the
   chart as a sentence. A chart of shares has a percent sign on its scale (`Chart::share`):
   a rating is a number on a scale nobody reaches the top of, a share of 100% is seven
@@ -981,7 +979,7 @@ wider gap that no heading names reads as a slip.
   only shows it.
 - **Storage:** what is kept and for how long. Under **Recordings**, the days they are
   kept and a button that shows their folder in the Finder; under **History**, whether a
-  history of words is kept, with a button that clears it after asking, and whether a copy
+  history of words is kept, a row that clears it after asking, and whether a copy
   of it goes to iCloud Drive (the row says that iCloud Drive is off, or in red why the last
   copy failed).
 

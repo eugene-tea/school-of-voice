@@ -159,7 +159,11 @@ impl Plate {
         this.setAccessibilityElement(false);
         inside.setTranslatesAutoresizingMaskIntoConstraints(false);
         this.addSubview(inside);
+        // As wide as the plate, so that what ends a line of it is at its edge.
+        let wide = inside.trailingAnchor().constraintEqualToAnchor_constant(&this.trailingAnchor(), -12.0);
+        wide.setPriority(700.0);
         activate(&[
+            wide,
             inside.leadingAnchor().constraintEqualToAnchor_constant(&this.leadingAnchor(), 12.0),
             inside.trailingAnchor().constraintLessThanOrEqualToAnchor_constant(&this.trailingAnchor(), -12.0),
             inside.topAnchor().constraintEqualToAnchor_constant(&this.topAnchor(), 10.0),

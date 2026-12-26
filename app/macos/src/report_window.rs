@@ -51,7 +51,6 @@ use sov_core::engine::ScorerKind;
 use sov_core::history::{self, Standing};
 use sov_core::nightly::Progress;
 use sov_core::paths::{local_date, local_time};
-use sov_core::policy::Role;
 use sov_core::report::{self, Report};
 use sov_core::tries::{self, BestTry};
 use sov_core::trend::{self, Span};
@@ -70,7 +69,6 @@ use crate::sound::{self, Player};
 
 use list::{HEAD, QuietRow, RELOADING, choose, first_row, has_two_lines, is_heading, is_place, line, list_table, reload_list, row_view, select};
 use page::{COLUMN, MARGIN, Shown, lay_out};
-pub(crate) use parts::PRACTISED;
 use parts::{activate, announce, button, ns, pair, target, text, tool};
 
 /// The sidebar's width when the window first opens; a person can drag it between the two
@@ -269,8 +267,10 @@ struct Spoken {
     problem: Option<String>,
     /// The transcriber's process, once a session has started it.
     transcriber: SharedEngine,
-    /// How many of the lines kept the page lists.
+    /// How many of the sittings kept the page lists.
     shown: usize,
+    /// The ones opened or closed on it, by their first clips.
+    turned: HashSet<i64>,
 }
 
 impl Spoken {
@@ -280,7 +280,7 @@ impl Spoken {
     }
 
     fn new() -> Self {
-        Self { number: 0, since: now_ms(), day: midnight(), open: None, scoring: false, problem: None, transcriber: SharedEngine::default(), shown: report_model::LINES_STEP }
+        Self { number: 0, since: now_ms(), day: midnight(), open: None, scoring: false, problem: None, transcriber: SharedEngine::default(), shown: report_model::LOG_STEP, turned: HashSet::new() }
     }
 
     fn speaking(&self) -> Speaking {
@@ -575,10 +575,24 @@ define_class!(
             }
         }
 
-        /// More of the lines of practice that are kept.
+        /// A row of the practice log is to open on its lines, or to close.
+        #[unsafe(method(turnSitting:))]
+        fn turn_sitting(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSButton>()).map(|button| button.tag());
+            let Some(at) = tag.and_then(|tag| usize::try_from(tag).ok()) else { return };
+            with_state(|state| {
+                let Some(first) = state.page.speak.as_ref().and_then(|speak| speak.log.get(at)).map(|sitting| sitting.first) else { return };
+                if !state.spoken.turned.remove(&first) {
+                    state.spoken.turned.insert(first);
+                }
+            });
+            show_page(self.mtm());
+        }
+
+        /// More of the sittings of practice that are kept.
         #[unsafe(method(moreSaid:))]
         fn more_said(&self, _sender: Option<&AnyObject>) {
-            with_state(|state| state.spoken.shown += report_model::LINES_STEP);
+            with_state(|state| state.spoken.shown += report_model::LOG_STEP);
             // The button asked for a page it is not on: it is let go of once its action is over.
             after_the_click(show_page);
         }
@@ -742,13 +756,10 @@ define_class!(
         #[unsafe(method(appChoice:))]
         fn app_choice(&self, sender: Option<&AnyObject>) {
             let tag = sender.and_then(|sender| sender.downcast_ref::<NSControl>()).map_or(-1, NSControl::tag);
-            let Ok(tag) = usize::try_from(tag) else { return };
-            let Some(app) = with_state(|state| state.page.unrecorded.get(tag / 2).cloned()).flatten() else { return };
-            if tag % 2 == 1 {
-                return crate::app::choose_app(app.bundle_id, Role::Never);
-            }
+            let Ok(at) = usize::try_from(tag) else { return };
+            let Some(app) = with_state(|state| state.page.unrecorded.get(at).cloned()).flatten() else { return };
             let id = app.bundle_id;
-            crate::settings_window::ask_role(self.mtm(), window().as_deref(), "role-report", &app.name, move |role| {
+            crate::settings_window::ask_role(self.mtm(), window().as_deref(), "role-report", &app.name, true, move |role| {
                 if let Some(role) = role {
                     crate::app::choose_app(id.clone(), role);
                 }
@@ -1273,6 +1284,7 @@ fn page_now(state: &State) -> Page {
                 week: week_rating(state),
                 problem: state.spoken.problem.as_deref(),
                 shown: state.spoken.shown,
+                turned: &state.spoken.turned,
                 texts: follows.then(|| report_model::Texts {
                     readings: sov_core::readings::of(by.language),
                     bookmarked: !bookmarked(state).is_empty(),
@@ -1348,7 +1360,7 @@ fn practice_needs(state: &State) -> Option<Page> {
     // A Mac whose microphone the app may not use yet is asked on the click that opens it:
     // a test run says nothing of the access.
     let microphone = if is_test_run() { MicAccess::Allowed } else { crate::mic_access::status() };
-    report_model::practice_needs(microphone, engines::missing(&state.settings), &work_shown(state))
+    report_model::practice_needs(microphone, engines::missing(&state.settings), engines::found_whisper(&state.settings).is_some(), &work_shown(state))
 }
 
 /// The work the window says is going on: its own, or an install begun elsewhere (the app
@@ -1999,7 +2011,8 @@ fn speak(mtm: MainThreadMarker) {
                 scoring: false,
                 problem: None,
                 transcriber: state.spoken.transcriber.clone(),
-                shown: report_model::LINES_STEP,
+                shown: report_model::LOG_STEP,
+                turned: HashSet::new(),
             };
             return;
         }
@@ -2019,7 +2032,8 @@ fn speak(mtm: MainThreadMarker) {
             scoring: true,
             problem: None,
             transcriber: state.spoken.transcriber.clone(),
-            shown: report_model::LINES_STEP,
+            shown: report_model::LOG_STEP,
+            turned: HashSet::new(),
         };
     });
     show_page(mtm);
@@ -2477,13 +2491,14 @@ pub fn press(window: &NSWindow, name: &str) -> Result<(), String> {
     fn within(view: &NSView, found: &mut dyn FnMut(&NSView) -> bool) -> bool {
         !view.isHidden() && (found(view) || view.subviews().iter().any(|inner| within(&inner, found)))
     }
-    let goes: [Sel; 12] = [
+    let goes: [Sel; 13] = [
         sel!(openWord:),
         sel!(openSound:),
         sel!(openReading:),
         sel!(editText:),
         sel!(moreWords:),
         sel!(moreSaid:),
+        sel!(turnSitting:),
         sel!(toggleBookmark:),
         sel!(orderChanged:),
         sel!(spanChanged:),

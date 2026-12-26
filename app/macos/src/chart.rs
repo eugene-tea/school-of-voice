@@ -19,7 +19,7 @@ use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityImageRole, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSCursor,
-    NSEvent, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSImage, NSImageSymbolConfiguration, NSTrackingArea,
+    NSEvent, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSTrackingArea,
     NSTrackingAreaOptions, NSView,
 };
 use objc2_foundation::{
@@ -35,6 +35,10 @@ pub const WRITTEN: usize = 12;
 /// Room for the scale's numbers at the left, and for the name of the level at the right.
 const LEFT: f64 = 24.0;
 const RIGHT: f64 = 42.0;
+/// What the marked days are called, at the end of their row as the level's name is at the
+/// end of its line, and the room for that.
+const MARKED: &str = "Practiced";
+const MARKED_ROOM: f64 = 58.0;
 const TOP: f64 = 8.0;
 /// Room for a line of names under the plot.
 const LINE: f64 = 18.0;
@@ -189,7 +193,12 @@ pub fn plot(chart: &Chart, width: f64, height: f64) -> Plot {
     let scale = chart.text_scale();
     // Blocks have no scale before them.
     let left = if matches!(chart.bars, Bars::Said(_)) { 0.0 } else { LEFT * scale };
-    let right = if chart.level.is_some() { RIGHT * scale } else { 0.0 };
+    // Room for the name of the level, or of the marked days.
+    let right = match (&chart.level, chart.marks.contains(&true)) {
+        (Some(_), _) => RIGHT * scale,
+        (None, true) => MARKED_ROOM * scale,
+        (None, false) => 0.0,
+    };
     let area = (left, chart.over(), (width - left - right).max(1.0), (height - chart.over() - chart.under()).max(1.0));
     let (low, high) = chart.ends();
     let span = (high - low).max(f64::EPSILON);
@@ -640,31 +649,18 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
         }
     }
 
-    // The marked days: a mark under each, in the colour of the days' names.
+    // The marked days: a dot under each, in the colour of the days' names, and at the end
+    // of the row what they are.
     let names_at = if chart.marks.is_empty() { foot + 4.0 } else { foot + 4.0 + MARKS };
-    // The mark is the microphone a try is made with.
-    let mark = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(crate::report_window::PRACTISED), None)
-        .and_then(|image| {
-            let grey = NSImageSymbolConfiguration::configurationWithPaletteColors(&objc2_foundation::NSArray::from_retained_slice(std::slice::from_ref(&grey)));
-            // SAFETY: a constant of AppKit.
-            let small = NSImageSymbolConfiguration::configurationWithPointSize_weight(9.0, unsafe { objc2_app_kit::NSFontWeightRegular });
-            image.imageWithSymbolConfiguration(&small.configurationByApplyingConfiguration(&grey))
-        });
     grey.set();
     for ((middle, _), marked) in plot.points.iter().zip(&chart.marks) {
-        if !*marked {
-            continue;
+        if *marked {
+            NSBezierPath::bezierPathWithOvalInRect(NSRect::new(NSPoint::new(middle - 2.5, foot + 6.0), NSSize::new(5.0, 5.0))).fill();
         }
-        match &mark {
-            Some(mark) => {
-                let size = mark.size();
-                mark.drawInRect(NSRect::new(NSPoint::new(middle - size.width / 2.0, foot + 3.0), size));
-            }
-            None => {
-                let dot = NSRect::new(NSPoint::new(middle - 2.5, foot + 4.0), NSSize::new(5.0, 5.0));
-                NSBezierPath::bezierPathWithOvalInRect(dot).fill();
-            }
-        }
+    }
+    if chart.marks.contains(&true) {
+        let name = small(MARKED);
+        name.drawAtPoint(NSPoint::new(x + w + 6.0, foot + 8.5 - name.size().height / 2.0));
     }
 
     // The names of the slots, each under the middle of its slot. From the newest back, and

@@ -11,13 +11,15 @@
 //! ([`crate::nightly::clip_now`]), by the bars the nights use, and read back from what is
 //! kept ([`said`]).
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use crate::audio::{opus_ogg, samples_to_ms};
 use crate::db::WordRow;
 use crate::engine::Weakness;
 use crate::nightly::word_key;
-use crate::{Clip, DataPaths, Db, IoContext, NewClip, Result, Scoring, Settings, UnixMillis, report};
+use crate::{Clip, DataPaths, Db, IoContext, Language, NewClip, Result, Scoring, Settings, UnixMillis, report};
 
 /// The app a session's clips are of: this one, by its bundle ID.
 pub const APP: &str = "dev.eugene.schoolofvoice";
@@ -101,6 +103,8 @@ pub struct Line {
     /// When it was said.
     pub said_at: UnixMillis,
     pub text: String,
+    /// Whether it was read from the page: the text is the one it was read from.
+    pub read: bool,
     /// What was said, in its clip, to play.
     pub start_ms: i64,
     pub end_ms: i64,
@@ -117,10 +121,48 @@ pub struct Line {
 /// between two of them.
 const SITTING_MS: i64 = 10 * MINUTE_MS;
 
+/// What was said in one go: a text read, once, or speech without one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sitting<'a> {
+    /// The reading of the app's that its lines are of, by what it is called. None of a text
+    /// of the person's own, and of speech.
+    pub title: Option<&'static str>,
+    /// In the order said.
+    pub lines: &'a [Line],
+}
+
 /// The lines, in the order said, as the sittings they were said in: a log of forty lines is
-/// read by when a person sat down to it.
-pub fn sittings(lines: &[Line]) -> Vec<&[Line]> {
-    lines.chunk_by(|a, b| b.said_at - a.said_at <= SITTING_MS).collect()
+/// read by what was read, and when. A new one begins after a longer pause, with another
+/// text, and with the same one begun again, which is what one reading is held against the
+/// next by.
+pub fn sittings(lines: &[Line], language: Language) -> Vec<Sitting<'_>> {
+    // Where each sentence of the app's readings is: a text read is kept in its own words.
+    let mut known: HashMap<String, (&'static str, usize)> = HashMap::new();
+    for reading in crate::readings::of(language) {
+        for (at, sentence) in crate::reading::sentences(reading.text).into_iter().enumerate() {
+            known.entry(sentence).or_insert((reading.title, at));
+        }
+    }
+    let place = |line: &Line| line.read.then(|| known.get(&line.text)).flatten().copied();
+    let mut sittings: Vec<Sitting> = Vec::new();
+    let mut from = 0;
+    for at in 1..=lines.len() {
+        let goes_on = lines.get(at).is_some_and(|line| {
+            let before = &lines[at - 1];
+            let on = match (place(before), place(line)) {
+                (Some((one, was)), Some((other, now))) => one == other && now > was,
+                // A text of one's own has no places: it is begun again where a sentence of it comes back.
+                (None, None) => !(line.read && lines[from..at].iter().any(|said| said.text == line.text)),
+                _ => false,
+            };
+            on && before.read == line.read && line.said_at - before.said_at <= SITTING_MS
+        });
+        if !goes_on {
+            sittings.push(Sitting { title: place(&lines[from]).map(|(title, _)| title), lines: &lines[from..at] });
+            from = at;
+        }
+    }
+    sittings
 }
 
 /// The engine's rating of several lines together, 0 to 1. None where none is rated.
@@ -252,6 +294,7 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
             clip_id: clip.id,
             said_at: clip.started_at,
             text: String::new(),
+            read: transcript.model == READ,
             start_ms: 0,
             end_ms: 0,
             weak: Vec::new(),
@@ -326,7 +369,7 @@ mod tests {
     use super::*;
     use crate::db::{NewWordScore, StoredPhone, StoredSegment, StoredTranscript, StoredWord};
     use crate::engine::ScorerKind;
-    use crate::{Language, search};
+    use crate::search;
 
     const FIRST: Scoring = Scoring::new(Language::English, ScorerKind::Pronunciada);
     const NOON: UnixMillis = 1_796_666_400_000;
@@ -590,21 +633,36 @@ mod tests {
 
     #[test]
     fn a_log_is_read_by_the_sittings_it_was_said_in() {
-        let line = |minute: i64, rating: Option<f64>, rated| Line {
+        let line = |minute: i64, text: &str, read: bool, rating: Option<f64>, rated| Line {
             clip_id: minute,
             said_at: NOON + minute * MINUTE_MS,
-            text: "So.".into(),
+            text: text.into(),
+            read,
             start_ms: 0,
             end_ms: 900,
             weak: Vec::new(),
             rating,
             rated,
         };
-        let lines = [line(0, Some(0.9), 1), line(9, Some(0.6), 2), line(30, None, 0), line(31, Some(0.8), 5)];
-        let sittings = sittings(&lines);
-        assert_eq!(sittings.iter().map(|lines| lines.len()).collect::<Vec<_>>(), [2, 2]);
+        let told = |lines: &[Line]| sittings(lines, Language::English).iter().map(|sitting| (sitting.title, sitting.lines.len())).collect::<Vec<_>>();
+        // Speech goes by its pauses.
+        let lines = [line(0, "So.", false, Some(0.9), 1), line(9, "So.", false, Some(0.6), 2), line(30, "Now.", false, None, 0), line(31, "So.", false, Some(0.8), 5)];
+        assert_eq!(told(&lines), [(None, 2), (None, 2)]);
         // Every line weighs what it has of words, as in the rating of a session.
-        assert!((rating_of(sittings[0]).unwrap() - 0.7).abs() < 1e-9);
-        assert_eq!((rating_of(sittings[1]), rating_of(&lines[2..3])), (Some(0.8), None));
+        assert!((rating_of(&lines[..2]).unwrap() - 0.7).abs() < 1e-9);
+        assert_eq!((rating_of(&lines[2..]), rating_of(&lines[2..3])), (Some(0.8), None));
+
+        // A text goes by its name, and begins again where it is begun again.
+        let readings = crate::readings::of(Language::English);
+        let (first, second) = (crate::reading::sentences(readings[0].text), crate::reading::sentences(readings[1].text));
+        let read = |minute, text: &String| line(minute, text, true, None, 0);
+        let lines = [read(0, &first[0]), read(0, &first[2]), read(1, &first[0]), read(1, &first[1]), read(2, &second[0]), line(3, "And that is it.", false, None, 0)];
+        assert_eq!(told(&lines), [(Some(readings[0].title), 2), (Some(readings[0].title), 2), (Some(readings[1].title), 1), (None, 1)]);
+        // The same words said without the text on the page are speech.
+        assert_eq!(told(&[line(0, &first[0], false, None, 0)]), [(None, 1)]);
+        // A text of one's own has no name; it is begun again where a sentence comes back.
+        let own = |minute, text: &str| line(minute, text, true, None, 0);
+        assert_eq!(told(&[own(0, "Mine."), own(0, "All of it."), own(1, "Mine."), own(1, "All of it.")]), [(None, 2), (None, 2)]);
+        assert!(told(&[]).is_empty());
     }
 }

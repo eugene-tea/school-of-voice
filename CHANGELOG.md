@@ -11,8 +11,9 @@ What changed, for someone who uses the app. Newest first.
 - **A word's page is in the order you use it.** Under the word is how often it came out right,
   then **Record**, **Mac's Voice**, **Your Voice** and **Best Try** by name, then the sound to
   work on, the sentences, and the chart last. A sound that is a habit leads to its page.
-- **The result of a try is read at a glance**: a number and a word (**82 Close**) with your last
-  try and your best beside it, or for a sentence a tick or a cross and two or three words.
+- **The result of a try is one line**: a mark, what was off (**Almost: the th was weak**), the number
+  with your last try and your best, and **This Try**, which plays it. Nothing under it repeats what
+  the page has already. A sentence of the page has the same marks: whether the word was right or weak in it.
 - **A word's chart shows each time you said it** as a block: green where it came out right, outlined
   in red where it did not. There is no scale to read, and a day it went wrong its one time, which
   used to have no bar at all, has its block. The chart of a day's practice has the scale of the
@@ -24,8 +25,9 @@ What changed, for someone who uses the app. Newest first.
 - **Practice is calmer.** The microphone is large, and red with its stop while it is open; a soft
   ring round it swells with your voice, and the page says so when nothing is heard. Nothing moves when it opens or closes. A text is in full ink
   until you read it, each sentence is rated where it stands and can be heard and opened there
-  afterwards, one you skipped says so, and "3 of 8" says where you are. The log is in sittings, each with
-  its rating. The page opens on the way and the reading you last used.
+  afterwards, one you skipped says so, and "3 of 8" says where you are. What you practised is a list
+  with a row for each reading, by its name, with its weak words and its rating, so that one reading is held
+  against the next; a click opens it, in the order you read it. The page opens on the way and the reading you last used.
 - **Your Text cannot be recorded before it is written.** With an empty box the microphone took
   what you said as free speech. The box says what it is for, the text takes its place when you
   record, and **Edit Text** brings it back.
@@ -61,6 +63,16 @@ What changed, for someone who uses the app. Newest first.
 - Search keeps Summary, Bookmarks and Practice in sight, and a sentence it finds says where and
   when you said it. Sentences you practised are said in **Practice**, not in School of Voice.
 - ⌘R is **Record**, on the Practice page too.
+- **A microphone means recording and nothing else.** That you practised a word was a small microphone
+  in the sidebar and on the chart, the sign of the button that records you. The chart has a dot under the
+  day, in a row called **Practiced**.
+- **An app that was not recorded has one button, Set Up…**, which asks what you use it for: dictation,
+  meetings, or never record it. It had **Record…**, which records nothing at once, and **Never** beside it.
+- **Clear…** has a row of its own in Settings, since it takes more than the switch it stood beside is
+  about. The scoring engine's row says that each engine keeps its own scores. The hour of the night's
+  run no longer opens selected, where a key pressed by chance would change it.
+- The first start names no hour for a first report until the microphone and the engines are in place,
+  and Practice says the size of the download that is really left (0.4 GB with Whisper on the Mac).
 - **Settings says less and shows more.** The paragraphs under the switches are gone: a row
   has a grey line only where it says how things stand, or what a choice does that its name
   does not. What else there is to know is under the pointer, and read by VoiceOver.

@@ -41,8 +41,8 @@ The sidebar starts with three rows that stay in sight while the list under them 
 **Bookmarks** and **Practice**. Under them are the **words to work on**, twenty at most, and the **sounds**
 that are habits. Both are of the seven days up to the newest day scored, whatever stretch
 the Summary is on, and each heading says what its numbers are (**Right this week**). Beside
-each word and each sound is how often it came out right in those days, and a small microphone after a word if
-you practised it in them. While recordings wait to be scored, the foot of the sidebar counts
+each word and each sound is how often it came out right in those days, and under the pointer, whether you
+practised the word in them. While recordings wait to be scored, the foot of the sidebar counts
 them (**12 recordings**) beside **Score Now**, which scores them without waiting for
 the night.
 
@@ -51,7 +51,8 @@ was today or yesterday, the week after up to a week away, then the month, then t
 Its **Day** shows one day: the score by the hour, and the words that came out weak on that
 day, each with how often it came out right that day (**0 of 2**). Under the words, whatever the stretch, is where
 you spoke: the apps, each with how long, and under them the ones that had the microphone
-and were not recorded, each with **Record…** and **Never**. The apps go as far back as the
+and were not recorded, each with **Set Up…**, which asks what you use it for: dictation,
+meetings, or never record it. The apps go as far back as the
 recordings are kept: which app you spoke in is not kept longer than they are.
 
 The toolbar has **back and forward** along the pages you visited and **search**: type a
@@ -72,14 +73,14 @@ be done with it, by name: **Record** takes a try of the word, **Mac's Voice** sa
 **Your Voice** plays it as you said it (cut out of your own recording), to hear one against
 the other. **Best Try** is there once you have made one, while it is kept.
 
-A try is rated on the spot: a number out of 100 and one word, clean, close or not yet,
-beside your last try and your best. Under that is the word in its sounds with the ones that
-came out weak marked, and how each of them is made. They need not be the sound your speech
-went wrong in. The figure before the number plays the try back.
+A try is rated on the spot: **Right**, **Almost** or **Not yet**, with
+the sound that was off (**Almost: the th was weak**), and at the line's end a number out of 100, your
+last try and your best. **This Try** plays it back. The sound that was off need not be the one your
+speech went wrong in: then how to make it is under the line.
 
 Then come **The Sound to Work On**, with how it is made and, when that sound is a habit of
-yours, a way to its page; and the **Sentences** you said the word in, the newest first, a
-line said twice in the same words once, each with the app, the day and the time. The
+yours, a way to its page; and the **Sentences** you said the word in, the ones it was weak in first and
+then the newest, a line said twice in the same words once, each with a mark for right or weak, the app, the day and the time. The
 microphone before a sentence takes a try of it, which says whether the word came out right
 in it this time and underlines the other words that came out weak. Of a long stretch only
 the sentence around the word is asked for, fifteen words at the most; the rest stands
@@ -88,8 +89,8 @@ and the speaking figure, which plays it as you said it. The same two symbols sta
 there is something to hear, and while either sounds the button is a stop.
 
 Tries are practice. A word said on purpose is easier than the same word in the middle of a
-conversation, so none counts in your speech: a day you practised on gets a small microphone
-in the chart, and that is all.
+conversation, so none counts in your speech: a day you practised on gets a dot
+in the chart, in the row called **Practiced**, and that is all.
 
 The chart, **Times You Said It**, is last on the page and goes back 30 days. Each time you said
 the word is a block over its day: green where it came out right, and a red outline where
@@ -113,10 +114,14 @@ and scored while you go on: each stretch appears a moment after the pause that e
 the newest first, with the words that came out weak underlined. The line says how far off a word was: solid
 and red, a listener would not have taken it for the word; dotted and orange, the word came
 across, but not as a native speaker says it. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
-speaking figure, which plays it as you said it. The lines are in parts by when you said
-them, each with its own rating. A click on an underlined word opens that word's page, with every time it is
+speaking figure, which plays it as you said it. A click on an underlined word opens that word's page, with every time it is
 still kept, the sound that went wrong and a microphone to try it again; Back, or a click
 on Practice in the sidebar, returns to the page.
+
+Under **Recent** is what you practiced, the newest first, with a row for each reading or talk: the
+reading's name, or the first words of what you said, when it was, how many words came out weak, and its
+rating. A click on a row opens it in place, in the order you said it, and closes it again. The same text
+read again is a new row, so you see whether it went better.
 
 With **Readings** or **Your Text**, a text is set on the page, whole, and stays where it is
 while you read. Press the microphone and read: from that moment a bar in the
@@ -403,8 +408,8 @@ five panes.
   **Install**; while an engine is being updated for a new version of the app, the row
   says what comes and how large it is.
 - **Storage:** under **Recordings**, how long they are kept (a day to a week, or two or
-  three weeks) and **Show in Finder**, which opens their folder; under **History**, **Keep
-  a history of words** with **Clear…**, and **Keep a copy in iCloud Drive**.
+  three weeks) and **Show in Finder**, which opens their folder; under **History**, **Keep a history of words**, **Keep a copy in iCloud Drive**, and **Clear the history**, which
+  asks first.
 
 What a control does beyond its name is said under the pointer, and to VoiceOver.
 
