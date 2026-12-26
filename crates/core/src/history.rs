@@ -42,7 +42,9 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::db::WordRow;
+use crate::db::ClipRating;
 use crate::engine::Speller;
+use crate::scale::Manner;
 use crate::{Db, IoContext, Language, Result, Scoring, Settings, UnixMillis, report};
 
 /// The file a copy of the history is kept in.
@@ -87,16 +89,17 @@ pub struct DayTotal {
     /// those words. Both are 0 for a day none of whose clips an engine rated.
     pub rating_sum: f64,
     pub rated: u32,
-    /// How native the day's speech sounded, in log odds, over the words it was asked of. It
-    /// is gathered to become a part of the rating, and is shown nowhere (PLAN.md).
+    /// How native the day's speech sounded, in log odds, over the words it was asked of: the
+    /// accent, which is a part of the day's score and no number of its own.
     pub native_sum: f64,
     pub native_words: u32,
 }
 
 impl DayTotal {
-    /// The day's rating: every stretch of speech weighed by its words.
+    /// The day's score ([`crate::scale`]): every stretch of speech weighed by its words.
     pub fn score(&self) -> Option<f64> {
-        (self.rated > 0).then(|| self.rating_sum / f64::from(self.rated))
+        let day = ClipRating { rating_sum: self.rating_sum, rated: self.rated, native_sum: self.native_sum, native_words: self.native_words };
+        day.score(self.scoring, None, Manner::Talking)
     }
 }
 
@@ -141,7 +144,7 @@ pub struct DayPoint {
     pub date: String,
     /// Speech: the words that counted and how many were accepted, when the day was scored.
     pub spoken: Option<(u32, u32)>,
-    /// Speech: the day's rating, as the sum of rating times words and those words.
+    /// Speech: the day's score, as score times words and those words, so that days add up.
     pub score_sum: f64,
     pub score_words: u32,
 }
@@ -289,7 +292,7 @@ fn day_points(rows: &[WordDay], totals: &[DayTotal], today: &str) -> Vec<DayPoin
             let said = spoken.get(date.as_str());
             DayPoint {
                 spoken: said.filter(|total| total.words > 0).map(|total| (total.words, total.accepted)),
-                score_sum: said.map_or(0.0, |total| total.rating_sum),
+                score_sum: said.and_then(|total| Some(total.score()? * f64::from(total.rated))).unwrap_or(0.0),
                 score_words: said.map_or(0, |total| total.rated),
                 date,
             }
@@ -451,10 +454,11 @@ pub fn word_days(db: &Db, by: Scoring) -> Result<Vec<WordDay>> {
 
 pub fn day_totals(db: &Db, by: Scoring) -> Result<Vec<DayTotal>> {
     let mut stmt = db.conn().prepare(
-        "SELECT date, words, accepted, rating_sum, rated, native_sum, native_words FROM day_totals
-         WHERE language = ?1 AND engine = ?2 ORDER BY date",
+        "SELECT d.date, d.words, d.accepted, d.rating_sum, d.rated, COALESCE(a.native_sum, 0.0), COALESCE(a.native_words, 0)
+           FROM day_totals d LEFT JOIN day_totals a ON a.date = d.date AND a.language = d.language AND a.engine = ?3
+          WHERE d.language = ?1 AND d.engine = ?2 ORDER BY d.date",
     )?;
-    let rows = stmt.query_map([by.language.id(), by.engine()], |row| {
+    let rows = stmt.query_map([by.language.id(), by.engine(), by.accent_by().engine()], |row| {
         Ok(DayTotal {
             date: row.get(0)?,
             scoring: by,
@@ -646,8 +650,8 @@ pub fn record_rating(db: &Db, date: &str, by: Scoring) -> Result<()> {
     Ok(())
 }
 
-/// An hour of a day's speech: the hour on the clock (0 to 23) and its rating, as the sum
-/// of rating times words and those words.
+/// An hour of a day's speech: the hour on the clock (0 to 23) and its score, as score times
+/// words and those words.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct HourPoint {
     pub hour: u32,
@@ -659,19 +663,29 @@ pub struct HourPoint {
 /// go with the recordings, and only the day's own rating stays.
 pub fn hours(db: &Db, by: Scoring, date: &str) -> Result<Vec<HourPoint>> {
     let mut stmt = db.conn().prepare(&format!(
-        "SELECT c.started_at, r.rating_sum, r.words FROM clip_ratings r JOIN clips c ON c.id = r.clip_id
+        "SELECT c.started_at, r.rating_sum, r.words, COALESCE(a.native_sum, 0.0), MAX(COALESCE(a.native_words, 0), 0)
+           FROM clip_ratings r JOIN clips c ON c.id = r.clip_id
+           LEFT JOIN clip_ratings a ON a.clip_id = r.clip_id AND a.engine = ?4
           WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND r.words > 0 AND {}",
         crate::db::SPEECH
     ))?;
-    let clips = stmt.query_map(params![date, by.language.id(), by.engine()], |row| Ok((row.get::<_, UnixMillis>(0)?, row.get::<_, f64>(1)?, row.get::<_, u32>(2)?)))?;
-    let mut by_hour: BTreeMap<u32, (f64, u32)> = BTreeMap::new();
+    let clips = stmt.query_map(params![date, by.language.id(), by.engine(), by.accent_by().engine()], |row| {
+        let rating = ClipRating { rating_sum: row.get(1)?, rated: row.get(2)?, native_sum: row.get(3)?, native_words: row.get(4)? };
+        Ok((row.get::<_, UnixMillis>(0)?, rating))
+    })?;
+    let mut day = ClipRating::default();
+    let mut by_hour: BTreeMap<u32, ClipRating> = BTreeMap::new();
     for clip in clips {
-        let (started_at, sum, words) = clip?;
-        let hour = by_hour.entry(chrono::Timelike::hour(&crate::paths::local_time(started_at))).or_default();
-        hour.0 += sum;
-        hour.1 += words;
+        let (started_at, rating) = clip?;
+        *by_hour.entry(chrono::Timelike::hour(&crate::paths::local_time(started_at))).or_default() += rating;
+        day += rating;
     }
-    Ok(by_hour.into_iter().map(|(hour, (score_sum, score_words))| HourPoint { hour, score_sum, score_words }).collect())
+    // An hour of a few words has the accent of its day.
+    let score = |rating: &ClipRating| rating.score(by, day.native(), Manner::Talking);
+    Ok(by_hour
+        .iter()
+        .filter_map(|(hour, rating)| Some(HourPoint { hour: *hour, score_sum: score(rating)? * f64::from(rating.rated), score_words: rating.rated }))
+        .collect())
 }
 
 /// Brings the history up to date with what is scored, for each engine in each language.
@@ -1137,7 +1151,7 @@ mod tests {
         let dates: Vec<&str> = standing.days.iter().map(|day| day.date.as_str()).collect();
         assert_eq!(dates, ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"]);
         assert_eq!(standing.days[0].spoken, Some((200, 150)));
-        assert!((standing.days[0].score().unwrap() - 0.82).abs() < 1e-9);
+        assert!((standing.days[0].score().unwrap() - ENGINE.score(0.82, None, Manner::Talking)).abs() < 1e-9);
         assert_eq!((standing.days[1].spoken, standing.days[1].score()), (None, None), "practised, and nothing scored");
         assert_eq!(standing.word("nothing"), None);
         assert!(self::standing(ENGINE, &[], &[], "2026-12-12").days.is_empty());
@@ -1361,13 +1375,16 @@ mod tests {
         record_rating(&db, "2026-12-09", ENGINE).unwrap();
 
         let day = day_totals(&db, ENGINE).unwrap().remove(0);
-        assert!((day.score().unwrap() - 0.725).abs() < 1e-9, "the long evening counts for more");
+        // The long evening counts for more, in the rating as in the accent (log odds
+        // of -1.8, -1.6 and -1.2), and the score is made of both.
+        let whole = ENGINE.score(0.725, Some(-1.45), Manner::Talking);
+        assert!((day.score().unwrap() - whole).abs() < 1e-9);
         let by_hour = hours(&db, ENGINE, "2026-12-09").unwrap();
         let read: Vec<(u32, u32)> = by_hour.iter().map(|hour| (hour.hour, hour.score_words)).collect();
         assert_eq!(read, [(9, 200), (21, 200)], "two clips of one hour are one hour");
-        assert!((by_hour[0].score_sum / 200.0 - 0.85).abs() < 1e-9);
+        assert!((by_hour[0].score_sum / 200.0 - ENGINE.score(0.85, Some(-1.7), Manner::Talking)).abs() < 1e-9);
         let standing = standing(ENGINE, &[], &[day], "2026-12-09");
-        assert!((standing.days[0].score().unwrap() - 0.725).abs() < 1e-9);
+        assert!((standing.days[0].score().unwrap() - whole).abs() < 1e-9);
         assert_eq!(standing.days[0].spoken, None, "a rating alone is no count of words accepted");
 
         // A clip goes with its week. What is left of the day does not become the day.
@@ -1376,7 +1393,7 @@ mod tests {
         record_rating(&db, "2026-12-09", ENGINE).unwrap();
         let day = day_totals(&db, ENGINE).unwrap().remove(0);
         assert_eq!((day.rated, day.native_words), (400, 400));
-        assert!((day.score().unwrap() - 0.725).abs() < 1e-9 && (day.native_sum + 580.0).abs() < 1e-9);
+        assert!((day.score().unwrap() - whole).abs() < 1e-9 && (day.native_sum + 580.0).abs() < 1e-9);
 
         // It is in the copy, and the fuller of two ratings of a day stays.
         let copy = export(&db, 1).unwrap();
@@ -1396,6 +1413,28 @@ mod tests {
         // Clearing the history takes it.
         clear(&mut db, "2026-01-01").unwrap();
         assert!(all_day_totals(&db).is_empty());
+    }
+
+    #[test]
+    fn an_engine_that_hears_no_accent_has_it_from_the_one_that_does() {
+        let mut db = Db::open_in_memory().unwrap();
+        let clip = rated_clip(&mut db, 9, 15, 0.75, 100);
+        let evening = rated_clip(&mut db, 21, 0, 0.75, 4);
+        db.conn().execute("UPDATE clip_ratings SET native_sum = 0, native_words = 0 WHERE clip_id = ?1", [evening]).unwrap();
+        for (clip, words) in [(clip, 100), (evening, 4)] {
+            let second = ClipRating { rating_sum: 0.7 * f64::from(words), rated: words, ..Default::default() };
+            db.save_word_scores(clip, SECOND, &[], second).unwrap();
+        }
+        for by in [ENGINE, SECOND] {
+            record_rating(&db, "2026-12-09", by).unwrap();
+        }
+        let day = |by| day_totals(&db, by).unwrap()[0].score().unwrap();
+        assert!((day(SECOND) - SECOND.score(0.7, Some(-1.5), Manner::Talking)).abs() < 1e-9);
+        assert!((day(ENGINE) - ENGINE.score(0.75, Some(-1.5), Manner::Talking)).abs() < 1e-9);
+        // Four words are too few to tell an accent by: the evening has its day's.
+        let evening = &hours(&db, SECOND, "2026-12-09").unwrap()[1];
+        assert!((evening.score_sum / 4.0 - SECOND.score(0.7, Some(-1.5), Manner::Talking)).abs() < 1e-9);
+        assert_eq!(db.clip_rating(clip, SECOND).unwrap().unwrap().native(), Some(-1.5));
     }
 
     #[test]

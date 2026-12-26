@@ -1499,7 +1499,7 @@ fn page_shown(state: &mut State) -> Shown {
             .last_asked()
             .and_then(|asked| report_model::spot_of(&state.page, asked))
             .zip(state.practice.last().cloned()),
-        best: state.best.as_ref().map(|best| (best.rating, best.made_at)),
+        best: state.best.as_ref().map(|best| (best.score(), best.made_at)),
         scale: report_model::text_scale(state.settings.text_size),
     }
 }
@@ -2177,10 +2177,10 @@ fn spoke(number: u64, event: session::Event) {
             pending: state.text.pending,
         };
         for index in changed.into_iter().filter(|index| *index < state.text.sentences.len()) {
-            let kept = said.as_ref().and_then(|said| report_model::kept_of(&text, index, said, by));
+            let kept = said.as_ref().and_then(|said| report_model::kept_of(&text, index, said));
             page::restyle(index, &report_model::read_state(&text, index, kept));
         }
-        let rated = said.as_ref().map(|said| report_model::rated_now(said, by));
+        let rated = said.as_ref().map(report_model::rated_now);
         page::set_place(&report_model::reading_place(Some(state.text.at), state.text.sentences.len(), state.text.cut), rated.flatten().as_ref());
         None
     })

@@ -172,9 +172,8 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
 
 - **A language has a scale of its own.** The middle rating of a native voice was 0.92 in
   English and 0.84 to 0.88 in Spanish, French, German, Italian, Portuguese and Russian; the
-  lowest tenth began at 0.88 in English and at 0.78 to 0.82 in the others. What a fluent
-  voice gets and from where a try is clean are set for each language
-  (`Scoring::fluent_rating`, `Scoring::clean_rating`).
+  lowest tenth began at 0.88 in English and at 0.78 to 0.82 in the others. What a
+  native gets is set for each language (`Scoring::native_level`).
 - **A word judged in the wrong language is judged wrong.** The German voice's "sprechen"
   was 91 as German and 75 as English, with three English sounds named to work on.
 - **The voice matters for a single word.** The compact Spanish, Italian and Portuguese
@@ -226,9 +225,10 @@ use, in this order:
 2. **Score the same recordings with both:** `scripts/engine-compare.py OLD NEW` (the Mac's
    voices, made-up words; a few minutes). It prints what a fluent voice's single words
    rate in each language, where their lowest tenth begins, the right words called weak,
-   and what each version wrote outside its models folder. `Scoring::fluent_rating` and
-   `clean_rating` are set from the first two, and their comments say the version and the
-   day they were measured.
+   and what each version wrote outside its models folder. Then `scripts/fit-scale.py FOLDER --write`, which scores the reference speakers with each engine as
+   the app would (natives and learners in meetings, 2.3 GB to download once): `make check`
+   says whether they are where they were on the app's scale, and `Scoring::native_level` is
+   set so that they are. For the other languages it is set from what the first script prints.
 3. **Score real speech with both,** in a copy of a data folder with its history copy turned
    off: its numbers, never its words, say what a person will see change (the share of
    words called weak, the ratings, how often a consonant is found said as its twin).

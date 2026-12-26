@@ -4,6 +4,11 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+- **100 is a native speaker now, and an accent counts.** The score was the engine's own, on which a native who
+  talks gets 82 and nobody gets 100, and which forgave an accent that can be followed. It is the app's own
+  now: 100 is a typical native speaker doing the same, talking or reading, and an accent takes up to fifteen points.
+  Green begins at 95 and orange at 78. Your days so far are scored by it too; the ones whose recordings had
+  gone have the accent you usually have. The line at the top of the charts is **Native**.
 - **Settings no longer ask which engine scores you.** Pronunciada does. OpenPronounce does not hear an accent, cannot
   score a text while you read it and knows English only, and which engine scores was a question nobody could
   answer. It is still there for who wants it, by a command (`school-of-voice engines use openpronounce`), and then Settings have the choice as before.

@@ -68,8 +68,8 @@ Notes for anyone changing this code, people and coding agents alike.
   and lays it out, and decides nothing.
 - **The scale is the app's, and engines are fitted to it.** What a person sees (what 100
   is, the colours, what ten points are worth) is settled by the app and does not change with
-  an engine, its version or the language. An engine's own number is turned into the app's in
-  one place in the core (`Scoring`), by a fitting measured on the same recorded speakers for
+  an engine, its version or the language. An engine's own number is kept as it is and turned
+  into the app's in one place in the core (`crates/core/src/scale.rs`), by a fitting measured on the same recorded speakers for
   every engine, natives and learners, and never where it is shown. A new engine, or a new
   version of one, is measured on them before it is pinned: a person's score may move by a
   point or two and not from the seventies to the eighties. An engine that lacks something

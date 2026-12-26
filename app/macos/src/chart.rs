@@ -25,7 +25,7 @@ use objc2_app_kit::{
 use objc2_foundation::{
     MainThreadMarker, NSAttributedString, NSDictionary, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
-use sov_core::Scoring;
+use sov_core::scale;
 
 /// The chart's height in points, and that of a chart set large.
 pub const HEIGHT: f64 = 110.0;
@@ -66,11 +66,10 @@ pub struct Times {
 /// nothing to show.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Bars {
-    /// Ratings `by` an engine in a language, from `low` to `high`, each in the colour it has
-    /// wherever it is shown ([`Scoring::grade`]). The slots
-    /// in `thin`, with the words behind each, have too few to be rated by: they have no bar,
+    /// Scores, from `low` to `high`, each in the colour it has wherever it is shown
+    /// ([`scale::grade`]). The slots in `thin`, with the words behind each, have too few to be rated by: they have no bar,
     /// and say how many words there were where one would stand.
-    Ratings { values: Vec<Option<f64>>, thin: Vec<(usize, u32)>, low: f64, high: f64, by: Scoring },
+    Ratings { values: Vec<Option<f64>>, thin: Vec<(usize, u32)>, low: f64, high: f64 },
     /// The times a word was said, a block for each: the ones that came out right full and
     /// the others hollow over them. A share of one time is all or nothing, and
     /// drawn as a share a day it came out wrong is a day with no bar.
@@ -612,7 +611,7 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
     };
     let rounded = |rect: NSRect| cornered(rect, 0.0);
     match &chart.bars {
-        Bars::Ratings { values, thin, by, .. } => {
+        Bars::Ratings { values, thin, .. } => {
             for (slot, ((middle, top), value)) in plot.points.iter().zip(values).enumerate() {
                 let (Some(top), Some(value)) = (*top, *value) else { continue };
                 if thin.iter().any(|(at, _)| *at == slot) {
@@ -623,7 +622,7 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
                     }
                     continue;
                 }
-                graded(by.grade(value)).set();
+                graded(scale::grade(value)).set();
                 // A day with something in it always shows, however low it is.
                 rounded(bar_at(*middle, top.min(foot - 2.0), foot)).fill();
             }
@@ -704,7 +703,7 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
     // And the value of each of few bars in its top, where it is the bar's own whatever stands
     // over it: the line of the level is there, and a number on that line cuts it. A bar too
     // short or too thin to hold its number has it over it.
-    if let (true, Bars::Ratings { values, thin, by, .. }) = (chart.writes(), &chart.bars) {
+    if let (true, Bars::Ratings { values, thin, .. }) = (chart.writes(), &chart.bars) {
         for (slot, ((middle, top), value)) in plot.points.iter().zip(values).enumerate() {
             let (Some(top), Some(value)) = (*top, *value) else { continue };
             if let Some((_, words)) = thin.iter().find(|(at, _)| *at == slot) {
@@ -718,7 +717,7 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
                 continue;
             }
             let top = top.min(foot - 2.0);
-            let bar = graded(by.grade(value));
+            let bar = graded(scale::grade(value));
             let set = |ink: &NSColor| label(&written(value), (TEXT + 1.0) * scale, ink);
             let within = set(&ink_on(&bar));
             let size = within.size();
@@ -737,7 +736,7 @@ mod tests {
     use super::*;
 
     fn ratings(values: Vec<Option<f64>>) -> Chart {
-        Chart { bars: Bars::Ratings { values, thin: Vec::new(), low: 0.6, high: 1.0, by: Scoring::default() }, level: Some((0.85, "Fluent")), ..Chart::default() }
+        Chart { bars: Bars::Ratings { values, thin: Vec::new(), low: 0.6, high: 1.0 }, level: Some((0.85, "Native")), ..Chart::default() }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 one is pinned (docs/DEVELOPMENT.md, "Updating an engine").
 
 What a number means is measured for a version of an engine: what a fluent voice gets, from
-where a practice try is clean (`Scoring::fluent_rating`, `Scoring::clean_rating`), and how
+where a practice try is clean (`Scoring::native_level` for what is said aloud, `scale::GOOD`), and how
 many right words come out weak. This says how those move between two versions, on single
 words in each language the app offers, on English sentences, and on words said wrong on
 purpose. The recordings are made here by the Mac's voices, of made-up words and sentences:

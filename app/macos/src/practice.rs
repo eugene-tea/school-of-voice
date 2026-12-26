@@ -19,6 +19,7 @@ use sov_core::engine::{Aim, Launch, Scored, Scorer, ScorerKind, Sidecar, Weaknes
 use sov_core::paths::local_date;
 use sov_core::nightly::word_key;
 use sov_core::report::ACCEPT;
+use sov_core::scale::{self, Manner};
 use sov_core::{DataPaths, Db, Language, Scoring, engine, now_ms};
 use sov_platform::AudioCapture;
 use sov_platform::cpal_capture::CpalCapture;
@@ -114,10 +115,10 @@ pub type SharedEngine = Arc<Mutex<Option<Sidecar>>>;
 /// An engine gives two kinds of number. Its probabilities are verdicts: would a listener
 /// take this word, this sound? They sit near 1 for anything a listener would take, an
 /// accent included, so they say "not yet" and little else. Its rating is the grade: how
-/// accurately the recording was said, on the scale of the people the engine learned from,
-/// where a fluent voice gets about [`Scoring::fluent_rating`] and never 1. The rating is
-/// the number shown, and a try is clean from [`Scoring::clean_rating`] up with every
-/// sound in place.
+/// accurately the recording was said, on the scale of the people the engine learned from.
+/// The app's score is made of it ([`sov_core::scale`]) and is the number shown, and a try is
+/// clean from where a score is good ([`scale::GOOD`]) with every sound in place. A word by
+/// itself is too short to tell an accent by, so none is in the score of a try.
 ///
 /// Measured on 2026-12-09 with a voice of the Mac saying 17 words right and 18 near misses
 /// of them ("sink" for "think", "directly" for "directory"): the first engine called 15 of
@@ -125,7 +126,7 @@ pub type SharedEngine = Arc<Mutex<Option<Sidecar>>>;
 /// for once more that often.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grade {
-    /// The engine's clean rating or better, and no sound under the bar.
+    /// A good score, and no sound under the bar.
     Clean,
     /// A listener would take it, and would hear that something is off.
     Close,
@@ -320,6 +321,9 @@ pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &
     };
     let doubt = doubt_of(&scored);
     let (previous, best_before) = if note { remember(word, score, &pcm, by, paths) } else { (None, None) };
+    // What is kept is what the engine said; what is shown is the app's score of it.
+    let shown = |rating: f64| by.scoring().score(rating, None, Manner::Aloud);
+    let (score, previous, best_before) = (shown(score), previous.map(shown), best_before.map(shown));
     Outcome::Scored(Attempt { scorer: by.scorer, language: by.language, score, grade, doubt, sounds, previous, best_before, pcm })
 }
 
@@ -427,7 +431,7 @@ fn work_folder(process: u32, nth: u64) -> String {
     format!("practice-{process}-{nth}")
 }
 
-/// The rating, the grade and the sounds of a try. `None`: the engine did not find the word
+/// The engine's rating, the grade and the sounds of a try. `None`: the engine did not find the word
 /// in the recording.
 pub fn grade(scored: &Scored, by: Scoring) -> Option<(f64, Grade, Vec<TriedSound>)> {
     if scored.words.iter().any(|word| word.omitted) {
@@ -449,7 +453,7 @@ pub fn grade(scored: &Scored, by: Scoring) -> Option<(f64, Grade, Vec<TriedSound
     let in_place = !sounds.iter().any(|sound| sound.weak);
     let grade = match score {
         _ if accepted < ACCEPT => Grade::NotYet,
-        score if score >= by.clean_rating() && in_place => Grade::Clean,
+        score if by.score(score, None, Manner::Aloud) >= scale::GOOD && in_place => Grade::Clean,
         _ => Grade::Close,
     };
     // A try that is not clean always says where to look: with no sound under the bar, at

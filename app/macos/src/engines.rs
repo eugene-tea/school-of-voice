@@ -315,7 +315,10 @@ pub fn session(settings: &Settings) -> crate::session::Engines {
 /// The clips the next run has work to do on, with `settings.scorer` as the engine.
 pub fn waiting(db: &Db, settings: &Settings) -> i64 {
     let count = |status: &str| db.count_clips_with_status(status).unwrap_or(0);
-    count("captured") + count("failed") + db.count_clips_to_score(settings.scoring()).unwrap_or(0)
+    // Where the engine chosen hears no accent, the clips wait for the one that does as well.
+    let by = settings.scoring();
+    let to_score = |by| db.count_clips_to_score(by).unwrap_or(0);
+    count("captured") + count("failed") + to_score(by).max(to_score(by.accent_by()))
 }
 
 /// Whether every clip that waits was made on `date`, the local day.
@@ -371,7 +374,15 @@ pub fn run_nightly(
     let summary = if waiting(&db, &settings) == 0 {
         Summary::default()
     } else {
-        score_waiting(&mut db, &paths, &settings, &engines, &launch, stop, progress)?
+        let summary = score_waiting(&mut db, &paths, &settings, &engines, &launch, stop, progress)?;
+        // The accent is a part of every score. An engine that hears none has it listened
+        // for by the first one, which is there whichever is chosen.
+        let accent = settings.scoring().accent_by();
+        if accent.scorer != settings.scorer && !stop() && db.count_clips_to_score(accent).map_err(text)? > 0 {
+            let settings = Settings { scorer: accent.scorer, ..settings.clone() };
+            score_waiting(&mut db, &paths, &settings, &engines, &launch, stop, progress)?;
+        }
+        summary
     };
     // The night's numbers are kept by now. Words without their sounds are listed all the
     // same, and are looked up again after the next run.

@@ -16,9 +16,10 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::audio::{opus_ogg, samples_to_ms};
-use crate::db::WordRow;
+use crate::db::{ClipRating, WordRow};
 use crate::engine::Weakness;
 use crate::nightly::word_key;
+use crate::scale::Manner;
 use crate::{Clip, DataPaths, Db, IoContext, Language, NewClip, Result, Scoring, Settings, UnixMillis, report};
 
 /// The app a session's clips are of: this one, by its bundle ID.
@@ -88,7 +89,7 @@ pub fn keep_read(db: &mut Db, paths: &DataPaths, by: Scoring, read: &crate::read
     let transcript =
         crate::db::StoredTranscript { clip_id: clip, language: by.language, text: read.text.clone(), segments, confidence: 1.0, model: READ.into() };
     db.save_transcript(&transcript, now)?;
-    let mut rating = crate::db::ClipRating::default();
+    let mut rating = ClipRating::default();
     rating.add(&read.scored, words.len() as u32);
     db.save_word_scores(clip, by, &words, rating)?;
     Ok(clip)
@@ -111,9 +112,9 @@ pub struct Line {
     /// The words of it that came out weak, held to more than speech is
     /// ([`report::practised`]).
     pub weak: Vec<WeakWord>,
-    /// The engine's rating of the clip it is, 0 to 1. None where the engine rated none of it.
+    /// The score of the clip it is ([`crate::scale`]). None where the engine rated none of it.
     pub rating: Option<f64>,
-    /// The words that rating is of: what it weighs in the rating of several lines.
+    /// The words that score is of: what it weighs in the score of several lines.
     pub rated: u32,
 }
 
@@ -165,7 +166,7 @@ pub fn sittings(lines: &[Line], language: Language) -> Vec<Sitting<'_>> {
     sittings
 }
 
-/// The engine's rating of several lines together, 0 to 1. None where none is rated.
+/// The score of several lines together, 0 to 1. None where none is rated.
 pub fn rating_of(lines: &[Line]) -> Option<f64> {
     let (sum, words) = lines.iter().filter_map(|line| Some((line.rating?, line.rated))).fold((0.0, 0), |(sum, words), (rating, rated)| (sum + rating * f64::from(rated), words + rated));
     (words > 0).then(|| sum / f64::from(words))
@@ -197,7 +198,7 @@ pub struct Said {
 /// How what was said from a moment on came out.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 pub struct Tally {
-    /// The engine's ratings of its clips, as their sum over `rated` words.
+    /// The scores of its clips, as their sum over `rated` words.
     pub rating_sum: f64,
     pub rated: u32,
     /// The words that count as evidence, and how many of them came out weak
@@ -220,7 +221,7 @@ pub struct Minute {
 }
 
 impl Minute {
-    /// The engine's rating of the minute, 0 to 1.
+    /// The score of the minute, 0 to 1.
     pub fn rating(&self) -> Option<f64> {
         (self.rated > 0).then(|| self.rating_sum / f64::from(self.rated))
     }
@@ -229,7 +230,7 @@ impl Minute {
 const MINUTE_MS: i64 = 60_000;
 
 impl Tally {
-    /// The engine's rating of it, 0 to 1. `None`: nothing of it is rated.
+    /// The score of it, 0 to 1. `None`: nothing of it is rated.
     pub fn rating(&self) -> Option<f64> {
         (self.rated > 0).then(|| self.rating_sum / f64::from(self.rated))
     }
@@ -257,7 +258,13 @@ impl Since {
 /// against another, and a week's practice in one number would say nothing of either.
 pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<Said> {
     let mut said = Said::default();
-    for clip in db.clips_of_app_since(APP, 0)? {
+    let clips = db.clips_of_app_since(APP, 0)?;
+    // A sentence of a few words has the accent of the others.
+    let mut all = ClipRating::default();
+    for clip in clips.iter().filter(|clip| clip.language == Some(by.language)) {
+        all += db.clip_rating(clip.id, by)?.unwrap_or_default();
+    }
+    for clip in clips {
         let of_day = clip.started_at >= since.day;
         let of_session = clip.started_at >= since.session;
         if clip.status == "dropped" {
@@ -270,7 +277,8 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
         }
         let Some(transcript) = db.transcript(clip.id)? else { continue };
         let rows = db.scored_words_in(by, clip.id)?;
-        let rating = db.clip_rating(clip.id, by)?.filter(|(_, words)| *words > 0);
+        let manner = if transcript.model == READ { Manner::Aloud } else { Manner::Talking };
+        let rating = db.clip_rating(clip.id, by)?.and_then(|rating| Some((rating.score(by, all.native(), manner)? * f64::from(rating.rated), rating.rated)));
         if let Some((sum, words)) = rating.filter(|_| of_day) {
             match said.minutes.last_mut() {
                 Some(minute) if clip.started_at < minute.at + MINUTE_MS => {
@@ -447,7 +455,7 @@ mod tests {
         let text = sentences.join(" ");
         home.db.save_transcript(&StoredTranscript { clip_id: id, language, text, segments, confidence: 0.9, model: "small".into() }, at).unwrap();
         let by = Scoring::new(language, ScorerKind::Pronunciada);
-        home.db.save_word_scores(id, by, &words, crate::db::ClipRating { rating_sum: 0.8 * words.len() as f64, rated: words.len() as u32, ..Default::default() }).unwrap();
+        home.db.save_word_scores(id, by, &words, ClipRating { rating_sum: 0.8 * words.len() as f64, rated: words.len() as u32, ..Default::default() }).unwrap();
         id
     }
 
@@ -530,8 +538,10 @@ mod tests {
         let line = &back.lines[0];
         assert_eq!((line.text.as_str(), line.start_ms, line.end_ms), ("I think the weather is fine.", 0, 2_800));
         assert_eq!(line.weak, [WeakWord { at: 12, long: 7, word: "weather".into(), how: Weakness::Word }]);
-        assert!((back.session.rating().unwrap() - 0.82).abs() < 1e-9);
-        assert!((line.rating.unwrap() - 0.82).abs() < 1e-9, "the sentence's own rating, to set beside it");
+        // Read from the page, so held to what a native gets who reads.
+        let score = by.score(0.82, None, Manner::Aloud);
+        assert!((back.session.rating().unwrap() - score).abs() < 1e-9);
+        assert!((line.rating.unwrap() - score).abs() < 1e-9, "the sentence's own score, to set beside it");
         assert_eq!((back.session.words, back.session.weak), (6, 1), "in practice every word counts, those of grammar too");
         // And it goes with the retention as any clip does: the rows are the clip's.
         assert_eq!(home.db.scored_words_in(by, id).unwrap().len(), 6);
@@ -565,13 +575,14 @@ mod tests {
         assert_eq!(line.weak.iter().map(|weak| weak.word.as_str()).collect::<Vec<_>>(), ["think", "weather"]);
         // The numbers are of what was said from the moment asked for, and not of the log.
         let session = said.session;
-        assert!((session.rating().unwrap() - 0.8).abs() < 1e-9);
+        let score = FIRST.score(0.8, None, Manner::Talking);
+        assert!((session.rating().unwrap() - score).abs() < 1e-9);
         assert_eq!((session.rated, session.weak, session.unclear), (12, 2, 1));
         assert_eq!(session.words, 12, "in practice every word counts, those of grammar too");
         assert_eq!(said.day, session, "a session that is all there is of its day");
-        assert_eq!(said.minutes, [Minute { at: NOON, rating_sum: 0.8 * 12.0, rated: 12 }]);
+        assert_eq!(said.minutes, [Minute { at: NOON, rating_sum: session.rating_sum, rated: 12 }]);
         // A line has its own rating, counted into those numbers or not.
-        assert!((line.rating.unwrap() - 0.8).abs() < 1e-9);
+        assert!((line.rating.unwrap() - score).abs() < 1e-9);
         assert!(said.lines[0].rating.is_some());
     }
 
@@ -590,7 +601,7 @@ mod tests {
         let said = said(&home.db, FIRST, Since::one(NOON), &Settings::default()).unwrap();
         let minutes: Vec<(UnixMillis, u32)> = said.minutes.iter().map(|minute| (minute.at, minute.rated)).collect();
         assert_eq!(minutes, [(NOON, 3), (NOON + 61_000, 3), (NOON + 30 * MINUTE_MS, 1)]);
-        assert!(said.minutes.iter().all(|minute| (minute.rating().unwrap() - 0.8).abs() < 1e-9));
+        assert!(said.minutes.iter().all(|minute| (minute.rating().unwrap() - FIRST.score(0.8, None, Manner::Talking)).abs() < 1e-9));
         assert_eq!(said.minutes.iter().map(|minute| minute.rated).sum::<u32>(), said.day.rated);
         assert_eq!(said.lines.len(), 5, "the log is of everything kept");
         // The day's last session has numbers of its own, and the day keeps all of it.

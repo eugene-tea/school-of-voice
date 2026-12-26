@@ -5,6 +5,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
+use crate::scale::Manner;
 use crate::settings::Settings;
 use crate::{Language, Result, Scoring, UnixMillis};
 
@@ -22,6 +23,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_10.sql"),
     include_str!("schema_11.sql"),
     include_str!("schema_12.sql"),
+    include_str!("schema_13.sql"),
 ];
 
 /// What an engine made of a clip as a whole. Sums over its words, so that the stretches of a
@@ -44,12 +46,32 @@ impl ClipRating {
             self.rating_sum += rating * f64::from(words);
             self.rated += words;
         }
-        if let Some(native) = said(scored.nativeness) {
+        if let Some(native) = said(scored.nativeness).filter(|_| words >= crate::scale::ACCENT_WORDS) {
             // A certainty has no odds, and one stretch is not to outweigh a day.
             let native = native.clamp(0.001, 0.999);
             self.native_sum += (native / (1.0 - native)).ln() * f64::from(words);
             self.native_words += words;
         }
+    }
+
+    /// How native it sounded, in log odds, where there was enough said to tell.
+    pub fn native(&self) -> Option<f64> {
+        (self.native_words >= crate::scale::ACCENT_WORDS).then(|| self.native_sum / f64::from(self.native_words))
+    }
+
+    /// The app's score of it ([`crate::scale`]). `usual`: how native its speaker sounds
+    /// otherwise, for something too short to tell. `None`: no engine rated it.
+    pub fn score(&self, by: Scoring, usual: Option<f64>, manner: Manner) -> Option<f64> {
+        (self.rated > 0).then(|| by.score(self.rating_sum / f64::from(self.rated), self.native().or(usual), manner))
+    }
+}
+
+impl std::ops::AddAssign for ClipRating {
+    fn add_assign(&mut self, other: Self) {
+        self.rating_sum += other.rating_sum;
+        self.rated += other.rated;
+        self.native_sum += other.native_sum;
+        self.native_words += other.native_words;
     }
 }
 
@@ -527,13 +549,18 @@ impl Db {
         self.word_rows("w.engine = ?1 AND c.language = ?2 AND c.id = ?3", params![by.engine(), by.language.id(), clip_id])
     }
 
-    /// An engine's rating of a clip, as the sum over its words and those words.
-    pub fn clip_rating(&self, clip_id: i64, by: Scoring) -> Result<Option<(f64, u32)>> {
+    /// What an engine made of a clip as a whole, with the accent as it is heard for that
+    /// engine ([`Scoring::accent_by`]).
+    pub fn clip_rating(&self, clip_id: i64, by: Scoring) -> Result<Option<ClipRating>> {
         Ok(self
             .conn
-            .query_row("SELECT rating_sum, words FROM clip_ratings WHERE clip_id = ?1 AND engine = ?2", params![clip_id, by.engine()], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
+            .query_row(
+                "SELECT r.rating_sum, r.words, COALESCE(a.native_sum, 0.0), MAX(COALESCE(a.native_words, 0), 0)
+                   FROM clip_ratings r LEFT JOIN clip_ratings a ON a.clip_id = r.clip_id AND a.engine = ?3
+                  WHERE r.clip_id = ?1 AND r.engine = ?2",
+                params![clip_id, by.engine(), by.accent_by().engine()],
+                |row| Ok(ClipRating { rating_sum: row.get(0)?, rated: row.get(1)?, native_sum: row.get(2)?, native_words: row.get(3)? }),
+            )
             .optional()?)
     }
 
@@ -871,7 +898,7 @@ mod tests {
         let waits = |by| db.clips_to_score(by).unwrap().iter().map(|clip| clip.id).collect::<Vec<_>>();
         assert_eq!((waits(FIRST), waits(SECOND)), (vec![1], vec![2]), "the second engine has no such number to be asked for");
         // Until then it is what it was: the hours of its day are there to be seen.
-        assert_eq!(db.clip_rating(1, FIRST).unwrap(), Some((0.8, 1)));
+        assert_eq!(db.clip_rating(1, FIRST).unwrap().map(|rating| (rating.rating_sum, rating.rated)), Some((0.8, 1)));
         assert_eq!(crate::history::hours(&db, FIRST, "2026-12-19").unwrap().iter().map(|hour| hour.score_words).sum::<u32>(), 2);
         crate::history::record_rating(&db, "2026-12-19", FIRST).unwrap();
         let day = &crate::history::day_totals(&db, FIRST).unwrap()[0];
@@ -881,6 +908,46 @@ mod tests {
         let mut db = db;
         db.save_word_scores(1, FIRST, &[word(0, "think", 0.8)], asked).unwrap();
         assert!(db.clips_to_score(FIRST).unwrap().is_empty(), "asked once, whatever came of it");
+    }
+
+    #[test]
+    fn an_accent_is_told_from_six_words_and_not_from_fewer() {
+        let scored = |rating, nativeness| crate::engine::Scored { engine: "test".into(), rating, nativeness, words: vec![], warnings: vec![], audio: None };
+        let mut clip = ClipRating::default();
+        clip.add(&scored(Some(0.9), Some(0.99)), 5);
+        assert_eq!((clip.rated, clip.native()), (5, None));
+        clip.add(&scored(Some(0.7), Some(0.2)), 15);
+        assert_eq!((clip.rated, clip.native_words), (20, 15));
+        assert!((clip.rating_sum - 15.0).abs() < 1e-9 && (clip.native().unwrap() - 0.25f64.ln()).abs() < 1e-9);
+        clip.add(&scored(None, None), 10);
+        assert_eq!((clip.rated, clip.native_words), (20, 15), "what the engine did not say is not counted");
+        assert_eq!(ClipRating::default().score(FIRST, Some(-1.0), Manner::Talking), None);
+    }
+
+    #[test]
+    fn the_days_from_before_an_accent_was_listened_for_get_the_usual_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("coach.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            for step in &MIGRATIONS[..12] {
+                conn.execute_batch(step).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 12).unwrap();
+            conn.execute_batch(
+                "INSERT INTO day_totals (date, language, engine, words, accepted, rating_sum, rated, native_sum, native_words) VALUES
+                     ('2026-12-07', 'en', 'pronunciada', 40, 30, 70, 100, 0, 0),
+                     ('2026-12-08', 'en', 'openpronounce', 40, 30, 70, 100, 0, 0),
+                     ('2026-12-08', 'de', 'pronunciada', 40, 30, 70, 100, 0, 0),
+                     ('2026-12-20', 'en', 'pronunciada', 40, 30, 75, 100, -100, 100),
+                     ('2026-12-21', 'en', 'pronunciada', 40, 30, 225, 300, -600, 300);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let native = |by| crate::history::day_totals(&db, by).unwrap().iter().map(|day| (day.native_words > 0).then(|| day.native_sum / f64::from(day.native_words))).collect::<Vec<_>>();
+        assert_eq!(native(FIRST), [Some(-1.75), Some(-1.0), Some(-2.0)], "the usual one, weighed by the words, and the others as they were");
+        assert_eq!(native(GERMAN), [None], "nothing is known of another language");
     }
 
     #[test]

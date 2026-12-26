@@ -279,9 +279,7 @@ and `tries.rs` take: nothing reads or writes a score without saying whose it is.
   of the history has a part for each language.
 - **What depends on the language** is asked of `Language` or of `Scoring`, never written
   for English where it is used: the small words of grammar that are no evidence
-  (`Language::is_content`), the variety a model voice speaks (`Language::locale`), what a
-  fluent voice is rated and from where a try is clean (`Scoring::fluent_rating`,
-  `Scoring::clean_rating`, measured for each language), which engines score it
+  (`Language::is_content`), the variety a model voice speaks (`Language::locale`), what an engine rates a native speaker of it (`Scoring::native_level`, in `scale.rs`), which engines score it
   (`ScorerKind::scores`). The plain names of sounds (`sounds.rs`) are English's; a sound of
   another language is shown by its symbol until that language has a list.
 
@@ -378,16 +376,21 @@ sound recogniser and the models that score what it heard.
 Both answer in one shape (`Scored`):
 
 - **A rating** of the whole recording, 0 to 1: how accurately it was said, on the scale of
-  the people whose ratings the engine learned from. A fluent voice gets about 0.9 from the
-  first engine and 0.8 from the second (`ScorerKind::fluent_rating`), never 1.
+  the people whose ratings the engine learned from. A native who reads gets about 0.9 from the
+  first engine and 0.8 from the second, and one who talks 0.82 and 0.72: it is kept as it is, and
+  what a person sees is made of it (below, "The scale").
 - **A verdict** on each word and each sound: the probability that a listener (the first
   engine) or a rater (the second) would accept it. It is near 1 for anything that can be
   followed, an accent included.
 - From the first engine, for each consonant, the probability that it **came out as itself**
   and not as its nearest twin. From the second, the sound it **heard in place** of one.
 
-Each engine's scores are kept under its name, and the nightly run scores for the engine
-chosen every clip of the language practised that has a transcript and no scores of that
+- From the first engine, **how native** the recording sounds, a probability. The second has
+  no such answer, and rates natives and learners who talk alike (0.59, where chance is 0.5). An accent is a part of the
+  score whichever engine is chosen, so with the second chosen the first listens for it as
+  well (`Scoring::accent_by`, `ScorerKind::hears_accent`): the run scores the clips by both.
+
+Each engine's scores are kept under its name, and the nightly run scores for the engine chosen every clip of the language practised that has a transcript and no scores of that
 engine: the ones just transcribed, and after a change the ones only the other engine has
 scored. Transcripts are
 made once and serve both. A clip one engine scored and the other will not judge stays as it
@@ -550,10 +553,31 @@ are, once, the clips the first engine rated before it was asked how native they 
 
 Beside the rating, and in the same way, is kept how native the speech sounded (`native_sum`,
 `native_words`): the first engine's probability that a native speaker said a stretch, in log
-odds, since the probability is pressed flat near 0 and 1. It is shown nowhere. It is to
-become a part of the rating, which is one number and stays one, and how it is to be mixed in
-can only be told from a person's days (PLAN.md, "The accent in the rating"); kept from now
-on, it lets the days before be rated by the new rule as well.
+odds, since the probability is pressed flat near 0 and 1. It is a part of the score and no
+number of its own on any page.
+
+**The scale (`scale.rs`)** turns what an engine said into the app's score, in one place and
+where it is read. The database keeps the engine's own numbers, so that a new fitting rates the days
+that are kept as well. `Scoring::score` takes the engine's rating, takes up to 15 points off it as the
+log odds of nativeness fall from 1 to -3, and divides by what the engine rates a typical
+native speaker (`native_level`), who so is at 100. There are two such levels for each engine and
+language, for talking and for words that were given (`Manner`), since natives are rated higher
+reading as well. An accent is heard over six words and more; less has the accent of the day or the
+session it is in, and a single word none. `scale::grade` gives a score its colour: good from
+95, poor under 78, by any engine and in any language.
+
+The levels in English are measured on the same people for every engine: natives of North
+America and people with another first language in the meetings of the AMI corpus, by the app's own
+path (`scripts/fit-scale.py`). What each engine makes of them is in `scoring/reference.json`,
+ratings without names or words, and a test holds the natives at 100 and the learners where they are by
+both. With an engine's next version the script is run, and it is the level that is mended when
+the test fails. The accent's share was chosen on 2026-12-26: natives who talk lose one
+point by it, the learners eight, and it is the speaker that is heard and not the recording
+(a microphone, the app's compression, noise and an echo move it by a twentieth of that range). It hears more
+of it in Americans' English than in Britons', who are at 95 in the middle.
+
+Days from before an accent was listened for have no recordings to ask. They got once, when the
+scale came (schema 13), what the days since have in the middle.
 
 `trend.rs` lays the days out as a UI shows them: a day by its hours, a week or a month by
 its days, a year by its months, each with the rating of the whole stretch, and whether
@@ -563,10 +587,9 @@ it ends with and is not cut by the calendar (`trend::period`): seven days, a mon
 day after the same day a month before, twelve whole months. Cut by the calendar, each
 would begin again with a single day in it, and its words would be held against a whole
 stretch before. A month up to a month's last day is the calendar's month, which is what a
-bar of a year opens. `Scoring::grade` says where a rating stands between poor and good, which a UI turns into a colour: good from
-where a practice try is clean, poor from fifteen points under that. It is one rule for a day, a bar, a
-sentence and a try, and of the rating as it is written, so that the same number never has two
-colours. That practice is held to more is said by the lines under its words. A later stretch to go to is one with a rating: what comes
+bar of a year opens. `scale::grade` says where a score stands between poor and good, which a UI turns into a colour.
+It is one rule for a day, a bar, a sentence and a try, and of the score as it is written, so that the same
+number never has two colours. That practice is held to more is said by the lines under its words. A later stretch to go to is one with a rating: what comes
 after the newest one is empty until it is scored.
 
 The nightly run writes a day's speech when it saves the day (`report::save_day`); doing a
@@ -841,7 +864,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   how far off it was (`engine::Weakness`), by its shape and its colour (`parts::underline`):
   solid and red where the engine does not accept the word at its default, dotted and orange
   where it does and a sound of it came out as another. The rating is the engine's one
-  for both, which no strictness moves, in the colour a rating has everywhere (`Scoring::grade`). The lines are a
+  for both, which no strictness moves, in the colour a score has everywhere (`scale::grade`). The lines are a
   log of everything said into the page that is still kept, a row for each sitting, ten listed at a time, which opens in place on its lines in the order said
   (`session::sittings`: a new one begins after ten minutes, with another text, and with the same text begun again). A sitting goes by
   its reading's name where its lines are of one of the app's, which a sentence that was read is known by, being kept in the
@@ -877,15 +900,13 @@ the one to work on marked, how that sound is made, and the sentences it was said
   speech. With a history kept, the day becomes one the word was practised on
   (`history::note_practice`), which is the dot under it; no rating is kept of it, since
   the engine's rating is of the line, and nothing of the line is written anywhere.
-- **A try shows the engine's rating, and has three grades.** The night asks whether a
+- **A try shows the app's score of it, and has three grades.** The night asks whether a
   listener would take a word at all (a verdict of 0.5), which keeps the morning's list
   short; a verdict is near 1 for any word that passes, so it is no number to practise
-  against. A try is *not yet* when the engine would not accept the word, *clean* when its
-  rating reaches the engine's bar (0.85 and 0.7, where the lowest tenth of a fluent voice's
-  words began) with every sound accepted and every consonant come out as itself, and
+  against. A try is *not yet* when the engine would not accept the word, *clean* when its score is good (95, near where the lowest tenth of a fluent
+  voice's words began) with every sound accepted and every consonant come out as itself, and
   *close* otherwise; a person reads Not yet, Right and Almost, with a cross, a tick and a half-filled circle. A try that is not clean names the sounds the engine would not accept,
-  with what the second engine heard in their place, or the lowest sound when it accepted
-  all of them, and says what a fluent voice gets. When the engine doubts the recording
+  with what the second engine heard in their place, or the lowest sound when it accepted all of them. When the engine doubts the recording
   itself, the try says so. The grade is against the bar; the rating of the try before, by
   the same engine, is shown next to it and decides nothing, because the same recording can
   score differently through two microphones.
@@ -920,9 +941,9 @@ the one to work on marked, how that sound is made, and the sentences it was said
   (`report_model::speech` over a `Trend`): a choice of Day, Week, Month and Year, the way
   to the stretch before and after and to the latest, the stretch's rating set large, called Pronunciation, over how it stands against the stretch
   before (`Trend::before`), and bars on one scale
-  whatever the stretch (forty points under a fluent voice to 100), in the system's red, orange or green by
-  where the rating stands (`chart::graded` of `Scoring::grade`), with a
-  dashed line at a fluent voice, called so. Three colours and no yellow: a bar of system yellow on white is hardly
+  whatever the stretch (50 to 100), in the system's red, orange or green by
+  where the score stands (`chart::graded` of `scale::grade`), with a
+  dashed line at 100, called Native. Three colours and no yellow: a bar of system yellow on white is hardly
   there. Up to twelve bars have their value written in their top (`chart::ink_on` picks the ink that reads on the bar), where it cuts no line and is plainly the bar's: under the name of the day or the hour it read as a second row of the names. Any bar has it under the pointer. A slot of fewer than fifty words has their count in place of a bar, or a stub where a month's slots are too
   narrow to write in, and a stretch of so few has no colour; neither is held against anything (`trend::ENOUGH_TO_GRADE`, `Bar::is_thin`): on
   few words a rating is mostly luck, and the shortest clips rate some ten points over the long ones. It counts in

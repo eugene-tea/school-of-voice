@@ -291,7 +291,7 @@ mod tests {
         assert_eq!(kept, 0, "it says when someone spoke");
         assert!(crate::history::hours(&fx.db, FIRST, &date).unwrap().is_empty());
         let day = &crate::history::day_totals(&fx.db, FIRST).unwrap()[0];
-        assert_eq!(day.score(), Some(0.9), "the day's one number is history");
+        assert_eq!((day.rating_sum, day.rated), (45.0, 50), "the day's one number is history");
     }
 
     #[test]

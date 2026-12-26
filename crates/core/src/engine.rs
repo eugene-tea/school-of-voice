@@ -74,6 +74,13 @@ impl ScorerKind {
         self == ScorerKind::Pronunciada
     }
 
+    /// Whether the engine tells how native its speaker sounds ([`Scored::nativeness`]). The
+    /// second does not: natives and learners who talk are rated alike by it. The accent in its
+    /// scores is the first engine's to hear (`Scoring::accent_by`).
+    pub fn hears_accent(self) -> bool {
+        self == ScorerKind::Pronunciada
+    }
+
     /// Every engine, this one first.
     pub fn first(self) -> impl Iterator<Item = ScorerKind> {
         std::iter::once(self).chain(Self::ALL.into_iter().filter(move |kind| *kind != self))

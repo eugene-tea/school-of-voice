@@ -980,13 +980,11 @@ mod tests {
 
         // The judge rates every stretch 0.5; the clip has three words.
         let day = &crate::history::day_totals(&home.db, FIRST).unwrap()[0];
-        assert_eq!((day.date.as_str(), day.rated, day.score()), (date.as_str(), 3, Some(0.5)));
-        // And 0.2 likely to be a native speaker's: one to four, for each of the three.
-        assert_eq!(day.native_words, 3);
-        assert!((day.native_sum - 3.0 * 0.25f64.ln()).abs() < 1e-9);
+        assert_eq!((day.date.as_str(), day.rated, day.rating_sum), (date.as_str(), 3, 1.5));
+        assert_eq!(day.native_words, 0, "three words are too few to tell an accent by");
         let hours = crate::history::hours(&home.db, FIRST, &date).unwrap();
         assert_eq!(hours.len(), 1, "the clip's hour");
-        assert_eq!((hours[0].score_words, hours[0].score_sum), (3, 1.5));
+        assert_eq!((hours[0].score_words, hours[0].score_sum / 3.0), (3, day.score().unwrap()));
 
         home.db.conn().execute("DELETE FROM clip_ratings", []).unwrap();
         let summary = night(&mut home, vec![], &mut Judge::default()).unwrap();
@@ -1048,7 +1046,7 @@ mod tests {
         assert_eq!(status(&home, id).0, "scored");
         let words: Vec<String> = home.db.scored_words_in(FIRST, id).unwrap().into_iter().map(|word| word.word).collect();
         assert_eq!(words, ["i", "think", "so"]);
-        assert_eq!(home.db.clip_rating(id, FIRST).unwrap(), Some((1.5, 3)));
+        assert_eq!(home.db.clip_rating(id, FIRST).unwrap().map(|rating| (rating.rating_sum, rating.rated)), Some((1.5, 3)));
         // Practice is held to more than being understood, and both verdicts are kept.
         let kept: Vec<(f64, Option<f64>)> = home.db.scored_words_in(FIRST, id).unwrap().iter().map(|word| (word.score, word.strict)).collect();
         assert_eq!(kept, [(0.9, Some(0.1)), (0.2, Some(0.1)), (0.9, Some(0.1))]);

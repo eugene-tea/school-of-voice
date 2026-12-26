@@ -10,6 +10,7 @@ use sov_core::engine::{ScorerKind, Weakness};
 use sov_core::history::{self, Marked, Standing, WordOrder, WordStanding};
 use sov_core::nightly::{Progress, Stage, word_key};
 use sov_core::report::{FocusWord, Occurrence, Report, STRESS, SoundHabit, Trouble};
+use sov_core::scale;
 use sov_core::search::{Found, FoundSentence};
 use sov_core::session::{Said, Tally, WeakWord};
 use sov_core::sounds;
@@ -752,14 +753,14 @@ pub fn read_state(text: &TextRead, index: usize, kept: Option<Kept>) -> ReadStat
 }
 
 /// How the sentence `index` of a text came out as it was last kept, if it was read and
-/// kept since the text was chosen. Its rating is graded as `by` grades one.
-pub fn kept_of(text: &TextRead, index: usize, said: &Said, by: Scoring) -> Option<Kept> {
+/// kept since the text was chosen.
+pub fn kept_of(text: &TextRead, index: usize, said: &Said) -> Option<Kept> {
     let line = &text.sentences[index];
     let clip = text.read.iter().rev().find(|(sentence, _)| *sentence == index).map(|(_, clip)| *clip)?;
     let kept = said.lines.iter().find(|kept| kept.clip_id == clip && kept.text == *line);
     Some(kept.map_or_else(Kept::default, |kept| Kept {
         weak: kept.weak.iter().map(|weak| WeakPlace::of(line, weak)).collect(),
-        rated: kept.rating.map(|rating| (hundred(rating), by.grade(rating))),
+        rated: kept.rating.map(|rating| (hundred(rating), scale::grade(rating))),
     }))
 }
 
@@ -843,9 +844,9 @@ pub fn said_summary(said: &Tally, week: Option<f64>) -> String {
 
 /// How the session is coming out: one number in one place in every way to practise, set
 /// again there as each sentence is rated.
-pub fn rated_now(said: &Said, by: Scoring) -> Option<Rated> {
+pub fn rated_now(said: &Said) -> Option<Rated> {
     let rating = said.session.rating()?;
-    Some(Rated { value: hundred(rating).to_string(), grade: by.grade(rating), of: "this session".to_owned() })
+    Some(Rated { value: hundred(rating).to_string(), grade: scale::grade(rating), of: "this session".to_owned() })
 }
 
 /// The bars the chart of practice has at the most: an hour of it, the last.
@@ -864,8 +865,7 @@ fn practice_day(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<
     if let Some(week) = of.week {
         whose.push_str(&format!("; your speech this week is rated {}", hundred(week)));
     }
-    let rated = Rated { value: hundred(rating).to_string(), grade: of.by.grade(rating), of: whose };
-    let fluent = of.by.fluent_rating();
+    let rated = Rated { value: hundred(rating).to_string(), grade: scale::grade(rating), of: whose };
     // Each bar has its time under it: the bars of a day are minutes apart or hours, and
     // nothing else says which. The chart leaves out the ones it has no room for.
     let ticks: Vec<(usize, String)> = minutes.iter().enumerate().map(|(slot, (at, _))| (slot, time(*at))).collect();
@@ -879,11 +879,10 @@ fn practice_day(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<
             values: minutes.iter().map(|(_, rating)| Some(*rating)).collect(),
             // A text read aloud is the same text each time, and a minute of it is few words.
             thin: Vec::new(),
-            low: fluent - 0.4,
+            low: BOTTOM,
             high: 1.0,
-            by: of.by,
         },
-        level: Some((fluent, FLUENT)),
+        level: Some((1.0, NATIVE)),
         ticks,
         tips: minutes.iter().map(|(at, rating)| Some(format!("{}: {}", time(*at), hundred(*rating)))).collect(),
         spoken: format!(
@@ -899,8 +898,12 @@ fn practice_day(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<
     Some(PracticeDay { rated, chart })
 }
 
-/// What the level of a fluent voice is called on a chart.
-const FLUENT: &str = "Fluent";
+/// Where a chart of scores begins. One scale for every stretch and for practice, so that two
+/// charts that look alike are read alike. A score under it has no bar, and its number.
+const BOTTOM: f64 = 0.5;
+
+/// What the level of 100 is called on a chart.
+const NATIVE: &str = "Native";
 
 /// That stretches were left out, when any was.
 fn unclear(said: &Tally) -> Option<String> {
@@ -973,7 +976,7 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
                 sentences.extend(sitting.lines.iter().map(&sentence_of));
             }
             let weak = sitting.lines.iter().map(|line| line.weak.len()).sum::<usize>();
-            let rated = sov_core::session::rating_of(sitting.lines).map(|rating| Rated { value: hundred(rating).to_string(), grade: of.by.grade(rating), of: "this sitting".to_owned() });
+            let rated = sov_core::session::rating_of(sitting.lines).map(|rating| Rated { value: hundred(rating).to_string(), grade: scale::grade(rating), of: "this sitting".to_owned() });
             let when = format!("{} · {}", clock(begun.said_at), if weak == 0 { "no weak words".to_owned() } else { count(weak, "weak word", "weak words") });
             let name = sitting.title.map_or_else(|| begun.text.clone(), str::to_owned);
             let rating = rated.as_ref().map_or_else(String::new, |rated| format!(", rated {}", rated.value));
@@ -992,7 +995,7 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
     let reading = match read.filter(|_| !writing) {
         Some(text) => (0..text.sentences.len())
             .map(|index| {
-                let kept = kept_of(text, index, said, of.by);
+                let kept = kept_of(text, index, said);
                 // What was read of the text can be heard and opened where it stands.
                 let clip = text.read.iter().rev().find(|(sentence, _)| *sentence == index).map(|(_, clip)| *clip).filter(|_| !open && index < text.at);
                 let sentence = clip.and_then(|clip| said.lines.iter().find(|line| line.clip_id == clip)).map(|line| {
@@ -1017,7 +1020,7 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
             ready: text != Some(false),
             note,
             came,
-            now: rated_now(said, of.by),
+            now: rated_now(said),
             day: practice_day(of, &time).filter(|_| !(open && read.is_some())),
             said: said_summary(&said.session, of.week),
             live,
@@ -1366,7 +1369,6 @@ fn hours_shown(bars: &[sov_core::trend::Bar]) -> (usize, usize) {
 /// how long a day's hours can be shown; `rated_ever` is whether any day has a rating yet;
 /// `words` is how the stretch's words came out, which the number's help says beside it.
 pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kept_days: u32, rated_ever: bool, words: Option<&trend::Words>) -> Speech {
-    let fluent = by.fluent_rating();
     let (from, to) = if trend.span == Span::Day { hours_shown(&trend.bars) } else { (0, trend.bars.len()) };
     let bars = &trend.bars[from..to];
     let ticks: Vec<(usize, String)> = match trend.span {
@@ -1459,7 +1461,7 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
         (Some(_), None) if trend.days > 1 => format!("over {}", count(trend.days as usize, "day", "days")),
         (Some(_), None) => words_said(trend.words),
     };
-    let mut help = format!("Rated by {}, out of 100. A fluent voice gets about {}, and nobody 100.", by.scorer.name(), hundred(fluent));
+    let mut help = format!("100 is a native speaker who talks as people talk; an accent takes from it. Scored by {}.", by.scorer.name());
     if trend.average.is_some() {
         let of = if trend.span == Span::Day { String::new() } else { format!(" on {}", count(trend.days as usize, "day", "days")) };
         help = format!("Your average over {}{of}. {help}", words_said(trend.words));
@@ -1470,7 +1472,7 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
     Speech {
         span: trend.span,
         value: trend.average.map_or_else(|| "–".to_owned(), |average| hundred(average).to_string()),
-        grade: trend.average.map(|average| by.grade(average)),
+        grade: trend.average.map(scale::grade),
         thin: trend.is_thin(),
         compared,
         help,
@@ -1479,11 +1481,10 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
             bars: Bars::Ratings {
                 values: bars.iter().map(|bar| bar.score).collect(),
                 thin: bars.iter().enumerate().filter(|(_, bar)| bar.is_thin()).map(|(slot, bar)| (slot, bar.words)).collect(),
-                low: fluent - 0.4,
+                low: BOTTOM,
                 high: 1.0,
-                by,
             },
-            level: Some((fluent, FLUENT)),
+            level: Some((1.0, NATIVE)),
             ticks,
             tips: bars.iter().map(|bar| bar.score.map(|score| tip(bar, score))).collect(),
             tall: true,
@@ -2265,10 +2266,6 @@ pub fn attempt_text(attempt: &Attempt) -> String {
         Grade::Close => format!("≈ Rated {}. Almost: a listener would follow, and it is not clean yet.", score(attempt.score)),
         Grade::NotYet => format!("✗ Rated {}. Not yet: a listener would not take it for the word.", score(attempt.score)),
     });
-    // The scale has no 100 on it for anyone: without this, 80 reads as a fifth missing.
-    if attempt.grade != Grade::Clean {
-        text.push_str(&format!(" A fluent voice gets about {}.", score(Scoring::new(attempt.language, attempt.scorer).fluent_rating())));
-    }
     let mut names: Vec<String> = Vec::new();
     for sound in attempt.sounds.iter().filter(|sound| sound.weak) {
         let name = match sound.heard.as_deref() {
@@ -3283,8 +3280,9 @@ mod tests {
 
     fn standing(rows: &[history::WordDay]) -> Standing {
         let totals = [
-            history::DayTotal { date: "2026-12-08".into(), scoring: Scoring::default(), words: 200, accepted: 150, rating_sum: 164.0, rated: 200, native_sum: 0.0, native_words: 0 },
-            history::DayTotal { date: "2026-12-10".into(), scoring: Scoring::default(), words: 100, accepted: 81, rating_sum: 88.0, rated: 100, native_sum: 0.0, native_words: 0 },
+            // What the engine says of a day that is 82 on the app's scale, and of one that is 88.
+            history::DayTotal { date: "2026-12-08".into(), scoring: Scoring::default(), words: 200, accepted: 150, rating_sum: 164.0 * 0.824, rated: 200, native_sum: 0.0, native_words: 0 },
+            history::DayTotal { date: "2026-12-10".into(), scoring: Scoring::default(), words: 100, accepted: 81, rating_sum: 88.0 * 0.824, rated: 100, native_sum: 0.0, native_words: 0 },
         ];
         history::standing(Scoring::default(), rows, &totals, "2026-12-11")
     }
@@ -3567,21 +3565,20 @@ mod tests {
         // Beside the number how it stands against the stretch before, or with none how much
         // it is of; the rest is its help.
         assert_eq!(shown.compared, "over 2 days");
-        assert_eq!(shown.help, "Your average over 300 words on 2 days. Rated by Pronunciada, out of 100. A fluent voice gets about 90, and nobody 100.");
-        let Bars::Ratings { values, thin, low, high, by } = &shown.chart.bars else { panic!("ratings") };
-        assert_eq!(*values, [None, None, None, Some(0.82), None, Some(0.88), None]);
+        assert_eq!(shown.help, "Your average over 300 words on 2 days. 100 is a native speaker who talks as people talk; an accent takes from it. Scored by Pronunciada.");
+        let Bars::Ratings { values, thin, low, high } = &shown.chart.bars else { panic!("ratings") };
+        assert_eq!(values.iter().map(|value| value.map(hundred)).collect::<Vec<_>>(), [None, None, None, Some(82), None, Some(88), None]);
         assert!(thin.is_empty() && !shown.thin);
         let names: Vec<&str> = shown.chart.ticks.iter().map(|(_, name)| name.as_str()).collect();
         assert_eq!(names, ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"], "the days up to the last, whatever day that is");
-        // One scale whatever the stretch, and each rating in the colour its engine's has everywhere.
-        assert_eq!((*low, *high, shown.chart.level), (0.5, 1.0, Some((0.9, "Fluent"))));
-        assert_eq!(*by, scorer);
+        // One scale whatever the stretch, up to a native speaker's.
+        assert_eq!((*low, *high, shown.chart.level), (0.5, 1.0, Some((1.0, "Native"))));
         assert!(shown.chart.tall && shown.chart.marks.is_empty());
         // Under the pointer each bar says its day in full.
         assert_eq!(shown.chart.tips[3].as_deref(), Some("Tuesday, 8 December: 82, 200 words"));
         assert_eq!(shown.chart.tips[4], None);
         assert_eq!(shown.chart.spoken, "Your speech, 5 – 11 December 2026: 84 on average over 2 days. Lowest 82 (Tuesday), highest 88 (Thursday).");
-        assert!((shown.grade.unwrap() - scorer.grade(0.84)).abs() < 1e-9);
+        assert!((shown.grade.unwrap() - scale::grade(0.84)).abs() < 1e-9);
         assert!(!shown.earlier && !shown.later);
 
         // A stretch is called by its first and last day, and a month or a year that is the
@@ -4058,8 +4055,8 @@ mod tests {
         let close = a_try(0.77, Grade::Close, &[("θ", true), ("ɪ", false), ("θ", true)], Some(0.915));
         assert_eq!(
             attempt_text(&close),
-            "Pronunciada: ≈ Rated 77. Almost: a listener would follow, and it is not clean yet. A fluent voice gets \
-             about 90. Work on: th as in think. The try before: 92."
+            "Pronunciada: ≈ Rated 77. Almost: a listener would follow, and it is not clean yet. Work \
+             on: th as in think. The try before: 92."
         );
         assert_eq!(attempt_sounds(&close), ("/θ ɪ θ/".into(), vec![(1, 1), (5, 1)]));
 
@@ -4072,8 +4069,8 @@ mod tests {
         let not_yet = a_try(0.45, Grade::NotYet, &[("θ", true), ("ɪ", true)], None);
         assert_eq!(
             attempt_text(&not_yet),
-            "Pronunciada: ✗ Rated 45. Not yet: a listener would not take it for the word. A fluent voice gets about \
-             90. Work on: th as in think, i as in sit."
+            "Pronunciada: ✗ Rated 45. Not yet: a listener would not take it for the word. Work on: th \
+             as in think, i as in sit."
         );
 
         // On the page: the number and a word for it, and at the line's end what to hold it against.
@@ -4175,8 +4172,7 @@ mod tests {
         };
         assert_eq!(
             attempt_text(&doze),
-            "OpenPronounce: ≈ Rated 62. Almost: a listener would follow, and it is not clean yet. A fluent voice gets \
-             about 80. Work on: th as in this (the engine heard d as in day), z as in zoo (the engine heard \
+            "OpenPronounce: ≈ Rated 62. Almost: a listener would follow, and it is not clean yet. Work on: th as in this (the engine heard d as in day), z as in zoo (the engine heard \
              nothing). The engine is not sure of this recording (recording too short): try once more."
         );
     }
@@ -4334,11 +4330,11 @@ mod tests {
         assert_eq!(lines.len(), 8);
         assert_eq!(lines[0].state, ReadState::Read { weak: Vec::new(), rated: None }, "read, and what it was kept as is gone");
         // Rough and crossing, as AppKit counts the text; and its own rating, to set after it.
-        let rated = Some((82, BY.grade(said.lines[1].rating.unwrap())));
+        let rated = Some((82, scale::grade(said.lines[1].rating.unwrap())));
         assert_eq!(lines[1].state, ReadState::Read { weak: weak_two(), rated });
         // The rating of the session is the one the page sets again beside the microphone
         // as a sentence is rated.
-        assert_eq!(speak.now, rated_now(&said, BY));
+        assert_eq!(speak.now, rated_now(&said));
         assert_eq!(lines[2], ReadLine { text: "Now this one, please.".into(), state: ReadState::Now { said: vec![(0, 3), (4, 4)] }, sentence: None });
         assert!(lines[3..].iter().all(|line| line.state == ReadState::Ahead));
         // While it is read the page has the text alone: nothing to open, and no log.
@@ -4350,8 +4346,8 @@ mod tests {
         assert_eq!(read_state(&finished, 3, None), ReadState::Read { weak: Vec::new(), rated: None });
         assert_eq!(read_state(&finished, 2, None), ReadState::Passed);
         assert_eq!(read_state(&finished, 2, Some(Kept { weak: weak_two(), rated: None })), ReadState::Read { weak: weak_two(), rated: None });
-        assert_eq!(kept_of(&finished, 1, &said, BY), Some(Kept { weak: weak_two(), rated }));
-        assert_eq!(kept_of(&finished, 2, &said, BY), None);
+        assert_eq!(kept_of(&finished, 1, &said), Some(Kept { weak: weak_two(), rated }));
+        assert_eq!(kept_of(&finished, 2, &said), None);
 
         // Before the microphone is pressed: the text to look over, and how long it is.
         let closed = Some(TextRead { listening: false, read: &[], ..text(0, &[]).unwrap() });
@@ -4489,10 +4485,9 @@ mod tests {
         let day = day_of(&said, None).unwrap();
         assert_eq!((day.rated.value.as_str(), day.rated.of.as_str()), ("86", "average of today’s practice, 2 of 6 words weak"));
         let chart = &day.chart;
-        let fluent = BY.fluent_rating();
         // The scale of the chart of speech, and its line.
-        assert_eq!(chart.bars, Bars::Ratings { values: vec![Some(0.9), Some(0.82)], thin: vec![], low: fluent - 0.4, high: 1.0, by: BY });
-        assert_eq!(chart.level, Some((fluent, "Fluent")));
+        assert_eq!(chart.bars, Bars::Ratings { values: vec![Some(0.9), Some(0.82)], thin: vec![], low: 0.5, high: 1.0 });
+        assert_eq!(chart.level, Some((1.0, "Native")));
         assert_eq!(chart.ticks, [(0, "t1000".to_owned()), (1, "t71000".to_owned())], "each bar says when it was");
         assert_eq!(chart.tips[1].as_deref(), Some("t71000: 82"));
         assert_eq!(chart.spoken, "Today’s practice: 86 over 2 minutes. Lowest 82, highest 90, the last 82.");

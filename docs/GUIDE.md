@@ -215,12 +215,12 @@ included. No recording and no sentence is part of it.
 **Summary**, at the top of the report's sidebar, shows where you stand:
 
 - **Your speech**, the chart the page opens with: how everything you dictated on a day was
-  said, as one number out of 100 on the scale of a practice try. It can be looked at by
+  said, as one [score](#what-a-score-means), where 100 is a native speaker. It can be looked at by
   the **day**, the **week**, the **month** or the **year**, and opens on the one that holds
   what has come since you last looked. A week, a month and a year have a bar for each day
-  or month, green from 85, orange
-  from 70 and red under that, as a rating is wherever the app shows one. The line across the chart is a
-  fluent voice (about 90). Over the chart is the average of the stretch and how that stands against the stretch before. Fewer than fifty words say
+  or month, green from 95, orange
+  from 78 and red under that, as a score is wherever the app shows one. The line at the top of the chart is a
+  native speaker. Over the chart is the average of the stretch and how that stands against the stretch before. Fewer than fifty words say
   little of how you speak: they have no bar, and their count in its place (**21 words**). Each is counted back from the newest day that has a score, and is not
   cut by the calendar: the last seven days, the last month, the last twelve months, so
   that a week is a whole week on a Monday too. The arrows go a whole stretch back and
@@ -245,10 +245,6 @@ the spot. Only speech is charted and ranked; of practice the pages show the days
 it, since a word said well for the microphone is not yet a word said well.
 
 Nothing reminds you of any of it. The count is there when you open the report.
-
-Beside each day's score the app keeps one more number that no page shows: how close to a native
-speaker's the day's speech sounded to the engine. It is for making the score take an accent into account
-later on, stays on your Mac like the rest, and goes when you clear the history.
 
 The history stays until you clear it (Settings, Storage, **Clear…**), and you can turn it off. What was cleared stays cleared: the days up to then do not come back from the
 recordings still kept or from a copy, and the history begins again with what you say next. **Keep a copy in iCloud Drive** writes it as one file, `School of Voice/history.json`,
@@ -294,17 +290,22 @@ folder removes all of it.
 
 ### What a score means
 
-The engine learned from people rating learners, and gives two kinds of number.
+A score is out of 100, and **100 is a typical native speaker** doing what you did: talking, when
+it is of your day, or reading, when it is of a text. An accent takes from it. So a score says how
+near you are, and as you get nearer it goes up.
 
-- **A verdict:** the probability that a listener would accept a word or a sound. It is near
-  100% for anything a listener can follow, with an accent or without. The night's report is
-  built from verdicts: it lists what a listener would stumble on.
-- **A rating:** how accurately a recording was said, out of 100, on the raters' scale. This
-  is what a practice try shows. Nobody gets 100: in English a fluent voice gets about 90, in the other languages about 85, and
-  the line under a try says so.
+The scale is the app's own. It was set with recordings of 25 Americans and Canadians talking in
+meetings, nine of ten of whom are at 95 or more, and stays where it is when the scoring engine
+gets a new version. People with another first language, in the same meetings, were mostly between 84
+and 95. In the other languages it was set with the Mac's own voices, and is less sure.
 
-The engine does not measure an accent as such. An accent that listeners follow passes the
-verdict and shows in the rating.
+Under it are two things the engine says of a recording: how accurately the words were said, and
+how much it sounds like a native speaker's. The second takes up to fifteen points off the
+first. It is told from six words up: a try at a single word is scored by its sounds alone.
+
+What the lists count is something else, **a verdict** on each word: would a listener have taken it? An
+accent that listeners follow passes it. A word is right or weak by its verdict, and the score is of how
+you sound.
 
 ## What is recorded, and what is not
 
