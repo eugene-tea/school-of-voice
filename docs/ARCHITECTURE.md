@@ -739,8 +739,10 @@ the one to work on marked, how that sound is made, and the sentences it was said
   page out at each sentence: a reader who did not pause saw the page a second or two
   behind them.) What ended each sentence, how many of its words were told and how long
   scoring took are in the log, never what was read. Where the text comes from
-  never involves the network: the page has a bar of three ways to practise
-  (`report_model::Mode`: speaking freely, the readings, a text of one's own), a list
+  never involves the network: under the microphone and its lines, which every way to
+  practise has and which stay where they are, the page has a bar of three ways to practise
+  (`report_model::Mode`: speaking freely, the readings, a text of one's own), and under
+  the bar what belongs to the way chosen, next to the text it chooses: a list
   that only chooses a reading, and two buttons for the clipboard; the readings are
   compiled in (ninety, of four kinds, in seven languages), a pasted text is read
   off the clipboard on a click, and the prompt for an assistant (`readings::prompt`: the

@@ -795,11 +795,9 @@ fn rated(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<Rated> 
         return Some(head);
     }
     let fluent = of.by.fluent_rating();
-    // When it began and where it is now: the bars between are a minute each.
-    let mut ticks: Vec<(usize, String)> = minutes.first().map(|(at, _)| (0, time(*at))).into_iter().collect();
-    if let Some((at, _)) = minutes.last().filter(|_| minutes.len() > 2) {
-        ticks.push((minutes.len() - 1, time(*at)));
-    }
+    // Each bar has its time under it: the bars of a day are minutes apart or hours, and
+    // nothing else says which. The chart leaves out the ones it has no room for.
+    let ticks: Vec<(usize, String)> = minutes.iter().enumerate().map(|(slot, (at, _))| (slot, time(*at))).collect();
     let (sum, rated) = said.minutes.iter().fold((0.0, 0), |(sum, rated), minute| (sum + minute.rating_sum, rated + minute.rated));
     let day = sum / f64::from(rated.max(1));
     let lowest = minutes.iter().map(|(_, rating)| *rating).min_by(f64::total_cmp);
@@ -4251,7 +4249,7 @@ mod tests {
         // The scale and the line of the chart of speech.
         let fluent = BY.fluent_rating();
         assert_eq!((chart.mark, chart.high), (Some(fluent), 1.0));
-        assert_eq!(chart.ticks, [(0, "t1000".to_owned())]);
+        assert_eq!(chart.ticks, [(0, "t1000".to_owned()), (1, "t71000".to_owned())], "each bar says when it was");
         // The chart is of the day's practice, whatever the number is of.
         assert_eq!(chart.spoken, "Today’s practice: 86 over 2 minutes. Lowest 82, highest 90, the last 82.");
         assert!(rated.note.starts_with("A bar is a minute of today’s practice."));
@@ -4268,12 +4266,8 @@ mod tests {
         assert_eq!(rated.detail, "this session · none of 6 words came out weak");
         assert!(rated.note.ends_with("2 stretches were not clear enough to score."));
 
-        // A long day says when it began and where it is now.
+        // Of a long day the chart holds the last hour of practice.
         let minute = |nth: i64| sov_core::session::Minute { at: nth * 60_000, rating_sum: 0.8, rated: 1 };
-        let long = Said { minutes: (0..5).map(minute).collect(), ..session() };
-        let rated = practice(&practising(&long, Speaking::Open)).speak.unwrap().rated.unwrap();
-        assert_eq!(rated.chart.unwrap().ticks, [(0, "t0".to_owned()), (4, "t240000".to_owned())]);
-        // And of a longer one the chart holds the last hour of practice.
         let longer = Said { minutes: (0..75).map(minute).collect(), ..session() };
         let chart = practice(&practising(&longer, Speaking::Open)).speak.unwrap().rated.unwrap().chart.unwrap();
         assert_eq!((chart.values.len(), chart.ticks[0].1.as_str()), (60, "t900000"));

@@ -966,14 +966,9 @@ fn section_part(column: &Column, section: &Section, first: usize) {
 /// said, the newest stretch first, as a word's page lists where the word was said.
 fn speak_part(column: &Column, page: &Page, speak: &Speak) {
     let (mtm, controller) = (column.mtm, column.controller);
-    // The ways to practise, as the Summary has its spans: a bar to choose one of.
-    if let Some(bar) = &speak.texts {
-        let names = report_model::Mode::ALL.map(report_model::Mode::name);
-        let chosen = report_model::Mode::ALL.iter().position(|mode| *mode == bar.mode).unwrap_or(0);
-        let modes = choice(mtm, controller, &names, chosen, sel!(textMode:), "How to practise");
-        modes.setEnabled(bar.enabled);
-        column.add(&modes, 14.0);
-    }
+    // What every way to practise has comes first and stays where it is: the microphone,
+    // what is going on beside it, and what no button says. What differs between the ways
+    // is under the bar that chooses one, next to what it chooses.
     let (what, says) = if speak.open { (Round::Stop, "Stop recording") } else { (Round::Say, "Record yourself reading aloud or talking") };
     let mic = round_button(mtm, controller, what, sel!(speak:), says);
     let note = text(mtm, &speak.note, 13.0, true);
@@ -984,7 +979,15 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
         line.push(&**note as &NSView);
     }
     column.add(&row_of(mtm, &line, 10.0, NSLayoutAttribute::CenterY), 10.0);
+    // As under Say it: what no button says.
+    column.add(&text(mtm, "What you say here is practice and is not counted in your speech.", 11.0, true), 16.0);
     if let Some(bar) = &speak.texts {
+        // The ways to practise, as the Summary has its spans: a bar to choose one of.
+        let names = report_model::Mode::ALL.map(report_model::Mode::name);
+        let chosen = report_model::Mode::ALL.iter().position(|mode| *mode == bar.mode).unwrap_or(0);
+        let modes = choice(mtm, controller, &names, chosen, sel!(textMode:), "How to practise");
+        modes.setEnabled(bar.enabled);
+        column.add(&modes, 10.0);
         if let Some(list) = &bar.list {
             let list = text_list(mtm, controller, list, bar.enabled);
             column.add(&list, 10.0);
@@ -1001,8 +1004,6 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
             column.add(&text(mtm, note, 11.0, true), 10.0);
         }
     }
-    // As under Say it: what no button says.
-    column.add(&text(mtm, "What you say here is practice and is not counted in your speech.", 11.0, true), 10.0);
     READING.with(|reading| *reading.borrow_mut() = Reading::default());
     if let Some(reading) = &speak.reading {
         column.part("Read Aloud");

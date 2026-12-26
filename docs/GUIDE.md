@@ -95,8 +95,10 @@ Both are practice. A sentence read back on purpose is easier than the same words
 middle of a conversation, so neither counts in your speech: a day you practised on gets
 its microphone in the chart, and that is all. How the sound to work on is made is at the foot of the page.
 
-**Practice** is a page to speak into, in one of three ways. The bar under its title
-chooses between them: **Speak Freely**, **Readings** and **Your Text**.
+**Practice** is a page to speak into, in one of three ways. Under its title is what all
+three have: the microphone, with what is going on beside it. The bar under that chooses
+between the ways, **Speak Freely**, **Readings** and **Your Text**, and what belongs to
+one of them (the list of readings, the buttons of a text of your own) is under the bar.
 
 With **Speak Freely**, press the microphone and read aloud from a book of your own, or
 just talk, for as long as you like; press it again to stop. What you say is written down
@@ -158,7 +160,8 @@ note under the chart gives the rating of your speech this week to hold it agains
 number is of the session: what you said since you last pressed the microphone, and when
 the window opens, what you said into the page today. The chart is of the whole day's
 practice, the last hour of it at the most, so that a reading stands beside the ones
-before it; a minute in which nothing was said has no bar. When you press the microphone
+before it; a minute in which nothing was said has no bar, and each bar has its time
+under it. When you press the microphone
 again the number starts over, with a dash until something is rated, and the chart
 stays. Most people
 read aloud more carefully than they talk in the middle of work, so expect the reading to

@@ -5,7 +5,7 @@ What changed, for someone who uses the app. Newest first.
 ## Unreleased
 
 - **Practice with a text on the page, scored while you read.** The Practice page has a
-  bar of three ways to practise under its title: **Speak Freely**, which is the page as
+  bar of three ways to practise under its microphone: **Speak Freely**, which is the page as
   it was (a book of your own, or just talking); **Readings**; and **Your Text**. With a
   text, the text is set on the page in grey and stays where it is; as you read, each word
   turns to full ink a moment after you have said it well, one sentence after another
@@ -18,8 +18,8 @@ What changed, for someone who uses the app. Newest first.
 - **The chart on the Practice page is of the day's practice.** It showed the minutes
   since the microphone was last pressed, so someone who read a text several times saw
   one bar each time. It now has a bar for each minute practised today (the last hour of
-  practice at the most) and stays where it is when the microphone is pressed again; the
-  number set large is still of the session.
+  practice at the most), each with its time under it, and stays where it is when the
+  microphone is pressed again; the number set large is still of the session.
 - **Readings that come with the app.** Under **Readings** a list has them in four kinds:
   single sentences that each lean on a sound (th, w and v, r and l, the ends of words,
   word stress, numbers and more); the classics of speech practice (the quick brown fox
