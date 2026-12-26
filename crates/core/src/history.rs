@@ -606,7 +606,7 @@ pub fn record_rating(db: &Db, date: &str, by: Scoring) -> Result<()> {
     let (sum, words, native, native_words): (f64, u32, f64, u32) = db.conn().query_row(
         &format!(
             "SELECT COALESCE(SUM(r.rating_sum), 0.0), COALESCE(SUM(r.words), 0),
-                    COALESCE(SUM(r.native_sum), 0.0), COALESCE(SUM(r.native_words), 0) FROM clip_ratings r
+                    COALESCE(SUM(r.native_sum), 0.0), COALESCE(SUM(MAX(r.native_words, 0)), 0) FROM clip_ratings r
                JOIN clips c ON c.id = r.clip_id WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND {}",
             crate::db::SPEECH
         ),

@@ -217,9 +217,10 @@ pub struct ClipTotals {
 
 /// The clips of a language (`?2`) an engine (`?1`) has still to score: those with a
 /// transcript and no scores, and those another engine scored. An engine is done with a clip
-/// once the clip has its rating, or its note that it would not judge it.
+/// once the clip has its rating, or its note that it would not judge it. A rating that is
+/// marked for one more scoring (fewer than no native words, schema 12) stands until then.
 const TO_SCORE: &str = "language = ?2 AND (status = 'transcribed' OR (status = 'scored'
-    AND NOT EXISTS (SELECT 1 FROM clip_ratings r WHERE r.clip_id = clips.id AND r.engine = ?1)
+    AND NOT EXISTS (SELECT 1 FROM clip_ratings r WHERE r.clip_id = clips.id AND r.engine = ?1 AND r.native_words >= 0)
     AND NOT EXISTS (SELECT 1 FROM clip_skips s WHERE s.clip_id = clips.id AND s.engine = ?1)))";
 
 /// Speech: every clip but those of a practice session ([`crate::session::APP`]), which
@@ -867,9 +868,19 @@ mod tests {
             .unwrap();
         }
         let db = Db::open(&path).unwrap();
-        let rated = |clip, by| db.clip_rating(clip, by).unwrap().is_some();
-        assert_eq!((rated(1, FIRST), rated(2, FIRST), rated(1, SECOND)), (false, true, true), "the second engine has no such number");
-        assert_eq!(crate::history::day_totals(&db, FIRST).unwrap()[0].rated, 2, "and the day keeps its rating");
+        let waits = |by| db.clips_to_score(by).unwrap().iter().map(|clip| clip.id).collect::<Vec<_>>();
+        assert_eq!((waits(FIRST), waits(SECOND)), (vec![1], vec![2]), "the second engine has no such number to be asked for");
+        // Until then it is what it was: the hours of its day are there to be seen.
+        assert_eq!(db.clip_rating(1, FIRST).unwrap(), Some((0.8, 1)));
+        assert_eq!(crate::history::hours(&db, FIRST, "2026-12-19").unwrap().iter().map(|hour| hour.score_words).sum::<u32>(), 2);
+        crate::history::record_rating(&db, "2026-12-19", FIRST).unwrap();
+        let day = &crate::history::day_totals(&db, FIRST).unwrap()[0];
+        assert_eq!((day.rated, day.native_words, day.native_sum), (2, 1, -1.5), "what was not asked counts for nothing");
+
+        let asked = ClipRating { rating_sum: 0.7, rated: 1, native_sum: 0.0, native_words: 0 };
+        let mut db = db;
+        db.save_word_scores(1, FIRST, &[word(0, "think", 0.8)], asked).unwrap();
+        assert!(db.clips_to_score(FIRST).unwrap().is_empty(), "asked once, whatever came of it");
     }
 
     #[test]
