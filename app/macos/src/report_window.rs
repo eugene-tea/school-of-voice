@@ -34,7 +34,7 @@ use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
     NSGestureRecognizer, NSImage,
-    NSControlTextEditingDelegate, NSLayoutAttribute, NSLayoutConstraint, NSPopUpButton, NSScrollView, NSSearchField,
+    NSControlTextEditingDelegate, NSLayoutAttribute, NSLayoutConstraint, NSPasteboard, NSPasteboardTypeString, NSPopUpButton, NSScrollView, NSSearchField,
     NSSearchToolbarItem, NSSegmentedControl, NSSplitViewController, NSSplitViewItem, NSStackView, NSTableColumn,
     NSTableRowView, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextField, NSToolbar, NSToolbarDelegate,
     NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSToolbarSidebarTrackingSeparatorItemIdentifier,
@@ -60,7 +60,9 @@ use crate::engines;
 use crate::names::app_name;
 use crate::practice::{self, Outcome, Recording, SharedEngine};
 use crate::mic_access::MicAccess;
-use crate::report_model::{self, Engines, FootAction, Lists, Page, Place, Practice, Row, Speaking, Speech, Spot, StepKind, Target, Trail, Work};
+use crate::report_model::{
+    self, Chosen, Engines, FootAction, Lists, Page, Place, Practice, Row, Speaking, Speech, Spot, StepKind, Target, TextChoice, Trail, Work,
+};
 use crate::session::{self, Session};
 use crate::sound::{self, Player};
 
@@ -163,6 +165,42 @@ struct State {
     engine: SharedEngine,
     /// What is said into the Practice page.
     spoken: Spoken,
+    text: Text,
+}
+
+/// The text read on the Practice page, and where the reader is in it. It is the window's:
+/// a text chosen or pasted is gone when the window closes, and what was read of it is
+/// kept as any practice is.
+#[derive(Default)]
+struct Text {
+    chosen: Chosen,
+    sentences: Vec<String>,
+    /// The sentence to read; the number of sentences once all are read.
+    at: usize,
+    /// The words of that sentence said well so far, as byte ranges of it.
+    said: Vec<std::ops::Range<usize>>,
+    /// The sentences read since the text was chosen, each with the clip it was kept as.
+    read: Vec<(usize, i64)>,
+    /// What the person pasted, while the window is open.
+    pasted: Option<String>,
+    /// What there is to tell the reader of the last thing they said, when it was not kept.
+    told: Option<String>,
+}
+
+impl Text {
+    /// Makes `chosen` the text to read, from its first sentence.
+    fn choose(&mut self, chosen: Chosen, language: Language) {
+        self.sentences = match chosen {
+            Chosen::Free => Vec::new(),
+            Chosen::Reading(index) => sov_core::readings::of(language).get(index).map(|reading| sov_core::reading::sentences(reading.text)).unwrap_or_default(),
+            Chosen::Pasted => self.pasted.as_deref().map(sov_core::reading::sentences).unwrap_or_default(),
+        };
+        self.chosen = if self.sentences.is_empty() { Chosen::Free } else { chosen };
+        self.at = 0;
+        self.said.clear();
+        self.read.clear();
+        self.told = None;
+    }
 }
 
 /// The practice session of the window: the one going on, or the last one.
@@ -648,6 +686,15 @@ define_class!(
             }
         }
 
+        /// Something was chosen in the Practice page's list of texts: a text to read, or
+        /// one of the two things the list does with the clipboard.
+        #[unsafe(method(chooseText:))]
+        fn choose_text(&self, sender: Option<&AnyObject>) {
+            let tag = sender.and_then(|sender| sender.downcast_ref::<NSPopUpButton>()).map(|popup| popup.selectedTag());
+            let Some(at) = tag.and_then(|tag| usize::try_from(tag).ok()) else { return };
+            text_chosen(self.mtm(), at);
+        }
+
         /// The language chosen in the first report's setup.
         #[unsafe(method(chooseLanguage:))]
         fn choose_language(&self, sender: Option<&AnyObject>) {
@@ -954,6 +1001,9 @@ fn page_now(state: &State) -> Page {
         (_, Some(Row::Practice), _) => {
             let by = state.settings.scoring();
             let said = state.db.as_ref().and_then(|db| sov_core::session::said(db, by, state.spoken.since, &state.settings).ok()).unwrap_or_default();
+            // A reading is followed by the first engine alone: with the other chosen, the
+            // page is for speaking freely.
+            let follows = by.scorer.follows();
             let of = report_model::Practising {
                 said: &said,
                 speaking: state.spoken.speaking(),
@@ -962,6 +1012,18 @@ fn page_now(state: &State) -> Page {
                 week: week_rating(state),
                 problem: state.spoken.problem.as_deref(),
                 shown: state.spoken.shown,
+                texts: follows.then(|| report_model::Texts {
+                    readings: sov_core::readings::of(by.language),
+                    chosen: state.text.chosen,
+                    pasted: state.text.pasted.is_some(),
+                }),
+                text: (follows && state.text.chosen != Chosen::Free).then(|| report_model::TextRead {
+                    sentences: &state.text.sentences,
+                    at: state.text.at,
+                    said: &state.text.said,
+                    read: &state.text.read,
+                    told: state.text.told.as_deref(),
+                }),
             };
             report_model::practice_page(&of, crate::dates::day_and_time, crate::dates::time)
         }
@@ -1584,6 +1646,35 @@ fn speak(mtm: MainThreadMarker) {
             return;
         }
         let number = state.spoken.number + 1;
+        let reads = state.settings.scorer.follows() && state.text.chosen != Chosen::Free && !state.text.sentences.is_empty();
+        if reads {
+            // Read to its end before: it is read again from the start.
+            if state.text.at >= state.text.sentences.len() {
+                state.text.at = 0;
+                state.text.read.clear();
+            }
+            state.text.said.clear();
+            state.text.told = None;
+            let session = session::start_reading(
+                state.settings.input_device.clone(),
+                DataPaths::new(data_dir()),
+                engines::session(&state.settings),
+                state.settings.clone(),
+                session::Shared { transcriber: state.spoken.transcriber.clone(), scorer: state.engine.clone() },
+                session::Text { sentences: state.text.sentences.clone(), from: state.text.at },
+                move |event| DispatchQueue::main().exec_async(move || spoke(number, event)),
+            );
+            state.spoken = Spoken {
+                number,
+                since: now_ms(),
+                open: Some(session),
+                scoring: false,
+                problem: None,
+                transcriber: state.spoken.transcriber.clone(),
+                shown: report_model::LINES_STEP,
+            };
+            return;
+        }
         let session = session::start(
             state.settings.input_device.clone(),
             state.paths.clone(),
@@ -1605,6 +1696,76 @@ fn speak(mtm: MainThreadMarker) {
     show_page(mtm);
 }
 
+/// The item `at` of the Practice page's list of texts was chosen.
+fn text_chosen(mtm: MainThreadMarker, at: usize) {
+    let what = with_state(|state| state.page.speak.as_ref()?.texts.as_ref()?.items.get(at).map(|item| item.what)).flatten();
+    let Some(what) = what else { return };
+    // What to say in answer, on a sheet: a title and a sentence.
+    let mut answer: Option<(&str, String)> = None;
+    match what {
+        TextChoice::Read(chosen) => {
+            with_state(|state| state.text.choose(chosen, state.settings.language));
+        }
+        TextChoice::Paste => {
+            let pasted = NSPasteboard::generalPasteboard().stringForType(unsafe { NSPasteboardTypeString }).map(|text| text.to_string()).unwrap_or_default();
+            let sentences = sov_core::reading::sentences(&pasted);
+            if sentences.is_empty() {
+                answer = Some(("There is no text on the clipboard", "Copy a text to read, then choose Paste Text again.".to_owned()));
+            } else {
+                let whole = pasted.split_whitespace().count() > sentences.iter().map(|sentence| sentence.split_whitespace().count()).sum::<usize>();
+                if whole {
+                    let said = format!("The text is longer than one reading: its first {} sentences are here to read.", sentences.len());
+                    answer = Some(("The beginning of the text was pasted", said));
+                }
+                with_state(|state| {
+                    state.text.pasted = Some(pasted);
+                    state.text.choose(Chosen::Pasted, state.settings.language);
+                });
+            }
+        }
+        TextChoice::Prompt => {
+            let prompt = with_state(|state| {
+                let language = state.settings.language;
+                let report = state.report.as_ref();
+                let words: Vec<String> = report.map(|report| report.focus.iter().map(|word| word.word.clone()).collect()).unwrap_or_default();
+                let sounds: Vec<String> = report
+                    .map(|report| {
+                        let named = report.sounds.iter().filter(|sound| sound.ipa != sov_core::report::STRESS);
+                        named.take(3).map(|sound| sov_core::sounds::label(language, &sound.ipa)).collect()
+                    })
+                    .unwrap_or_default();
+                (sov_core::readings::prompt(language, &words, &sounds), words.len())
+            });
+            if let Some((prompt, words)) = prompt {
+                let board = NSPasteboard::generalPasteboard();
+                board.clearContents();
+                board.setString_forType(&ns(&prompt), unsafe { NSPasteboardTypeString });
+                let made_of = if words == 0 { "It asks for a text to read." } else { "It asks for a text made of your words to work on." };
+                answer = Some((
+                    "The prompt is on the clipboard",
+                    format!("{made_of} Paste it into any assistant, copy the text it writes, and choose Paste Text here."),
+                ));
+            }
+        }
+        TextChoice::Heading | TextChoice::Separator => {}
+    }
+    // The list shows what is read, not what was pressed.
+    show_page(mtm);
+    if let (Some((title, text)), Some((views, _))) = (answer, views()) {
+        let spec = crate::alert::AlertSpec {
+            key: "practice-text",
+            title: title.to_owned(),
+            text,
+            buttons: vec!["OK".into()],
+            cancel: Some(0),
+            destructive: None,
+            warning: false,
+            activate: false,
+        };
+        crate::alert::present(mtm, spec, Some(&views.window), |_| {});
+    }
+}
+
 /// Session `number` says something of itself, on the main thread.
 fn spoke(number: u64, event: session::Event) {
     let Some(mtm) = MainThreadMarker::new() else { return };
@@ -1613,11 +1774,42 @@ fn spoke(number: u64, event: session::Event) {
         if state.spoken.number != number {
             return None;
         }
-        if let session::Event::Over(problem) = event {
-            state.spoken.open = None;
-            state.spoken.scoring = false;
-            state.spoken.problem = problem.map(|why| format!("That could not be recorded and scored: {why}"));
-            return Some(true);
+        match event {
+            session::Event::Over(problem) => {
+                state.spoken.open = None;
+                state.spoken.scoring = false;
+                state.spoken.problem = problem.map(|why| format!("That could not be recorded and scored: {why}"));
+                state.text.said.clear();
+                return Some(true);
+            }
+            // Words of the sentence being read were said well: they are set in full ink
+            // where they stand, and the page is not laid out again for it.
+            session::Event::Said { sentence, said } => {
+                if sentence == state.text.at {
+                    if let Some(line) = state.text.sentences.get(sentence) {
+                        let places: Vec<(usize, usize)> = said
+                            .iter()
+                            .filter(|place| place.end <= line.len())
+                            .map(|place| (line[..place.start].encode_utf16().count(), line[place.clone()].encode_utf16().count()))
+                            .collect();
+                        page::mark_said(line, &places);
+                    }
+                    state.text.said = said;
+                }
+                return None;
+            }
+            session::Event::Read { sentence, clip } => {
+                state.text.read.push((sentence, clip));
+                state.text.at = sentence + 1;
+                state.text.said.clear();
+                state.text.told = None;
+            }
+            session::Event::Missed { sentence, unclear, next } => {
+                state.text.told = Some(report_model::missed_note(unclear.as_deref(), next != sentence));
+                state.text.at = next;
+                state.text.said.clear();
+            }
+            session::Event::Heard => {}
         }
         Some(false)
     })
@@ -1792,7 +1984,9 @@ pub fn set_scoring(mtm: MainThreadMarker, by: Scoring) {
         // is still being scored keeps the old one, and may start its process there yet.
         retire(std::mem::take(&mut state.engine));
         state.practice = Practice::default();
-        // A session is of one language and one engine: it ends with them.
+        // A session is of one language and one engine: it ends with them, and a text to
+        // read is of the language that was.
+        state.text = Text::default();
         state.spoken.open = None;
         state.problem = None;
         true
@@ -1855,9 +2049,34 @@ pub fn show(mtm: MainThreadMarker, save: SaveSettings) {
 
 /// The window built and filled but not shown, on `row` of its list and with `query`
 /// searched for: for a picture of it, or for what it hands to VoiceOver (`look.rs`).
+///
+/// A `query` of the form `read:R:S:W` is no search: it puts the window in the middle of a
+/// reading on the Practice page, of the language's reading `R`, at its sentence `S`, with
+/// the first `W` words of that sentence said well. The sentences before it are set as
+/// they were last read in the data folder, if they were.
 pub fn prepared(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) -> Option<Retained<NSWindow>> {
     open(mtm, Box::new(|_| {}));
     let (views, _) = views()?;
+    let reading = query.and_then(|query| query.strip_prefix("read:")).map(|rest| rest.split(':').filter_map(|part| part.parse().ok()).collect::<Vec<usize>>());
+    let query = query.filter(|_| reading.is_none());
+    if let Some([chosen, at, said]) = reading.as_deref() {
+        with_state(|state| {
+            state.text.choose(Chosen::Reading(*chosen), state.settings.language);
+            state.text.at = (*at).min(state.text.sentences.len());
+            if let Some(line) = state.text.sentences.get(state.text.at) {
+                let words = line.split_whitespace().scan(0, |from, word| {
+                    let start = line[*from..].find(word).map_or(*from, |found| *from + found);
+                    *from = start + word.len();
+                    Some(start..*from)
+                });
+                state.text.said = words.take(*said).collect();
+            }
+            let kept = state.db.as_ref().and_then(|db| sov_core::session::said(db, state.settings.scoring(), 0, &state.settings).ok()).unwrap_or_default();
+            state.text.read = (0..state.text.at)
+                .filter_map(|sentence| kept.lines.iter().rev().find(|line| line.text == state.text.sentences[sentence]).map(|line| (sentence, line.clip_id)))
+                .collect();
+        });
+    }
     if let Some(query) = query {
         views.search.setStringValue(&ns(query));
         look_for(mtm, query);
@@ -2143,6 +2362,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         practice: Practice::default(),
         engine: SharedEngine::default(),
         spoken: Spoken::new(),
+        text: Text::default(),
     };
     OPEN.with(|open| *open.borrow_mut() = Some(Open { views, state, controller }));
 

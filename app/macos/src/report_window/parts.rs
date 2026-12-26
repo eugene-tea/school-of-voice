@@ -338,6 +338,49 @@ pub(super) fn sentence_line(
     label
 }
 
+/// A sentence of a text that is read aloud, by where it stands: one that was read is set
+/// as any sentence of the person's, with its weak words underlined; the one to read now is
+/// set larger, and stands back in grey but for its words said well so far
+/// ([`set_said`]); one still to come, or passed over, is fainter than either. The difference is one of
+/// size and of how dark the ink is, not of colour.
+pub(super) fn read_line(mtm: MainThreadMarker, text: &str, state: &crate::report_model::ReadState, size: f64) -> Retained<NSTextField> {
+    use crate::report_model::ReadState;
+    match state {
+        ReadState::Read { weak } => sentence_line(mtm, text, None, weak, None, size),
+        ReadState::Now { said } => {
+            let label = prose(mtm, text, size + NOW_LARGER, true);
+            set_said(&label, text, said, size);
+            label
+        }
+        ReadState::Ahead | ReadState::Passed => {
+            let label = prose(mtm, text, size, true);
+            label.setTextColor(Some(&NSColor::tertiaryLabelColor()));
+            label
+        }
+    }
+}
+
+/// How much larger than the sentences around it the sentence to read is set.
+const NOW_LARGER: f64 = 3.0;
+
+/// Sets the sentence to read (`text`, in `label`) with its words `said` well so far in
+/// full ink and the rest in grey. Places are in UTF-16 units.
+pub(super) fn set_said(label: &NSTextField, text: &str, said: &[(usize, usize)], size: f64) {
+    let size = (size + NOW_LARGER) * SCALE.get();
+    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
+    let whole = NSRange::new(0, string.length());
+    // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
+    // and the ranges are inside the string.
+    unsafe {
+        string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, true), whole);
+        string.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::secondaryLabelColor(), whole);
+        for (start, length) in said.iter().filter(|(start, length)| start + length <= whole.length) {
+            string.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::labelColor(), NSRange::new(*start, *length));
+        }
+    }
+    label.setAttributedStringValue(&string);
+}
+
 /// The place in a label's text that the point `at` of the label is on, in UTF-16 units; none
 /// where the point is on no letter. The text is laid out again as the label draws it: a
 /// label says nothing of where its letters are.

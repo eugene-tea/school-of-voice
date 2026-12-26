@@ -53,6 +53,39 @@ pub fn keep(db: &Db, paths: &DataPaths, pcm: &[f32], started_at: UnixMillis) -> 
     })
 }
 
+/// What stands where a transcriber's model is named, for a sentence that was read from the
+/// page: nothing wrote it down, since what was meant was known.
+pub const READ: &str = "read";
+
+/// Keeps a sentence that was read from the page ([`crate::reading`]) as a stretch of a
+/// session is kept: its sound as a clip, the text it was read from in a transcript's
+/// place, and the engine's scores of the reading, by `by`. Gives the clip.
+pub fn keep_read(db: &mut Db, paths: &DataPaths, by: Scoring, read: &crate::reading::Read, started_at: UnixMillis, now: UnixMillis) -> Result<i64> {
+    let clip = keep(db, paths, &read.pcm, started_at)?;
+    let ms = |seconds: f64| (seconds * 1000.0).round() as i64;
+    let segments = vec![crate::db::StoredSegment {
+        start_ms: 0,
+        end_ms: samples_to_ms(read.pcm.len()),
+        text: read.text.clone(),
+        confidence: 1.0,
+        // The engine's own words, each surely the word that was meant.
+        words: read
+            .scored
+            .words
+            .iter()
+            .map(|word| crate::db::StoredWord { word: word.text.clone(), start_ms: ms(word.start), end_ms: ms(word.end), confidence: 1.0 })
+            .collect(),
+    }];
+    let words = crate::nightly::words_of(&read.scored, &segments, 0..1, 0, 0);
+    let transcript =
+        crate::db::StoredTranscript { clip_id: clip, language: by.language, text: read.text.clone(), segments, confidence: 1.0, model: READ.into() };
+    db.save_transcript(&transcript, now)?;
+    let rated = words.len() as u32;
+    let rating = read.scored.rating.filter(|rating| rating.is_finite()).map_or((0.0, 0), |rating| (rating.clamp(0.0, 1.0) * f64::from(rated), rated));
+    db.save_word_scores(clip, by, &words, rating.0, rating.1)?;
+    Ok(clip)
+}
+
 /// A stretch of a session, what was said between two pauses, as the transcriber wrote it
 /// down. The transcriber cuts a stretch into segments wherever a line of its own ends, in
 /// the middle of a sentence as often as not: a stretch is read back whole.
@@ -184,7 +217,7 @@ pub fn said(db: &Db, by: Scoring, since: UnixMillis, settings: &Settings) -> Res
 }
 
 /// The words of `text` as they are written: where each is, in bytes, and how it is compared.
-fn written(text: &str) -> Vec<((usize, usize), String)> {
+pub(crate) fn written(text: &str) -> Vec<((usize, usize), String)> {
     let inside = |c: char| c.is_alphanumeric() || c == '\'' || c == '\u{2019}';
     let mut words = Vec::new();
     let mut start = None;
@@ -318,6 +351,53 @@ mod tests {
         assert_eq!((clip.bundle_id.as_deref(), clip.status.as_str(), clip.duration_ms), (Some(APP), "captured", 1_500));
         assert!(home.paths.resolve(&clip.path).exists(), "with its recording");
         assert!(crate::db::SPEECH.contains(APP), "the app that speech leaves out is this one");
+    }
+
+    #[test]
+    fn a_sentence_read_from_the_page_is_kept_and_read_back_as_a_stretch_is() {
+        use crate::engine::{Scored, ScoredPhone, ScoredWord};
+        let mut home = home();
+        let heard = |text: &str, prob: f64, index: usize| ScoredWord {
+            text: text.into(),
+            prob,
+            start: 0.2 + index as f64 * 0.4,
+            end: 0.5 + index as f64 * 0.4,
+            omitted: false,
+            stress_prob: None,
+            phones: vec![ScoredPhone { ipa: "θ".into(), prob, start: 0.2, end: 0.3, distinct: None, heard: None }],
+            syllables: Vec::new(),
+        };
+        let read = crate::reading::Read {
+            sentence: 0,
+            text: "I think the weather is fine.".into(),
+            pcm: tone(2.8),
+            scored: Scored {
+                engine: "pronunciada 1.6.0".into(),
+                rating: Some(0.82),
+                words: ["I", "think", "the", "weather", "is", "fine"].iter().enumerate().map(|(index, word)| heard(word, if *word == "weather" { 0.2 } else { 0.9 }, index)).collect(),
+                warnings: Vec::new(),
+                audio: None,
+            },
+            behind: 0,
+        };
+        let by = Scoring::new(Language::English, ScorerKind::Pronunciada);
+        let id = keep_read(&mut home.db, &home.paths, by, &read, NOON, NOON + 3_000).unwrap();
+
+        let clip = home.db.clip(id).unwrap().unwrap();
+        assert!(is_of(&clip), "practice, so none of it counts as speech");
+        assert_eq!((clip.status.as_str(), clip.language, clip.duration_ms), ("scored", Some(Language::English), 2_800));
+        let transcript = home.db.transcript(id).unwrap().unwrap();
+        assert_eq!((transcript.text.as_str(), transcript.model.as_str()), ("I think the weather is fine.", READ));
+
+        let back = said(&home.db, by, NOON, &Settings::default()).unwrap();
+        assert_eq!(back.lines.len(), 1);
+        let line = &back.lines[0];
+        assert_eq!((line.text.as_str(), line.start_ms, line.end_ms), ("I think the weather is fine.", 0, 2_800));
+        assert_eq!(line.weak, [WeakWord { at: 12, long: 7, word: "weather".into() }]);
+        assert!((back.rating().unwrap() - 0.82).abs() < 1e-9);
+        assert_eq!((back.words, back.weak), (3, 1), "think, weather and fine are words of content");
+        // And it goes with the retention as any clip does: the rows are the clip's.
+        assert_eq!(home.db.scored_words_in(by, id).unwrap().len(), 6);
     }
 
     #[test]

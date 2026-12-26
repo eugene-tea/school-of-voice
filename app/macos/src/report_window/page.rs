@@ -10,7 +10,7 @@ use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityCustomAction, NSButton, NSClickGestureRecognizer, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
     NSFontWeightRegular, NSFontWeightSemibold, NSGridCellPlacement, NSGridView, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
-    NSLineBreakMode, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation,
+    NSLineBreakMode, NSMenuItem, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation,
     NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSInteger, NSMutableAttributedString, NSRange};
@@ -21,13 +21,15 @@ use sov_core::{UnixMillis, history};
 use crate::chart::{self, ChartView};
 use crate::dates::{self, Form};
 use crate::practice::Outcome;
-use crate::report_model::{self, Empty, Glossary, Page, Section, Setup, Sources, Speak, Speech, Spot, StepKind, Unrecorded, WordRow, WordsPart};
+use crate::report_model::{
+    self, Empty, Glossary, Page, ReadState, Section, Setup, Sources, Speak, Speech, Spot, StepKind, TextChoice, Unrecorded, WordRow, WordsPart,
+};
 
 use super::Controller;
 use super::row::{OpenRow, Plate};
 use super::parts::{
-    ROUND, Round, SCALE, accented, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, practised_mark, prose, round_button,
-    row_of, rule, said_line, sentence_line, serif, sounds_line, target, text,
+    ROUND, Round, SCALE, accented, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, practised_mark, prose, read_line,
+    round_button, row_of, rule, said_line, sentence_line, serif, set_said, sounds_line, target, text,
 };
 
 /// The room kept between the page's column and the edges of the page.
@@ -956,8 +958,38 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
         line.push(&**note as &NSView);
     }
     column.add(&row_of(mtm, &line, 10.0, NSLayoutAttribute::CenterY), 10.0);
+    if let Some(texts) = &speak.texts {
+        let label = text(mtm, "Text", 13.0, false);
+        let list = text_list(mtm, controller, texts);
+        column.add(&row_of(mtm, &[&**label as &NSView, &**list as &NSView], 8.0, NSLayoutAttribute::FirstBaseline), 10.0);
+    }
     // As under Say it: what no button says.
     column.add(&text(mtm, "What you say here is practice and is not counted in your speech.", 11.0, true), 10.0);
+    NOW_LINE.with(|now| now.borrow_mut().take());
+    if let Some(reading) = &speak.reading {
+        column.part("Read Aloud");
+        column.add(&text(mtm, &reading.place, 11.0, true), 10.0);
+        for line in &reading.lines {
+            let set = read_line(mtm, &line.text, &line.state, READ_SIZE);
+            match &line.state {
+                ReadState::Now { .. } => {
+                    set.setAccessibilityHelp(Some(&ns("The sentence to read now")));
+                    NOW_LINE.with(|now| *now.borrow_mut() = Some((set.clone(), line.text.clone())));
+                }
+                ReadState::Read { weak } if !weak.is_empty() => {
+                    // An underline is not read aloud.
+                    let words: Vec<String> = weak.iter().map(|(at, long)| String::from_utf16_lossy(&line.text.encode_utf16().skip(*at).take(*long).collect::<Vec<u16>>())).collect();
+                    set.setAccessibilityLabel(Some(&ns(&format!("{} Weak: {}.", line.text, words.join(", ")))));
+                }
+                _ => {}
+            }
+            column.add_wide(&set, 12.0);
+        }
+        if reading.ahead > 0 {
+            let more = if reading.ahead == 1 { "and 1 more sentence".to_owned() } else { format!("and {} more sentences", reading.ahead) };
+            column.add(&text(mtm, &more, 11.0, true), 6.0);
+        }
+    }
     if let Some(rated) = &speak.rated {
         // As the Summary sets the rating of speech: a number to read from where a book is
         // held, and under it how it went, a minute at a time.
@@ -980,6 +1012,57 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
             column.add(&more, 10.0);
         }
     }
+}
+
+/// The size a text to read is set in: a sentence's, as under What you said.
+const READ_SIZE: f64 = 16.0;
+
+thread_local! {
+    /// The sentence to read now, as the page has it, with its text: its words are set in
+    /// full ink one after another while it is read, without the page being laid out again.
+    static NOW_LINE: std::cell::RefCell<Option<(Retained<NSTextField>, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Sets the words `said` well so far (places in UTF-16 units) of the sentence being read
+/// in full ink, if the page shows that sentence (`text`).
+pub(super) fn mark_said(text: &str, said: &[(usize, usize)]) {
+    NOW_LINE.with(|now| {
+        if let Some((label, shown)) = now.borrow().as_ref().filter(|(_, shown)| shown == text) {
+            set_said(label, shown, said, READ_SIZE);
+        }
+    });
+}
+
+/// The list of texts to read, as a pop-up: an item's tag is its place in the list, by
+/// which what was chosen is found.
+fn text_list(mtm: MainThreadMarker, controller: &Controller, texts: &report_model::TextMenu) -> Retained<NSPopUpButton> {
+    let popup = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), objc2_foundation::NSRect::ZERO, false);
+    popup.setAutoenablesItems(false);
+    if let Some(list) = popup.menu() {
+        for (index, item) in texts.items.iter().enumerate() {
+            let added = match item.what {
+                TextChoice::Separator => NSMenuItem::separatorItem(mtm),
+                TextChoice::Heading => NSMenuItem::sectionHeaderWithTitle(&ns(&item.title), mtm),
+                _ => {
+                    // SAFETY: an item with no action of its own: the pop-up sends its own.
+                    let added = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &ns(&item.title), None, &ns("")) };
+                    added.setEnabled(true);
+                    added
+                }
+            };
+            added.setTag(index as isize);
+            list.addItem(&added);
+        }
+    }
+    popup.selectItemWithTag(texts.selected as isize);
+    popup.setEnabled(texts.enabled);
+    // SAFETY: the controller implements the selector and outlives the control.
+    unsafe {
+        popup.setTarget(target(controller));
+        popup.setAction(Some(sel!(chooseText:)));
+    }
+    popup.setAccessibilityLabel(Some(&ns("Text to read")));
+    popup
 }
 
 /// Where the word was said: each sentence, and at its line's end what there is to hear of

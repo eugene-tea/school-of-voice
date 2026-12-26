@@ -410,7 +410,7 @@ fn tokens(word: &str) -> Vec<String> {
 
 /// The scorer's words as rows, with clip times, and with the transcriber's confidence in
 /// each where the two agree on the word.
-fn words_of(
+pub(crate) fn words_of(
     scored: &Scored,
     segments: &[StoredSegment],
     range: std::ops::Range<usize>,

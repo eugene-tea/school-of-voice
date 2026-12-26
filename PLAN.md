@@ -298,40 +298,37 @@ the first four real clips. None of it has been heard by a person yet.
 - [ ] The bars of the Practice page's chart are a minute each. Whether a bar for each
       stretch, some ten seconds, reads better while speaking is to be judged in use: a
       session of 80 s showed one bar until its last stretch.
-- [ ] **Practice in two ways: speaking freely, as now, and reading a text the page gives.**
-      Decided 2026-12-25. Today a person has to find something to read, and hears how it
-      went a few seconds after each pause. In the second way the text is on the page, and
-      the engine follows the reading while it goes on (`Scorer.live(text)`, from 1.4.0,
-      which its authors call experimental): a word is marked as said well about 0.4 s
-      after it ends, the words that did not pass are underlined when the sentence is over,
-      and nothing is marked while the reader has left the text. The engine is given what
-      was meant and not what the transcriber heard, so a word said as another word shows
-      as weak, and the transcriber is not needed. The rating set large, the chart and the
-      log stay the page's own, and what is read counts for nothing in the speech, as now.
-      Tried on this Mac with the Mac's voice on 2026-12-25: 28 of 31 words marked a
-      quarter of a second after they ended, for 0.12 s of computing per second of speech;
-      a reading of another sentence had none marked.
-      - Where the text comes from (decided 2026-12-25, so that no text is anyone else's):
-        readings that come with the app, written for it and for no other purpose, in a
-        few steps from short sentences to dense ones, in each language the app offers;
-        and a text the person pastes. For the second the page has a prompt to copy: it
-        names the language, the words of the person's week that came out weak and the
-        sounds to work on, and asks any assistant for a text to read; the person pastes
-        what comes back. The app sends nothing: the person carries both ways. Reading
-        from a book of one's own, with no text on the page, stays as it is.
-      - Not chosen: sentences of others' collections (Common Voice is CC0, but
-        unconnected sentences read worse than a passage), Wikipedia (its licence asks for
-        a credit with every text, and fetching it would be a connection), old books
-        (free, and not how anyone speaks now). Left for later: a model on the Mac writing
-        the text, which would take the copying and pasting away.
-      - To be checked when the readings are written: that the engine reads every word of
-        them without a warning, and, for the languages nobody here speaks well, a
-        fluent reader's eye.
-      - What it needs: the samples handed to the engine process as they come, where the
-        script is handed a finished file today, with its answers coming back several
-        times a second; a reading cut into sentences (the engine takes two minutes of
-        sound at most); how a word that is said well looks without colour alone; and
-        what the page does when the reader stops, repeats or skips.
+- [ ] **Reading a text on the Practice page: what is not seen yet.** Built 2026-12-25:
+      the page has a list of texts, sets the one chosen, and the engine follows the
+      reading a sentence at a time (ARCHITECTURE.md). Seen: recordings of the Mac's voice
+      put through it as if read (`school-of-voice read`), a wrong text (nothing kept), a
+      reading that runs on, and a live reading through the loopback device from the
+      microphone to the kept clips. Not seen: the page itself while a person reads (the
+      list, the words turning to ink, the sentence moving on), a person's own pauses
+      against the three that end a sentence (0.6 s, 1.5 s, the longest), and how the
+      words told look to someone who reads with the page at arm's length.
+      - The readings of the six languages other than English were written by the same
+        hand and have not been read by anyone fluent in them. Each of the thirty was put
+        through the engine as read by a voice of the Mac in its language (2026-12-25):
+        twenty-eight were followed to the end. The two that were not are the short
+        sentences of German and of Portuguese, where the engine called the voice's
+        recording too noisy to judge and a recording cannot read a sentence again. To be
+        checked with people: a fluent reader's eye on the texts, and whether those two
+        are followed when a person reads them.
+      - A reader who wants a sentence again, or to begin further on, has no way to say
+        so: the sentence to read is the next one, and one is passed over only after it
+        was missed twice. A click on a sentence could make it the one to read.
+      - The rating of a sentence is of all that was heard until it ended, which is a
+        second or so of the next sentence when the reader does not pause. Whether that
+        moves it is not measured.
+      - The text is the window's, and gone when it closes: a pasted text is not kept.
+        Whether it should be, and for how long, is a question of the retention.
+      - Left for later: a model on the Mac writing the text, which would take the
+        copying and pasting away.
+      - Not chosen as sources: sentences of others' collections (Common Voice is CC0,
+        but unconnected sentences read worse than a passage), Wikipedia (its licence
+        asks for a credit with every text, and fetching it would be a connection), old
+        books (free, and not how anyone speaks now).
 - [ ] The same feedback while speaking elsewhere: something in the menu bar that follows
       the last words said in a dictation or a meeting. The machinery is the Practice
       page's (a stretch is scored in a fifth of its length once the engines are loaded,
@@ -395,5 +392,6 @@ the first four real clips. None of it has been heard by a person yet.
   a time, and each has a history of its own. It was built this way before the first
   release, while only one person's data had to be moved: adding a language to the keys
   later would have meant moving everyone's.
-- **Out of scope for now:** feedback in real time, sync or accounts, pacing and filler
-  words.
+- **Out of scope for now:** feedback in real time on speech during the day (a reading on
+  the Practice page is followed as it is read, which a person starts), sync or accounts,
+  pacing and filler words.

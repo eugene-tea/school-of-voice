@@ -14,6 +14,12 @@ where it stands and how to report a barrier.
   of a sentence name the sentence, a microphone says Stop while it records, and a loudspeaker or a figure while it sounds. The figure before a try's result plays the try back. Each says what it does under the pointer. What a
   try is doing ("Listening…", "Scoring…") and its result are text under its line; a
   sentence try's result names the other weak words, which the page underlines. On the
+  Practice page the list of texts is called "Text to read"; with a text chosen, each of
+  its sentences is a line of its own, the one to read is called so, and a sentence that
+  was read names its weak words after itself. While a sentence is read, the words said
+  well turn from grey to full ink: a difference of how dark the ink is, and of size for
+  the sentence itself, not of colour. VoiceOver is not told word by word, since it would
+  speak into the reading. On the
   Practice page the microphone is called by what it does and says Stop while it is open;
   what is going on is text beside it; the rating set large reads as one sentence with
   what it is of, and its chart as another; each line of what was said reads whole and then
@@ -106,6 +112,9 @@ where it stands and how to report a barrier.
 - With the sound on speakers, what VoiceOver says during a practice try, or while the
   Practice page's microphone is open, can end up in the recording.
 - Practice is spoken. There is no other way to do it.
+- In a reading, which words have been said well so far is shown and not said: someone
+  who cannot see the page learns how a sentence went when it is over, from its line
+  under What you said.
 
 ## Report a barrier
 

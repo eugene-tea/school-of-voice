@@ -95,7 +95,10 @@ Both are practice. A sentence read back on purpose is easier than the same words
 middle of a conversation, so neither counts in your speech: a day you practised on gets
 its microphone in the chart, and that is all. How the sound to work on is made is at the foot of the page.
 
-**Practice** is a page to speak into. Press its microphone and read aloud from a book, or
+**Practice** is a page to speak into, in one of two ways. The list named **Text** beside
+the microphone chooses between them.
+
+With **Speak Freely**, press the microphone and read aloud from a book of your own, or
 just talk, for as long as you like; press it again to stop. What you say is written down
 and scored while you go on: each stretch appears a moment after the pause that ends it,
 the newest first, with the words that came out weak underlined, by the same bar the nights
@@ -104,6 +107,31 @@ speaking figure, which plays it as you said it, and under each line the day and 
 it was said. A click on an underlined word opens that word's page, with every time it is
 still kept, the sound that went wrong and a microphone to try it again; Back, or a click
 on Practice in the sidebar, returns to the page.
+
+With a text chosen, the text is set on the page under **Read Aloud**, and the sentence to
+read stands out: larger, and in grey. Press the microphone and read it. Each word turns
+to full ink about half a second after you have said it well, so you see how you are
+doing while you still speak. A word that stays grey has no verdict yet: when the sentence
+is over, the words that did not come out well are underlined, and the next sentence
+stands out. You need not wait between sentences. If you say something else, or the
+recording cannot be judged (too much noise, too quiet), nothing is kept, the line beside
+the microphone says so, and the sentence waits to be read again; if that happens twice
+it is passed over. The microphone closes by itself after the last sentence, and pressing
+it again reads the text from the start. Each sentence read is a line under
+**What you said** like any other, to hear again and to open its weak words from.
+
+The texts in the list are of three kinds, the easiest first: **Short Sentences**, each
+leaning on a sound that learners of the language find hard; **Everyday**, a paragraph as
+people talk at work; and **Dense**, long words, clusters of consonants and numbers.
+English has several of each, the other languages one of each. They were written for the
+app. **Paste Text** takes whatever text is on the clipboard as the text to read (a long
+one is read from its beginning). **Copy a Prompt for an Assistant** puts a prompt on the
+clipboard that names the language, the words your week came out weak on and the sounds
+you are working on, and asks for a text to read: paste it into any assistant, copy what
+it writes, and choose **Paste Text**. The app sends nothing; you carry both. A text
+chosen or pasted lasts as long as the window is open. Reading a text is the first
+engine's part: with OpenPronounce chosen there is no list, and the page is for speaking
+freely.
 
 Under **How it went** the rating of what you have said is set large, out of 100, so that
 you can read it at a glance from a book, with how many of its words came out weak. The

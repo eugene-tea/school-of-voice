@@ -451,6 +451,186 @@ pub struct Speak {
     pub said: String,
     /// The lines still kept that the page does not list yet.
     pub more: usize,
+    /// What there is to read, as a list to choose from. None where the engine chosen does
+    /// not follow a reading: the page is then for speaking freely alone.
+    pub texts: Option<TextMenu>,
+    /// The text chosen, around the sentence to read. None when none is: the person reads
+    /// from a book of their own, or just talks.
+    pub reading: Option<ReadingPart>,
+}
+
+/// The texts to read, as a pop-up lists them: speaking freely first, then the readings
+/// that come with the app under the name of their kind, then a text of the person's own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextMenu {
+    pub items: Vec<TextItem>,
+    /// The item that is the text now read.
+    pub selected: usize,
+    /// Not while the microphone is open: the text read is not changed under the reader.
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextItem {
+    pub title: String,
+    pub what: TextChoice,
+}
+
+/// What choosing an item of the list does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextChoice {
+    /// The text to read from now on.
+    Read(Chosen),
+    /// The name of a kind of reading, over its readings: not to be chosen.
+    Heading,
+    Separator,
+    /// Takes the text on the clipboard as the text to read.
+    Paste,
+    /// Puts a prompt on the clipboard that asks an assistant for a text of the person's
+    /// weak words.
+    Prompt,
+}
+
+/// The text a person reads on the Practice page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Chosen {
+    /// None: whatever is said is written down.
+    #[default]
+    Free,
+    /// One of the readings of the language, by its place among them.
+    Reading(usize),
+    /// What the person pasted.
+    Pasted,
+}
+
+/// The text being read, as the page sets it: the sentences around the one to read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadingPart {
+    /// "Sentence 3 of 8", or that it was read to its end.
+    pub place: String,
+    pub lines: Vec<ReadLine>,
+    /// Sentences further on that are not set yet.
+    pub ahead: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadLine {
+    pub text: String,
+    pub state: ReadState,
+}
+
+/// Where a sentence of the text stands. Places are in UTF-16 units, as AppKit counts a text.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReadState {
+    /// Read: with its words that came out weak, to underline.
+    Read { weak: Vec<(usize, usize)> },
+    /// Passed over: it was not read so that it could be judged, twice.
+    Passed,
+    /// The one to read now: with its words said well so far, which stand out from the rest.
+    Now { said: Vec<(usize, usize)> },
+    /// Still to come.
+    Ahead,
+}
+
+/// What is read on the Practice page, and where the reader is in it.
+pub struct TextRead<'a> {
+    pub sentences: &'a [String],
+    /// The sentence to read; the number of sentences once all are read.
+    pub at: usize,
+    /// The words of that sentence said well so far, as byte ranges of it.
+    pub said: &'a [std::ops::Range<usize>],
+    /// The sentences read since the text was chosen, each with the clip it was kept as.
+    pub read: &'a [(usize, i64)],
+    /// What there is to tell the reader of the last thing they said, if it was not kept.
+    pub told: Option<&'a str>,
+}
+
+/// What a reader is told when what they said was not kept as the sentence: that it was
+/// something else, or what the engine says was wrong with the recording (`unclear`, in the
+/// engine's own words); and whether the sentence is read again or `passed` over.
+pub fn missed_note(unclear: Option<&str>, passed: bool) -> String {
+    let what = match unclear {
+        None => "That was not the sentence".to_owned(),
+        Some(issue) => {
+            let wrong: Vec<&str> = issue
+                .split(", ")
+                .map(|issue| match issue {
+                    "too_noisy" => "too much noise",
+                    "too_quiet" => "too quiet",
+                    "clipped" => "too loud",
+                    "too_short" => "too short",
+                    _ => "not clear enough",
+                })
+                .collect();
+            format!("That could not be judged: {}", wrong.join(", "))
+        }
+    };
+    if passed { format!("{what}. The sentence is passed over.") } else { format!("{what}. Read the sentence again.") }
+}
+
+/// The texts there are to choose from.
+pub struct Texts<'a> {
+    pub readings: &'a [sov_core::readings::Reading],
+    pub chosen: Chosen,
+    /// Whether a text was pasted in this window.
+    pub pasted: bool,
+}
+
+/// The sentences of a text that the page sets before the one being read, and after it.
+const LINES_BEFORE: usize = 2;
+const LINES_AFTER: usize = 4;
+
+fn text_menu(texts: &Texts, open: bool) -> TextMenu {
+    let item = |title: &str, what| TextItem { title: title.to_owned(), what };
+    let mut items = vec![item("Speak Freely", TextChoice::Read(Chosen::Free)), item("", TextChoice::Separator)];
+    for kind in sov_core::readings::Kind::ALL {
+        let of_kind: Vec<(usize, &sov_core::readings::Reading)> = texts.readings.iter().enumerate().filter(|(_, reading)| reading.kind == kind).collect();
+        if of_kind.is_empty() {
+            continue;
+        }
+        items.push(item(kind.name(), TextChoice::Heading));
+        items.extend(of_kind.iter().map(|(index, reading)| item(reading.title, TextChoice::Read(Chosen::Reading(*index)))));
+    }
+    items.push(item("", TextChoice::Separator));
+    if texts.pasted {
+        items.push(item("Pasted Text", TextChoice::Read(Chosen::Pasted)));
+    }
+    items.push(item("Paste Text", TextChoice::Paste));
+    items.push(item("Copy a Prompt for an Assistant", TextChoice::Prompt));
+    let selected = items.iter().position(|item| item.what == TextChoice::Read(texts.chosen)).unwrap_or(0);
+    TextMenu { items, selected, enabled: !open }
+}
+
+fn reading_part(text: &TextRead, said: &Said) -> Option<ReadingPart> {
+    let count = text.sentences.len();
+    if count == 0 {
+        return None;
+    }
+    let utf16 = |line: &str, at: usize, long: usize| (line[..at].encode_utf16().count(), line[at..at + long].encode_utf16().count());
+    let from = text.at.min(count - 1).saturating_sub(LINES_BEFORE);
+    let until = (text.at + 1 + LINES_AFTER).min(count);
+    let lines = (from..until)
+        .map(|index| {
+            let line = &text.sentences[index];
+            let state = if index == text.at {
+                ReadState::Now { said: text.said.iter().filter(|place| place.end <= line.len()).map(|place| utf16(line, place.start, place.len())).collect() }
+            } else if index > text.at {
+                ReadState::Ahead
+            } else {
+                // What it was kept as says which of its words came out weak; one that was
+                // not kept was passed over.
+                let clip = text.read.iter().rev().find(|(sentence, _)| *sentence == index).map(|(_, clip)| *clip);
+                let kept = clip.and_then(|clip| said.lines.iter().find(|kept| kept.clip_id == clip && kept.text == *line));
+                match (clip, kept) {
+                    (None, _) => ReadState::Passed,
+                    (Some(_), kept) => ReadState::Read { weak: kept.map(|kept| kept.weak.iter().map(|weak| utf16(line, weak.at, weak.long)).collect()).unwrap_or_default() },
+                }
+            };
+            ReadLine { text: line.clone(), state }
+        })
+        .collect();
+    let place = if text.at >= count { "Read to the end".to_owned() } else { format!("Sentence {} of {count}", text.at + 1) };
+    Some(ReadingPart { place, lines, ahead: count - until })
 }
 
 /// A rating of practice with what stands around it, as the chart of speech has it.
@@ -481,6 +661,10 @@ pub struct Practising<'a> {
     pub problem: Option<&'a str>,
     /// How many lines the page lists.
     pub shown: usize,
+    /// The texts to choose from, where the engine follows a reading.
+    pub texts: Option<Texts<'a>>,
+    /// The text chosen, if one is.
+    pub text: Option<TextRead<'a>>,
 }
 
 /// The lines of the Practice page that are listed at first, and with each "more".
@@ -595,10 +779,18 @@ fn unclear(said: &Said) -> Option<String> {
 pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time: impl Fn(UnixMillis) -> String) -> Page {
     let said = of.said;
     let rated = rated(of, &time);
+    let reading = of.text.as_ref().and_then(|text| reading_part(text, said));
+    let read_to_the_end = of.text.as_ref().is_some_and(|text| !text.sentences.is_empty() && text.at >= text.sentences.len());
     let note = match (of.speaking, of.problem) {
+        (Speaking::Open, _) if reading.is_some() => match of.text.as_ref().and_then(|text| text.told) {
+            Some(told) => told.to_owned(),
+            None => "Listening… read the sentence that stands out. Press again to stop.".to_owned(),
+        },
         (Speaking::Open, _) => "Listening… read aloud, or just talk. Press again to stop.".to_owned(),
         (Speaking::Scoring, _) => "Scoring…".to_owned(),
         (Speaking::Over, Some(problem)) => problem.to_owned(),
+        (Speaking::Over, None) if read_to_the_end => "Read to the end. Press the microphone to read it again.".to_owned(),
+        (Speaking::Over, None) if reading.is_some() => "Press the microphone and read the text aloud.".to_owned(),
         (Speaking::Over, None) if said.lines.is_empty() && said.unclear == 0 => "Press the microphone, then read aloud or just talk.".to_owned(),
         // With no rating to say it under, it is said here.
         (Speaking::Over, None) if rated.is_none() => unclear(said).unwrap_or_default(),
@@ -634,6 +826,8 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
             rated,
             said: said_summary(said, of.week),
             more: said.lines.len().saturating_sub(of.shown),
+            texts: of.texts.as_ref().map(|texts| text_menu(texts, of.speaking == Speaking::Open)),
+            reading,
         }),
         ..Page::default()
     }
@@ -3810,11 +4004,80 @@ mod tests {
     const BY: Scoring = Scoring::new(Language::English, ScorerKind::Pronunciada);
 
     fn practising(said: &Said, speaking: Speaking) -> Practising<'_> {
-        Practising { said, speaking, session: true, by: BY, week: Some(0.78), problem: None, shown: LINES_STEP }
+        Practising { said, speaking, session: true, by: BY, week: Some(0.78), problem: None, shown: LINES_STEP, texts: None, text: None }
     }
 
     fn practice(of: &Practising) -> Page {
         practice_page(of, |at| format!("d{at}"), |at| format!("t{at}"))
+    }
+
+    #[test]
+    fn the_practice_page_lists_the_texts_there_are_to_read() {
+        let said = session();
+        let readings = sov_core::readings::of(Language::English);
+        let texts = |chosen, pasted| Some(Texts { readings, chosen, pasted });
+        let page = practice(&Practising { texts: texts(Chosen::Free, false), ..practising(&said, Speaking::Over) });
+        let menu = page.speak.as_ref().unwrap().texts.as_ref().unwrap();
+        let titles: Vec<&str> = menu.items.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(&titles[..4], ["Speak Freely", "", "Short Sentences", "The two th sounds"]);
+        assert_eq!(&titles[titles.len() - 3..], ["", "Paste Text", "Copy a Prompt for an Assistant"]);
+        assert_eq!((menu.selected, menu.enabled), (0, true), "speaking freely is what the page starts as");
+        assert_eq!(menu.items.iter().filter(|item| item.what == TextChoice::Heading).count(), 3, "a name over each kind");
+        let reading = |index| menu.items.iter().position(|item| item.what == TextChoice::Read(Chosen::Reading(index))).unwrap();
+        assert!(reading(0) < reading(readings.len() - 1), "each reading is there to choose, by its place");
+        assert!(page.speak.as_ref().unwrap().reading.is_none(), "and nothing is set to read");
+
+        // A text that was pasted is in the list from then on, and is the one read once chosen.
+        let pasted = practice(&Practising { texts: texts(Chosen::Pasted, true), ..practising(&said, Speaking::Open) });
+        let menu = pasted.speak.as_ref().unwrap().texts.as_ref().unwrap();
+        assert_eq!(menu.items[menu.selected].title, "Pasted Text");
+        assert!(!menu.enabled, "the text is not changed while it is read");
+        // Where the engine does not follow a reading, there is no list.
+        assert!(practice(&practising(&said, Speaking::Over)).speak.unwrap().texts.is_none());
+    }
+
+    #[test]
+    fn a_text_is_set_around_the_sentence_to_read() {
+        let said = session();
+        let sentences: Vec<String> = ["One is read.", "It’s a rough crossing, they say.", "Now this one, please.", "Four.", "Five.", "Six.", "Seven.", "Eight."]
+            .iter()
+            .map(|sentence| (*sentence).to_owned())
+            .collect();
+        // The second was kept as the session's second line, whose weak words are known.
+        let read = [(0, 77), (1, said.lines[1].clip_id)];
+        let now = [0..3, 4..8];
+        let text = |at, said| Some(TextRead { sentences: &sentences, at, said, read: &read, told: None });
+        let page = practice(&Practising { text: text(2, &now), ..practising(&said, Speaking::Open) });
+        let speak = page.speak.unwrap();
+        assert_eq!(speak.note, "Listening… read the sentence that stands out. Press again to stop.");
+        let part = speak.reading.unwrap();
+        assert_eq!((part.place.as_str(), part.lines.len(), part.ahead), ("Sentence 3 of 8", 7, 1));
+        assert_eq!(part.lines[0].state, ReadState::Read { weak: Vec::new() }, "read, and what it was kept as is gone");
+        assert_eq!(part.lines[1].state, ReadState::Read { weak: vec![(7, 5), (13, 8)] }, "rough and crossing, as AppKit counts the text");
+        assert_eq!(part.lines[2], ReadLine { text: "Now this one, please.".into(), state: ReadState::Now { said: vec![(0, 3), (4, 4)] } });
+        assert!(part.lines[3..].iter().all(|line| line.state == ReadState::Ahead));
+
+        // Before the microphone is pressed, and once the text is read.
+        let waiting = practice(&Practising { text: text(0, &[]), ..practising(&said, Speaking::Over) }).speak.unwrap();
+        assert_eq!(waiting.note, "Press the microphone and read the text aloud.");
+        assert_eq!(waiting.reading.as_ref().unwrap().lines[0].state, ReadState::Now { said: Vec::new() });
+        let done = practice(&Practising { text: text(8, &[]), ..practising(&said, Speaking::Over) }).speak.unwrap();
+        assert_eq!(done.note, "Read to the end. Press the microphone to read it again.");
+        let part = done.reading.unwrap();
+        assert_eq!((part.place.as_str(), part.ahead), ("Read to the end", 0));
+        assert!(part.lines.iter().all(|line| matches!(line.state, ReadState::Read { .. } | ReadState::Passed)), "its last sentences, none to read");
+        assert_eq!(part.lines.last().unwrap().state, ReadState::Passed, "one that was never kept was passed over");
+
+        // What was said was not kept: the reader is told why, where "Listening" stood.
+        let told = missed_note(Some("too_noisy"), false);
+        assert_eq!(told, "That could not be judged: too much noise. Read the sentence again.");
+        assert_eq!(missed_note(None, true), "That was not the sentence. The sentence is passed over.");
+        let missed = practice(&Practising { text: Some(TextRead { sentences: &sentences, at: 2, said: &[], read: &read, told: Some(&told) }), ..practising(&said, Speaking::Open) });
+        assert_eq!(missed.speak.unwrap().note, told);
+        // A text with no sentence in it is no text.
+        let none: Vec<String> = Vec::new();
+        let empty = TextRead { sentences: &none, at: 0, said: &[], read: &[], told: None };
+        assert!(practice(&Practising { text: Some(empty), ..practising(&said, Speaking::Over) }).speak.unwrap().reading.is_none());
     }
 
     #[test]

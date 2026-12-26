@@ -15,6 +15,14 @@ Requests:
                                                        found on this machine, to start from
   {"op": "transcribe", "wav": "/path.wav", "model": "small", "languages": ["en"]}
   {"op": "score", "wav": "/path.wav", "text": "what was said", "language": "en"}
+  {"op": "follow", "text": "a sentence to be read", "ahead": "what comes next", "language": "en"}
+  {"op": "hear", "pcm": "<base64 of 16-bit samples, 16 kHz, one channel>"}
+  {"op": "followed"}
+A reading is followed while it is said: "follow" names the sentence, with the first words
+of what comes after it, and answers with the sentence's words as the engine cuts them;
+each "hear" hands over what was said since the last and answers with which words have
+been said well so far, the sentence's and then those ahead; and "followed" ends it with
+what "score" would say of the sentence. One reading at a time.
 A language is its ISO 639-1 code. The transcriber names the language of any recording, and
 writes down the words only of one in "languages".
 Every answer has "ok"; when it is false, "error" says why, and "setup" is true when the
@@ -59,6 +67,9 @@ SCORER_PRECISION = "q4"
 
 _whisper = {}
 _scorers = {}
+# The reading being followed, or nothing: the engine's follower of it, the sentence and
+# its language, and the sound handed over so far.
+_following = None
 
 
 class Setup(Exception):
@@ -309,10 +320,14 @@ def transcribe(request):
 
 def score(request):
     wav, text, language = field(request, "wav"), field(request, "text"), field(request, "language")
+    return scored(scorer(language).score(wav, text))
+
+
+def scored(result):
+    """What the engine made of a recording, as the app reads it."""
     from pronunciada.report import payload
     from pronunciada.text.ipa import is_vowel
 
-    result = scorer(language).score(wav, text)
     out = payload(result, debug=False)
     out.pop("timing_ms", None)
     # The engine's second question, for each consonant that was said: the probability that it
@@ -332,7 +347,52 @@ def score(request):
     return out
 
 
-OPS = {"hello": hello, "prepare": prepare, "transcribe": transcribe, "score": score}
+def follow(request):
+    """Begins to follow one reading of a text. The engine calls this part experimental: it
+    marks a word once it has been said well, and says nothing of a word until the end."""
+    global _following
+    text, language = field(request, "text"), field(request, "language")
+    _following = None
+    engine = scorer(language)
+    own = [word.text for word in engine.live(text, sample_rate=16000).result.words]
+    # With the words that come next in the text: a reader who has gone on to them has
+    # finished the sentence, and its last word is judged as one with a word after it.
+    ahead = (request.get("ahead") or "").strip()
+    _following = (engine.live(f"{text} {ahead}" if ahead else text, sample_rate=16000), text, language, [])
+    return {"words": own}
+
+
+def hear(request):
+    import base64
+
+    import numpy
+
+    if _following is None:
+        raise ValueError("no reading is being followed")
+    samples = numpy.frombuffer(base64.b64decode(field(request, "pcm")), dtype="<i2")
+    _following[3].append(samples)
+    state = _following[0].feed(samples)
+    return {"said": [word.correct for word in state.words], "seconds": state.duration}
+
+
+def followed(_request):
+    global _following
+    if _following is None:
+        raise ValueError("no reading is being followed")
+    import numpy
+
+    (_, text, language, heard), _following = _following, None
+    samples = numpy.concatenate(heard) if heard else numpy.zeros(0, dtype="<i2")
+    if len(samples) < 1600:
+        raise ValueError("nothing was heard of the reading")
+    # The sentence alone is scored, as any recording of it would be: the words ahead were
+    # there to be followed, and scored with it they would count as words left out.
+    from pronunciada.audio import load_audio
+
+    return scored(scorer(language).score(load_audio((samples.astype(numpy.float32) / 32768.0, 16000)), text))
+
+
+OPS = {"hello": hello, "prepare": prepare, "transcribe": transcribe, "score": score, "follow": follow, "hear": hear, "followed": followed}
 
 
 def main():

@@ -5,6 +5,10 @@
 //!
 //! The person starts it, as they start a try: the microphone is opened by the app's own
 //! choice, and the engines run during the day, only here.
+//!
+//! A session is of one of two kinds. With no text, whatever is said is written down and
+//! scored ([`start`]). With a text on the page, the engine follows the reading of it a
+//! sentence at a time and nothing is transcribed ([`start_reading`], `sov_core::reading`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -15,6 +19,7 @@ use sov_core::audio::vad::{EnergyVad, SpeechDetector, trim};
 use sov_core::audio::{CLIP_RATE, ms_to_samples, samples_to_ms};
 use sov_core::engine::{Launch, Scored, Scorer, Sidecar, Transcriber, Transcript};
 use sov_core::nightly;
+use sov_core::reading::{Ear, Reading, Step};
 use sov_core::{DataPaths, Db, Language, Settings, UnixMillis, engine, now_ms};
 use sov_platform::AudioCapture;
 use sov_platform::cpal_capture::CpalCapture;
@@ -52,6 +57,16 @@ pub enum Event {
     /// The microphone is closed and every stretch is done. With a reason: it ended by
     /// itself, and this is why.
     Over(Option<String>),
+    /// Of a reading: words of the sentence being read have been said well, all of them so
+    /// far, as where each is in the sentence's text.
+    Said { sentence: usize, said: Vec<std::ops::Range<usize>> },
+    /// Of a reading: a sentence was read to its end and is kept with its scores as the
+    /// clip `clip`, and the next is the one to read.
+    Read { sentence: usize, clip: i64 },
+    /// Of a reading: what was said was not the sentence, or could not be judged (`unclear`:
+    /// what the engine says was wrong with the recording). `next` is the sentence to read
+    /// now: the same one, or the one after it when it was missed before.
+    Missed { sentence: usize, unclear: Option<String>, next: usize },
 }
 
 /// A session whose microphone is open. Dropping it, or [`Session::stop`], closes the
@@ -137,6 +152,179 @@ pub fn start(
     Session { stop }
 }
 
+/// A text to read, and the sentence of it to begin at.
+pub struct Text {
+    pub sentences: Vec<String>,
+    pub from: usize,
+}
+
+/// Opens the microphone `device` and follows a reading of `text`: each sentence read is
+/// kept with its scores, and the microphone closes by itself after the last. `tell` hears
+/// of it on the session's thread.
+pub fn start_reading(
+    device: Option<String>,
+    paths: DataPaths,
+    engines: Engines,
+    settings: Settings,
+    shared: Shared,
+    text: Text,
+    tell: impl Fn(Event) + Send + Sync + 'static,
+) -> Session {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (stopped, tell) = (stop.clone(), Arc::new(tell));
+    let told = tell.clone();
+    let spawned = std::thread::Builder::new().name("reading".into()).spawn(move || {
+        let mut read = Reader::new(&paths, &engines, &settings, &shared, text.sentences, text.from);
+        let mut listening = Listening::new(CLIP_RATE, 0);
+        let recorded = listen(device.as_deref(), &stopped, |block, last| {
+            listening.feed(block);
+            read.hear(block, last, &mut listening, now_ms(), &|event| tell(event))
+        });
+        tell(Event::Over(recorded.err()));
+    });
+    if let Err(err) = spawned {
+        told(Event::Over(Some(format!("the recording did not start: {err}"))));
+    }
+    Session { stop }
+}
+
+/// A reading as a session carries it: the text and where the reader is in it, the engine
+/// that follows, and where what was read is kept.
+struct Reader<'a> {
+    paths: &'a DataPaths,
+    engines: &'a Engines,
+    settings: &'a Settings,
+    shared: &'a Shared,
+    reading: Reading,
+}
+
+impl<'a> Reader<'a> {
+    fn new(paths: &'a DataPaths, engines: &'a Engines, settings: &'a Settings, shared: &'a Shared, sentences: Vec<String>, from: usize) -> Self {
+        Self { paths, engines, settings, shared, reading: Reading::new(sentences, settings.language, from) }
+    }
+
+    /// Takes in what was just recorded, at `now`; `last`: the microphone is closed. Says
+    /// whether the text has been read to its end. An error says why the reading cannot go on.
+    fn hear(&mut self, block: &[f32], last: bool, listening: &mut Listening, now: UnixMillis, tell: &dyn Fn(Event)) -> Result<bool, String> {
+        let failed = |err: sov_core::Error| err.to_string();
+        let mut engine = self.shared.scorer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let quiet = listening.quiet_after_speech_ms();
+        let ear = Ear { speaking: quiet.is_some(), quiet_ms: quiet.unwrap_or(0) };
+        let steps = started(&mut engine, &self.engines.scorer, &self.engines.launch).and_then(|()| {
+            let follower = engine.as_mut().ok_or_else(|| sov_core::Error::EngineDown("the engine did not start".into()))?;
+            let mut steps = self.reading.feed(follower, block, ear)?;
+            if last {
+                steps.extend(self.reading.stop(follower)?);
+            }
+            Ok(steps)
+        });
+        let steps = match steps {
+            Ok(steps) => steps,
+            // An engine that is gone is started again by the next session.
+            Err(err @ sov_core::Error::EngineDown(_)) => {
+                *engine = None;
+                return Err(failed(err));
+            }
+            Err(err) => return Err(failed(err)),
+        };
+        drop(engine);
+        let mut over = false;
+        for step in steps {
+            match step {
+                Step::Said { sentence, said } => tell(Event::Said { sentence, said }),
+                Step::Read(read) => {
+                    let mut db = Db::open(&self.paths.db()).map_err(failed)?;
+                    let began = now - samples_to_ms(read.behind);
+                    let clip = sov_core::session::keep_read(&mut db, self.paths, self.settings.scoring(), &read, began, now).map_err(failed)?;
+                    // The pause after it is the last sentence's, and no end of the next.
+                    listening.again();
+                    tell(Event::Read { sentence: read.sentence, clip });
+                }
+                Step::Missed { sentence, unclear, next } => {
+                    listening.again();
+                    tell(Event::Missed { sentence, unclear, next });
+                }
+                Step::Over => over = true,
+            }
+        }
+        Ok(over)
+    }
+}
+
+/// Puts a recording (16 kHz, begun at `began`) through a reading of `sentences` as if it
+/// were being read: for a test data folder, from a terminal. `tell` hears what a page
+/// would. Gives whether the text was read to its end.
+pub fn reading_of_recording(
+    pcm: &[f32],
+    began: UnixMillis,
+    paths: &DataPaths,
+    engines: &Engines,
+    settings: &Settings,
+    sentences: Vec<String>,
+    tell: &dyn Fn(Event, i64),
+) -> Result<bool, String> {
+    let shared = Shared { transcriber: SharedEngine::default(), scorer: SharedEngine::default() };
+    let mut read = Reader::new(paths, engines, settings, &shared, sentences, 0);
+    let mut listening = Listening::new(CLIP_RATE, 0);
+    // A microphone hears the room before anyone speaks, and what speech is is told from
+    // that: a recording that begins with its first word is given a moment of room.
+    let room = vec![0.0; ms_to_samples(300)];
+    listening.feed(&room);
+    read.hear(&room, false, &mut listening, began, &|_| {})?;
+    let mut at = 0;
+    let mut blocks = pcm.chunks(ms_to_samples(POLL.as_millis() as u32).max(1)).peekable();
+    while let Some(block) = blocks.next() {
+        at += block.len();
+        let heard_ms = samples_to_ms(at);
+        listening.feed(block);
+        if read.hear(block, blocks.peek().is_none(), &mut listening, began + heard_ms, &|event| tell(event, heard_ms))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Records from the microphone `device` until `stop`, or until `heard` says that it has
+/// all it wants, and hands it what comes in (16 kHz) as it comes; with `true` for what
+/// comes last, after `stop`.
+fn listen(device: Option<&str>, stop: &AtomicBool, mut heard: impl FnMut(&[f32], bool) -> Result<bool, String>) -> Result<(), String> {
+    let mut capture = CpalCapture::new();
+    let format = capture.start(device).map_err(|err| err.to_string())?;
+    let mut resampler = Resampler::new(format.sample_rate, CLIP_RATE);
+    let (mut raw, mut block) = (Vec::new(), Vec::new());
+    loop {
+        let last = stop.load(Ordering::SeqCst);
+        if last {
+            capture.stop();
+        } else {
+            std::thread::sleep(POLL);
+        }
+        raw.clear();
+        block.clear();
+        capture.drain(&mut raw);
+        resampler.process(&raw, &mut block);
+        if last {
+            resampler.finish(&mut block);
+        }
+        let enough = heard(&block, last);
+        if let Some(problem) = capture.take_error() {
+            capture.stop();
+            return Err(problem);
+        }
+        match enough {
+            Ok(enough) if last || enough => {
+                capture.stop();
+                return Ok(());
+            }
+            Ok(_) => {}
+            Err(why) => {
+                capture.stop();
+                return Err(why);
+            }
+        }
+    }
+}
+
 /// What is said, cut into stretches as it comes in (16 kHz): a stretch ends at a pause, at
 /// a shorter one the longer it is, and at its longest wherever the person is.
 struct Stretches {
@@ -172,40 +360,17 @@ impl Stretches {
 /// Records until `stop`, and hands on each stretch that has speech in it: 16 kHz, its
 /// silence cut, with when it began.
 fn record(device: Option<&str>, stop: &AtomicBool, mut hand_on: impl FnMut(Vec<f32>, UnixMillis)) -> Result<(), String> {
-    let mut capture = CpalCapture::new();
-    let format = capture.start(device).map_err(|err| err.to_string())?;
     let mut stretches = Stretches::new();
-    let mut resampler = Resampler::new(format.sample_rate, CLIP_RATE);
-    let (mut raw, mut heard) = (Vec::new(), Vec::new());
-    loop {
-        let last = stop.load(Ordering::SeqCst);
-        if last {
-            capture.stop();
-        } else {
-            std::thread::sleep(POLL);
-        }
-        raw.clear();
-        heard.clear();
-        capture.drain(&mut raw);
-        resampler.process(&raw, &mut heard);
-        if last {
-            resampler.finish(&mut heard);
-        }
-        let ended = stretches.feed(&heard).or_else(|| last.then(|| stretches.take()));
+    listen(device, stop, |heard, last| {
+        let ended = stretches.feed(heard).or_else(|| last.then(|| stretches.take()));
         if let Some(stretch) = ended {
             let began = now_ms() - samples_to_ms(stretch.len());
             if let Some((speech, offset)) = speech_of(&stretch) {
                 hand_on(speech, began + samples_to_ms(offset));
             }
         }
-        if let Some(problem) = capture.take_error() {
-            capture.stop();
-            return Err(problem);
-        }
-        if last {
-            return Ok(());
-        }
-    }
+        Ok(false)
+    })
 }
 
 /// Puts a recording (16 kHz, begun at `began`) through a session as if it were being said:

@@ -4,6 +4,21 @@ What changed, for someone who uses the app. Newest first.
 
 ## Unreleased
 
+- **Practice with a text on the page, scored while you read.** The Practice page has a
+  list of texts beside its microphone. With one chosen, the text is set on the page and
+  the sentence to read stands out; as you read it, each word turns to full ink a moment
+  after you have said it well, and when the sentence is over the words that did not come
+  out well are underlined and the next sentence stands out. Nothing has to be written
+  down first, so what you meant is what you are scored against. Readings come with the
+  app in three kinds, from single sentences that each lean on a sound, through a
+  paragraph of everyday talk at work, to a dense one of long words and numbers: several
+  of each in English, one of each in the other languages. **Paste Text** takes a text of
+  your own from the clipboard, and **Copy a Prompt for an Assistant** puts a prompt there
+  that asks any assistant for a text made of the words your week came out weak on: the
+  app itself sends nothing anywhere. Speaking freely, from a book of your own or just
+  talking, is as it was. It is the first scoring engine's own part: with OpenPronounce
+  chosen, the page is for speaking freely.
+
 ## 0.2.0 — 2026-12-25
 
 - **Practice: a page to speak into.** A third place in the sidebar, under Bookmarks. Press

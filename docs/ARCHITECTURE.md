@@ -74,7 +74,8 @@ app/macos            the macOS app: AppKit through objc2, and the subcommands
   sound.rs             playing a stretch of a clip; the Mac's voice
   practice.rs          a practice try: record a word or a line, score it
   session.rs           the Practice page's microphone: speech cut at its pauses, each
-                       stretch kept and scored while the next is said
+                       stretch kept and scored while the next is said; or a text on
+                       the page followed while it is read
   engines.rs           where the engines are on this Mac, and starting the nightly run
   history_copy.rs      the history's copy in iCloud Drive
   mic_access.rs        asking for microphone access, and reading whether it was given
@@ -91,6 +92,9 @@ crates/core          the same on every OS
   search.rs            a word or a phrase among the scores and the transcripts
   session.rs           what is said into the Practice page: clips of the app's own, left
                        out of speech
+  reading.rs           a text read aloud on that page: its sentences, where one ends,
+                       what of the sound is its own
+  readings.rs          the texts that come with the app, and the prompt for another
   history.rs           what outlives the week: a word's days, a day's counts and rating
   trend.rs             the day's rating by the hour, the week, the month and the year
   tries.rs             the best practice try of a word, as a recording
@@ -691,6 +695,40 @@ the one to work on marked, how that sound is made, and the sentences it was said
   transcriber's segment can run to several sentences, and nobody reads forty words back.
   A line is given longer than a word, and a second and a half of silence to end it, so
   that a pause for breath does not.
+- **A text on the Practice page is followed while it is read** (`reading.rs`,
+  `readings.rs`; `session::start_reading` in the app). The first engine can follow one
+  reading of a known text (`Scorer.live`, which its authors call experimental): it is
+  handed the sound as it comes and tells a word once the word has been said well; of a
+  word that was not, it says nothing until the end, when it scores the whole as it scores
+  any recording. The script has three requests for it (`follow`, `hear`, `followed`;
+  `engine::Follower`), the sound going over as base64 in the request's line. The text is
+  cut into sentences (`reading::sentences`, which also takes out what an assistant's
+  answer brings: headings, list marks, emphasis) and read a sentence at a time
+  (`reading::Reading`): nothing is handed to the engine before someone speaks, but for
+  half a second of the room; the engine is told the sentence with the first four words of
+  the next, so that a reader who goes straight on is seen to have done so, and a last
+  word is judged as one with a word after it. A sentence ends when its last word is
+  told, or a word of the next one is, or at a pause of 0.6 s when all but the last were
+  told, or at a pause of 1.5 s once it has been heard for as long as saying it takes, or
+  when it has been heard for longer than any reading of it would take. At its end the
+  sentence alone is scored against all that was heard (with the words ahead in the text
+  they would count as words left out); the engine's times for its words say where its
+  sound ends, and what was said after that is the next sentence's beginning, handed on
+  at once. A sentence of which fewer than one word in three was told was not read, and
+  one the engine would not judge (too much noise, too quiet) is not judged: nothing of
+  it is kept, the line beside the microphone says which it was, and it is still the one
+  to read; missed a second time it is passed over, so that a sentence the engine cannot
+  follow does not hold the reader for good. A sentence read is kept as a stretch is
+  (`session::keep_read`): a clip of the app's own, the text in the transcript's place
+  (its model named `read`), the scores the engine gave at its end. So the page reads it
+  back as it does anything said into it, the retention takes it as it takes any clip,
+  and none of it counts as speech. The page (`report_model::ReadingPart`) sets the
+  sentences around the one to read; the words told are set in full ink where they stand
+  (`page::mark_said`) without the page being laid out again. Where the text comes from
+  never involves the network: the readings are compiled in, a pasted text is read off
+  the clipboard on a click, and the prompt for an assistant (`readings::prompt`: the
+  language, the week's weak words, the sounds to work on) is put on the clipboard for
+  the person to carry. A text chosen or pasted is the window's and is gone with it.
 - **The Practice page is spoken into** (`session.rs` in the app and in the core). Its
   microphone stays open until it is pressed again or the page is left. What comes in is
   cut into stretches: at a pause of 0.7 s, which is the end of a sentence read aloud and
