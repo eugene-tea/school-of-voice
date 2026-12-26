@@ -24,6 +24,13 @@ pub fn data_dir() -> PathBuf {
     }
 }
 
+/// Whether the data is in a folder named for this run, and not where a person's own is. What
+/// macOS keeps for the app by its bundle ID (a window's place and size) is the person's in
+/// both, and is left alone by such a run.
+pub fn is_test_run() -> bool {
+    std::env::var_os(HOME_OVERRIDE).is_some_and(|dir| !dir.is_empty())
+}
+
 /// The folder in iCloud Drive for the copy of the history: `School of Voice` at its top,
 /// where a person can see it. `None` while iCloud Drive is not turned on on this Mac. The
 /// app makes no connection of its own: macOS carries what is written there.

@@ -99,9 +99,26 @@ pub fn time(at: UnixMillis) -> String {
     if cfg!(test) { local_time(at).format("%H:%M").to_string() } else { Region::of_the_mac().time(at, false) }
 }
 
+/// A time of day of any day, as the person's clock writes it: "2:00 AM", "02:00".
+pub fn time_of_day(hour: u32, minute: u32) -> String {
+    let today = local_time(sov_core::now_ms()).date_naive();
+    let at = today.and_hms_opt(hour, minute, 0).and_then(|at| at.and_local_timezone(chrono::Local).earliest());
+    at.map_or_else(|| format!("{hour:02}:{minute:02}"), |at| time(at.timestamp_millis()))
+}
+
 /// A day and a time of day, for something that happened on one of many days.
 pub fn day_and_time(at: UnixMillis) -> String {
     if cfg!(test) { local_time(at).format("%-d %b, %H:%M").to_string() } else { Region::of_the_mac().time(at, true) }
+}
+
+/// The same beside what is going on now: "Today at 1:17 PM", "Yesterday at 1:17 PM", and
+/// before that the day by its date.
+pub fn day_and_time_lately(at: UnixMillis, now: UnixMillis) -> String {
+    match (local_time(now).date_naive() - local_time(at).date_naive()).num_days() {
+        0 => format!("Today at {}", time(at)),
+        1 => format!("Yesterday at {}", time(at)),
+        _ => day_and_time(at),
+    }
 }
 
 /// An hour of the clock without its minutes: "9 AM", or "09".
@@ -112,6 +129,7 @@ pub fn hour(hour: u32) -> String {
 fn plain_days(first: NaiveDate, last: NaiveDate, form: Form) -> String {
     let same = |part: &str| first.format(part).to_string() == last.format(part).to_string();
     match form {
+        Form::Short if same("%Y-%m") => format!("{} – {}", first.format("%-d"), last.format("%-d %b")),
         Form::DayMonth if same("%Y-%m") => format!("{} – {}", first.format("%-d"), last.format("%-d %B")),
         Form::DayMonthYear if same("%Y-%m") => format!("{} – {}", first.format("%-d"), last.format("%-d %B %Y")),
         Form::DayMonthYear if same("%Y") => format!("{} – {}", first.format("%-d %B"), last.format("%-d %B %Y")),
@@ -221,6 +239,18 @@ mod tests {
     /// holding a test to the system's commas and spaces.
     fn order(text: &str, parts: [&str; 2]) -> bool {
         matches!((text.find(parts[0]), text.find(parts[1])), (Some(first), Some(second)) if first < second)
+    }
+
+    #[test]
+    fn today_and_yesterday_are_called_so_and_a_day_before_them_by_its_date() {
+        let at = |day: u32, hour: u32| {
+            let at = the(2026, 12, day).and_hms_opt(hour, 17, 0).unwrap().and_local_timezone(chrono::Local).earliest().unwrap();
+            at.timestamp_millis()
+        };
+        let now = at(10, 9);
+        assert_eq!(day_and_time_lately(at(10, 8), now), "Today at 08:17");
+        assert_eq!(day_and_time_lately(at(9, 23), now), "Yesterday at 23:17", "by the calendar, not by the hours between");
+        assert_eq!(day_and_time_lately(at(8, 23), now), day_and_time(at(8, 23)));
     }
 
     #[test]

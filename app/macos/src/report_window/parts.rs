@@ -10,8 +10,8 @@ use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAccessibility, NSBezelStyle, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl, NSControlBorderShape, NSControlSize, NSFont,
     NSFontAttributeName, NSForegroundColorAttributeName, NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
-    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSImageView, NSKernAttributeName, NSLayoutAttribute,
-    NSLayoutConstraint, NSLayoutManager, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextContainer, NSTextField, NSTextStorage,
+    NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSKernAttributeName, NSLayoutAttribute,
+    NSLayoutConstraint, NSLayoutManager, NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextContainer, NSTextField, NSTextStorage,
     NSTintProminence,
     NSToolbarItem, NSUnderlineColorAttributeName, NSUnderlineStyle, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
 };
@@ -50,7 +50,9 @@ pub(super) fn button(
     spoken: &str,
 ) -> Retained<NSButton> {
     // SAFETY: the controller implements `action` and outlives the button (both live in OPEN).
-    let button = unsafe { NSButton::buttonWithTitle_target_action(&ns(title), target(controller), Some(action), mtm) };
+    // A thin space holds the words off the symbol: the two touch without it.
+    let words = if symbol.is_some() && !title.is_empty() { format!("\u{2009}{title}") } else { title.to_owned() };
+    let button = unsafe { NSButton::buttonWithTitle_target_action(&ns(&words), target(controller), Some(action), mtm) };
     if let Some(image) = symbol.and_then(|name| NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), None)) {
         button.setImage(Some(&image));
         button.setImagePosition(if title.is_empty() {
@@ -102,7 +104,7 @@ pub(super) enum Round {
 impl Round {
     /// A loudspeaker is the Mac speaking and a figure speaking is the person: two plays
     /// side by side would not say whose voice each is.
-    fn symbol(self) -> &'static str {
+    pub(super) fn symbol(self) -> &'static str {
         match self {
             Round::Model => "speaker.wave.2.fill",
             Round::Mine => "person.wave.2.fill",
@@ -112,30 +114,11 @@ impl Round {
     }
 }
 
-/// The symbol that says a word was practised: the microphone a try is made with.
-pub(crate) const PRACTISED: &str = "mic.fill";
-
-/// The mark of a word that was practised, after the word in a list: a small microphone,
-/// the symbol of the button a try is made with, in grey. A dot said nothing to someone
-/// who had not read the legend, and a dot is also how a rating's colour is shown.
-pub(super) fn practised_mark(mtm: MainThreadMarker) -> Retained<NSImageView> {
-    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(PRACTISED), None).unwrap_or_default();
-    let mark = NSImageView::imageViewWithImage(&image, mtm);
-    // SAFETY: a constant of AppKit.
-    mark.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(9.0 * SCALE.get(), unsafe { NSFontWeightRegular })));
-    mark.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
-    mark.setToolTip(Some(&ns("Practised")));
-    mark
-}
-
 /// What a round button shows while what it started goes on, when it is the way to stop it.
 pub(super) const STOP: &str = "stop.fill";
 
-/// A round push button with a symbol in it, as the Music app has beside an album. The
-/// microphone and its stop have the accent, and what there is to hear is the plain grey
-/// of a push button: saying is what a line is for, and hearing comes second to it. All are
-/// one size, so they stand in columns down the lines, and a symbol changed for its stop
-/// moves nothing.
+/// The round push button of the Practice page: its microphone in the accent, and while it is
+/// open its stop in red. One size, so that the one changed for the other moves nothing.
 pub(super) fn round_button(mtm: MainThreadMarker, controller: &Controller, what: Round, action: Sel, spoken: &str) -> Retained<NSButton> {
     let round = button(mtm, controller, "", Some(what.symbol()), action, spoken);
     // The shape of a control's edge came with macOS 26; before it the round button is a
@@ -145,17 +128,47 @@ pub(super) fn round_button(mtm: MainThreadMarker, controller: &Controller, what:
     } else {
         round.setBezelStyle(NSBezelStyle::Circular);
     }
-    if matches!(what, Round::Say | Round::Stop) {
-        accented(&round);
-    }
-    round.setControlSize(NSControlSize::Large);
+    if what == Round::Stop { recording_ink(&round) } else { accented(&round) }
+    round.setControlSize(NSControlSize::ExtraLarge);
+    // SAFETY: a constant of AppKit.
+    round.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(20.0, unsafe { NSFontWeightRegular })));
     round.setTranslatesAutoresizingMaskIntoConstraints(false);
     activate(&[round.widthAnchor().constraintEqualToConstant(ROUND), round.heightAnchor().constraintEqualToConstant(ROUND)]);
     round
 }
 
-/// How wide and tall a round button is.
-pub(super) const ROUND: f64 = 30.0;
+/// How wide and tall the round button is: the one thing its page is for.
+const ROUND: f64 = 44.0;
+
+/// How wide and tall what a click finds of a small button beside a line is.
+pub(super) const QUIET: f64 = 28.0;
+
+/// A small button at a line's end or before it, a symbol without a frame: lines have two or
+/// three each, and framed they would weigh more than the lines. The microphone among them
+/// has the accent, and is red with its stop while it is open.
+pub(super) fn quiet_button(mtm: MainThreadMarker, controller: &Controller, what: Round, action: Sel, spoken: &str) -> Retained<NSButton> {
+    let quiet = button(mtm, controller, "", Some(what.symbol()), action, spoken);
+    quiet.setBordered(false);
+    // SAFETY: a constant of AppKit.
+    quiet.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(15.0, unsafe { NSFontWeightRegular })));
+    let tint = match what {
+        Round::Say => NSColor::controlAccentColor(),
+        Round::Stop => NSColor::systemRedColor(),
+        Round::Model | Round::Mine => NSColor::secondaryLabelColor(),
+    };
+    quiet.setContentTintColor(Some(&tint));
+    quiet.setTranslatesAutoresizingMaskIntoConstraints(false);
+    activate(&[quiet.widthAnchor().constraintEqualToConstant(QUIET), quiet.heightAnchor().constraintEqualToConstant(QUIET)]);
+    quiet
+}
+
+/// Sets a button as the stop of an open microphone, in the red of every recorder.
+pub(super) fn recording_ink(button: &NSButton) {
+    button.setBezelColor(Some(&NSColor::systemRedColor()));
+    if button.respondsToSelector(sel!(setTintProminence:)) {
+        button.setTintProminence(NSTintProminence::Primary);
+    }
+}
 
 /// Two symbols side by side that each do something when pressed: back and forward, smaller
 /// and larger. `spoken` is what VoiceOver calls each.
@@ -231,7 +244,7 @@ pub(super) fn heading(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField
     let whole = NSRange::new(0, string.length());
     // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
     unsafe {
-        string.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize_weight(11.0, NSFontWeightSemibold), whole);
+        string.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize_weight(11.0 * SCALE.get(), NSFontWeightSemibold), whole);
         string.addAttribute_value_range(NSKernAttributeName, &NSNumber::new_f64(0.6), whole);
     }
     let label = NSTextField::labelWithAttributedString(&string, mtm);
@@ -298,6 +311,20 @@ pub(super) fn sounds_line(mtm: MainThreadMarker, text: &str, marks: &[(usize, us
     label
 }
 
+/// Has a line of set text end in an ellipsis where it is cut. A text with attributes breaks
+/// as its own paragraph says and not as its label does, and by itself it goes on to a line
+/// that is not shown: what is missing would not be seen to be.
+pub(super) fn cut_at_the_end(label: &NSTextField) {
+    let string = NSMutableAttributedString::initWithAttributedString(NSMutableAttributedString::alloc(), &label.attributedStringValue());
+    let paragraph = NSMutableParagraphStyle::new();
+    paragraph.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    let whole = NSRange::new(0, string.length());
+    // SAFETY: the attribute's name is AppKit's, the value is of the class it takes, and the
+    // range is the string's.
+    unsafe { string.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, whole) };
+    label.setAttributedStringValue(&string);
+}
+
 /// Sets a line whose words are not all set alike. A label that can be selected is given an
 /// editor by the first click on it, which shows the text in one plain style (and leaves it
 /// so) unless the label allows a text to have styles of its own.
@@ -308,22 +335,22 @@ fn set_styled(label: &NSTextField, string: &NSAttributedString) {
 
 /// A person's own sentence, set as a dictionary sets its examples, with the page's word
 /// heavier where it was said, as a dictionary sets the headword in an example: marked by
-/// its weight, not by colour. The underline is kept for the sound that came out weak.
+/// its weight, not by colour.
 ///
 /// `line` is the part of it to say again in a practice try: where that is not the whole,
 /// the rest stands back in grey, as what was said around it.
 ///
-/// `others` are the other words of it that came out weak, underlined as in a try of a line.
+/// `weak` are the words of it that came out weak, underlined as in a try of a line.
 pub(super) fn sentence_line(
     mtm: MainThreadMarker,
     text: &str,
     mark: Option<(usize, usize)>,
-    others: &[WeakPlace],
+    weak: &[WeakPlace],
     line: Option<(usize, usize)>,
     size: f64,
 ) -> Retained<NSTextField> {
     let label = prose(mtm, text, size, true);
-    if mark.is_none() && line.is_none() && others.is_empty() {
+    if mark.is_none() && line.is_none() && weak.is_empty() {
         return label;
     }
     let size = size * SCALE.get();
@@ -343,7 +370,7 @@ pub(super) fn sentence_line(
             string.addAttribute_value_range(NSForegroundColorAttributeName, &grey, NSRange::new(from + long, whole.length - from - long));
         }
     }
-    underline(&string, others);
+    underline(&string, weak);
     set_styled(&label, &string);
     label
 }
@@ -368,22 +395,35 @@ fn underline(string: &NSMutableAttributedString, weak: &[WeakPlace]) {
     }
 }
 
+/// A line of the plain face, small and grey, with some of its words underlined as weak words
+/// of a text are: what tells the two lines apart is what is written over them.
+pub(super) fn underlined(mtm: MainThreadMarker, line: &str, marks: &[WeakPlace], size: f64) -> Retained<NSTextField> {
+    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(line));
+    let whole = NSRange::new(0, string.length());
+    // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
+    unsafe {
+        string.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(size * SCALE.get()), whole);
+        string.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::secondaryLabelColor(), whole);
+    }
+    underline(&string, marks);
+    NSTextField::labelWithAttributedString(&string, mtm)
+}
+
 /// A sentence of a text that is read aloud, set by where it stands ([`set_read`]).
 pub(super) fn read_line(mtm: MainThreadMarker, text: &str, state: &crate::report_model::ReadState, size: f64) -> Retained<NSTextField> {
-    let label = prose(mtm, text, size, true);
+    let label = prose(mtm, text, size, false);
     set_read(&label, text, state, size);
     label
 }
 
-/// Sets a sentence of a text that is read aloud (`text`, in `label`) by where it stands. One
-/// that was read is in full ink, with its weak words underlined and its rating after it,
-/// as the rating of the whole is set: a dot of its colour and the number, which says what
-/// the colour repeats; the one to read now is in
-/// grey but for its words said well so far, which are in full ink; the one after it is in
-/// the same grey, since a reader who does not pause is on it before the page knows; one
-/// further on, or passed over, is fainter. Every sentence is of one size and stays where
-/// it is: the ink is all that changes while a text is read, and it is a difference of how
-/// dark it is, not of colour. Places are in UTF-16 units.
+/// Sets a sentence of a text that is read aloud (`text`, in `label`) by where it stands.
+/// With the microphone closed it is in full ink, to be looked over. With it open what is
+/// still to be said is in grey, and each word turns to full ink once it is said well. One
+/// that was read has its weak words underlined and its rating after it, a dot of its colour
+/// and the number, which says what the colour repeats; one that was passed over says so in
+/// that place. Every sentence is of one size and stays where it is: the ink is all that
+/// changes while a text is read, and it is a difference of how dark it is, not of colour.
+/// Places are in UTF-16 units.
 pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_model::ReadState, size: f64) {
     use crate::report_model::ReadState;
     let size = size * SCALE.get();
@@ -391,39 +431,46 @@ pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_mo
         ReadState::Read { rated, .. } => *rated,
         _ => None,
     };
-    // The rating holds on to the last word, so that it is not alone on a line; and its
-    // room is there before it is, unseen, so that a sentence breaks into the same lines
+    let passed = *state == ReadState::Passed;
+    // What stands after it holds on to the last word, so that it is not alone on a line; and
+    // its room is there before it is, unseen, so that a sentence breaks into the same lines
     // once it is rated and nothing under it moves.
-    let mark = format!("\u{a0}\u{a0}●\u{a0}{}", rated.map_or_else(|| "00".to_owned(), |(rating, _)| rating.to_string()));
-    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&format!("{text}{mark}")));
+    let after = match rated {
+        _ if passed => "skipped".to_owned(),
+        Some((rating, _)) => format!("●\u{a0}{rating}"),
+        None => "●\u{a0}00".to_owned(),
+    };
+    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&format!("{text}\u{a0}\u{a0}{after}")));
     let whole = NSRange::new(0, text.encode_utf16().count());
     let inside = |(start, length): &&(usize, usize)| start + length <= whole.length;
     // The ink of the whole, the places in full ink, and the weak words.
     let none: &[(usize, usize)] = &[];
     let (ink, full, weak) = match state {
+        ReadState::Waiting => (NSColor::labelColor(), none, &[][..]),
         ReadState::Read { weak, .. } => (NSColor::labelColor(), none, weak.as_slice()),
-        ReadState::Now { said, .. } => (NSColor::secondaryLabelColor(), said.as_slice(), &[][..]),
-        ReadState::Next => (NSColor::secondaryLabelColor(), none, &[][..]),
-        ReadState::Ahead | ReadState::Passed => (NSColor::tertiaryLabelColor(), none, &[][..]),
+        ReadState::Now { said } => (NSColor::secondaryLabelColor(), said.as_slice(), &[][..]),
+        ReadState::Ahead | ReadState::Passed => (NSColor::secondaryLabelColor(), none, &[][..]),
     };
+    let rest = NSRange::new(whole.length + 2, string.length() - whole.length - 2);
     // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
     // and the ranges are inside the string.
     unsafe {
-        string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, true), whole);
+        string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, false), whole);
         string.addAttribute_value_range(NSForegroundColorAttributeName, &ink, whole);
         for (start, length) in full.iter().filter(inside) {
             string.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::labelColor(), NSRange::new(*start, *length));
         }
-        // Two spaces, then the dot, a space and the number.
-        let (dot, number) = (NSRange::new(whole.length + 2, 1), NSRange::new(whole.length + 4, string.length() - whole.length - 4));
-        string.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(size * 0.55), dot);
-        string.addAttribute_value_range(NSFontAttributeName, &NSFont::monospacedDigitSystemFontOfSize_weight(size * 0.75, NSFontWeightRegular), number);
-        let (of_dot, of_number) = match rated {
-            Some((_, grade)) => (crate::chart::graded(grade), NSColor::secondaryLabelColor()),
-            None => (NSColor::clearColor(), NSColor::clearColor()),
-        };
-        string.addAttribute_value_range(NSForegroundColorAttributeName, &of_dot, dot);
-        string.addAttribute_value_range(NSForegroundColorAttributeName, &of_number, number);
+        // As wide, near enough, as a rating is.
+        let small = if passed { size * 0.55 } else { size * 0.65 };
+        string.addAttribute_value_range(NSFontAttributeName, &NSFont::monospacedDigitSystemFontOfSize_weight(small, NSFontWeightRegular), rest);
+        let unseen = rated.is_none() && !passed;
+        let ink = if unseen { NSColor::clearColor() } else { NSColor::secondaryLabelColor() };
+        string.addAttribute_value_range(NSForegroundColorAttributeName, &ink, rest);
+        if let Some((_, grade)) = rated {
+            let dot = NSRange::new(rest.location, 1);
+            string.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(size * 0.45), dot);
+            string.addAttribute_value_range(NSForegroundColorAttributeName, &crate::chart::graded(grade), dot);
+        }
     }
     underline(&string, weak);
     set_styled(label, &string);

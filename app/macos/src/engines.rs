@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 
 use sov_core::engine::{self, Aim, EnginePaths, Installed, Launch, Scored, Scorer, ScorerKind, Sidecar, Transcriber, Transcript, Update};
+use sov_core::history;
 use sov_core::nightly::{self, Night, Progress, Summary};
 use sov_core::{DataPaths, Db, Language, Settings, now_ms};
 use sov_platform_macos::data_dir;
@@ -365,12 +366,48 @@ pub fn run_nightly(
         }
         None => {}
     }
-    if waiting(&db, &settings) == 0 {
-        return Ok(Summary::default());
-    }
-
     let engines = engine_paths();
     let launch = launch(&settings, background, show_output);
+    let summary = if waiting(&db, &settings) == 0 {
+        Summary::default()
+    } else {
+        score_waiting(&mut db, &paths, &settings, &engines, &launch, stop, progress)?
+    };
+    // The night's numbers are kept by now. Words without their sounds are listed all the
+    // same, and are looked up again after the next run.
+    if !stop()
+        && let Err(why) = look_up_sounds(&mut db, &engines, &launch)
+    {
+        tracing::warn!("the sounds of the history's words were not looked up: {why}");
+    }
+    Ok(summary)
+}
+
+/// Looks up the sounds of the words that came into the history or the bookmarks since it
+/// was last done. The first engine's environment is there whichever engine scores, and no
+/// process starts when there is no such word.
+fn look_up_sounds(db: &mut Db, engines: &EnginePaths, launch: &Launch) -> sov_core::Result<()> {
+    let words = history::unspelled(db)?;
+    if words.is_empty() {
+        return Ok(());
+    }
+    let mut speller = Running::new(Sidecar::start(engines, launch)?);
+    for (language, words) in words {
+        history::spell(db, language, &words, &mut speller.0)?;
+    }
+    Ok(())
+}
+
+/// Transcribes and scores the clips that wait.
+fn score_waiting(
+    db: &mut Db,
+    paths: &DataPaths,
+    settings: &Settings,
+    engines: &EnginePaths,
+    launch: &Launch,
+    stop: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Summary, String> {
     // A process for each role, which loads only the model of its own role, and one of
     // them at a time.
     let turns = RefCell::new(Turns::new(|role| {
@@ -378,21 +415,21 @@ pub fn run_nightly(
             Role::Transcriber => engines.clone(),
             Role::Scorer => engines.scorer(settings.scorer),
         };
-        Sidecar::start(&paths, &launch).map(Running::new)
+        Sidecar::start(&paths, launch).map(Running::new)
     }));
     nightly::run(
         Night {
-            db: &mut db,
-            paths: &paths,
+            db,
+            paths,
             transcriber: &mut Transcribing(&turns),
             scorer: &mut Scoring(&turns),
-            settings: &settings,
+            settings,
             now: now_ms(),
         },
         stop,
         progress,
     )
-    .map_err(text)
+    .map_err(|err| err.to_string())
 }
 
 /// Whether the person is being recorded now, and whether a run that waits for them to be

@@ -155,8 +155,9 @@ pub fn at(path: &Path) -> Option<Installed> {
 /// The same, with whether it is an app a person opens and sees: one with a place in the
 /// Dock. A helper that an app installs beside itself (a URL handler, a login agent) is not.
 fn bundle_at(path: &Path) -> Option<(Installed, bool)> {
-    let name = path.file_name()?.to_str()?.strip_suffix(".app")?.to_owned();
+    path.file_name()?.to_str()?.strip_suffix(".app")?;
     let path = path.to_str()?.to_owned();
+    let name = crate::names::file_name(&NSString::from_str(&path));
     let bundle = NSBundle::bundleWithPath(&NSString::from_str(&path))?;
     let bundle_id = bundle.bundleIdentifier()?.to_string();
     let set = |key: &str| {
@@ -203,9 +204,11 @@ fn entries(folder: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(folder).map(|entries| entries.flatten().map(|entry| entry.path()).collect()).unwrap_or_default()
 }
 
-/// The icon of the app at `path`, as the Finder shows it.
+/// The icon of the app at `path`, as the Finder shows it. Of an app that is a link (Safari
+/// is, to where the system keeps it) it is the app's own, without a link's arrow.
 pub fn icon(path: &str) -> Retained<NSImage> {
-    NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path))
+    let real = std::fs::canonicalize(path).ok().and_then(|real| real.to_str().map(str::to_owned));
+    NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(real.as_deref().unwrap_or(path)))
 }
 
 /// The icon of the app `bundle_id` names, when it is on this Mac.

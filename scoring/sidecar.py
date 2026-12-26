@@ -18,6 +18,7 @@ Requests:
   {"op": "follow", "text": "a sentence to be read", "ahead": "what comes next", "language": "en"}
   {"op": "hear", "pcm": "<base64 of 16-bit samples, 16 kHz, one channel>"}
   {"op": "followed"}
+  {"op": "sounds", "words": ["think", "method"], "language": "en"}
 "score" and "followed" take a "strictness" too, for a speaker who is held to more than being
 understood: every word is then also given its probability at that strictness ("strict"), and
 the engine's second question is asked of the vowels as it is of the consonants.
@@ -26,6 +27,8 @@ of what comes after it, and answers with the sentence's words as the engine cuts
 each "hear" hands over what was said since the last and answers with which words have
 been said well so far, the sentence's and then those ahead; and "followed" ends it with
 what "score" would say of the sentence. One reading at a time.
+"sounds" is a dictionary's question, of words nobody has to say: it answers with the sounds
+of each, none for a word the engine has not got and would guess at, and loads no model.
 A language is its ISO 639-1 code. The transcriber names the language of any recording, and
 writes down the words only of one in "languages".
 Every answer has "ok"; when it is false, "error" says why, and "setup" is true when the
@@ -401,7 +404,25 @@ def followed(request):
     return scored(engine, result, request.get("strictness"))
 
 
-OPS = {"hello": hello, "prepare": prepare, "transcribe": transcribe, "score": score, "follow": follow, "hear": hear, "followed": followed}
+def sounds(request):
+    """How each word is made of sounds, by itself, as the engine expects to hear it."""
+    from pronunciada.core import phones_for
+
+    words, language = field(request, "words"), field(request, "language")
+    return {"sounds": [spelled(phones_for, word, language) for word in words]}
+
+
+def spelled(phones_for, word, language):
+    try:
+        read = phones_for(word, language)["words"]
+    except ValueError:
+        return []
+    if any(part["oov"] for part in read):
+        return []
+    return [phone["ipa"] for part in read for syllable in part["syllables"] for phone in syllable["phones"]]
+
+
+OPS = {"hello": hello, "prepare": prepare, "transcribe": transcribe, "score": score, "follow": follow, "hear": hear, "followed": followed, "sounds": sounds}
 
 
 def main():

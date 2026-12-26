@@ -70,6 +70,9 @@ pub struct SoundOutput {
     /// speakers, and for everything that cannot be told from speakers (a USB headset looks
     /// like a USB loudspeaker, and the Mac's own jack may have either on it).
     pub headphones: bool,
+    /// The system knows it as the computer's own loudspeakers, which nothing a person says
+    /// makes headphones.
+    pub own_speakers: bool,
 }
 
 /// Who has the microphone open, this process left out, and where the sound goes meanwhile.

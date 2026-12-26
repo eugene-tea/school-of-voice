@@ -152,6 +152,10 @@ pub struct Scored {
     /// ratings the engine learned from. This is the grade; the probabilities below are
     /// verdicts, and sit near 1 for any word a listener would take.
     pub rating: Option<f64>,
+    /// The probability that a native speaker said it, 0 to 1. Of the speaker and not of the
+    /// words: it says nothing of which of them gave them away. Not every engine has one.
+    #[serde(default)]
+    pub nativeness: Option<f64>,
     #[serde(default)]
     pub words: Vec<ScoredWord>,
     /// Notes of the engine: among them `oov:<word>` for a word it did not know and read by
@@ -255,6 +259,13 @@ pub trait Transcriber {
 pub trait Scorer {
     /// `wav`: 16 kHz mono, someone saying `text` in `language`, held to `aim`.
     fn score(&mut self, wav: &Path, text: &str, language: Language, aim: Aim) -> Result<Scored>;
+}
+
+/// Tells how words are made of sounds, as a dictionary does: nobody says them.
+pub trait Speller {
+    /// The sounds of each of `words` by itself, in their order. A word with none is one the
+    /// dictionary has not got: what an engine would guess for it is not its sounds.
+    fn sounds(&mut self, words: &[String], language: Language) -> Result<Vec<Vec<String>>>;
 }
 
 /// What a recording is held to.
@@ -771,6 +782,13 @@ impl Scorer for Sidecar {
     }
 }
 
+impl Speller for Sidecar {
+    fn sounds(&mut self, words: &[String], language: Language) -> Result<Vec<Vec<String>>> {
+        let answer = self.call(json!({"op": "sounds", "words": words, "language": language}), CALL_TIMEOUT)?;
+        Ok(serde_json::from_value(answer["sounds"].clone())?)
+    }
+}
+
 /// A sentence is heard a fifth of a second at a time, and the engine hears it whole again
 /// at each: more than a few seconds for an answer is an engine that has stopped.
 const HEAR_TIMEOUT: Duration = Duration::from_secs(60);
@@ -1039,7 +1057,7 @@ mod tests {
 
         let scored: Scored = serde_json::from_value(json!({
             "ok": true, "engine": "pronunciada 1.3.0", "lang": "en", "text": "I think so", "prob": 0.7,
-            "rating": 0.78, "strictness": 0.5, "fluency": 0.8, "completeness": 1.0, "nativeness": null, "scores": {},
+            "rating": 0.78, "strictness": 0.5, "fluency": 0.8, "completeness": 1.0, "nativeness": 0.07, "scores": {},
             "warnings": ["oov:frobnicate"],
             "audio": {"issues": ["too_noisy"], "retry_recommended": true, "snr_db": 9.0},
             "words": [{"text": "think", "prob": 0.2, "start": 0.42, "end": 0.8, "omitted": false,
@@ -1054,7 +1072,7 @@ mod tests {
         assert_eq!(scored.words[0].phones[0].ipa, "θ");
         assert_eq!(scored.words[0].phones[0].distinct, Some(0.03));
         assert_eq!(scored.words[0].phones[1].distinct, None, "a vowel has no such answer");
-        assert_eq!(scored.rating, Some(0.78));
+        assert_eq!((scored.rating, scored.nativeness), (Some(0.78), Some(0.07)));
         assert!(scored.audio.unwrap().retry_recommended);
 
         // The second engine: fewer fields, and the sound it heard in place of one.
@@ -1069,7 +1087,7 @@ mod tests {
         .unwrap();
         let heard: Vec<_> = scored.words[0].phones.iter().map(|phone| phone.heard.as_deref()).collect();
         assert_eq!(heard, [Some("d"), None, Some("")]);
-        assert_eq!(scored.words[0].stress_prob, None);
+        assert_eq!((scored.words[0].stress_prob, scored.nativeness), (None, None));
     }
 
     #[test]

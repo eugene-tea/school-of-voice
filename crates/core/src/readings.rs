@@ -17,7 +17,25 @@
 
 use serde::Serialize;
 
-use crate::Language;
+use crate::history::{self, WordOrder};
+use crate::{Db, Language, Result, Settings, report, session};
+
+/// How a person practises: one of three ways.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Way {
+    /// Whatever is said is written down: a book of one's own, or just talking.
+    #[default]
+    Free,
+    /// One of the readings that come with the app.
+    Readings,
+    /// A text the person writes or pastes.
+    Own,
+}
+
+impl Way {
+    pub const ALL: [Way; 3] = [Way::Free, Way::Readings, Way::Own];
+}
 
 /// How hard a reading is to say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -68,6 +86,76 @@ const fn everyday(title: &'static str, text: &'static str) -> Reading {
 
 const fn dense(title: &'static str, text: &'static str) -> Reading {
     Reading { kind: Kind::Dense, title, text }
+}
+
+/// The reading of English that leans on each sound, by its title. The other languages'
+/// readings lean on several sounds each and are not looked up by one.
+const LEANS_ON: &[(&str, &[&str])] = &[
+    ("The two th sounds", &["θ", "ð"]),
+    ("w and v", &["w", "v"]),
+    ("r and l", &["ɹ", "r", "l", "ɫ"]),
+    ("Long and short vowels", &["i", "iː", "ɪ", "u", "uː", "ʊ"]),
+    ("s, z and sh", &["s", "z", "ʃ"]),
+    ("ch, j and y", &["tʃ", "dʒ", "j"]),
+    ("h, and letters that are silent", &["h"]),
+    ("p, t and k", &["p", "t", "k"]),
+    ("n, m and ng", &["n", "m", "ŋ"]),
+    ("Word stress", &[crate::report::STRESS]),
+];
+
+/// The reading to practise a sound with, by its place among the language's. None where no
+/// reading was written for it.
+pub fn for_sound(language: Language, ipa: &str) -> Option<usize> {
+    if language != Language::English {
+        return None;
+    }
+    let (title, _) = LEANS_ON.iter().find(|(_, sounds)| sounds.contains(&ipa))?;
+    of(language).iter().position(|reading| reading.title == *title)
+}
+
+/// What the reading made of a person's bookmarks is called ([`of_bookmarks`]).
+pub const BOOKMARKED: &str = "Bookmarked Words";
+/// A sentence of that reading has this many words: fewer is no sentence, and more is not
+/// said in one breath.
+const SENTENCE_WORDS: std::ops::RangeInclusive<usize> = 4..=15;
+/// How many sentences it has at the most: a few minutes.
+const MOST_BOOKMARKED: usize = 12;
+
+/// A reading of the person's own sentences, one for each bookmarked word they said it in,
+/// the words that come out right least often first: what they really say, with the words
+/// they chose to work on in it. Of the sentences of a word it is one the word was weak in,
+/// and of those the newest. A sentence with several of the words is there once.
+///
+/// It is made of the recordings still kept, each time it is asked for, and is written
+/// nowhere: a sentence is gone from it when its recording goes.
+pub fn of_bookmarks(db: &Db, settings: &Settings, today: &str) -> Result<Vec<String>> {
+    let by = settings.scoring();
+    let standing = history::load_by(db, settings, today, by)?;
+    let mut sentences: Vec<String> = Vec::new();
+    for marked in history::marked(&standing, WordOrder::Lowest, &report::window_start(today), today) {
+        if sentences.len() == MOST_BOOKMARKED {
+            break;
+        }
+        let has = |sentence: &str| session::written(sentence).iter().any(|(_, word)| *word == marked.word);
+        if sentences.iter().any(|sentence| has(sentence)) {
+            continue;
+        }
+        let Some(word) = report::find_word(db, &marked.word, settings)? else { continue };
+        let mut said: Vec<&report::Occurrence> = word.occurrences.iter().filter(|said| !said.bundle_id.as_deref().is_some_and(session::is_here)).collect();
+        said.sort_by_key(|said| (!said.weak, std::cmp::Reverse((said.clip_started_at, said.position))));
+        for said in said {
+            let Some(transcript) = db.transcript(said.clip_id)? else { continue };
+            let Some(segment) = usize::try_from(said.segment).ok().and_then(|at| transcript.segments.get(at)) else { continue };
+            let found = crate::reading::sentences(&segment.text)
+                .into_iter()
+                .find(|sentence| SENTENCE_WORDS.contains(&sentence.split_whitespace().count()) && has(sentence));
+            if let Some(sentence) = found {
+                sentences.push(sentence);
+                break;
+            }
+        }
+    }
+    Ok(sentences)
 }
 
 /// The readings of `language`, the easiest kind first.
@@ -779,7 +867,7 @@ const MOST_WORDS: usize = 8;
 pub fn prompt(language: Language, words: &[String], sounds: &[String]) -> String {
     let name = language.name();
     let mut lines = vec![
-        format!("I am practising my {name} pronunciation by reading aloud. Write a text in {name} for me to read."),
+        format!("I am practicing my {name} pronunciation by reading aloud. Write a text in {name} for me to read."),
         String::new(),
         "- About 150 words in three short paragraphs, as plain text: no title, no list, no formatting.".to_owned(),
         format!("- Everyday spoken {name}, the way a person talks at work, in sentences of 8 to 16 words."),
@@ -801,6 +889,18 @@ pub fn prompt(language: Language, words: &[String], sounds: &[String]) -> String
 mod tests {
     use super::*;
     use crate::reading::sentences;
+
+    #[test]
+    fn a_sound_leads_to_the_reading_written_for_it() {
+        for (title, sounds) in LEANS_ON {
+            for sound in *sounds {
+                let reading = for_sound(Language::English, sound).map(|at| of(Language::English)[at].title);
+                assert_eq!(reading, Some(*title), "{sound}");
+            }
+        }
+        assert_eq!(for_sound(Language::English, "ʒ"), None, "no reading leans on it");
+        assert_eq!(for_sound(Language::German, "s"), None);
+    }
 
     #[test]
     fn every_language_has_a_reading_of_each_kind_the_easiest_first() {
@@ -842,7 +942,7 @@ mod tests {
         let words: Vec<String> = ["think", "version", "three"].iter().map(|word| (*word).to_owned()).collect();
         let sounds = vec!["th as in think".to_owned(), "v as in very".to_owned()];
         let prompt_text = prompt(Language::English, &words, &sounds);
-        assert!(prompt_text.starts_with("I am practising my English pronunciation by reading aloud. Write a text in English for me to read."));
+        assert!(prompt_text.starts_with("I am practicing my English pronunciation by reading aloud. Write a text in English for me to read."));
         assert!(prompt_text.contains("- Use each of these words at least twice, spread through the text: think, version, three."));
         assert!(prompt_text.contains("use other common words that have them too: th as in think, v as in very."));
         assert!(prompt_text.ends_with("Reply with the text only."));

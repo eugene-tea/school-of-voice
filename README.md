@@ -20,7 +20,7 @@ how each word and each sound came out. In the morning it lists the words worth p
 <p align="center">
   <picture>
     <source srcset="docs/assets/summary.png" media="(prefers-color-scheme: light)">
-    <img src="docs/assets/summary-dark.png" width="760" alt="The Summary: a week of speech rated day by day, the words to work on first with how often each came out right, and the same words in the sidebar.">
+    <img src="docs/assets/summary-dark.png" width="760" alt="The Summary: a week of speech rated day by day, with how it stands against the week before; the words that changed most, each written out in its sounds with a block for every time it was said; and the words to work on in the sidebar.">
   </picture>
 </p>
 
@@ -48,7 +48,7 @@ said it in:
 <p align="center">
   <picture>
     <source srcset="docs/assets/word.png" media="(prefers-color-scheme: light)">
-    <img src="docs/assets/word-dark.png" width="760" alt="A word’s page: the word written out in its sounds with one marked, a chart of how often it came out right day by day, the word and a sentence it was said in, each with a microphone to say it again, and how to make the sound.">
+    <img src="docs/assets/word-dark.png" width="760" alt="A word’s page: the word written out in its sounds with the one to work on marked, how to make that sound, the sentences the word was said in with it underlined where it came out weak, each with a microphone to say it again, and a chart with a block for every time it was said.">
   </picture>
 </p>
 
@@ -57,7 +57,7 @@ A text read aloud on the Practice page, scored while it is read:
 <p align="center">
   <picture>
     <source srcset="docs/assets/practice.png" media="(prefers-color-scheme: light)">
-    <img src="docs/assets/practice-dark.png" width="760" alt="The Practice page in the middle of a reading: a microphone with the rating of the session set large beside it; a text of eight sentences, of which the first ones are read, each with its rating and its weak words underlined, and the next is half said, its words turned from grey to full ink; and under it a chart of the day’s practice.">
+    <img src="docs/assets/practice-dark.png" width="760" alt="The Practice page in the middle of a reading: a large microphone with the rating of the session beside it; a text of eight sentences, of which the first ones are read, each with its rating and its weak words underlined, and the next is half said, its words turned from grey to full ink.">
   </picture>
 </p>
 

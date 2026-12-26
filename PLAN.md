@@ -125,10 +125,28 @@ the first four real clips. None of it has been heard by a person yet.
       engine's rating of prosody stood
       further apart than its rating of sounds (83 against 92 and 93, where the other had 85
       against 91), and is not shown.
+- [ ] **The app's own scale, with the accent in it.** Next after 0.4.0. One score and no second
+      number on any page. **The scale is the app's and the engines are fitted to it:** 100 is a
+      typical native speaker talking as people talk, and what 100 is, what the colours are and
+      what ten points are worth do not change with an engine, its version or the language.
+      Until now a number was the engine's own, where a native reads at 90 and talks at 83,
+      which people took for a poor mark. Each `Scoring` gets a fitting: its raw rating to the
+      scale, by the same recorded speakers for every engine (natives and learners who
+      talk, so that both the top and the slope agree), made again when an engine's version
+      changes, with a test that holds the reference speakers to where they were. An engine
+      that hears no accent (OpenPronounce gives no nativeness) is fitted with what it has, and
+      a language with no reference speakers yet says so and keeps the nearest honest thing.
+      For the first engine in English (2026-12-26): accuracy, less up to 15 points as the log
+      odds of nativeness fall from 1 to -3 over stretches of six words and more, then 82 is
+      100. In meetings, by the app's own path, natives of North America are at 96 to 100, the non-natives
+      mostly at 84 to 95; the first person's days at 68 to 81. Green from 95, red under 78. A single
+      word is too short to tell an accent by. It is the speaker it hears and not the
+      recording: microphone, compression, noise and echo stay within 0.25. Days whose
+      recordings are gone have no nativeness to be rated by.
 - [ ] **One rule for speech and practice.** Since 0.3.0 practice is held to more than
       speech: its vowels are asked the engine's second question, its words of grammar count
-      by that question, and its colours have half the scale (ARCHITECTURE.md, "The Practice
-      page is spoken into"). Two rules are for now: the maintainer wants one, for the night,
+      by that question (ARCHITECTURE.md, "The Practice page is spoken into"). The colours
+      are one rule already. Two rules are for now: the maintainer wants one, for the night,
       practice and a single word's try alike, set for each engine, and does not mind that
       earlier numbers change. Wanted first: a way to hear an accent that is worth holding
       speech to (the item above), and how the vowels and the words of grammar fall in fast
@@ -265,10 +283,6 @@ the first four real clips. None of it has been heard by a person yet.
       from and which had the microphone unrecorded, with the choice there (asking whether
       the person dictates in it or talks with others, which decides headphones only); and
       the setup before the first report naming an unrecorded app.
-- [ ] **One way to show a word.** The Summary's row (the word, the arrow from the stretch
-      before, how often right, the practice mark) on the Summary's Day and the Bookmarks too,
-      and a day as the Summary's layout for one day: its rating, the chart by the
-      hour, the words against the week before.
 - [ ] **The languages other than English, with people who learn them.** Spanish, French,
       German, Italian, Portuguese and Russian were checked with the Mac's voices alone:
       clips are transcribed and scored, a native voice's sentences pass, and each has its

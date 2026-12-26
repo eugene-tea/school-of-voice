@@ -29,7 +29,7 @@ use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
     NSApplication, NSBox, NSBoxType, NSBackingStoreType, NSColor, NSDatePicker, NSDatePickerElementFlags,
-    NSDatePickerStyle, NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSPopUpButton, NSScrollView, NSSwitch, NSTextField, NSToolbar,
+    NSDatePickerStyle, NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSPopUpButton, NSScrollView, NSSwitch, NSToolbar,
     NSToolbarDelegate,
     NSToolbarDisplayMode, NSToolbarItem, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
 };
@@ -134,6 +134,21 @@ pub struct Output {
     pub name: String,
     /// Worn on the ears: what the person said about it, else what the system knows.
     pub headphones: bool,
+    /// The Mac's own loudspeakers, which nobody has to say anything about.
+    pub own_speakers: bool,
+}
+
+/// How asking for a newer version from this window went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Checked {
+    /// It was not asked, or a newer version is out, which a sheet says.
+    #[default]
+    Not,
+    Asking,
+    /// Nothing newer is out.
+    Newest,
+    /// GitHub gave no answer.
+    NoAnswer,
 }
 
 /// What the window shows.
@@ -160,10 +175,10 @@ pub struct SettingsValues {
     pub login: Login,
     /// Whether the app is in the Dock too.
     pub dock: bool,
-    /// Whether the menu bar item's menu offers to pause.
-    pub pauses: bool,
     /// Whether opening the window asks if a newer version is out.
     pub updates: bool,
+    /// How asking now went: the window's own, kept from one set of values to the next.
+    pub checked: Checked,
     /// The apps on this Mac that the capture has a role for, or that were not recorded.
     pub apps: Vec<AppRow>,
     pub whisper_found: bool,
@@ -180,7 +195,8 @@ pub struct SettingsValues {
 struct Shape<'a> {
     running: bool,
     microphones: Vec<String>,
-    output: Option<&'a str>,
+    output: Option<&'a Output>,
+    checked: Checked,
     language: Language,
     scorer: ScorerKind,
     install: Option<InstallRow>,
@@ -246,11 +262,11 @@ impl SettingsValues {
             whisper_found,
             update,
             output: output
-                .map(|output| Output { name: output.name.clone(), headphones: settings.is_headphones(output) }),
+                .map(|output| Output { name: output.name.clone(), headphones: settings.is_headphones(output), own_speakers: output.own_speakers }),
             login,
             dock: settings.show_in_dock,
-            pauses: settings.pause_in_menu,
             updates: settings.check_for_updates,
+            checked: Checked::Not,
             history: settings.keep_history,
             copy: settings.history_copy,
             drive,
@@ -263,7 +279,8 @@ impl SettingsValues {
         Shape {
             running: self.running,
             microphones: microphone_items(&self.microphones, self.microphone.as_deref()).0,
-            output: self.output.as_ref().map(|output| output.name.as_str()),
+            output: self.output.as_ref(),
+            checked: self.checked,
             language: self.language,
             scorer: self.scorer,
             install: install_row(self),
@@ -379,8 +396,6 @@ pub enum Change {
     /// Have macOS start the app at login, or no longer. Changes no setting: macOS keeps it.
     Login(bool),
     Dock(bool),
-    /// The menu offers to pause, or does not.
-    Pauses(bool),
     /// Opening the window asks whether a newer version is out, or does not.
     Updates(bool),
     /// Ask now whether a newer version is out. Changes no setting.
@@ -410,7 +425,6 @@ impl Change {
             Change::Headphones(_) => "headphones",
             Change::Login(_) => "open at login",
             Change::Dock(_) => "dock",
-            Change::Pauses(_) => "pauses in the menu",
             Change::Updates(_) => "update checks",
             Change::ShowRecordings => "show recordings",
             Change::CheckNow => "check for updates now",
@@ -431,7 +445,6 @@ impl Change {
             | Change::CheckNow
             | Change::Login(_) => {}
             Change::Dock(on) => settings.show_in_dock = *on,
-            Change::Pauses(on) => settings.pause_in_menu = *on,
             Change::Updates(on) => settings.check_for_updates = *on,
             Change::History(on) => {
                 settings.keep_history = *on;
@@ -473,7 +486,6 @@ mod tag {
     pub const HISTORY: isize = 10;
     pub const COPY: isize = 11;
     pub const CLEAR: isize = 12;
-    pub const PAUSES: isize = 13;
     pub const RECORDINGS: isize = 14;
     pub const LOGIN: isize = 15;
     pub const LANGUAGE: isize = 16;
@@ -521,42 +533,40 @@ fn microphone_missing(values: &SettingsValues) -> bool {
     values.microphone.as_deref().is_some_and(|id| values.microphones.iter().all(|microphone| microphone.id != id))
 }
 
-const HISTORY_DETAIL: &str = "For each word that gave trouble or was practised: the day, how often it was said and how \
-                              often weak, and its practice ratings. No recording and no sentence. Everything else goes \
-                              with the recordings; this stays until you clear it.";
+const HISTORY_DETAIL: &str = "Words and numbers only, until you clear them.";
+const HISTORY_HELP: &str = "For each word that gave trouble, was practised or is bookmarked: its language, the day, how \
+                            often it was said and how often weak, and its practice ratings. Never a recording or a \
+                            sentence, an app or a time of day. Turned off, no more is added; what is there stays until \
+                            you clear it.";
+/// What clearing takes, and what it leaves.
+const CLEAR_DETAIL: &str = "The words, and each day’s totals, which are kept until then.";
+const CLEAR_HELP: &str = "Removes the history of words, each day's totals and the averages by sound. Recordings and bookmarks stay.";
 
-/// The line under the iCloud switch, and whether it says that something is wrong.
-pub fn copy_detail(drive: &Drive) -> (String, bool) {
+/// The line under the iCloud switch, when there is something to say, and whether that is
+/// that something is wrong.
+pub fn copy_detail(drive: &Drive) -> (Option<String>, bool) {
     match drive {
-        Drive::Ready => (
-            "The history as one file, School of Voice/history.json in your iCloud Drive, so that it outlives this \
-             Mac and reaches another. macOS carries it; the app makes no connection. Recordings never go there."
-                .into(),
-            false,
-        ),
-        Drive::Off => ("iCloud Drive is not turned on on this Mac.".into(), false),
-        Drive::Problem(why) => (why.clone(), true),
+        Drive::Ready => (None, false),
+        Drive::Off => (Some("iCloud Drive is not turned on on this Mac.".into()), false),
+        Drive::Problem(why) => (Some(why.clone()), true),
     }
 }
 
-/// The line under the login switch, and whether it says that something is in the way.
-pub fn login_detail(login: &Login) -> (String, bool) {
+const COPY_HELP: &str = "The history as one file, School of Voice/history.json in your iCloud Drive, so that it outlives this \
+                         Mac and reaches another. macOS carries it; the app makes no connection. Recordings never go there.";
+
+/// The line under the login switch, when something is in the way.
+pub fn login_detail(login: &Login) -> Option<String> {
     match login {
-        Login::Off | Login::On => (
-            "Starts with no window when you log in, so that dictation is recorded without opening it first."
-                .into(),
-            false,
-        ),
-        Login::Waiting => (
-            "macOS is waiting for you to allow it: System Settings, General, Login Items & Extensions.".into(),
-            true,
-        ),
-        Login::Problem(why) => (why.clone(), true),
+        Login::Off | Login::On => None,
+        Login::Waiting => Some("macOS is waiting for you to allow it: System Settings, General, Login Items & Extensions.".into()),
+        Login::Problem(why) => Some(why.clone()),
     }
 }
 
 /// What the row of the language says under its title.
-pub const LANGUAGE_DETAIL: &str =
+pub const LANGUAGE_DETAIL: &str = "Speech in other languages is ignored.";
+const LANGUAGE_HELP: &str =
     "Speech in any other language is left out: it is not written down or scored. Each language keeps its own history.";
 
 /// The engines that score `language`, as the row of the scoring engine offers them.
@@ -564,8 +574,19 @@ fn engines_for(language: Language) -> Vec<ScorerKind> {
     Scoring::all(language).map(|by| by.scorer).collect()
 }
 
-/// What the row of the scoring engine says under its title.
-pub fn scorer_detail(scorer: ScorerKind, language: Language) -> String {
+/// How the pop-up names an engine: the second with what sets it apart, where it is chosen.
+fn scorer_title(scorer: ScorerKind) -> String {
+    match scorer {
+        ScorerKind::Pronunciada => scorer.name().to_owned(),
+        ScorerKind::OpenPronounce => format!("{} (stricter)", scorer.name()),
+    }
+}
+
+/// What choosing another engine changes: the numbers are not the ones a person had.
+const SCORER_DETAIL: &str = "Each engine keeps its own scores.";
+
+/// What the scoring engine's pop-up says under the pointer and to VoiceOver.
+pub fn scorer_help(scorer: ScorerKind, language: Language) -> String {
     let engine = scorer_words(scorer);
     match ScorerKind::ALL.into_iter().find(|kind| !kind.scores(language)) {
         Some(other) => format!("{engine} {} scores English only.", other.name()),
@@ -576,11 +597,10 @@ pub fn scorer_detail(scorer: ScorerKind, language: Language) -> String {
 fn scorer_words(scorer: ScorerKind) -> &'static str {
     match scorer {
         ScorerKind::OpenPronounce => {
-            "Names the sound it heard in place of one it would not accept, and is strict about the ends of words. \
-             Each engine keeps its own scores."
+            "Names the sound it heard in place of one it would not accept, and is strict about the ends of words."
         }
         ScorerKind::Pronunciada => {
-            "Judges whether a listener would take each word and sound. Each engine keeps its own scores."
+            "Judges whether a listener would understand each word and sound."
         }
     }
 }
@@ -614,90 +634,145 @@ pub fn clock_of(seconds: f64) -> (u32, u32) {
     ((seconds / 3600) as u32, (seconds % 3600 / 60) as u32)
 }
 
-const MEETINGS_DETAIL: &str = "Your microphone only, in a browser, Zoom, Teams, Webex or Slack, and only while the \
-                               sound is on headphones: on speakers the microphone would hear the others. FaceTime, \
-                               phone calls and calls in messengers are never recorded.";
-/// What an app's row says under its name: how it is recorded, or that it was not.
-pub fn app_detail(row: &AppRow, meetings: bool) -> String {
-    match (row.role, row.unrecorded) {
-        (Some(Role::Dictation), _) => "Dictation".to_owned(),
-        (Some(Role::Tool), _) => "Dictation tool, in any app".to_owned(),
-        (Some(Role::Meeting), _) if meetings => "Meetings, headphones only".to_owned(),
-        (Some(Role::Meeting), _) => "Meetings, while they are turned on under Recording".to_owned(),
-        (Some(Role::Never), _) => "Never recorded".to_owned(),
-        (None, _) if row.recorded => "Dictation, while it is in front".to_owned(),
-        (None, 1) => "Not recorded. Had the microphone once this week".to_owned(),
-        (None, times) => format!("Not recorded. Had the microphone {times} times this week"),
+const MEETINGS_DETAIL: &str = "Your voice only, and only while you wear headphones.";
+const MEETINGS_HELP: &str = "Your microphone only, in the apps under Apps, and only while the sound is on headphones: on speakers \
+                             the microphone would hear the others. Private calls, such as FaceTime and calls in \
+                             messengers, are never recorded.";
+
+/// The parts of the list of apps, by how a person is recorded in them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Nobody has said what it is: it had the microphone and was not in front. Were it in
+    /// front it would be recorded (`policy::AppRules::evaluate`), so it has no switch to
+    /// stand at off: a switch that is off is a promise.
+    New,
+    Dictation,
+    Meetings,
+    /// Private calls: there is nothing to turn on.
+    Calls,
+}
+
+impl Kind {
+    const ALL: [Kind; 4] = [Kind::New, Kind::Dictation, Kind::Meetings, Kind::Calls];
+
+    /// Where an app belongs. One that is turned off stays where it was.
+    pub fn of(row: &AppRow) -> Kind {
+        let own = sov_core::policy::AppRules::own_role(&row.bundle_id);
+        match row.role {
+            _ if sov_core::policy::is_private_call(&row.bundle_id) => Kind::Calls,
+            Some(Role::Meeting) => Kind::Meetings,
+            Some(Role::Never) if own == Some(Role::Meeting) => Kind::Meetings,
+            None if !row.recorded => Kind::New,
+            _ => Kind::Dictation,
+        }
+    }
+
+    /// Its heading. `meetings`: whether they are recorded at all.
+    fn heading(self, meetings: bool) -> &'static str {
+        match self {
+            Kind::New => "New Apps",
+            Kind::Dictation => "Dictation",
+            Kind::Meetings if meetings => "Meetings, on Headphones Only",
+            Kind::Meetings => "Meetings, Turned Off Under Recording",
+            Kind::Calls => "Private Calls, Never Recorded",
+        }
     }
 }
 
-/// The pane of the apps: the ones on this Mac that the capture knows or met, each with its
-/// switch, as System Settings lists apps under Privacy.
+/// What an app's row says under its name, where its part of the list does not say it all.
+pub fn app_detail(row: &AppRow) -> Option<String> {
+    match (Kind::of(row), row.role) {
+        (Kind::New, _) if row.unrecorded == 1 => Some("Used the microphone once this week".to_owned()),
+        (Kind::New, _) => Some(format!("Used the microphone {} times this week", row.unrecorded)),
+        (Kind::Dictation, Some(Role::Tool)) => Some("In any app".to_owned()),
+        (Kind::Dictation, None) => Some("While it is in front".to_owned()),
+        _ => None,
+    }
+}
+
+/// What there is to choose for an app nobody has decided about, and the role each gives it.
+/// The first is how it is recorded as things stand, and gives none.
+pub const NEW_CHOICES: [(&str, Option<Role>); 4] =
+    [("Only While in Front", None), ("Dictation", Some(Role::Dictation)), ("Meetings", Some(Role::Meeting)), ("Never", Some(Role::Never))];
+
+/// What an app's row has to set it by.
+#[derive(Clone)]
+pub enum AppControl {
+    Switch(Retained<NSSwitch>),
+    Choice(Retained<NSPopUpButton>),
+}
+
+/// The pane of the apps: the ones on this Mac that the capture knows or met, in parts by how
+/// a person is recorded in them, each with its switch, as System Settings lists apps under
+/// Privacy. An app nobody has decided about has a choice, and one for private calls nothing.
 ///
 /// The list is one form and what adds to it another: a long list scrolls, and the button
-/// that adds an app stays in sight under it.
-fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> (Form, Form, Vec<Retained<NSSwitch>>) {
+/// that adds an app stays in sight under it. The controls come back in the order of
+/// `values.apps`.
+fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> (Form, Form, Vec<Option<AppControl>>) {
     let mut form = Form::new(mtm, WIDTH);
-    let mut switches = Vec::new();
-    let mut rows = Vec::new();
+    let mut switches: Vec<Option<AppControl>> = vec![None; values.apps.len()];
     if !values.running {
-        rows.push(stopped_row());
+        form.group(vec![stopped_row()]);
     }
-    for (index, app) in values.apps.iter().enumerate() {
-        let switch = form::switch(mtm, app.is_on(), target, tag::APP + index as isize);
-        switch.setEnabled(values.running);
-        // An app that is no longer on this Mac keeps its place in the column of pictures.
-        let icon = app.path.as_deref().map(crate::apps::icon).or_else(crate::apps::no_icon);
-        let mut row = Row::new(&app.name, Some(view(&switch))).detail(app_detail(app, values.meetings));
-        if let Some(icon) = icon {
-            row = row.icon(icon);
+    for kind in Kind::ALL {
+        let mut rows = Vec::new();
+        for (index, app) in values.apps.iter().enumerate().filter(|(_, app)| Kind::of(app) == kind) {
+            let tag = tag::APP + index as isize;
+            let switch = match kind {
+                Kind::Calls => None,
+                Kind::New => {
+                    let choice = form::popup(mtm, &NEW_CHOICES.map(|(name, _)| name.to_owned()), 0, target, tag);
+                    choice.setEnabled(values.running);
+                    Some(AppControl::Choice(choice))
+                }
+                Kind::Dictation | Kind::Meetings => {
+                    let switch = form::switch(mtm, app.is_on(), target, tag);
+                    switch.setEnabled(values.running && (kind != Kind::Meetings || values.meetings));
+                    Some(AppControl::Switch(switch))
+                }
+            };
+            let control = switch.as_ref().map(|control| match control {
+                AppControl::Switch(switch) => view(switch),
+                AppControl::Choice(choice) => view(choice),
+            });
+            // An app that is no longer on this Mac keeps its place in the column of pictures.
+            let icon = app.path.as_deref().map(crate::apps::icon).or_else(crate::apps::no_icon);
+            let mut row = Row::new(&app.name, control).help(kind.heading(values.meetings));
+            row.detail = app_detail(app);
+            if let Some(icon) = icon {
+                row = row.icon(icon);
+            }
+            rows.push(row);
+            switches[index] = switch;
         }
-        rows.push(row);
-        switches.push(switch);
+        if !rows.is_empty() {
+            form.heading(kind.heading(values.meetings));
+            form.group(rows);
+        }
     }
     if values.apps.is_empty() {
-        rows.push(Row::new("No app that School of Voice knows is on this Mac", None));
+        form.group(vec![Row::new("No app that School of Voice knows is on this Mac", None)]);
     }
-    form.group(rows);
     let mut foot = Form::under(mtm, WIDTH);
     let add = form::button(mtm, "Add App…", target, tag::ADD_APP);
     add.setEnabled(values.running);
-    foot.group(vec![
-        Row::new("Another app", Some(view(&add)))
-            .detail("An app that is not listed is recorded only while it is in front."),
-    ]);
-    foot.footnote(
-        "Dictation tools and the dictation of macOS are recorded in any app but one that is never recorded.",
-        None,
-    );
+    foot.group(vec![Row::new("Any other app", Some(view(&add))).detail("Recorded only while it is in front.")]);
     (form, foot, switches)
 }
 
-const HEADPHONES_DETAIL: &str = "The sound goes there now. Turn this on for something worn on the ears that is not \
-                                 known as headphones, such as a USB headset or headphones on a cable, and off for a \
-                                 Bluetooth loudspeaker.";
+/// What the output's pop-up offers, headphones first.
+const WORN: [&str; 2] = ["Headphones", "Speakers"];
+const OUTPUT_HELP: &str = "The sound goes there now. The Mac cannot tell a USB headset, or headphones on a cable, from \
+                           loudspeakers, nor a Bluetooth loudspeaker from a headset: say here which it is.";
 
-/// Every line [`now_line`] can say; the longest decides the room the line gets.
-const NOW_LINES: [&str; 4] = [
-    "Meetings are not recorded.",
-    "A meeting now would be recorded: the sound is on headphones.",
-    "A meeting now would not be recorded: the sound is on speakers.",
-    "A meeting now would not be recorded: the Mac has no sound output.",
-];
-
-/// What would happen to a meeting held now.
-pub fn now_line(meetings: bool, output: Option<&Output>) -> &'static str {
-    match (meetings, output) {
-        (false, _) => NOW_LINES[0],
-        (true, Some(output)) if output.headphones => NOW_LINES[1],
-        (true, Some(_)) => NOW_LINES[2],
-        (true, None) => NOW_LINES[3],
+/// What would happen to a meeting held now, under the output that decides it.
+pub fn now_line(output: Option<&Output>) -> &'static str {
+    match output {
+        Some(output) if output.headphones => "A meeting now would be recorded.",
+        Some(_) => "A meeting now would not be recorded: the sound is on speakers.",
+        None => "A meeting now would not be recorded.",
     }
-}
-
-/// The row that says what "headphones" is asked of.
-pub fn headphones_title(name: &str) -> String {
-    format!("Treat “{name}” as headphones")
 }
 
 /// The controls whose state is read and brought up to date, on every pane.
@@ -705,17 +780,16 @@ struct Controls {
     microphone: Retained<NSPopUpButton>,
     retention: Retained<NSPopUpButton>,
     nightly: Retained<NSDatePicker>,
-    /// The switches of the apps, in the order of the list.
-    apps: Vec<Retained<NSSwitch>>,
+    /// The switches of the apps, in the order of the values: none for one for private calls.
+    apps: Vec<Option<AppControl>>,
     language: Retained<NSPopUpButton>,
     scorer: Retained<NSPopUpButton>,
     meetings: Retained<NSSwitch>,
-    /// Absent while the Mac has no sound output.
-    headphones: Option<Retained<NSSwitch>>,
-    now: Retained<NSTextField>,
+    /// Headphones or speakers: there while meetings are recorded and the output leaves
+    /// something to say.
+    worn: Option<Retained<NSPopUpButton>>,
     login: Retained<NSSwitch>,
     dock: Retained<NSSwitch>,
-    pauses: Retained<NSSwitch>,
     updates: Retained<NSSwitch>,
     history: Retained<NSSwitch>,
     copy: Retained<NSSwitch>,
@@ -854,10 +928,9 @@ fn change_for(open: &Open, tag: isize) -> Option<Change> {
         tag::SCORER => Change::Scorer(*engines_for(open.shown.language).get(index(&controls.scorer))?),
         tag::INSTALL => Change::Install,
         tag::MEETINGS => Change::Meetings(form::is_on(&controls.meetings)),
-        tag::HEADPHONES => Change::Headphones(form::is_on(controls.headphones.as_ref()?)),
+        tag::HEADPHONES => Change::Headphones(index(controls.worn.as_ref()?) == 0),
         tag::LOGIN => Change::Login(form::is_on(&controls.login)),
         tag::DOCK => Change::Dock(form::is_on(&controls.dock)),
-        tag::PAUSES => Change::Pauses(form::is_on(&controls.pauses)),
         tag::UPDATES => Change::Updates(form::is_on(&controls.updates)),
         tag::RECORDINGS => Change::ShowRecordings,
         tag::CHECK_NOW => Change::CheckNow,
@@ -885,10 +958,15 @@ fn clicked(tag: isize) {
     }
     if let Some(index) = tag.checked_sub(tag::APP).and_then(|index| usize::try_from(index).ok()) {
         let row = OPEN.with(|open| open.borrow().as_ref().and_then(|open| open.shown.apps.get(index).cloned()));
-        DispatchQueue::main().exec_async(move || {
-            if let (Some(row), Some(mtm)) = (row, MainThreadMarker::new()) {
-                toggle_app(mtm, &row, index);
-            }
+        // The choice of an app nobody has decided about says the role itself.
+        let chosen = OPEN.with(|open| match open.borrow().as_ref().and_then(|open| open.controls.apps.get(index).cloned().flatten()) {
+            Some(AppControl::Choice(choice)) => Some(NEW_CHOICES.get(choice.indexOfSelectedItem().max(0) as usize).and_then(|(_, role)| *role)),
+            _ => None,
+        });
+        DispatchQueue::main().exec_async(move || match (row, chosen, MainThreadMarker::new()) {
+            (Some(row), None, Some(mtm)) => toggle_app(mtm, &row, index),
+            (Some(row), Some(Some(role)), _) => deliver(Change::App(row.bundle_id, role)),
+            _ => {}
         });
         return;
     }
@@ -906,15 +984,15 @@ fn clicked(tag: isize) {
 }
 
 /// What the app's switch was turned to. Off is never. On is what the lists say of the app,
-/// where they have it recorded; for an app they do not know, or know as one for calls, the
-/// person says what they do in it, since that decides whether other people would be heard.
+/// where they have it recorded; for an app they do not know the person says what they do in
+/// it, since that decides whether other people would be heard.
 fn toggle_app(mtm: MainThreadMarker, row: &AppRow, index: usize) {
     let (id, was_on) = (row.bundle_id.clone(), row.is_on());
     let settle = move |role: Option<Role>| match role {
         Some(role) => deliver(Change::App(id.clone(), role)),
         // Nothing was chosen: the switch goes back to where it was.
         None => OPEN.with(|open| {
-            if let Some(switch) = open.borrow().as_ref().and_then(|open| open.controls.apps.get(index).cloned()) {
+            if let Some(AppControl::Switch(switch)) = open.borrow().as_ref().and_then(|open| open.controls.apps.get(index).cloned().flatten()) {
                 form::set_switch(&switch, was_on);
             }
         }),
@@ -923,14 +1001,13 @@ fn toggle_app(mtm: MainThreadMarker, row: &AppRow, index: usize) {
         return settle(Some(Role::Never));
     }
     match sov_core::policy::AppRules::own_role(&row.bundle_id) {
-        Some(Role::Never) => ask_role(mtm, window().as_deref(), ROLE_KEY, &row.name, true, settle),
         Some(own) => settle(Some(own)),
         None => ask_role(mtm, window().as_deref(), ROLE_KEY, &row.name, false, settle),
     }
 }
 
 /// The Settings window, while it is open: what its questions are sheets on.
-fn window() -> Option<Retained<NSWindow>> {
+pub fn window() -> Option<Retained<NSWindow>> {
     OPEN.with(|open| open.borrow().as_ref().map(|open| open.window.clone()))
 }
 
@@ -938,37 +1015,50 @@ fn window() -> Option<Retained<NSWindow>> {
 const ROLE_KEY: &str = "role";
 
 /// Asks what a person does in an app, which decides how it is recorded, in a sheet on
-/// `window`; `then` gets the answer, none for Cancel. `calls`: the app is one for calls,
-/// and can only be recorded as a meeting place.
-pub fn ask_role(mtm: MainThreadMarker, window: Option<&NSWindow>, key: &'static str, name: &str, calls: bool, then: impl Fn(Option<Role>) + 'static) {
-    let (spec, roles) = role_spec(key, name, calls);
+/// `window`; `then` gets the answer, none for Cancel. `never`: whether it is to be asked
+/// about never recording it too, where nothing else on the window says so.
+pub fn ask_role(mtm: MainThreadMarker, window: Option<&NSWindow>, key: &'static str, name: &str, never: bool, then: impl Fn(Option<Role>) + 'static) {
+    let (spec, roles) = role_spec(key, name, never);
     crate::alert::present(mtm, spec, window, move |button| then(roles.get(button).copied()));
 }
 
 /// That question as an alert, and the role each of its buttons before Cancel stands for.
-pub fn role_spec(key: &'static str, name: &str, calls: bool) -> (AlertSpec, Vec<Role>) {
-    let (title, text, answers) = role_question(name, calls);
-    let mut buttons: Vec<String> = answers.iter().map(|(title, _)| (*title).to_owned()).collect();
+/// Return answers none of them: an app taken for dictation is recorded on speakers too, and
+/// who talks with others in it is to say so.
+pub fn role_spec(key: &'static str, name: &str, never: bool) -> (AlertSpec, Vec<Role>) {
+    let mut roles = vec![Role::Dictation, Role::Meeting];
+    let mut buttons: Vec<String> = vec!["Dictation".into(), "Meetings".into()];
+    if never {
+        roles.push(Role::Never);
+        buttons.push("Never Record It".into());
+    }
     buttons.push("Cancel".into());
-    let spec = AlertSpec { key, title, text, cancel: Some(buttons.len() - 1), buttons, warning: false, destructive: None, activate: true };
-    (spec, answers.into_iter().map(|(_, role)| role).collect())
+    let spec = AlertSpec {
+        key,
+        title: format!("What do you use {name} for?"),
+        text: "In meetings only your own voice is recorded, and only on headphones.".into(),
+        cancel: Some(buttons.len() - 1),
+        buttons,
+        warning: false,
+        destructive: None,
+        to_choose: true,
+        activate: true,
+    };
+    (spec, roles)
 }
 
-/// The words of that question, and the role each answer stands for.
-fn role_question(name: &str, calls: bool) -> (String, String, Vec<(&'static str, Role)>) {
-    if calls {
-        (
-            format!("Record your side of calls in {name}?"),
-            "Other people speak there. Only your own voice is recorded, and only on headphones.".to_owned(),
-            vec![("Record on Headphones", Role::Meeting)],
-        )
-    } else {
-        (
-            format!("What do you do in {name}?"),
-            "If you talk with other people in it, only your own voice is recorded, and only on headphones."
-                .to_owned(),
-            vec![("I Dictate in It", Role::Dictation), ("I Talk with Others", Role::Meeting)],
-        )
+/// What a person is told who picks an app for private calls.
+fn never_spec(name: &str) -> AlertSpec {
+    AlertSpec {
+        key: ROLE_KEY,
+        title: format!("{name} is never recorded"),
+        text: "It is an app for private calls, where the people you talk with were not asked.".into(),
+        buttons: vec!["OK".into()],
+        cancel: Some(0),
+        warning: false,
+        destructive: None,
+        to_choose: false,
+        activate: true,
     }
 }
 
@@ -994,9 +1084,11 @@ fn add_app(mtm: MainThreadMarker) {
         // The question is the window's next sheet: asked once the panel has left it.
         DispatchQueue::main().exec_async(move || {
             let Some(mtm) = MainThreadMarker::new() else { return };
-            let calls = sov_core::policy::AppRules::own_role(&app.bundle_id) == Some(Role::Never);
+            if sov_core::policy::is_private_call(&app.bundle_id) {
+                return crate::alert::present(mtm, never_spec(&app.name), self::window().as_deref(), |_| {});
+            }
             let id = app.bundle_id.clone();
-            ask_role(mtm, self::window().as_deref(), ROLE_KEY, &app.name, calls, move |role| {
+            ask_role(mtm, self::window().as_deref(), ROLE_KEY, &app.name, false, move |role| {
                 if let Some(role) = role {
                     deliver(Change::App(id.clone(), role));
                 }
@@ -1018,22 +1110,19 @@ fn confirm_clear(mtm: MainThreadMarker) {
 
 /// That question as an alert. `copy`: a copy of the history is kept in iCloud Drive.
 pub fn clear_spec(copy: bool) -> AlertSpec {
-    let text = if copy {
-        "Every word's days, the days' counts and the averages by sound are removed from this Mac, and the copy \
-         from iCloud Drive. A history kept on another Mac stays there, and does not come back to this one. This \
-         cannot be undone."
-    } else {
-        "Every word's days, the days' counts and the averages by sound are removed from this Mac. This cannot be \
-         undone."
-    };
+    let mut text = "Your words and scores over time are deleted from this Mac. Recordings and bookmarks stay. You can’t undo this.".to_owned();
+    if copy {
+        text.push_str(" The copy in iCloud Drive goes too; a history kept on another Mac stays there, and does not come back to this one.");
+    }
     AlertSpec {
         key: "clear-history",
-        title: "Clear the history?".into(),
-        text: text.into(),
-        buttons: vec!["Clear".into(), "Cancel".into()],
+        title: "Clear your history?".into(),
+        text,
+        buttons: vec!["Clear History".into(), "Cancel".into()],
         cancel: Some(1),
         warning: true,
         destructive: Some(0),
+        to_choose: false,
         activate: true,
     }
 }
@@ -1059,8 +1148,9 @@ fn time_field(mtm: MainThreadMarker, at: (u32, u32), target: &ActionTarget) -> R
     field
 }
 
-const UPDATES_DETAIL: &str = "Asks GitHub when you open the window, at most once a day, and sends nothing about you. \
-                              Nothing is installed until you choose to.";
+const UPDATES_DETAIL: &str = "Asks GitHub once a day, and sends nothing about you.";
+const UPDATES_HELP: &str = "Asks GitHub when you open the School of Voice window, at most once a day, and sends nothing about \
+                            you. Nothing is installed until you choose to.";
 
 fn scorer_index(scorer: ScorerKind, language: Language) -> usize {
     engines_for(language).iter().position(|kind| *kind == scorer).unwrap_or(0)
@@ -1071,42 +1161,52 @@ fn language_index(language: Language) -> usize {
 }
 
 /// The General pane and its controls: how the app itself behaves. The switches of opening
-/// at login, of the Dock, of the menu's pauses and of the check for updates.
-fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> (Form, [Retained<NSSwitch>; 4]) {
+/// at login, of the Dock and of the check for updates.
+fn general(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> (Form, [Retained<NSSwitch>; 3]) {
     let mut form = Form::new(mtm, WIDTH);
     let dock = form::switch(mtm, values.dock, target, tag::DOCK);
     dock.setEnabled(values.running);
-    let pauses = form::switch(mtm, values.pauses, target, tag::PAUSES);
-    pauses.setEnabled(values.running);
     let updates = form::switch(mtm, values.updates, target, tag::UPDATES);
     updates.setEnabled(values.running);
     // macOS keeps this one, so it needs nothing of the capture service.
     let login = form::switch(mtm, values.login.is_on(), target, tag::LOGIN);
-    let (detail, wrong) = login_detail(&values.login);
-    let mut login_row = Row::new("Open at login", Some(view(&login))).detail(detail);
-    if wrong {
+    let mut login_row = Row::new("Open at login", Some(view(&login)))
+        .help("Starts with no window when you log in, so that dictation is recorded without opening it first.");
+    if let Some(wrong) = login_detail(&values.login) {
+        login_row = login_row.detail(wrong);
         login_row.detail_color = Some(NSColor::systemRedColor());
     }
     let mut rows = Vec::new();
     if !values.running {
         rows.push(stopped_row());
     }
+    // Asking by hand needs nothing of the capture service, and is the one way to ask with
+    // the switch off or with no Dock icon, where the app has no menu of its own.
+    let asking: Retained<NSView> = match values.checked {
+        Checked::Asking => view(&form::spinner(mtm)),
+        _ => view(&form::button(mtm, "Check Now", target, tag::CHECK_NOW)),
+    };
+    let mut version = Row::new(&format!("Version {}", crate::about::versions().0), Some(asking));
+    version.detail = checked_line(values.checked).map(str::to_owned);
     rows.extend([
         login_row,
-        Row::new("Show in the Dock", Some(view(&dock)))
-            .detail("A click on the Dock icon opens the window. The menu bar item stays either way."),
-        Row::new("Show Pause in the menu", Some(view(&pauses))).detail(
-            "The menu bar item offers to pause recording for an hour, until tomorrow, or until you resume.",
-        ),
-        Row::new("Check for updates", Some(view(&updates))).detail(UPDATES_DETAIL),
-        // Asking by hand needs nothing of the capture service, and is the one way to ask
-        // with the switch off or with no Dock icon, where the app has no menu of its own.
-        Row::new(&format!("Version {}", crate::about::versions().0), Some(view(&form::button(mtm, "Check Now", target, tag::CHECK_NOW))))
-            .detail("The School of Voice window opens and says what came of it."),
+        Row::new("Show in the Dock", Some(view(&dock))).help("A click on the Dock icon opens the window. The menu bar item stays either way."),
+        Row::new("Check for updates", Some(view(&updates))).detail(UPDATES_DETAIL).help(UPDATES_HELP),
+        version,
     ]);
     // One group: with no heading to name a second, a wider gap would read as a slip.
     form.group(rows);
-    (form, [login, dock, pauses, updates])
+    (form, [login, dock, updates])
+}
+
+/// What the row of the version says came of asking.
+fn checked_line(checked: Checked) -> Option<&'static str> {
+    match checked {
+        Checked::Not => None,
+        Checked::Asking => Some("Asking GitHub…"),
+        Checked::Newest => Some("This is the newest version."),
+        Checked::NoAnswer => Some("GitHub gave no answer. Check your internet connection and try again."),
+    }
 }
 
 /// The Scoring pane and its controls: the language, the engine with what is still to be
@@ -1118,7 +1218,7 @@ fn scoring(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     let nightly = time_field(mtm, values.nightly_at, target);
     let languages: Vec<String> = Language::ALL.iter().map(|language| language.name().to_owned()).collect();
     let language = form::popup(mtm, &languages, language_index(values.language), target, tag::LANGUAGE);
-    let engines: Vec<String> = engines_for(values.language).iter().map(|kind| kind.name().to_owned()).collect();
+    let engines: Vec<String> = engines_for(values.language).into_iter().map(scorer_title).collect();
     let scorer = form::popup(mtm, &engines, scorer_index(values.scorer, values.language), target, tag::SCORER);
     for control in [&**nightly as &objc2_app_kit::NSControl, &**language, &**scorer] {
         control.setEnabled(values.running);
@@ -1127,8 +1227,8 @@ fn scoring(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     if !values.running {
         rows.push(stopped_row());
     }
-    rows.push(Row::new("Language", Some(view(&language))).detail(LANGUAGE_DETAIL));
-    rows.push(Row::new("Scoring engine", Some(view(&scorer))).detail(scorer_detail(values.scorer, values.language)));
+    rows.push(Row::new("Language", Some(view(&language))).detail(LANGUAGE_DETAIL).help(LANGUAGE_HELP));
+    rows.push(Row::new("Scoring engine", Some(view(&scorer))).detail(SCORER_DETAIL).help(scorer_help(values.scorer, values.language)));
     if let Some(install) = install_row(values) {
         // An install needs nothing of the capture service, so the button works without it.
         let trailing = match install.button {
@@ -1141,10 +1241,11 @@ fn scoring(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
         }
         rows.push(row);
     }
-    rows.push(Row::new("Score each day's speech at", Some(view(&nightly))).detail(
-        "The transcriber and the scoring engine run then, at low priority. A Mac asleep at that time runs \
-         them when it wakes.",
-    ));
+    rows.push(
+        Row::new("Score each day’s speech at", Some(view(&nightly)))
+            .detail("If the Mac is asleep, when it wakes.")
+            .help("The transcriber and the scoring engine run then, at low priority. A Mac asleep at that time runs them when it wakes."),
+    );
     form.group(rows);
     (form, language, scorer, nightly)
 }
@@ -1168,54 +1269,48 @@ fn storage(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     }
 
     form.heading("Recordings");
-    form.group(vec![
-        Row::new("Keep recordings for", Some(view(&retention))).detail(
-            "Clips, what was said in them and how each word scored are removed after this. A shorter time \
-             takes effect within six hours.",
-        ),
-        // Showing a folder needs nothing of the capture service.
-        Row::new("Recordings on this Mac", Some(view(&form::button(mtm, "Show in Finder", target, tag::RECORDINGS))))
-            .detail("The folder of the clips still kept, a folder for each day."),
-    ]);
+    // Showing a folder and clearing need nothing of the capture service.
+    let show = form::button(mtm, "Show in Finder", target, tag::RECORDINGS);
+    form::describe_button(&show, "Show the recordings in Finder", "The folder of the recordings still kept, with a folder for each day.");
+    let mut keep = Row::new("Keep recordings for", Some(view(&retention)))
+        .detail("Then deleted, with their transcripts.")
+        .help("Recordings, what was said in them and how each word scored are removed after this. A shorter time takes effect within six hours.");
+    keep.trailing.push(view(&show));
+    form.group(vec![keep]);
 
     let (detail, wrong) = copy_detail(&values.drive);
-    let mut copy_row = Row::new("Keep a copy in iCloud Drive", Some(view(&copy))).detail(detail);
+    let mut copy_row = Row::new("Keep a copy in iCloud Drive", Some(view(&copy))).help(COPY_HELP);
+    copy_row.detail = detail;
     if wrong {
         copy_row.detail_color = Some(NSColor::systemRedColor());
     }
-    // Clearing needs nothing of the capture service.
+    let keep = Row::new("Keep a history of words", Some(view(&history))).detail(HISTORY_DETAIL).help(HISTORY_HELP);
+    // On a row of its own: it takes more than the switch over it is about.
     let clear = form::button(mtm, "Clear…", target, tag::CLEAR);
+    form::describe_button(&clear, "Clear the history…", CLEAR_HELP);
+    let clear_row = Row::new("Clear the history", Some(view(&clear))).detail(CLEAR_DETAIL).help(CLEAR_HELP);
     form.heading("History");
-    form.group(vec![
-        Row::new("Keep a history of words", Some(view(&history))).detail(HISTORY_DETAIL),
-        copy_row,
-        Row::new("Clear the history", Some(view(&clear))).detail(if values.copy {
-            "Removes it from this Mac and the copy from iCloud Drive."
-        } else {
-            "Removes it from this Mac."
-        }),
-    ]);
-    form.footnote("Recordings stay on this Mac. Recordings, transcripts and sentences are never part of the history.", None);
+    form.group(vec![keep, copy_row, clear_row]);
+    form.footnote("Recordings never leave this Mac.", None);
     (form, retention, history, copy)
 }
 
-/// The Recording pane and its controls: the microphone, the switch of the meetings, the switch
-/// that says the output is headphones (absent without an output), and the line under them.
-type Audio = (Form, Retained<NSPopUpButton>, Retained<NSSwitch>, Option<Retained<NSSwitch>>, Retained<NSTextField>);
+/// The Recording pane and its controls: the microphone, the switch of the meetings, and,
+/// while they are recorded, the output that decides whether one would be, with what a
+/// person can say of it.
+type Audio = (Form, Retained<NSPopUpButton>, Retained<NSSwitch>, Option<Retained<NSPopUpButton>>);
 
 fn audio(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) -> Audio {
     let mut form = Form::new(mtm, WIDTH);
     let (items, selected) = microphone_items(&values.microphones, values.microphone.as_deref());
     let microphone = form::popup(mtm, &items, selected, target, tag::MICROPHONE);
     microphone.setEnabled(values.running);
-    let mut microphone_row = Row::new("Microphone", Some(view(&microphone)));
+    let mut microphone_row = Row::new("Microphone", Some(view(&microphone)))
+        .help("Follow the system's default unless your dictation tool is set to another microphone.");
     if microphone_missing(values) {
         microphone_row = microphone_row
             .detail("The microphone chosen is not connected. Nothing is recorded until it is, or another is chosen.");
         microphone_row.detail_color = Some(NSColor::systemRedColor());
-    } else {
-        microphone_row = microphone_row
-            .detail("Follow the system's default unless your dictation tool is set to another microphone.");
     }
     let mut rows = Vec::new();
     if !values.running {
@@ -1225,22 +1320,24 @@ fn audio(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
 
     let meetings = form::switch(mtm, values.meetings, target, tag::MEETINGS);
     meetings.setEnabled(values.running);
-    rows.push(Row::new("Record my side of meetings", Some(view(&meetings))).detail(MEETINGS_DETAIL));
-    let headphones = values.output.as_ref().map(|output| {
-        let headphones = form::switch(mtm, output.headphones, target, tag::HEADPHONES);
-        // Which output counts as headphones only matters once meetings are recorded.
-        headphones.setEnabled(values.running && values.meetings);
-        rows.push(Row::new(&headphones_title(&output.name), Some(view(&headphones))).detail(HEADPHONES_DETAIL));
-        headphones
+    rows.push(Row::new("Record my side of meetings", Some(view(&meetings))).detail(MEETINGS_DETAIL).help(MEETINGS_HELP));
+    // Which output counts as headphones only matters once meetings are recorded.
+    let output = values.output.as_ref().filter(|_| values.meetings);
+    let worn = output.filter(|output| !output.own_speakers).map(|output| {
+        let worn = form::popup(mtm, &WORN.map(str::to_owned), usize::from(!output.headphones), target, tag::HEADPHONES);
+        worn.setEnabled(values.running);
+        worn
     });
-    if values.output.is_none() {
-        rows.push(Row::new("No sound output", None).detail("The Mac has nowhere to play sound now."));
+    if values.meetings {
+        let name = output.map_or("No sound output", |output| output.name.as_str());
+        let mut row = Row::new(name, worn.as_ref().map(view)).detail(now_line(output));
+        if worn.is_some() {
+            row = row.help(OUTPUT_HELP);
+        }
+        rows.push(row);
     }
     form.group(rows);
-    let longest = NOW_LINES.iter().max_by_key(|line| line.len()).copied();
-    let now = form.footnote(now_line(values.meetings, values.output.as_ref()), longest);
-    form.footnote("The apps you are recorded in are under Apps.", None);
-    (form, microphone, meetings, headphones, now)
+    (form, microphone, meetings, worn)
 }
 
 /// Builds every pane for `values`; returns them and their controls.
@@ -1249,8 +1346,8 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
         let (view, height) = form.finish();
         PaneView { pane, view: view.into_super(), height }
     };
-    let (general_form, [login, dock, pauses, updates]) = general(mtm, values, target);
-    let (audio_form, microphone, meetings, headphones, now) = audio(mtm, values, target);
+    let (general_form, [login, dock, updates]) = general(mtm, values, target);
+    let (audio_form, microphone, meetings, worn) = audio(mtm, values, target);
     let (scoring_form, language, scorer, nightly) = scoring(mtm, values, target);
     let (storage_form, retention, history, copy) = storage(mtm, values, target);
     let (apps_form, apps_foot, apps) = apps_pane(mtm, values, target);
@@ -1262,7 +1359,7 @@ fn build(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget) 
         pane(Pane::Storage, storage_form),
     ];
     let controls = Controls {
-        microphone, retention, nightly, language, scorer, meetings, headphones, now, login, dock, pauses, updates, history, copy, apps,
+        microphone, retention, nightly, language, scorer, meetings, worn, login, dock, updates, history, copy, apps,
     };
     (panes, controls)
 }
@@ -1329,6 +1426,10 @@ pub fn show(mtm: MainThreadMarker, values: SettingsValues, on_change: impl Fn(Ch
     let existing = OPEN.with(|open| open.borrow().as_ref().map(|open| open.window.clone()));
     let window = match existing {
         Some(window) => {
+            if !window.isVisible() {
+                // An answer of another day is not this one's.
+                set_checked(Checked::Not);
+            }
             apply(values);
             window
         }
@@ -1341,6 +1442,9 @@ pub fn show(mtm: MainThreadMarker, values: SettingsValues, on_change: impl Fn(Ch
     #[allow(deprecated)] // An accessory app is not brought forward by the cooperative call.
     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
     window.makeKeyAndOrderFront(None);
+    // Coming to the front the window gives the keyboard to the first field it finds, which
+    // is the hour of the night's run: it is taken back, as on a change of pane.
+    window.makeFirstResponder(None);
 }
 
 /// Whether the window is on screen.
@@ -1358,7 +1462,8 @@ fn create(mtm: MainThreadMarker, values: SettingsValues, pane: Pane) -> Retained
         NSWindow::initWithContentRect_styleMask_backing_defer(
             NSWindow::alloc(mtm),
             NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, height)),
-            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable,
+            // Not to the Dock: a settings window is closed, as in the Mac's own apps.
+            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
             NSBackingStoreType::Buffered,
             false,
         )
@@ -1425,6 +1530,10 @@ fn install_pane(pane: Pane, animate: bool) {
         NSSize::new(frame.size.width, frame.size.height + grow),
     );
     window.setContentView(Some(&content));
+    // No control has the keyboard until a person gives it to one: a key pressed as the pane
+    // opens is not to change the hour of the night's run.
+    window.setInitialFirstResponder(Some(&content));
+    window.makeFirstResponder(None);
     if grow.abs() >= 0.5 {
         // With Reduce Motion the window takes its new height at once.
         let still = objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
@@ -1439,6 +1548,8 @@ pub fn apply(values: SettingsValues) {
     let rebuild = OPEN.with(|open| {
         let mut open = open.borrow_mut();
         let Some(open) = open.as_mut() else { return false };
+        // What came of asking for a newer version is this window's own to remember.
+        let values = SettingsValues { checked: open.shown.checked, ..values };
         if open.shown.shape() != values.shape() {
             open.shown = values;
             return true;
@@ -1454,14 +1565,11 @@ pub fn apply(values: SettingsValues) {
         controls.language.selectItemAtIndex(language_index(values.language) as isize);
         controls.scorer.selectItemAtIndex(scorer_index(values.scorer, values.language) as isize);
         form::set_switch(&controls.meetings, values.meetings);
-        if let (Some(headphones), Some(output)) = (&controls.headphones, &values.output) {
-            form::set_switch(headphones, output.headphones);
-            headphones.setEnabled(values.running && values.meetings);
+        if let (Some(worn), Some(output)) = (&controls.worn, &values.output) {
+            worn.selectItemAtIndex(isize::from(!output.headphones));
         }
-        controls.now.setStringValue(&NSString::from_str(now_line(values.meetings, values.output.as_ref())));
         form::set_switch(&controls.login, values.login.is_on());
         form::set_switch(&controls.dock, values.dock);
-        form::set_switch(&controls.pauses, values.pauses);
         form::set_switch(&controls.updates, values.updates);
         form::set_switch(&controls.history, values.history);
         form::set_switch(&controls.copy, values.copy);
@@ -1471,6 +1579,21 @@ pub fn apply(values: SettingsValues) {
     });
     if rebuild {
         // After the current event: the control that sent it is still on the stack.
+        DispatchQueue::main().exec_async(|| {
+            if let Some(mtm) = MainThreadMarker::new() {
+                rebuild_now(mtm);
+            }
+        });
+    }
+}
+
+/// Says beside Check Now how asking goes, while the window is there to say it.
+pub fn set_checked(checked: Checked) {
+    let changed = OPEN.with(|open| {
+        open.borrow_mut().as_mut().is_some_and(|open| std::mem::replace(&mut open.shown.checked, checked) != checked)
+    });
+    if changed {
+        // After the current event: the button that asked is still on the stack.
         DispatchQueue::main().exec_async(|| {
             if let Some(mtm) = MainThreadMarker::new() {
                 rebuild_now(mtm);
@@ -1514,7 +1637,7 @@ mod tests {
             &Settings::default(),
             true,
             vec![microphone("a", "Desk", true), microphone("b", "Built-in", false)],
-            Some(&SoundOutput { id: "out".into(), name: "Display".into(), headphones: false }),
+            Some(&SoundOutput { id: "out".into(), name: "Display".into(), headphones: false, own_speakers: false }),
             Outside::default(),
         )
     }
@@ -1531,8 +1654,8 @@ mod tests {
         assert_eq!(engines_for(Language::German), [ScorerKind::Pronunciada]);
         assert_eq!(scorer_index(ScorerKind::OpenPronounce, Language::English), 1);
         assert_eq!(scorer_index(ScorerKind::OpenPronounce, Language::German), 0);
-        let english = scorer_detail(ScorerKind::Pronunciada, Language::English);
-        let german = scorer_detail(ScorerKind::Pronunciada, Language::German);
+        let english = scorer_help(ScorerKind::Pronunciada, Language::English);
+        let german = scorer_help(ScorerKind::Pronunciada, Language::German);
         assert!(!english.contains("English only"), "{english}");
         assert_eq!(german, format!("{english} OpenPronounce scores English only."));
 
@@ -1543,28 +1666,41 @@ mod tests {
     }
 
     #[test]
-    fn an_apps_row_says_how_it_is_recorded_and_its_question_decides_headphones() {
-        let row = |role, unrecorded| AppRow { bundle_id: "com.example.App".into(), name: "App".into(), path: None, role, unrecorded, recorded: false };
-        assert_eq!(app_detail(&row(Some(Role::Dictation), 0), true), "Dictation");
-        assert_eq!(app_detail(&row(Some(Role::Meeting), 0), true), "Meetings, headphones only");
-        assert!(app_detail(&row(Some(Role::Meeting), 0), false).ends_with("while they are turned on under Recording"));
-        assert_eq!(app_detail(&row(Some(Role::Never), 4), true), "Never recorded");
-        assert_eq!(app_detail(&row(None, 1), true), "Not recorded. Had the microphone once this week");
-        assert_eq!(app_detail(&row(None, 3), true), "Not recorded. Had the microphone 3 times this week");
-        assert!(row(Some(Role::Tool), 0).is_on() && !row(None, 3).is_on() && !row(Some(Role::Never), 0).is_on());
-        // A new app that was recorded in front says so and is on, whatever it missed behind the others.
-        let new = AppRow { recorded: true, ..row(None, 2) };
-        assert_eq!((app_detail(&new, true).as_str(), new.is_on()), ("Dictation, while it is in front", true));
+    fn an_app_is_listed_by_how_it_is_recorded_and_a_private_call_has_nothing_to_turn_on() {
+        let row = |id: &str, role, unrecorded| AppRow { bundle_id: id.into(), name: "App".into(), path: None, role, unrecorded, recorded: false };
+        let kind = |id, role| Kind::of(&row(id, role, 1));
+        assert_eq!(kind("com.microsoft.VSCode", Some(Role::Dictation)), Kind::Dictation);
+        assert_eq!(kind("com.apple.Safari", Some(Role::Meeting)), Kind::Meetings);
+        // Turned off, an app stays where it was.
+        assert_eq!(kind("com.microsoft.VSCode", Some(Role::Never)), Kind::Dictation);
+        assert_eq!(kind("com.apple.Safari", Some(Role::Never)), Kind::Meetings);
+        assert_eq!(kind("com.openai.chat", None), Kind::New);
+        assert_eq!(kind("com.apple.FaceTime", Some(Role::Never)), Kind::Calls);
+        assert_eq!(Kind::Calls.heading(true), "Private Calls, Never Recorded");
+        assert_ne!(Kind::Meetings.heading(true), Kind::Meetings.heading(false), "a switch that is on says that nothing comes of it");
 
-        // The call case: an app for calls can only become a meeting place, and an app nobody
-        // knows becomes one when the person talks with others in it. Neither answer records
-        // other people on speakers.
-        let (message, text, answers) = role_question("FaceTime", true);
-        assert_eq!((message.as_str(), answers), ("Record your side of calls in FaceTime?", vec![("Record on Headphones", Role::Meeting)]));
-        assert!(text.ends_with("only on headphones."), "{text}");
-        let (message, _, answers) = role_question("ChatGPT", false);
-        assert_eq!(message, "What do you do in ChatGPT?");
-        assert_eq!(answers, [("I Dictate in It", Role::Dictation), ("I Talk with Others", Role::Meeting)]);
+        // Under a name only what the heading does not say.
+        assert_eq!(app_detail(&row("com.apple.Safari", Some(Role::Meeting), 0)), None);
+        assert_eq!(app_detail(&row("com.superduper.superwhisper", Some(Role::Tool), 0)).as_deref(), Some("In any app"));
+        assert_eq!(app_detail(&row("com.openai.chat", None, 1)).as_deref(), Some("Used the microphone once this week"));
+        assert_eq!(app_detail(&row("com.openai.chat", None, 3)).as_deref(), Some("Used the microphone 3 times this week"));
+        assert!(row("x", Some(Role::Tool), 0).is_on() && !row("x", None, 3).is_on() && !row("x", Some(Role::Never), 0).is_on());
+        // A new app that was recorded in front says so and is on, whatever it missed behind the others.
+        let new = AppRow { recorded: true, ..row("com.openai.chat", None, 2) };
+        assert_eq!((Kind::of(&new), app_detail(&new).as_deref(), new.is_on()), (Kind::Dictation, Some("While it is in front"), true));
+
+        // One nobody has decided about has no switch, and the choice it stands on says what is so:
+        // in front with the microphone it is recorded, and from Never on it is not.
+        let id = "com.openai.chat";
+        let holder = || sov_platform::MicHolder { pid: 1, app_bundle_id: Some(id.into()), process_bundle_id: Some(id.into()), executable: None };
+        let recorded = |settings: &Settings, front: &str| {
+            matches!(settings.rules.evaluate(&[holder()], Some(front), sov_core::policy::Meetings::Off), sov_core::policy::Verdict::Record { .. })
+        };
+        let mut settings = Settings::default();
+        assert_eq!(NEW_CHOICES[0], ("Only While in Front", None));
+        assert!(recorded(&settings, id) && !recorded(&settings, "com.apple.finder"));
+        Change::App(id.into(), NEW_CHOICES[3].1.expect("a role")).apply_to(&mut settings, None);
+        assert_eq!((NEW_CHOICES[3].0, recorded(&settings, id)), ("Never", false));
 
         let mut settings = Settings::default();
         Change::App("com.openai.chat".into(), Role::Dictation).apply_to(&mut settings, None);
@@ -1598,7 +1734,6 @@ mod tests {
             tag::HISTORY,
             tag::COPY,
             tag::CLEAR,
-            tag::PAUSES,
             tag::UPDATES,
             tag::CHECK_NOW,
             tag::RECORDINGS,
@@ -1663,20 +1798,16 @@ mod tests {
     }
 
     #[test]
-    fn the_line_under_meetings_says_what_would_happen_now() {
-        let output = |headphones| Output { name: "Out".into(), headphones };
-        assert_eq!(now_line(false, Some(&output(true))), "Meetings are not recorded.");
-        assert!(now_line(true, Some(&output(true))).starts_with("A meeting now would be recorded"));
-        assert!(now_line(true, Some(&output(false))).ends_with("the sound is on speakers."));
-        assert!(now_line(true, None).ends_with("the Mac has no sound output."));
-        for line in [now_line(false, None), now_line(true, None)] {
-            assert!(NOW_LINES.contains(&line), "room is kept for every line");
-        }
+    fn the_line_under_the_output_says_what_would_happen_now() {
+        let output = |headphones| Output { name: "Out".into(), headphones, own_speakers: false };
+        assert_eq!(now_line(Some(&output(true))), "A meeting now would be recorded.");
+        assert!(now_line(Some(&output(false))).ends_with("the sound is on speakers."));
+        assert_eq!(now_line(None), "A meeting now would not be recorded.");
     }
 
     #[test]
     fn a_change_is_made_in_the_settings_it_names_and_no_other() {
-        let display = SoundOutput { id: "display".into(), name: "Display".into(), headphones: false };
+        let display = SoundOutput { id: "display".into(), name: "Display".into(), headphones: false, own_speakers: false };
         let mut settings = Settings::default();
         let before = settings.clone();
 
@@ -1707,8 +1838,7 @@ mod tests {
 
         Change::Dock(true).apply_to(&mut settings, None);
         Change::Copy(true).apply_to(&mut settings, None);
-        Change::Pauses(false).apply_to(&mut settings, None);
-        assert!(settings.show_in_dock && settings.history_copy && !settings.pause_in_menu);
+        assert!(settings.show_in_dock && settings.history_copy);
         // A history that is not kept has no copy, and a copy cannot be asked for without one.
         Change::History(false).apply_to(&mut settings, None);
         assert!(!settings.keep_history && !settings.history_copy);
@@ -1718,7 +1848,7 @@ mod tests {
 
     #[test]
     fn the_window_shows_the_settings_and_what_was_said_of_the_output() {
-        let display = SoundOutput { id: "display".into(), name: "Display".into(), headphones: false };
+        let display = SoundOutput { id: "display".into(), name: "Display".into(), headphones: false, own_speakers: false };
         let mut settings = Settings { nightly_at: "03:30".into(), retention_days: 5, ..Settings::default() };
         settings.say_headphones(&display, true);
         let outside = Outside { login: Login::On, ..Outside::default() };
@@ -1726,9 +1856,9 @@ mod tests {
         assert!(values.login.is_on());
         assert_eq!((values.nightly_at, values.retention_days, values.meetings), ((3, 30), 5, true));
         assert_eq!((values.scorer, values.missing), (ScorerKind::Pronunciada, None));
-        assert_eq!(values.output, Some(Output { name: "Display".into(), headphones: true }));
+        assert_eq!(values.output, Some(Output { name: "Display".into(), headphones: true, own_speakers: false }));
         assert_eq!(SettingsValues::new(&settings, true, Vec::new(), None, Outside::default()).output, None);
-        assert_eq!((values.dock, values.pauses, values.history, values.copy), (false, true, true, false));
+        assert_eq!((values.dock, values.history, values.copy), (false, true, false));
     }
 
     #[test]
@@ -1746,13 +1876,17 @@ mod tests {
     #[test]
     fn the_questions_of_settings_are_alerts_with_a_way_out() {
         let (spec, roles) = role_spec("role", "ChatGPT", false);
-        assert_eq!(spec.buttons, ["I Dictate in It", "I Talk with Others", "Cancel"]);
+        assert_eq!((spec.title.as_str(), &spec.buttons[..]), ("What do you use ChatGPT for?", &["Dictation", "Meetings", "Cancel"].map(str::to_owned)[..]));
         assert_eq!((spec.cancel, roles), (Some(2), vec![Role::Dictation, Role::Meeting]));
-        let (spec, roles) = role_spec("role", "FaceTime", true);
-        assert_eq!((spec.buttons.len(), spec.cancel, roles), (2, Some(1), vec![Role::Meeting]));
+        let (asked, roles) = role_spec("role-report", "Notes", true);
+        assert_eq!((asked.buttons[2].as_str(), asked.cancel, roles[2]), ("Never Record It", Some(3), Role::Never), "asked from the Summary, where nothing else says never");
+        // The call case: an app taken for dictation is recorded with the sound on speakers.
+        assert!(spec.to_choose, "a Return typed too soon does not say that nobody else speaks there");
+        assert_eq!(never_spec("FaceTime").buttons, ["OK"], "for a private call there is nothing to choose");
         // Clearing is marked as what cannot be undone, and Escape leaves the history alone.
         let clear = clear_spec(false);
         assert_eq!((clear.destructive, clear.cancel, clear.warning), (Some(0), Some(1), true));
+        assert!(clear.text.contains("Recordings and bookmarks stay"), "{}", clear.text);
         assert!(clear_spec(true).text.contains("iCloud Drive") && !clear.text.contains("iCloud Drive"));
     }
 
@@ -1760,19 +1894,16 @@ mod tests {
     fn the_login_switch_is_on_while_macos_waits_and_its_line_says_what_is_in_the_way() {
         assert!(Login::On.is_on() && Login::Waiting.is_on());
         assert!(!Login::Off.is_on() && !Login::Problem("No.".into()).is_on());
-        assert_eq!(login_detail(&Login::Off), login_detail(&Login::On), "the row does not move when the switch does");
-        assert!(!login_detail(&Login::On).1);
-        let (waiting, wrong) = login_detail(&Login::Waiting);
-        assert!(waiting.contains("Login Items") && wrong, "{waiting}");
-        assert_eq!(login_detail(&Login::Problem("No.".into())), ("No.".into(), true));
+        assert_eq!((login_detail(&Login::Off), login_detail(&Login::On)), (None, None), "the row does not move when the switch does");
+        assert!(login_detail(&Login::Waiting).is_some_and(|waiting| waiting.contains("Login Items")));
+        assert_eq!(login_detail(&Login::Problem("No.".into())), Some("No.".into()));
     }
 
     #[test]
-    fn the_line_under_the_copy_says_where_it_goes_or_what_is_in_the_way() {
-        let (ready, wrong) = copy_detail(&Drive::Ready);
-        assert!(ready.contains("history.json") && ready.contains("Recordings never go there") && !wrong, "{ready}");
-        assert_eq!(copy_detail(&Drive::Off), ("iCloud Drive is not turned on on this Mac.".into(), false));
-        assert_eq!(copy_detail(&Drive::Problem("No room.".into())), ("No room.".into(), true));
+    fn the_line_under_the_copy_says_what_is_in_the_way() {
+        assert_eq!(copy_detail(&Drive::Ready), (None, false));
+        assert_eq!(copy_detail(&Drive::Off), (Some("iCloud Drive is not turned on on this Mac.".into()), false));
+        assert_eq!(copy_detail(&Drive::Problem("No room.".into())), (Some("No room.".into()), true));
     }
 
     #[test]
@@ -1825,7 +1956,7 @@ mod tests {
         let shown = values();
         let flipped = SettingsValues { meetings: true, retention_days: 2, nightly_at: (5, 0), ..shown.clone() };
         assert_eq!(shown.shape(), flipped.shape(), "a switch, a pop-up and the time change in place");
-        let flipped = SettingsValues { dock: true, pauses: false, history: false, ..shown.clone() };
+        let flipped = SettingsValues { dock: true, history: false, ..shown.clone() };
         assert_eq!(shown.shape(), flipped.shape(), "switches change in place");
         let opened = SettingsValues { login: Login::On, ..shown.clone() };
         assert_eq!(shown.shape(), opened.shape(), "opening at login is a switch too");
@@ -1839,10 +1970,12 @@ mod tests {
         assert_eq!(shown.shape(), chosen.shape(), "another microphone of the list is a selection");
 
         let moved = SettingsValues {
-            output: Some(Output { name: "AirPods".into(), headphones: true }),
+            output: Some(Output { name: "AirPods".into(), headphones: true, own_speakers: false }),
             ..shown.clone()
         };
         assert_ne!(shown.shape(), moved.shape(), "the row names the output");
+        let asked = SettingsValues { checked: Checked::Newest, ..shown.clone() };
+        assert_ne!(shown.shape(), asked.shape(), "the version's row says what came of asking");
         let unplugged = SettingsValues { microphones: shown.microphones[..1].to_vec(), ..shown.clone() };
         assert_ne!(shown.shape(), unplugged.shape());
         let stopped = SettingsValues { running: false, ..shown.clone() };

@@ -55,15 +55,16 @@ pub enum Keys {
 /// as they are and `destructive` the one that takes something away for good. An only
 /// button answers both. Of several, the cancel button answers Escape and the first,
 /// unless it is that one, Return; the destructive one answers neither, as on the Mac
-/// nothing is taken away by a Return typed too soon (AppKit drops the key from it).
-pub fn keys(count: usize, cancel: Option<usize>, destructive: Option<usize>, i: usize) -> Keys {
+/// nothing is taken away by a Return typed too soon (AppKit drops the key from it). Where
+/// an answer is `to_choose`, none is given by Return.
+pub fn keys(count: usize, cancel: Option<usize>, destructive: Option<usize>, to_choose: bool, i: usize) -> Keys {
     if i >= count {
         Keys::Neither
     } else if count == 1 {
         Keys::Both
     } else if cancel == Some(i) {
         Keys::Escape
-    } else if i == 0 && destructive != Some(0) {
+    } else if i == 0 && destructive != Some(0) && !to_choose {
         Keys::Return
     } else {
         Keys::Neither
@@ -162,6 +163,8 @@ pub struct AlertSpec {
     pub cancel: Option<usize>,
     /// The button that takes something away for good, if any: macOS marks it.
     pub destructive: Option<usize>,
+    /// The answers are of one weight and one has to be chosen: Return gives none.
+    pub to_choose: bool,
     /// A warning (caution icon) instead of an informational alert.
     pub warning: bool,
     /// Activate the app (the person asked); false shows it above other windows without
@@ -180,9 +183,12 @@ fn make(mtm: MainThreadMarker, spec: &AlertSpec) -> (Retained<NSAlert>, Option<R
     let mut escape = None;
     for (i, title) in spec.buttons.iter().enumerate() {
         let b = alert.addButtonWithTitle(&NSString::from_str(title));
-        let keys = keys(spec.buttons.len(), spec.cancel, spec.destructive, i);
+        let keys = keys(spec.buttons.len(), spec.cancel, spec.destructive, spec.to_choose, i);
         if let Some(key) = key_equivalent(keys) {
             b.setKeyEquivalent(&NSString::from_str(key));
+        } else if spec.to_choose {
+            // AppKit gives an alert's first button Return by itself.
+            b.setKeyEquivalent(&NSString::from_str(""));
         }
         if keys == Keys::Both {
             escape = Some(b.clone());
@@ -331,6 +337,13 @@ pub fn present(mtm: MainThreadMarker, spec: AlertSpec, window: Option<&NSWindow>
     }
 }
 
+/// Whether an alert under `key` would be a sheet on `window` now: it is on screen, and
+/// carries no sheet of ours but the one the alert replaces.
+pub fn has_room(window: &NSWindow, key: &str) -> bool {
+    let other = SHOWN.with(|s| s.borrow().iter().any(|a| a.key != key && a.sheet.as_ref().is_some_and(|sh| std::ptr::eq(&*sh.parent, window))));
+    window.isVisible() && !other
+}
+
 /// Whether `window` carries a sheet of ours.
 fn has_sheet(window: &NSWindow) -> bool {
     SHOWN.with(|s| s.borrow().iter().any(|a| a.sheet.as_ref().is_some_and(|sh| std::ptr::eq(&*sh.parent, window))))
@@ -446,20 +459,22 @@ mod tests {
 
     #[test]
     fn an_only_button_answers_return_and_escape() {
-        assert_eq!(keys(1, Some(0), None, 0), Keys::Both, "OK, named as the cancel answer too");
-        assert_eq!(keys(1, None, None, 0), Keys::Both);
-        assert_eq!(keys(1, None, Some(0), 0), Keys::Both);
+        assert_eq!(keys(1, Some(0), None, false, 0), Keys::Both, "OK, named as the cancel answer too");
+        assert_eq!(keys(1, None, None, false, 0), Keys::Both);
+        assert_eq!(keys(1, None, Some(0), false, 0), Keys::Both);
         assert_eq!(key_equivalent(Keys::Both), Some("\r"), "Return is its key, so it is drawn as the default; Escape set on it would take Return away");
     }
 
     #[test]
     fn of_several_buttons_the_first_answers_return_and_the_cancel_button_escape() {
-        let of = |count, cancel, destructive| (0..count).map(|i| keys(count, cancel, destructive, i)).collect::<Vec<_>>();
+        let of = |count, cancel, destructive| (0..count).map(|i| keys(count, cancel, destructive, false, i)).collect::<Vec<_>>();
         assert_eq!(of(3, Some(1), None), [Keys::Return, Keys::Escape, Keys::Neither], "Install, Later, Skip This Version");
-        assert_eq!(of(2, Some(1), None), [Keys::Return, Keys::Escape], "Download, OK");
+        assert_eq!(of(2, Some(1), None), [Keys::Return, Keys::Escape], "Download, Cancel");
         assert_eq!(of(2, None, None), [Keys::Return, Keys::Neither]);
         assert_eq!(of(2, Some(0), None), [Keys::Escape, Keys::Neither], "the first button is the cancel one: nothing is done on Return");
-        assert_eq!(keys(2, Some(1), None, 2), Keys::Neither, "no such button");
+        assert_eq!(keys(2, Some(1), None, false, 2), Keys::Neither, "no such button");
+        let choice: Vec<Keys> = (0..3).map(|i| keys(3, Some(2), None, true, i)).collect();
+        assert_eq!(choice, [Keys::Neither, Keys::Neither, Keys::Escape], "Dictation, Meetings, Cancel: which is the person's to say");
         assert_eq!(key_equivalent(Keys::Return), Some("\r"));
         assert_eq!(key_equivalent(Keys::Escape), Some("\u{1b}"));
         assert_eq!(key_equivalent(Keys::Neither), None);
@@ -467,7 +482,7 @@ mod tests {
 
     #[test]
     fn a_button_that_takes_something_away_is_never_answered_by_return() {
-        let of = |count, cancel, destructive| (0..count).map(|i| keys(count, cancel, destructive, i)).collect::<Vec<_>>();
+        let of = |count, cancel, destructive| (0..count).map(|i| keys(count, cancel, destructive, false, i)).collect::<Vec<_>>();
         assert_eq!(of(2, Some(1), Some(0)), [Keys::Neither, Keys::Escape], "Clear, Cancel: the history goes only on a click");
         assert_eq!(of(3, Some(2), Some(1)), [Keys::Return, Keys::Neither, Keys::Escape]);
     }

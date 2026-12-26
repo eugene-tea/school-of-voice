@@ -2,6 +2,121 @@
 
 What changed, for someone who uses the app. Newest first.
 
+## 0.4.0 — 2026-12-26
+
+- **The pages explain themselves.** Every page of the window was gone over for text that told
+  how to read it, and what the text explained was changed until it needed none. The legends
+  under the charts and the notes under the controls are gone; what a number is made of is
+  under the pointer, and read by VoiceOver.
+- **A word's page is in the order you use it.** Under the word is how often it came out right,
+  then **Record**, **Mac's Voice**, **Your Voice** and **Best Try** by name, then the sound to
+  work on, the sentences, and the chart last. A sound that is a habit leads to its page.
+- **The result of a try is one line**: what was off (**Almost: the th was weak**), the number
+  with your last try and your best, and **This Try**, which plays it. Nothing under it repeats what
+  the page has already. In the sentences of the page the word is underlined where it came out weak, as weak
+  words are in a text you read, and each names its app with the app's icon.
+- **A word's chart shows each time you said it** as a block: green where it came out right, outlined
+  in red where it did not. There is no scale to read, and a day it went wrong its one time, which
+  used to have no bar at all, has its block. The chart of a day's practice has the scale of the
+  Summary's.
+- **The Summary leads with what changed.** The rating says how it stands against the stretch
+  before, and under the chart are the words that moved, with where each is and was (**20%**, down from 50%). The arrows through time and **Latest** are one control. Your own week is the
+  same seven days in the Summary, the sidebar, the bookmarks and Practice: a word has one
+  number wherever it is shown.
+- **Practice is calmer.** The microphone is large, and red with its stop while it is open; a soft
+  ring round it swells with your voice, and the page says so when nothing is heard. Nothing moves when it opens or closes. A text is in full ink
+  until you read it, each sentence is rated where it stands and can be heard and opened there
+  afterwards, one you skipped says so, and "3 of 8" says where you are. What you practised is a list
+  with a row for each reading, by its name, with its weak words and its rating, so that one reading is held
+  against the next; a click opens it, in the order you read it. The page opens on the way and the reading you last used.
+- **Your Text cannot be recorded before it is written.** With an empty box the microphone took
+  what you said as free speech. The box says what it is for, the text takes its place when you
+  record, and **Edit Text** brings it back.
+- **A page passes under the toolbar's glass** as it scrolls, as in the Mac's own apps. It was cut off in a
+  straight line below it.
+- A word keeps its sounds in the lists and on its page after its recordings are gone, and a bookmarked
+  word you have not said yet has them too. They are looked up when your speech is next scored. The
+  sounds of a long word have more room, and one that is still too long says so with "…".
+- Short forms such as "Dr." and single letters are no longer among your words. They are said otherwise
+  than they are written, and were held to the sounds of another word.
+- The app keeps one more number for each day, how close to a native speaker's your speech sounded. No page
+  shows it: it is there so that the score can take an accent into account later, your days until then included. The
+  recordings still kept are scored once more for it, the first time your speech is scored.
+- The times a word went wrong no longer shout down the times it was right: their outline is thinner and
+  softer, in the lists and on a word's chart, and the blocks of a list are squares, where their round corners made rings.
+- **You see the request for an AI assistant before you copy it.** Under **Your Text**, **Get a Text from an
+  AI Assistant** opens on the whole of it, your words to work on among it, with **Copy** beside it. The button
+  used to copy it without showing what it said.
+- **A sound's page leads to a text for it**: **Read Sentences with This Sound**. The sounds in the
+  sidebar have their percentage as the words have.
+- **The first start is one page.** The language, the microphone, the engines, your side of meetings
+  and opening at login each have their control at the line's end, and macOS asks for the
+  microphone when you press **Allow…**, not before the page has said what it is for. When all is in
+  place, **Try Practice Now** gives you a first rating before the first night. Practice with an
+  engine or the microphone missing says so and has the button for it.
+- **Easier to read.** What is still to be read, the yellow of a middling bar and other faint
+  greys had too little contrast; bars are red, orange or green, and up to twelve have their value
+  in them, where it no longer cuts the line of a fluent voice. Text made bigger with ⌘+ now makes the charts and ratings bigger too.
+- **A word in a list is written as a dictionary writes it**, with its sounds and the one to work on
+  marked, on the Summary, the Bookmarks and a sound's page. The rows are larger, the number stands by
+  its word, and after it is a block for each time you said the word, in the order you said it: 67% of
+  three times and 65% of twenty-three looked like the same news, and now you see whether the wrong
+  ones are behind you. How it was the week before is at the row's end, in words.
+- **A word has one number, all day.** The sidebar counted a word from the recordings still kept, and
+  the oldest day's go one by one: "thing" could be 56% there and 50% on the Bookmarks page. Both
+  count whole days now.
+- **An hour you hardly spoke in is no longer your best hour.** A rating of fewer than fifty words is
+  mostly luck, and very short dictations rate high: it has no bar now and says **21 words** in its place, and nothing is compared with it.
+- **A rating has one colour everywhere.** 86 was green on the Summary and orange in Practice. Green
+  begins at 85 and orange at 70, for a day, a bar, a sentence and a try alike; the lines under the
+  words of a reading are as strict as before.
+- **The large number says what it is**: **Pronunciation**, and beside it how it stands. Among the
+  percentages of the words it was taken for one of them.
+- **Weak on This Day is that day.** Its words had the numbers of the whole week; they have the day's
+  now, **0 of 2**. The arrow to the next day is grey where nothing after it is scored yet.
+- **Practice These Words**, on the Bookmarks: a reading made of your own sentences, one for each
+  bookmarked word, the weakest words first. It is among the **Readings** too, as **Bookmarked Words**.
+- Search keeps Summary, Bookmarks and Practice in sight, and a sentence it finds says where and
+  when you said it. Sentences you practised are said in **Practice**, not in School of Voice.
+- ⌘R is **Record**, on the Practice page too.
+- **A microphone means recording and nothing else.** That you practised a word was a small microphone
+  in the sidebar and on the chart, the sign of the button that records you. The chart has a dot under the
+  day, in a row called **Practiced**.
+- **An app that was not recorded has one button, Set Up…**, which asks what you use it for: dictation,
+  meetings, or never record it. It had **Record…**, which records nothing at once, and **Never** beside it.
+- **Clear…** has a row of its own in Settings, since it takes more than the switch it stood beside is
+  about. The scoring engine's row says that each engine keeps its own scores. The hour of the night's
+  run no longer opens selected, where a key pressed by chance would change it.
+- The first start names no hour for a first report until the microphone and the engines are in place,
+  and Practice says the size of the download that is really left (0.4 GB with Whisper on the Mac).
+- **Settings says less and shows more.** The paragraphs under the switches are gone: a row
+  has a grey line only where it says how things stand, or what a choice does that its name
+  does not. What else there is to know is under the pointer, and read by VoiceOver.
+- **Whether a meeting would be recorded now is said where you turn meetings on.** Under
+  **Record my side of meetings** is the output your sound goes to and what follows from it.
+  For headphones the Mac cannot recognise, that row has a choice of **Headphones** and
+  **Speakers**. The Mac's own speakers can no longer be called headphones.
+- **Private calls cannot be turned on.** The guide said that FaceTime and calls in
+  messengers are never recorded, whatever is turned on, while a switch in Settings could
+  have your side of one recorded on headphones. The switch is gone, and a choice made
+  with it before no longer holds.
+- **The apps in Settings are in parts by how you are recorded in them**: dictation,
+  meetings, and private calls. An app that used the microphone and that nobody has decided about comes
+  first, with a choice of **Only While in Front**, **Dictation**, **Meetings** and **Never**. It had a switch
+  that stood at off, while it was recorded whenever it was in front, and the only way to **Never** was
+  to turn it on first.
+- **Check Now answers where you press it**, and a newer version is offered in a sheet on
+  Settings. An offer that arrives after you closed the window waits for the next time you
+  open it: it could come up over another app.
+- **Pause is one entry of the menu**, with an hour, until tomorrow and until you resume
+  inside it, and the setting that took the pauses out of the menu is gone. **Open School
+  of Voice** comes first.
+- When you add an app, Return no longer answers what you use it for, and the question is
+  in plainer words. So is the one before the history is cleared, which now says that
+  recordings and bookmarks stay.
+- Safari's icon in the list of apps no longer has the arrow of a link.
+- Apps are called by the names the Finder has for them: Voice Memos, not VoiceMemos.
+
 ## 0.3.0 — 2026-12-25
 
 - **Practice with a text on the page, scored while you read.** The Practice page has a

@@ -23,25 +23,26 @@ impl Appearance {
     }
 }
 
-/// Takes `--height N` out of a subcommand's arguments: how tall the window is drawn, in
-/// points, to have a long page whole in one picture.
-pub fn take_height(args: &mut Vec<String>) -> Result<Option<f64>, String> {
-    let Some(found) = args.iter().position(|arg| arg == "--height") else { return Ok(None) };
+/// Takes `--height N` or `--width N` out of `args`: a size for the picture, in points.
+pub fn take_size(args: &mut Vec<String>, name: &str) -> Result<Option<f64>, String> {
+    let Some(found) = args.iter().position(|arg| arg == name) else { return Ok(None) };
     args.remove(found);
     if found >= args.len() {
-        return Err("--height takes a number of points".into());
+        return Err(format!("{name} takes a number of points"));
     }
-    let height = args.remove(found);
-    match height.parse::<f64>() {
+    let size = args.remove(found);
+    match size.parse::<f64>() {
         Ok(points) if (200.0..=6000.0).contains(&points) => Ok(Some(points)),
-        _ => Err(format!("not a height of 200 to 6000 points: {height}")),
+        _ => Err(format!("{name} is 200 to 6000 points, and not {size}")),
     }
 }
 
-/// Makes `window` as tall as `height`, keeping its width.
-pub fn stretch(window: &NSWindow, height: f64) {
+/// Gives a window that is not on the screen another size for its picture: to have a long page
+/// whole, or to see a page in a narrow window, which is no narrower than a person can make it.
+pub fn stretch(window: &NSWindow, width: Option<f64>, height: Option<f64>) {
     let mut frame = window.frame();
-    frame.size.height = height;
+    frame.size.width = width.map_or(frame.size.width, |width| width.max(window.contentMinSize().width));
+    frame.size.height = height.unwrap_or(frame.size.height);
     window.setFrame_display(frame, false);
 }
 
@@ -260,10 +261,11 @@ mod tests {
         assert_eq!(Appearance::take(&mut args), None);
 
         let mut args: Vec<String> = ["out.png", "--height", "1400", "2"].map(String::from).to_vec();
-        assert_eq!(take_height(&mut args), Ok(Some(1400.0)));
+        assert_eq!(take_size(&mut args, "--height"), Ok(Some(1400.0)));
         assert_eq!(args, ["out.png", "2"]);
-        assert_eq!(take_height(&mut args), Ok(None));
-        assert!(take_height(&mut vec!["--height".to_owned()]).is_err());
-        assert!(take_height(&mut vec!["--height".to_owned(), "tall".to_owned()]).is_err());
+        assert_eq!(take_size(&mut args, "--height"), Ok(None));
+        assert!(take_size(&mut vec!["--height".to_owned()], "--height").is_err());
+        assert!(take_size(&mut vec!["--height".to_owned(), "tall".to_owned()], "--height").is_err());
+        assert_eq!(take_size(&mut vec!["--width".to_owned(), "680".to_owned()], "--height"), Ok(None), "each by its own name");
     }
 }

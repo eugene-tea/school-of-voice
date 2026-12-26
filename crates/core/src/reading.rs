@@ -535,7 +535,7 @@ mod tests {
                     syllables: Vec::new(),
                 })
                 .collect();
-            Ok(Scored { engine: "fake".into(), rating: Some(0.8), words, warnings: Vec::new(), audio: None })
+            Ok(Scored { engine: "fake".into(), rating: Some(0.8), nativeness: None, words, warnings: Vec::new(), audio: None })
         }
     }
 

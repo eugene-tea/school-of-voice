@@ -98,6 +98,11 @@ Notes for anyone changing this code, people and coding agents alike.
   face (the page's title, a word, a sound, a sentence, how a sound is made, what a try
   came to), and its labels, controls, numbers and notes are in the system's plain face, as
   is every other window.
+- **A screen explains itself.** A sentence on a page is the person's words, how a sound is
+  made, or how things stand. One that says how to read a mark or what a button does is a
+  fault of the mark or the button: mend that (name the line on the line, the button by
+  what it does), and what is left to know is the control's help, under the pointer and to
+  VoiceOver.
 - **Comments say why, not what,** and never what things used to be.
 - **CHANGELOG** gets a line under Unreleased for every change a user would notice, in plain
   words.

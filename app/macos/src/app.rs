@@ -357,7 +357,11 @@ impl App {
         } else if change == Change::ShowRecordings {
             self.show_recordings();
         } else if change == Change::CheckNow {
-            self.on_action(MenuAction::CheckForUpdates);
+            // Answered where it was asked. An offer that waits for an answer waits on the
+            // other window, which is shown again.
+            if !crate::updates::check_now(crate::updates::Asker::Settings) {
+                self.open_report();
+            }
         } else if let Change::Login(on) = change {
             self.login = login_item::set(on);
             tracing::info!(on, now = ?self.login, "opening at login was changed in Settings");
@@ -377,11 +381,7 @@ impl App {
                     self.state.in_dock = *on;
                     self.refresh();
                 }
-                Change::Pauses(on) => {
-                    self.state.pauses = *on;
-                    self.refresh();
-                }
-                Change::History(_) | Change::RetentionDays(_) | Change::App(..) => {
+                Change::History(_) | Change::RetentionDays(_) | Change::App(..) | Change::Meetings(_) => {
                     crate::report_window::settings_changed(self.mtm, &self.settings);
                 }
                 Change::Copy(on) => {
@@ -504,7 +504,7 @@ impl App {
             MenuAction::OpenMicrophoneSettings => mic_access::open_settings(),
             MenuAction::OpenReport => self.open_report(),
             MenuAction::CheckForUpdates => {
-                crate::updates::check_now();
+                crate::updates::check_now(crate::updates::Asker::Report);
                 self.open_report();
             }
             MenuAction::About => crate::about::show(self.mtm),
@@ -626,7 +626,7 @@ fn install_main_menu(mtm: MainThreadMarker, app: &NSApplication, target: &MainMe
         "Word",
         &[
             report_does("Hear It", "e", Command::HearIt),
-            report_does("Practice", "r", Command::Practise),
+            report_does("Record", "r", Command::Practise),
             NSMenuItem::separatorItem(mtm),
             report_does("Add Bookmark", "d", Command::Bookmark),
         ],
@@ -727,11 +727,17 @@ pub fn choose_app(bundle_id: String, role: sov_core::policy::Role) {
     on_main(move |app| app.on_settings_change(Change::App(bundle_id, role)));
 }
 
-/// Has macOS open the app at login, asked for from the first report's setup: the Settings
-/// window and the report say what came of it.
-pub fn open_at_login() {
-    on_main(|app| {
-        app.login = login_item::set(true);
+/// Has the person's side of meetings recorded or no longer, asked for from the first
+/// report's setup.
+pub fn record_meetings(on: bool) {
+    on_main(move |app| app.on_settings_change(Change::Meetings(on)));
+}
+
+/// Has macOS open the app at login or no longer, asked for from the first report's setup:
+/// the Settings window and the report say what came of it.
+pub fn open_at_login(on: bool) {
+    on_main(move |app| {
+        app.login = login_item::set(on);
         tracing::info!(now = ?app.login, "opening at login was asked for in the setup");
         settings_window::apply(app.settings_values());
         crate::report_window::reload(app.mtm);
@@ -844,7 +850,6 @@ pub fn run() -> ExitCode {
     };
 
     let settings = Db::open(&paths.db()).and_then(|db| db.load_settings()).unwrap_or_default();
-    state.pauses = settings.pause_in_menu;
     state.in_dock = settings.show_in_dock;
     let mut this = App {
         mtm,
@@ -863,10 +868,12 @@ pub fn run() -> ExitCode {
     show_in_dock(mtm, this.settings.show_in_dock);
     this.refresh();
     let quiet = std::env::var_os(NO_PROMPT).is_some();
-    let ask = this.state.mic_access == MicAccess::NotAsked && !quiet;
     // A copy that quit to be replaced from a click in its window: the person gets it back.
     let reopen = crate::updates::launched();
     let setup_is_due = !quiet && this.setup_is_due();
+    // With the setup still to do, the window says what is recorded and has the button that
+    // asks: macOS's question is not to come before anyone has said what it is for.
+    let ask = this.state.mic_access == MicAccess::NotAsked && !quiet && !setup_is_due;
     let update_engines = !quiet && crate::report_model::updates_engines_at_launch(crate::engines::missing(&this.settings));
     // The app is up: the lock says so to a helper that put this version in.
     crate::updates::say_running(&this._lock);

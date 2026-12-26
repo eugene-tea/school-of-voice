@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::audio::{self, CLIP_RATE};
-use crate::db::{Clip, NewWordScore, StoredPhone, StoredSegment, StoredTranscript, StoredWord};
+use crate::db::{Clip, ClipRating, NewWordScore, StoredPhone, StoredSegment, StoredTranscript, StoredWord};
 use crate::engine::{Aim, Scored, Scorer, Segment, Transcriber};
 use crate::{DataPaths, Db, Error, IoContext, Language, Result, Scoring, Settings, UnixMillis, report};
 
@@ -303,7 +303,7 @@ fn score(
     let mut words: Vec<NewWordScore> = Vec::new();
     let mut issues: Vec<String> = Vec::new();
     // The clip's rating: each stretch's, weighted by its words.
-    let (mut rating_sum, mut rated) = (0.0, 0u32);
+    let mut rating = ClipRating::default();
     for (index, chunk) in chunks.iter().enumerate() {
         // No further than halfway into the silence shared with the neighbouring chunk.
         let earliest = if index == 0 { 0 } else { (chunks[index - 1].end_ms + chunk.start_ms) / 2 };
@@ -337,11 +337,7 @@ fn score(
         }
         let first = words.len() as i64;
         words.extend(words_of(&scored, &transcript.segments, chunk.segments.clone(), from_ms, first));
-        let said = (words.len() as i64 - first) as u32;
-        if let Some(rating) = scored.rating.filter(|rating| rating.is_finite()) {
-            rating_sum += rating.clamp(0.0, 1.0) * f64::from(said);
-            rated += said;
-        }
+        rating.add(&scored, (words.len() as i64 - first) as u32);
     }
 
     if words.is_empty() {
@@ -350,7 +346,7 @@ fn score(
         return Ok(Err(if issues.is_empty() { "nothing to score".into() } else { issues.join("; ") }));
     }
     let count = words.len() as u32;
-    db.save_word_scores(clip.id, by, &words, rating_sum, rated)?;
+    db.save_word_scores(clip.id, by, &words, rating)?;
     Ok(Ok(count))
 }
 
@@ -602,6 +598,7 @@ mod tests {
             Ok(Scored {
                 engine: "judge 1".into(),
                 rating: Some(0.5),
+                nativeness: Some(0.2),
                 words,
                 warnings: self.warnings.clone(),
                 audio: self.audio.clone(),
@@ -984,6 +981,9 @@ mod tests {
         // The judge rates every stretch 0.5; the clip has three words.
         let day = &crate::history::day_totals(&home.db, FIRST).unwrap()[0];
         assert_eq!((day.date.as_str(), day.rated, day.score()), (date.as_str(), 3, Some(0.5)));
+        // And 0.2 likely to be a native speaker's: one to four, for each of the three.
+        assert_eq!(day.native_words, 3);
+        assert!((day.native_sum - 3.0 * 0.25f64.ln()).abs() < 1e-9);
         let hours = crate::history::hours(&home.db, FIRST, &date).unwrap();
         assert_eq!(hours.len(), 1, "the clip's hour");
         assert_eq!((hours[0].score_words, hours[0].score_sum), (3, 1.5));
