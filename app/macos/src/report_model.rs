@@ -874,7 +874,7 @@ fn practice_day(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<
     let (lowest, highest) = lowest.zip(highest).filter(|_| minutes.len() > 1)?;
     let chart = Chart {
         // The scale of the chart of speech: two charts of ratings that look alike are read
-        // alike. The colours are practice's own, which is held to more.
+        // alike.
         bars: Bars::Ratings {
             values: minutes.iter().map(|(_, rating)| Some(*rating)).collect(),
             // A text read aloud is the same text each time, and a minute of it is few words.

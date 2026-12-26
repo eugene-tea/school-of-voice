@@ -589,7 +589,7 @@ would begin again with a single day in it, and its words would be held against a
 stretch before. A month up to a month's last day is the calendar's month, which is what a
 bar of a year opens. `scale::grade` says where a score stands between poor and good, which a UI turns into a colour.
 It is one rule for a day, a bar, a sentence and a try, and of the score as it is written, so that the same
-number never has two colours. That practice is held to more is said by the lines under its words. A later stretch to go to is one with a rating: what comes
+number never has two colours.  A later stretch to go to is one with a rating: what comes
 after the newest one is empty until it is scored.
 
 The nightly run writes a day's speech when it saves the day (`report::save_day`); doing a
@@ -849,14 +849,17 @@ the one to work on marked, how that sound is made, and the sentences it was said
   2026-12-20: 34 s of speech in 6 s, after 6.5 s to load the two models, once). The page
   is read from what is kept (`session::said`): a line for each stretch, whole, since the
   transcriber cuts its segments in the middle of sentences; the newest first, so that the
-  line just said is always in one place; its weak words underlined. Practice has a
-  rule of its own (`report::practised`), stricter than the night's, since who practises is
-  understood already and wants to lose an accent: the engine is asked with the aim
-  `engine::Aim::Native`, which asks its second question ("was it this sound or its
+  line just said is always in one place; its weak words underlined. What makes a word weak goes by how it
+  was said and not by where (`scale::Manner`, `report::judged`), as the score's 100 does: a person is held to
+  what natives manage who do the same. What is said freely has the one rule of all speech. Of a text that is
+  read, and of a word or a sentence tried, more is asked: the aim is
+  `engine::Aim::Native`, which asks the engine's second question ("was it this sound or its
   nearest?") of the vowels too, and a
-  word of grammar is evidence, by that second question alone. What a clip is held to
-  follows from whose it is (`session::is_of`), in the one place that scores clips
-  (`nightly::score`), so a night never holds speech to it. A bar on the whole word at the
+  word of grammar is evidence, by that second question alone. Measured on 2026-12-26: read aloud, those two mark 1 and
+  1 to 2 of 100 words for natives, 3 and 8 for Russian speakers; talking, 6 and 9 for natives of North America, 7
+  and 9 for learners, so that of speech they would say nothing. Of single words by the Mac's voices the vowels add 6 of
+  100 to the American ones' and 28 to a Russian one's; a right word is still refused about one time in six, and is
+  asked for once more. A clip's manner is in its transcript (`session::manner_of`). A bar on the whole word at the
   strictest the engine takes was tried for a day and taken out: it told a native voice
   from a learner's, and a person's best reading from their heaviest accent not at all
   (`engine::STRICTEST`; its verdict is still kept beside the first, `strict` in

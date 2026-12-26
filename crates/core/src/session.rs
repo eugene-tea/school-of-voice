@@ -66,6 +66,12 @@ pub fn keep(db: &Db, paths: &DataPaths, pcm: &[f32], started_at: UnixMillis) -> 
 /// page: nothing wrote it down, since what was meant was known.
 pub const READ: &str = "read";
 
+/// How the words of a transcript were said: a text read from the page was given, and
+/// everything a transcriber wrote down was talk, on that page as anywhere.
+pub fn manner_of(transcript: &crate::db::StoredTranscript) -> Manner {
+    if transcript.model == READ { Manner::Aloud } else { Manner::Talking }
+}
+
 /// Keeps a sentence that was read from the page ([`crate::reading`]) as a stretch of a
 /// session is kept: its sound as a clip, the text it was read from in a transcript's
 /// place, and the engine's scores of the reading, by `by`. Gives the clip.
@@ -109,8 +115,7 @@ pub struct Line {
     /// What was said, in its clip, to play.
     pub start_ms: i64,
     pub end_ms: i64,
-    /// The words of it that came out weak, held to more than speech is
-    /// ([`report::practised`]).
+    /// The words of it that came out weak, by how it was said ([`report::judged`]).
     pub weak: Vec<WeakWord>,
     /// The score of the clip it is ([`crate::scale`]). None where the engine rated none of it.
     pub rating: Option<f64>,
@@ -202,7 +207,7 @@ pub struct Tally {
     pub rating_sum: f64,
     pub rated: u32,
     /// The words that count as evidence, and how many of them came out weak
-    /// ([`report::practised`]).
+    /// ([`report::judged`]).
     pub words: u32,
     pub weak: u32,
     /// The stretches that were left out: too unclear to write down or to judge.
@@ -277,7 +282,7 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
         }
         let Some(transcript) = db.transcript(clip.id)? else { continue };
         let rows = db.scored_words_in(by, clip.id)?;
-        let manner = if transcript.model == READ { Manner::Aloud } else { Manner::Talking };
+        let manner = manner_of(&transcript);
         let rating = db.clip_rating(clip.id, by)?.and_then(|rating| Some((rating.score(by, all.native(), manner)? * f64::from(rating.rated), rating.rated)));
         if let Some((sum, words)) = rating.filter(|_| of_day) {
             match said.minutes.last_mut() {
@@ -293,7 +298,7 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
                 tally.rating_sum += sum;
                 tally.rated += words;
             }
-            for weak in rows.iter().filter_map(|row| report::practised(row, by.language, settings)) {
+            for weak in rows.iter().filter_map(|row| report::judged(row, by.language, settings, manner)) {
                 tally.words += 1;
                 tally.weak += u32::from(weak.is_some());
             }
@@ -313,7 +318,7 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
             let text = segment.text.trim();
             let all: Vec<&WordRow> = rows.iter().filter(|row| row.segment == index as i64).collect();
             let weak: Vec<(i64, Weakness)> =
-                all.iter().filter_map(|row| Some((row.position, report::practised(row, by.language, settings)??))).collect();
+                all.iter().filter_map(|row| Some((row.position, report::judged(row, by.language, settings, manner)??))).collect();
             if line.text.is_empty() {
                 line.start_ms = segment.start_ms;
                 line.said_at = clip.started_at + segment.start_ms;
@@ -578,7 +583,7 @@ mod tests {
         let score = FIRST.score(0.8, None, Manner::Talking);
         assert!((session.rating().unwrap() - score).abs() < 1e-9);
         assert_eq!((session.rated, session.weak, session.unclear), (12, 2, 1));
-        assert_eq!(session.words, 12, "in practice every word counts, those of grammar too");
+        assert_eq!(session.words, 5, "said freely, so the words of content count, as in all speech");
         assert_eq!(said.day, session, "a session that is all there is of its day");
         assert_eq!(said.minutes, [Minute { at: NOON, rating_sum: session.rating_sum, rated: 12 }]);
         // A line has its own rating, counted into those numbers or not.

@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::audio::{self, CLIP_RATE};
 use crate::db::{Clip, ClipRating, NewWordScore, StoredPhone, StoredSegment, StoredTranscript, StoredWord};
-use crate::engine::{Aim, Scored, Scorer, Segment, Transcriber};
+use crate::engine::{Scored, Scorer, Segment, Transcriber};
 use crate::{DataPaths, Db, Error, IoContext, Language, Result, Scoring, Settings, UnixMillis, report};
 
 /// A segment the transcriber gave a mean token probability below e^-0.8 (0.45) is a guess.
@@ -298,7 +298,7 @@ fn score(
     let pcm = audio::opus_ogg::read(&paths.resolve(&clip.path))?;
     let total_ms = audio::samples_to_ms(pcm.len());
 
-    let aim = if crate::session::is_of(clip) { Aim::Native } else { Aim::Understood };
+    let aim = crate::session::manner_of(&transcript).aim();
     let chunks = chunks(&transcript.segments);
     let mut words: Vec<NewWordScore> = Vec::new();
     let mut issues: Vec<String> = Vec::new();
@@ -518,6 +518,7 @@ fn remove_files(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use crate::engine::Aim;
     use std::cell::RefCell;
 
     use super::*;
@@ -1047,10 +1048,10 @@ mod tests {
         let words: Vec<String> = home.db.scored_words_in(FIRST, id).unwrap().into_iter().map(|word| word.word).collect();
         assert_eq!(words, ["i", "think", "so"]);
         assert_eq!(home.db.clip_rating(id, FIRST).unwrap().map(|rating| (rating.rating_sum, rating.rated)), Some((1.5, 3)));
-        // Practice is held to more than being understood, and both verdicts are kept.
+        // Said freely, it is held to what all speech is.
         let kept: Vec<(f64, Option<f64>)> = home.db.scored_words_in(FIRST, id).unwrap().iter().map(|word| (word.score, word.strict)).collect();
-        assert_eq!(kept, [(0.9, Some(0.1)), (0.2, Some(0.1)), (0.9, Some(0.1))]);
-        assert_eq!(judge.aims, [Aim::Native]);
+        assert_eq!(kept, [(0.9, None), (0.2, None), (0.9, None)]);
+        assert_eq!(judge.aims, [Aim::Understood]);
         assert!(std::fs::read_dir(home.paths.work_dir()).unwrap().next().is_none(), "nothing is left unpacked");
 
         // What a night would leave out is left out, with the night's reason.

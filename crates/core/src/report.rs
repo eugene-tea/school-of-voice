@@ -37,6 +37,7 @@ use serde::Serialize;
 
 use crate::db::{DailyReport, WordRow};
 use crate::engine::{ScorerKind, Weakness};
+use crate::scale::Manner;
 use crate::{Db, Language, Result, Scoring, Settings, UnixMillis};
 
 /// The engine's bar: below it a listener would probably not accept the word or the sound.
@@ -237,8 +238,7 @@ pub(crate) fn is_weak(row: &WordRow) -> bool {
     weakness(row).is_some()
 }
 
-/// The same, with how far off the word was. A word of practice is held to more than one of
-/// speech: its vowels are asked about too.
+/// The same, with how far off the word was.
 pub(crate) fn weakness(row: &WordRow) -> Option<Weakness> {
     Weakness::of(row.score, ACCEPT, came_out_as_another(row))
 }
@@ -247,19 +247,20 @@ fn came_out_as_another(row: &WordRow) -> bool {
     row.phones.iter().any(|phone| phone.is_another(ACCEPT))
 }
 
-/// How a word said in practice came out: `None`, it is evidence of nothing; else whether
-/// it was weak, and how. Every word counts, the words of grammar too ("the", "this"), where
-/// an accent is heard first. Of those only a sound that came out as another is held
-/// against the person: a native speaker shortens them, and a verdict on the whole word
-/// would call that a fault (4 of 37 of one voice of the Mac, while of five voices' 250
-/// consonants and 190 vowels in them none was called another; of a Russian voice's reading
-/// of the same, a third and nearly half, 2026-12-25).
-pub(crate) fn practised(row: &WordRow, language: Language, settings: &Settings) -> Option<Option<Weakness>> {
+/// How a word came out that was said on the Practice page: `None`, it is evidence of nothing;
+/// else whether it was weak, and how. One rule for one way of speaking, wherever it is done
+/// ([`Manner`]): what is said freely is held to what all speech is, and of what is read every
+/// word counts, those of grammar too ("the", "this"), for a sound that came out as another.
+/// Of 100 such words read, natives have one or two of those and Russian speakers eight.
+pub(crate) fn judged(row: &WordRow, language: Language, settings: &Settings, manner: Manner) -> Option<Option<Weakness>> {
     if !is_evidence(row) || settings.ignores(&row.word) {
         return None;
     }
-    let said = if language.is_content(&row.word) { weakness(row) } else { came_out_as_another(row).then_some(Weakness::Accent) };
-    Some(said)
+    let content = language.is_content(&row.word);
+    match manner {
+        Manner::Talking => content.then(|| weakness(row)),
+        Manner::Aloud => Some(Weakness::aloud(row.score, ACCEPT, came_out_as_another(row), content)),
+    }
 }
 
 /// Whether a scored word is evidence of anything: it was said, the transcriber was sure of
@@ -952,9 +953,9 @@ mod tests {
     }
 
     #[test]
-    fn practice_is_held_to_more_than_speech() {
+    fn a_text_read_is_held_to_more_than_what_is_said_freely() {
         let settings = Settings::default();
-        let came = |row: &WordRow| practised(row, Language::English, &settings);
+        let came = |row: &WordRow| judged(row, Language::English, &settings, Manner::Aloud);
         let good = fine(TODAY, "man");
         assert_eq!(came(&good), Some(None));
         assert_eq!(came(&WordRow { score: 0.2, ..good.clone() }), Some(Some(Weakness::Word)));
@@ -971,10 +972,11 @@ mod tests {
         assert_eq!(came(&the), Some(None), "a native speaker shortens it");
         the.phones[0].distinct = Some(0.1);
         assert_eq!(came(&the), Some(Some(Weakness::Accent)));
-        assert!(!counts(&the, Language::English, &settings), "of speech it is no evidence still");
+        assert_eq!(judged(&the, Language::English, &settings, Manner::Talking), None, "of speech it is no evidence, on whichever page");
+        assert_eq!(judged(&men, Language::English, &settings, Manner::Talking), Some(weakness(&men)), "and speech has one rule");
         // What was not surely said is evidence of nothing, and a word left out stays out.
         assert_eq!(came(&WordRow { omitted: true, ..men.clone() }), None);
-        assert_eq!(practised(&men, Language::English, &Settings { ignore_words: vec!["man".into()], ..Settings::default() }), None);
+        assert_eq!(judged(&men, Language::English, &Settings { ignore_words: vec!["man".into()], ..Settings::default() }, Manner::Aloud), None);
     }
 
     #[test]

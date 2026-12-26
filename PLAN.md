@@ -136,18 +136,6 @@ the first four real clips. None of it has been heard by a person yet.
       sounds does. Asked of the first engine's author, with what was tried:
       https://github.com/moglearn/pronunciada/issues/24. The first person's days are the
       test: whether the score moves as they do, over some weeks.
-- [ ] **One rule for speech and practice.** Since 0.3.0 practice is held to more than
-      speech: its vowels are asked the engine's second question, its words of grammar count
-      by that question (ARCHITECTURE.md, "The Practice page is spoken into"). The colours
-      are one rule already. Two rules are for now: the maintainer wants one, for the night,
-      practice and a single word's try alike, set for each engine, and does not mind that
-      earlier numbers change. Wanted first: a way to hear an accent that is worth holding
-      speech to (the item above), and how the vowels and the words of grammar fall in fast
-      dictation, where a native speaker blurs them too, and in single words. Then: the
-      second engine has no strictness and no second question, only a probability for each
-      word and sound and what it heard in their place, so its bar is a number to measure;
-      clips still kept are scored again; and days whose recordings are gone keep the old
-      rule's numbers, so the history is marked, left or cleared where the rule changed.
 - [ ] **The second engine and the ends of words.** It hears an s for the z at the end of
       "these" and "those" said by the Mac's voice, and a d for the t of "right": 19 of 24
       z's of the first person's clips were weak by it. Is a final z worth a habit of its

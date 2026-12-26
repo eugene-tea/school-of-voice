@@ -231,14 +231,21 @@ impl Weakness {
             (false, false) => None,
         }
     }
+
+    /// The same of a word said aloud, with the words given. A word of grammar (`content` is
+    /// false) is weak only for a sound that came out as another: a native speaker shortens
+    /// it, and a verdict on the whole word would call that a fault.
+    pub fn aloud(accepted: f64, bar: f64, accent: bool, content: bool) -> Option<Self> {
+        if content { Self::of(accepted, bar, accent) } else { accent.then_some(Self::Accent) }
+    }
 }
 
 impl ScoredWord {
-    /// Whether the word is something to work on, as the night judges one (`report.rs`),
-    /// and how far off it was.
-    pub fn weakness(&self, bar: f64) -> Option<Weakness> {
+    /// Whether the word, said aloud, is something to work on ([`Weakness::aloud`]), and how
+    /// far off it was. `content`: it is a word of content and not of grammar.
+    pub fn weakness(&self, bar: f64, content: bool) -> Option<Weakness> {
         let another = |phone: &ScoredPhone| phone.distinct.is_some_and(|distinct| distinct < bar) || (phone.heard.is_some() && phone.prob < bar);
-        Weakness::of(self.prob, bar, self.phones.iter().any(another))
+        Weakness::aloud(self.prob, bar, self.phones.iter().any(another), content)
     }
 }
 

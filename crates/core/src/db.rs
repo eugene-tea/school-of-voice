@@ -24,6 +24,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_11.sql"),
     include_str!("schema_12.sql"),
     include_str!("schema_13.sql"),
+    include_str!("schema_14.sql"),
 ];
 
 /// What an engine made of a clip as a whole. Sums over its words, so that the stretches of a
@@ -948,6 +949,31 @@ mod tests {
         let native = |by| crate::history::day_totals(&db, by).unwrap().iter().map(|day| (day.native_words > 0).then(|| day.native_sum / f64::from(day.native_words))).collect::<Vec<_>>();
         assert_eq!(native(FIRST), [Some(-1.75), Some(-1.0), Some(-2.0)], "the usual one, weighed by the words, and the others as they were");
         assert_eq!(native(GERMAN), [None], "nothing is known of another language");
+    }
+
+    #[test]
+    fn what_was_said_freely_in_practice_is_scored_once_more_as_speech() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("coach.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            for step in &MIGRATIONS[..13] {
+                conn.execute_batch(step).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 13).unwrap();
+            for (id, app, model) in [(1, "dev.eugene.schoolofvoice", "small"), (2, "dev.eugene.schoolofvoice", "read"), (3, "com.apple.Notes", "small")] {
+                conn.execute(
+                    "INSERT INTO clips (id, path, started_at, local_date, duration_ms, status, language, bundle_id) VALUES (?1, ?1, ?1, '2026-12-19', 3000, 'scored', 'en', ?2)",
+                    params![id, app],
+                )
+                .unwrap();
+                conn.execute("INSERT INTO transcripts (clip_id, text, segments, confidence, model, created_at) VALUES (?1, 'hello', '[]', 1.0, ?2, 1)", params![id, model]).unwrap();
+                conn.execute("INSERT INTO clip_ratings (clip_id, engine, rating_sum, words, native_sum, native_words) VALUES (?1, 'pronunciada', 8, 10, -10, 10)", [id]).unwrap();
+            }
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.clips_to_score(FIRST).unwrap().iter().map(|clip| clip.id).collect::<Vec<_>>(), [1]);
+        assert_eq!(db.clip_rating(1, FIRST).unwrap().unwrap().rated, 10, "and its rating stands until then");
     }
 
     #[test]

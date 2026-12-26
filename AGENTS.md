@@ -73,7 +73,10 @@ Notes for anyone changing this code, people and coding agents alike.
   every engine, natives and learners, and never where it is shown. A new engine, or a new
   version of one, is measured on them before it is pinned: a person's score may move by a
   point or two and not from the seventies to the eighties. An engine that lacks something
-  the scale needs (OpenPronounce hears no accent) has that part measured by another.
+  the scale needs (OpenPronounce hears no accent) has that part measured by another. A person
+  is held to what natives manage who do the same, talking or aloud (`Manner`), by the score and
+  by what makes a word weak, and it does not matter on which page. A stricter rule is measured on natives doing it
+  before it is used.
 - **Never one engine only.** People are offered one (`ScorerKind::OFFERED`): Settings and the
   website speak of no choice, and the README says how to make it by a command. The second is
   kept in working order, in the tests and in use, so that nothing comes to depend on there being one: no engine's name, scale or

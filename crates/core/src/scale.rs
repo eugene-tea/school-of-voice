@@ -13,17 +13,32 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::engine::ScorerKind;
+use crate::engine::{Aim, ScorerKind};
 use crate::{Language, Scoring};
 
-/// How something was said. Anyone is rated higher reading than talking, and natives are
-/// too: 100 is what a native gets who does the same.
+/// How something was said. A person is held to what natives manage who do the same: by the
+/// score, since anyone is rated higher reading than talking, and by what makes a word weak
+/// ([`Manner::aim`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Manner {
     /// As people talk: dictation, a meeting, speaking freely on the Practice page.
     Talking,
-    /// With the words given: a text read, a word said by itself.
+    /// With the words given: a text read, a word or a sentence said for its own sake.
     Aloud,
+}
+
+impl Manner {
+    /// What an engine is asked of it, and with that how much a word is held to
+    /// (`report::judged`). Aloud, the vowels are asked about too and the small words count: that
+    /// marks learners two to four times as often as natives. Natives who talk blur vowels and
+    /// swallow small words as learners do (6 and 9 of 100 words by either), so of talk neither
+    /// is asked (2026-12-26, in meetings).
+    pub fn aim(self) -> Aim {
+        match self {
+            Manner::Talking => Aim::Understood,
+            Manner::Aloud => Aim::Native,
+        }
+    }
 }
 
 /// A score is good from here up: nine of ten natives of North America who talk are above it.

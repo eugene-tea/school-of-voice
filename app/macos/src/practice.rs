@@ -15,7 +15,7 @@ use sov_core::audio::resample::Resampler;
 use sov_core::audio::vad::{EnergyVad, SpeechDetector, trim};
 use sov_core::audio::{self, CLIP_RATE, ms_to_samples};
 use sov_core::db::PracticeAttempt;
-use sov_core::engine::{Aim, Launch, Scored, Scorer, ScorerKind, Sidecar, Weakness};
+use sov_core::engine::{Launch, Scored, Scorer, ScorerKind, Sidecar, Weakness};
 use sov_core::paths::local_date;
 use sov_core::nightly::word_key;
 use sov_core::report::ACCEPT;
@@ -289,7 +289,7 @@ fn scored(text: &str, pcm: &[f32], paths: &DataPaths, by: &Judge, shared: &Share
             Some(sidecar) => Ok(sidecar),
             None => Sidecar::start(&by.engines, &by.launch).map(|sidecar| engine.insert(sidecar)),
         };
-        let scored = started.and_then(|sidecar| sidecar.score(&wav, text, by.language, Aim::Understood));
+        let scored = started.and_then(|sidecar| sidecar.score(&wav, text, by.language, Manner::Aloud.aim()));
         if matches!(scored, Err(sov_core::Error::EngineDown(_))) {
             *engine = None;
         }
@@ -379,8 +379,8 @@ fn written(text: &str) -> Vec<Written> {
     words
 }
 
-/// How the page's word came out in a line, and the other words of content that came out
-/// weak. `None`: the engine found nothing of the line in the recording.
+/// How the page's word came out in a line, and the other words that came out weak, those of
+/// grammar too, as in a text that is read ([`Weakness::aloud`]). `None`: the engine found nothing of the line in the recording.
 ///
 /// The engine answers word by word in the order of the text; where it cut the text into
 /// words otherwise than it is written (a number, a hyphen), each of its words is given to
@@ -391,7 +391,7 @@ pub fn line_verdicts(scored: &Scored, line: &Line, language: Language) -> Option
     }
     let written = written(&line.text);
     let mut verdicts: Vec<Option<Verdict>> = vec![None; written.len()];
-    let verdict = |word: &sov_core::engine::ScoredWord| match word.weakness(ACCEPT) {
+    let verdict = |word: &sov_core::engine::ScoredWord| match word.weakness(ACCEPT, language.is_content(&word_key(&word.text))) {
         _ if word.omitted => Verdict::Missed,
         Some(how) => Verdict::Weak(how),
         None => Verdict::Right,
@@ -416,7 +416,7 @@ pub fn line_verdicts(scored: &Scored, line: &Line, language: Language) -> Option
         .iter()
         .zip(&verdicts)
         .enumerate()
-        .filter(|(at, ((_, key), _))| Some(*at) != target && language.is_content(key))
+        .filter(|(at, _)| Some(*at) != target)
         .filter_map(|(_, (written, verdict))| match verdict {
             Some(Verdict::Weak(how)) => Some((written.clone(), *how)),
             _ => None,
@@ -709,7 +709,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_gives_the_words_verdict_and_the_other_words_of_content_that_came_out_weak() {
+    fn a_line_gives_the_words_verdict_and_the_other_words_that_came_out_weak() {
         let text = "I think the second option is really close.";
         let right = line(&[("i", 0.9, false), ("think", 0.9, false), ("the", 0.2, false), ("second", 0.3, false), ("option", 0.9, true), ("is", 0.9, false), ("really", 0.9, false), ("close", 0.9, false)]);
         let (verdict, weak) = line_verdicts(&right, &asked(text, "really"), Language::English).unwrap();
@@ -725,6 +725,10 @@ mod tests {
         let mut twin = right.clone();
         twin.words[6].phones[0].distinct = Some(0.2);
         assert_eq!(line_verdicts(&twin, &asked(text, "really"), Language::English).unwrap().0, Verdict::Weak(Weakness::Accent));
+        // A small word is marked for a sound that came out as another, as in a text read.
+        let mut small = right.clone();
+        small.words[2].phones[0].distinct = Some(0.1);
+        assert_eq!(line_verdicts(&small, &asked(text, "really"), Language::English).unwrap().1[0], (((8, 3), "the".to_owned()), Weakness::Accent));
         // The page's word is not among the others, weak or not.
         assert!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().1.iter().all(|((_, word), _)| word != "really"));
 

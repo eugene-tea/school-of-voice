@@ -164,13 +164,11 @@ all of it before **Copy** puts it on the clipboard. Paste it into any assistant,
 sends nothing; you carry both. A text of your own lasts as long as the window is
 open.
 
-Practice is held to more than your speech is. Through the day the question is whether a
-listener would accept each word; here vowels are checked too for having come out as
-another sound, and the small words
-("the", "this") count where one of their sounds was another. The lines are about the
-sounds of words: the melody and the rhythm of an accent are not in them. The rating is the
-engine's own and forgives an accent that is easy to follow, so the underlined words say
-more than the number does.
+You are held to what a native speaker manages doing the same. When you read a text, or try a
+word or a sentence, vowels are checked too for having come out as another sound, and the small
+words ("the", "this") count where one of their sounds was another. When you talk, in your day or with
+**Speak Freely**, they are not: native speakers blur them as well. The lines are about the
+sounds of words; the melody and the rhythm of an accent are in the score alone.
 
 Beside the microphone is the rating of the **session**, out of 100: what you said since you last
 pressed the microphone, set large so that you can read it at a glance from a book. When
