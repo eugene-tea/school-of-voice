@@ -102,8 +102,9 @@ opens a text on the Practice page that leans on it, where there is one.
 **Practice** is a page to speak into, in one of three ways: **Speak Freely**, **Readings**
 and **Your Text**. Under the bar that chooses between them is the microphone, with what to
 do beside it and, once something is rated, the rating of the session at the end of the row.
-While the microphone is open a bar beside it shows how loud it hears you, and the choices
-that wait for it to close are out of sight. The page opens on the way and the reading you
+While the microphone is open a soft ring round it swells as you speak and settles as you
+stop, which says that it hears you; if it has heard nothing after a few seconds, the page says so.
+The choices that wait for it to close are out of sight. The page opens on the way and the reading you
 last used.
 
 With **Speak Freely**, press the microphone and read aloud from a book of your own, or

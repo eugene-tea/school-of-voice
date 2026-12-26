@@ -6,11 +6,11 @@
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, ProtocolObject};
-use objc2::{AnyThread, MainThreadOnly, Message, sel};
+use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityCustomAction, NSBorderType, NSBox, NSBoxType, NSButton, NSClickGestureRecognizer, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
     NSFontWeightRegular, NSFontWeightSemibold, NSGridCellPlacement, NSGridView, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
-    NSCellImagePosition, NSLevelIndicator, NSLevelIndicatorStyle, NSLineBreakMode, NSMenuItem, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSTextInputClient, NSTextView, NSUserInterfaceLayoutOrientation,
+    NSCellImagePosition, NSLineBreakMode, NSMenuItem, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSTextInputClient, NSTextView, NSUserInterfaceLayoutOrientation,
     NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSInteger, NSMutableAttributedString, NSRange};
@@ -513,7 +513,7 @@ fn word_actions(column: &Column, shown: &Shown) {
         line.push(Retained::into_super(Retained::into_super(record)));
     }
     if recording {
-        line.push(Retained::into_super(hearing(mtm)));
+        line.push(Retained::into_super(Retained::into_super(hearing(mtm))));
     } else if shown.awaited == Some(Spot::Word) {
         line.push(Retained::into_super(Retained::into_super(text(mtm, "Scoring…", 13.0, true))));
     } else {
@@ -941,57 +941,10 @@ fn say_line(column: &Column, shown: &Shown, index: usize, spoken: &str, body: &N
     line
 }
 
-/// What an open microphone shows beside it: how loud it hears, and that it listens. The
-/// level moves with the voice, so that a microphone that hears nothing is seen at once and
-/// not told of when the try is over.
-fn hearing(mtm: MainThreadMarker) -> Retained<NSStackView> {
-    let level = NSLevelIndicator::new(mtm);
-    level.setLevelIndicatorStyle(NSLevelIndicatorStyle::ContinuousCapacity);
-    level.setMinValue(0.0);
-    level.setMaxValue(1.0);
-    level.setEditable(false);
-    level.setTranslatesAutoresizingMaskIntoConstraints(false);
-    activate(&[level.widthAnchor().constraintEqualToConstant(120.0), level.heightAnchor().constraintEqualToConstant(8.0)]);
-    // A picture of the sound: that the microphone is open, the words beside it say.
-    hide_from_voiceover(&level);
-    watch_level(&level);
-    let listening = text(mtm, "Listening", 13.0, true);
-    row_of(mtm, &[&**level as &NSView, &**listening as &NSView], 10.0, NSLayoutAttribute::CenterY)
-}
-
-thread_local! {
-    /// The level on the page, while a microphone of the app's is open.
-    static LEVEL: std::cell::RefCell<Option<Retained<NSLevelIndicator>>> = const { std::cell::RefCell::new(None) };
-}
-
-/// How often the level is set again.
-const LEVEL_LOOK: std::time::Duration = std::time::Duration::from_millis(66);
-
-/// Moves `level` with what the microphone hears, for as long as it is on a page: the page
-/// is laid out without it when the microphone closes, and then nothing looks any more.
-fn watch_level(level: &NSLevelIndicator) {
-    let first = LEVEL.with(|shown| shown.borrow_mut().replace(level.retain())).is_none();
-    if first {
-        dispatch2::DispatchQueue::main().exec_async(look_at_level);
-    }
-}
-
-fn look_at_level() {
-    let on = LEVEL.with(|shown| {
-        let mut shown = shown.borrow_mut();
-        let on = shown.as_ref().is_some_and(|level| level.window().is_some());
-        match shown.as_ref().filter(|_| on) {
-            Some(level) => level.setDoubleValue(crate::practice::heard_now()),
-            None => *shown = None,
-        }
-        on
-    });
-    if on {
-        let when = dispatch2::DispatchTime::try_from(LEVEL_LOOK).unwrap_or(dispatch2::DispatchTime::NOW);
-        if dispatch2::DispatchQueue::main().after(when, look_at_level).is_err() {
-            LEVEL.with(|shown| *shown.borrow_mut() = None);
-        }
-    }
+/// What stands beside the button of a try while its microphone is open. A try is over in a
+/// second or two, and its result says when nothing was heard: there is no level to follow.
+fn hearing(mtm: MainThreadMarker) -> Retained<NSTextField> {
+    text(mtm, super::halo::LISTENING, 13.0, true)
 }
 
 /// A try's result on a plate of its own, under what it was a try of: on its first line the
@@ -1164,23 +1117,27 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
     // SAFETY: a constant of AppKit.
     note.setFont(Some(&NSFont::systemFontOfSize_weight(15.0 * SCALE.get(), unsafe { NSFontWeightSemibold })));
     let across = objc2_app_kit::NSLayoutConstraintOrientation::Horizontal;
-    let beside: Retained<NSStackView> = if speak.open && speak.note == "Listening" {
-        hearing(mtm)
-    } else {
-        let lines = column_of(mtm, &[(&**note as &NSView, 2.0)]);
-        if let Some(came) = speak.came.filter(|_| !speak.open) {
-            lines.addArrangedSubview(&came_line(mtm, came));
+    let beside = column_of(mtm, &[(&**note as &NSView, 2.0)]);
+    if let Some(came) = speak.came.filter(|_| !speak.open) {
+        beside.addArrangedSubview(&came_line(mtm, came));
+    }
+    // The lines have the room between the two, and wrap in it.
+    note.setContentHuggingPriority_forOrientation(1.0, across);
+    note.setContentCompressionResistancePriority_forOrientation(250.0, across);
+    // Open, it shows that it hears, and the line beside it stands back from the text.
+    let microphone: Retained<NSView> = if speak.open {
+        if speak.note == super::halo::LISTENING {
+            note.setTextColor(Some(&NSColor::secondaryLabelColor()));
         }
-        // The lines have the room between the two, and wrap in it.
-        note.setContentHuggingPriority_forOrientation(1.0, across);
-        note.setContentCompressionResistancePriority_forOrientation(250.0, across);
-        lines
+        super::halo::around(mtm, &mic, &note)
+    } else {
+        Retained::into_super(Retained::into_super(mic.clone()))
     };
     beside.setContentHuggingPriority_forOrientation(200.0, across);
     let filler = NSView::new(mtm);
     filler.setContentHuggingPriority_forOrientation(1.0, across);
     let now = rating_now(mtm, speak.now.as_ref());
-    column.add_wide(&row_of(mtm, &[&**mic as &NSView, &**beside as &NSView, &filler, &**now.row as &NSView], 14.0, NSLayoutAttribute::CenterY), 18.0);
+    column.add_wide(&row_of(mtm, &[&microphone, &**beside as &NSView, &filler, &**now.row as &NSView], 14.0, NSLayoutAttribute::CenterY), 18.0);
 
     let mut place = None;
     if let Some(bar) = &speak.texts {

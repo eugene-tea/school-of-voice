@@ -73,8 +73,9 @@ where it stands and how to report a barrier.
   appearance of the Mac.
 - **Increase Contrast.** The system's greys darken. A chart's numbers are in the colour of text in
   any case.
-- **Reduce Motion.** The Settings window takes the height of a pane at once. The app has
-  no other animation of its own.
+- **Reduce Motion.** The Settings window takes the height of a pane at once. The ring round
+  the open microphone of the Practice page, which swells with the voice, is there or not and does not
+  move. The app has no other animation of its own.
 - **Without colour.** Nothing is told by colour alone. The four states of the menu bar
   item differ by shape. The sound to work on is heavier and underlined. The
   red, orange and green of a rating repeat its number and its bar's height; a bar of too few

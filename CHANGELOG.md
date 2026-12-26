@@ -22,8 +22,8 @@ What changed, for someone who uses the app. Newest first.
   20%**). The arrows through time and **Latest** are one control. Your own week is the
   same seven days in the Summary, the sidebar, the bookmarks and Practice: a word has one
   number wherever it is shown.
-- **Practice is calmer.** The microphone is large, and red with its stop while it is open; a level
-  beside it shows that it hears you. Nothing moves when it opens or closes. A text is in full ink
+- **Practice is calmer.** The microphone is large, and red with its stop while it is open; a soft
+  ring round it swells with your voice, and the page says so when nothing is heard. Nothing moves when it opens or closes. A text is in full ink
   until you read it, each sentence is rated where it stands and can be heard and opened there
   afterwards, one you skipped says so, and "3 of 8" says where you are. The log is in sittings, each with
   its rating. The page opens on the way and the reading you last used.

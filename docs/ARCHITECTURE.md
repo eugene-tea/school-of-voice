@@ -65,7 +65,8 @@ app/macos            the macOS app: AppKit through objc2, and the subcommands
   app.rs               NSApplication, the capture service's handle, the nightly timer
   report_window.rs     the report window: its state, what it is told to do, practice
   report_window/       list.rs (the sidebar's two tables), page.rs (the page laid out),
-                       parts.rs (the pieces both are built of)
+                       parts.rs (the pieces both are built of), row.rs (a row that is
+                       clicked), halo.rs (the ring round an open microphone)
   report_model.rs      what the window says, as plain data and plain words
   chart.rs             a chart: bars, and a line over them, drawn from plain data
   dates.rs             a day and a time of day, written in the order of the Mac's region
@@ -770,8 +771,11 @@ the one to work on marked, how that sound is made, and the sentences it was said
   the person to carry. A text of one's own is the window's and is gone with it.
 - **The Practice page is spoken into** (`session.rs` in the app and in the core). Its
   microphone stays open until it is pressed again or the page is left. While it is open a
-  level beside it follows the sound (`practice::heard_now`, looked at fifteen times a second and
-  only while such a level is on the page), so that a microphone that hears nothing is seen at once. What comes in is
+  ring round its button swells with the voice (`report_window/halo.rs` over `practice::heard_now`, looked at thirty times
+  a second and only while the ring is on the page), so that a microphone that hears nothing is seen at once, and
+  four seconds without a voice are said beside it. It rises fast and falls slowly, so that it follows the voice and
+  not its syllables: it is beside a text being read, and the meter that was there first ran to and fro some 240
+  points a second and took the eye off the words. With Reduce Motion it is there or not, and does not move. What comes in is
   cut into stretches: at a pause of 0.7 s, which is the end of a sentence read aloud and
   longer than a comma; at a shorter pause the longer a stretch gets, down to a breath
   after 20 s; and at 25 s wherever the person is, as the last resort, since a cut inside

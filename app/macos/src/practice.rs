@@ -538,10 +538,13 @@ impl Listening {
     pub fn feed(&mut self, samples: &[f32]) {
         self.pending.extend_from_slice(samples);
         let whole = self.pending.len() / self.frame * self.frame;
+        // The loudest of what came: one slice of it alone is a vowel or the gap after it,
+        // as it happens to fall.
+        let mut loudest = 0.0f32;
         for frame in self.pending[..whole].chunks_exact(self.frame) {
             let level = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
             self.floor = self.floor.min(level);
-            HEARD.store(level.to_bits(), Ordering::Relaxed);
+            loudest = loudest.max(level);
             // Speech is well above the room, and above what any microphone hums at.
             if level > (self.floor * 4.0).max(0.004) {
                 self.heard_ms += FRAME_MS;
@@ -549,6 +552,9 @@ impl Listening {
             } else if self.heard_ms > 0 {
                 self.quiet_ms += FRAME_MS;
             }
+        }
+        if whole > 0 {
+            HEARD.store(loudest.to_bits(), Ordering::Relaxed);
         }
         self.pending.drain(..whole);
     }

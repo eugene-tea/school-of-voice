@@ -353,7 +353,7 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       sound to work on has a mark that leads to its page when it is in the sidebar. No button of
       the page or of the sidebar's foot is glass.
 - [ ] A try at the word alone (**Record**, or ⌘R): the button turns to a red
-      Stop and the other microphones wait, the level beside it moves with the voice, the try ends
+      Stop and the other microphones wait, "Listening" stands beside it, the try ends
       by itself after the word (or at Stop), "Scoring…" shows, and the result opens under
       the buttons: a number, a dot and a word, the last try and the best at the line's end, the word's sounds with the weak ones marked, and how
       each of those is made, for two sounds at
@@ -394,8 +394,9 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       small microphone under each day it was practised, today's appearing with the first
       try.
 - [ ] **Practice**: the way and the reading are the ones last chosen, after a quit too. The
-      microphone opened and closed moves no line of the text; while it is open the level
-      moves, and stops with it. Of a text of one's own the box gives way to its sentences, and **Edit Text**
+      microphone opened and closed moves no line of the text; while it is open the ring round it
+      swells with the voice and does not flicker with its syllables, and after four seconds of silence
+      from the start the line beside it says "Nothing heard yet", until something is. Of a text of one's own the box gives way to its sentences, and **Edit Text**
       brings it back with the text in it; with nothing written the microphone cannot be pressed.
 - [ ] With no engine installed Practice asks for it and has **Install**; the foot of the
       sidebar does not say it a second time.
