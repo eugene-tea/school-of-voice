@@ -33,8 +33,8 @@ What changed, for someone who uses the app. Newest first.
   record, and **Edit Text** brings it back.
 - **A page passes under the toolbar's glass** as it scrolls, as in the Mac's own apps. It was cut off in a
   straight line below it.
-- The times a word went wrong weigh as much as the times it was right: their outline is thicker, in
-  the lists and on a word's chart, and the blocks of a list are squares, where their round corners made rings.
+- The times a word went wrong no longer shout down the times it was right: their outline is thinner and
+  softer, in the lists and on a word's chart, and the blocks of a list are squares, where their round corners made rings.
 - **You see the request for an AI assistant before you copy it.** Under **Your Text**, **Get a Text from an
   AI Assistant** opens on the whole of it, your words to work on among it, with **Copy** beside it. The button
   used to copy it without showing what it said.

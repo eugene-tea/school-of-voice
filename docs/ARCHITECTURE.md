@@ -652,9 +652,9 @@ Dock's menu and VoiceOver, and is not drawn: the page has it in large letters.
   (`chart::TurnsView`), since a share says nothing of how many times are behind it; at the row's end what the
   share is up or down from; and the mark of a row that leads somewhere. The blocks are in the order of the days (`history::turns`: only a
   day's counts are kept, so within one the times that came out right are first) and are
-  always of one size: they go on to a second line, and more than two lines of them are a count. A time that went wrong is an
-  outline a quarter of the block thick (`chart::OUTLINE`, as on a word's chart), so that it weighs what a full one does and still
-  reads without colour. In a narrow window what the share was
+  always of one size: they go on to a second line, and more than two lines of them are a count. A time that went wrong is a
+  thin outline in a softened red (`chart::OUTLINE`, as on a word's chart): the system's red at full strength outweighs its
+  green, and an outline reads without colour. In a narrow window what the share was
   gives way first, then the sounds, and the word last. The word is a button, for the keyboard and
   VoiceOver, and says the whole row; the row around it (`report_window/row.rs`) takes a
   click anywhere and presses it. Words are in an order the number shows: how far they moved,

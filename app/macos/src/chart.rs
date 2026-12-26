@@ -404,9 +404,16 @@ pub struct Turns {
 /// A block in a row, and the space after it, at the page's usual size.
 const SMALL: f64 = 8.0;
 /// How much of a block that is an outline its line takes, in a row as on the chart of a
-/// word: a thin line beside full blocks weighs less than they do, and the times that went
-/// wrong look fewer than they are. Not a tint inside it: that is told by its colour alone.
-const OUTLINE: f64 = 0.25;
+/// word. Thin, and in a red that lets the ground through: the system's red is a darker and
+/// stronger colour than its green, and an outline of it at full strength outweighs a full
+/// green block beside it.
+const OUTLINE: f64 = 0.125;
+
+/// The colour of that outline.
+fn wrong_ink() -> Retained<NSColor> {
+    NSColor::systemRedColor().colorWithAlphaComponent(0.75)
+}
+
 /// How round its corners are: in proportion to the chart's blocks and less, since at this
 /// size an outline with the chart's corners is a ring.
 const CORNER: f64 = 1.0;
@@ -481,7 +488,7 @@ define_class!(
                     round(0.0).fill();
                 } else {
                     let line = block * OUTLINE;
-                    NSColor::systemRedColor().set();
+                    wrong_ink().set();
                     let outline = round(line / 2.0);
                     outline.setLineWidth(line);
                     outline.stroke();
@@ -630,7 +637,7 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
                     NSPoint::new(rect.origin.x + line / 2.0, rect.origin.y + line / 2.0),
                     NSSize::new((rect.size.width - line).max(0.5), (rect.size.height - line).max(0.5)),
                 );
-                NSColor::systemRedColor().set();
+                wrong_ink().set();
                 let outline = cornered(inner, line / 2.0);
                 outline.setLineWidth(line);
                 outline.stroke();
