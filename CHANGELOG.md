@@ -38,7 +38,7 @@ What changed, for someone who uses the app. Newest first.
   engine or the microphone missing says so and has the button for it.
 - **Easier to read.** What is still to be read, the yellow of a middling bar and other faint
   greys had too little contrast; bars are red, orange or green, and up to twelve have their value
-  under them. Text made bigger with ⌘+ now makes the charts and ratings bigger too.
+  in them, where it no longer cuts the line of a fluent voice. Text made bigger with ⌘+ now makes the charts and ratings bigger too.
 - Search keeps Summary, Bookmarks and Practice in sight, and a sentence it finds says where and
   when you said it. Sentences you practised are said in **Practice**, not in School of Voice.
 - ⌘R is **Record**, on the Practice page too.

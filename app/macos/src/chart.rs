@@ -5,7 +5,7 @@
 //! often a word was said and how often it came out right ([`Bars`]).
 //!
 //! It reads without colour and without a sentence that explains it: of few bars each one's
-//! value is written under its name, the level to reach has its name on it, and what is said
+//! value is written in its top, the level to reach has its name on it, and what is said
 //! of a slot is said under the pointer. Times a word came out right are a full bar and the
 //! others a hollow one. The colour of a rating repeats what its bar's height and the number
 //! say. The whole chart is said in words to VoiceOver. System colours only, so light and
@@ -28,17 +28,19 @@ use objc2_foundation::{
 /// The chart's height in points, and that of a chart set large.
 pub const HEIGHT: f64 = 110.0;
 pub const TALL: f64 = 190.0;
-/// Up to this many bars each have their value written under them.
+/// Up to this many bars each have their value written in them.
 pub const WRITTEN: usize = 12;
 /// Room for the scale's numbers at the left, and for the name of the level at the right.
 const LEFT: f64 = 24.0;
 const RIGHT: f64 = 42.0;
 const TOP: f64 = 8.0;
-/// Room for a line of names under the plot, and for one of values under that.
+/// Room for a line of names under the plot.
 const LINE: f64 = 18.0;
 /// Room for the row of dots under the plot, where a chart has marked days.
 const MARKS: f64 = 14.0;
 const BAR: f64 = 14.0;
+/// The room round a value written in its bar.
+const WITHIN: f64 = 4.0;
 /// The size of what is written on a chart.
 const TEXT: f64 = 10.0;
 
@@ -91,7 +93,7 @@ pub struct Chart {
     /// A level drawn across the plot, and what it is called there.
     pub level: Option<(f64, &'static str)>,
     /// Names under some of the slots, by their place among them ("Mon" under the first of
-    /// a week). A chart of few bars has each value written under its name.
+    /// a week).
     pub ticks: Vec<(usize, String)>,
     /// What is said of each slot under the pointer.
     pub tips: Vec<Option<String>>,
@@ -111,15 +113,14 @@ impl Chart {
         if self.scale > 0.0 { self.scale } else { 1.0 }
     }
 
-    /// Whether each bar has its value written under it.
+    /// Whether each bar has its value written in it.
     fn writes(&self) -> bool {
         matches!(self.bars, Bars::Ratings { .. }) && self.bars.len() <= WRITTEN
     }
 
-    /// The room under the plot: the marks', the names' and the values'.
+    /// The room under the plot: the marks' and the names'.
     fn under(&self) -> f64 {
-        let lines = if self.writes() { 2.0 } else { 1.0 };
-        lines * LINE * self.text_scale() + if self.marks.is_empty() { 0.0 } else { MARKS }
+        LINE * self.text_scale() + if self.marks.is_empty() { 0.0 } else { MARKS }
     }
 
     /// The scale's two ends.
@@ -176,8 +177,9 @@ pub fn plot(chart: &Chart, width: f64, height: f64) -> Plot {
         .enumerate()
         .map(|(index, value)| (area.0 + slot * (index as f64 + 0.5), value.map(y_of)))
         .collect();
-    // The page's main chart has room for broader bars.
-    let widest = if chart.tall { 2.0 * BAR } else { BAR };
+    // The page's main chart has room for broader bars, and a bar that holds its value has to
+    // be as broad as one.
+    let widest = if chart.tall || chart.writes() { 2.0 * BAR * scale.max(1.0) } else { BAR };
     Plot { area, points, level_y: chart.level.map(|(level, _)| y_of(level)), bar: (slot * 0.6).clamp(2.0, widest) }
 }
 
@@ -378,6 +380,20 @@ fn label(text: &str, size: f64, color: &NSColor) -> Retained<NSAttributedString>
     unsafe { NSAttributedString::initWithString_attributes(NSAttributedString::alloc(), &NSString::from_str(text), Some(&attributes)) }
 }
 
+/// Black or white, whichever reads better on a bar of this colour as it is drawn now: the
+/// system's colours are others in the dark and with Increase Contrast.
+fn ink_on(bar: &NSColor) -> Retained<NSColor> {
+    let Some(rgb) = bar.colorUsingColorSpace(&objc2_app_kit::NSColorSpace::sRGBColorSpace()) else { return NSColor::labelColor() };
+    if black_reads_better(rgb.redComponent(), rgb.greenComponent(), rgb.blueComponent()) { NSColor::blackColor() } else { NSColor::whiteColor() }
+}
+
+/// Whether black has more contrast than white on a colour, by the measure of the WCAG.
+fn black_reads_better(red: f64, green: f64, blue: f64) -> bool {
+    let linear = |part: f64| if part <= 0.03928 { part / 12.92 } else { ((part + 0.055) / 1.055).powf(2.4) };
+    let light = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
+    (light + 0.05) / 0.05 >= 1.05 / (light + 0.05)
+}
+
 /// Draws `chart` into the current context, in a flipped box of `width` by `height`, with
 /// the column of the slot `lit` lit.
 fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
@@ -418,6 +434,20 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
         }
     }
 
+    // The level: a dashed line, its number where the scale's are and its name at its end. It
+    // is behind the bars, so that it runs through no number.
+    if let (Some(level_y), Some((level, name))) = (plot.level_y, chart.level) {
+        grey.set();
+        let line = line_at(level_y);
+        let dash = [3.0, 3.0];
+        // SAFETY: the pattern lives through the call and its length is given.
+        unsafe { line.setLineDash_count_phase(dash.as_ptr(), dash.len() as isize, 0.0) };
+        line.stroke();
+        before_scale(&written(level), level_y);
+        let name = small(name);
+        name.drawAtPoint(NSPoint::new(x + w + 6.0, level_y - name.size().height / 2.0));
+    }
+
     // The bars.
     let foot = y + h;
     let bar_at = |middle: f64, top: f64, bottom: f64| NSRect::new(NSPoint::new(middle - plot.bar / 2.0, top), NSSize::new(plot.bar, (bottom - top).max(1.0)));
@@ -456,20 +486,6 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
                 }
             }
         }
-    }
-
-    // The level: a dashed line over the bars, its number where the scale's are and its name
-    // at its end.
-    if let (Some(level_y), Some((level, name))) = (plot.level_y, chart.level) {
-        grey.set();
-        let line = line_at(level_y);
-        let dash = [3.0, 3.0];
-        // SAFETY: the pattern lives through the call and its length is given.
-        unsafe { line.setLineDash_count_phase(dash.as_ptr(), dash.len() as isize, 0.0) };
-        line.stroke();
-        before_scale(&written(level), level_y);
-        let name = small(name);
-        name.drawAtPoint(NSPoint::new(x + w + 6.0, level_y - name.size().height / 2.0));
     }
 
     // The marked days: a mark under each, in the colour of the days' names.
@@ -514,12 +530,23 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
         name.drawAtPoint(NSPoint::new(at, names_at));
         free_to = at;
     }
-    // And the values of few bars, in the ink of text under those.
-    if let (true, Bars::Ratings { values, .. }) = (chart.writes(), &chart.bars) {
-        for ((middle, _), value) in plot.points.iter().zip(values) {
-            let Some(value) = value else { continue };
-            let text = label(&written(*value), (TEXT + 1.0) * scale, &NSColor::labelColor());
-            text.drawAtPoint(NSPoint::new(middle - text.size().width / 2.0, names_at + (LINE - 3.0) * scale));
+    // And the value of each of few bars in its top, where it is the bar's own whatever stands
+    // over it: the line of the level is there, and a number on that line cuts it. A bar too
+    // short or too thin to hold its number has it over it.
+    if let (true, Bars::Ratings { values, graded: ends, .. }) = (chart.writes(), &chart.bars) {
+        for ((middle, top), value) in plot.points.iter().zip(values) {
+            let (Some(top), Some(value)) = (*top, *value) else { continue };
+            let top = top.min(foot - 2.0);
+            let bar = graded(grade(value, *ends));
+            let set = |ink: &NSColor| label(&written(value), (TEXT + 1.0) * scale, ink);
+            let within = set(&ink_on(&bar));
+            let size = within.size();
+            let (text, at) = if size.width + WITHIN <= plot.bar && size.height + WITHIN <= foot - top {
+                (within, top + WITHIN / 2.0)
+            } else {
+                (set(&NSColor::labelColor()), top - size.height - 1.0)
+            };
+            text.drawAtPoint(NSPoint::new(middle - size.width / 2.0, at));
         }
     }
 }
@@ -569,7 +596,7 @@ mod tests {
         let marked = Chart { marks: vec![false; 30], ..many.clone() };
         let larger = Chart { scale: 1.6, ..few.clone() };
         let tall_of = |chart: &Chart| plot(chart, 600.0, chart.height()).area.3;
-        assert!(few.height() > many.height(), "few bars have their values under them");
+        assert_eq!(few.height(), many.height(), "a value stands in its bar");
         for chart in [&many, &marked, &larger] {
             assert!((tall_of(chart) - tall_of(&few)).abs() < 1e-9);
         }
@@ -590,7 +617,11 @@ mod tests {
     fn bars_are_narrow_enough_to_stand_apart() {
         let month = ratings(vec![Some(0.9); 30]);
         assert_eq!(plot(&month, LEFT + 600.0 + RIGHT, HEIGHT).bar, 12.0, "six tenths of a day's slot");
-        assert_eq!(plot(&ratings(vec![Some(0.9); 3]), 664.0, HEIGHT).bar, BAR, "and never fat");
+        assert_eq!(plot(&ratings(vec![Some(0.9); 13]), 664.0, HEIGHT).bar, BAR, "and never fat");
+        // Few bars hold their values, and are as broad as that takes, larger with the text.
+        let few = ratings(vec![Some(0.9); 3]);
+        assert_eq!(plot(&few, 664.0, HEIGHT).bar, 2.0 * BAR);
+        assert_eq!(plot(&Chart { scale: 1.5, ..few }, 664.0, HEIGHT).bar, 3.0 * BAR);
     }
 
     #[test]
@@ -600,6 +631,15 @@ mod tests {
         let colors: Vec<Retained<NSColor>> = [0.0, 0.5, 0.8, 1.0].into_iter().map(graded).collect();
         assert!(colors[0] != colors[1] && colors[1] != colors[2]);
         assert_eq!(colors[2], colors[3], "a point more is not another colour");
+    }
+
+    #[test]
+    fn a_value_is_in_the_ink_that_reads_on_its_bar() {
+        // The system's red, orange and green in the light, and with Increase Contrast.
+        for (red, green, blue) in [(1.0, 0.23, 0.19), (1.0, 0.58, 0.0), (0.2, 0.78, 0.35), (0.14, 0.54, 0.24)] {
+            assert!(black_reads_better(red, green, blue), "{red} {green} {blue}");
+        }
+        assert!(!black_reads_better(0.84, 0.0, 0.08), "the red of Increase Contrast is dark");
     }
 
     #[test]
