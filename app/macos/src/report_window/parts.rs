@@ -338,44 +338,44 @@ pub(super) fn sentence_line(
     label
 }
 
-/// A sentence of a text that is read aloud, by where it stands: one that was read is set
-/// as any sentence of the person's, with its weak words underlined; the one to read now is
-/// set larger, and stands back in grey but for its words said well so far
-/// ([`set_said`]); one still to come, or passed over, is fainter than either. The difference is one of
-/// size and of how dark the ink is, not of colour.
+/// A sentence of a text that is read aloud, set by where it stands ([`set_read`]).
 pub(super) fn read_line(mtm: MainThreadMarker, text: &str, state: &crate::report_model::ReadState, size: f64) -> Retained<NSTextField> {
-    use crate::report_model::ReadState;
-    match state {
-        ReadState::Read { weak } => sentence_line(mtm, text, None, weak, None, size),
-        ReadState::Now { said } => {
-            let label = prose(mtm, text, size + NOW_LARGER, true);
-            set_said(&label, text, said, size);
-            label
-        }
-        ReadState::Ahead | ReadState::Passed => {
-            let label = prose(mtm, text, size, true);
-            label.setTextColor(Some(&NSColor::tertiaryLabelColor()));
-            label
-        }
-    }
+    let label = prose(mtm, text, size, true);
+    set_read(&label, text, state, size);
+    label
 }
 
-/// How much larger than the sentences around it the sentence to read is set.
-const NOW_LARGER: f64 = 3.0;
-
-/// Sets the sentence to read (`text`, in `label`) with its words `said` well so far in
-/// full ink and the rest in grey. Places are in UTF-16 units.
-pub(super) fn set_said(label: &NSTextField, text: &str, said: &[(usize, usize)], size: f64) {
-    let size = (size + NOW_LARGER) * SCALE.get();
+/// Sets a sentence of a text that is read aloud (`text`, in `label`) by where it stands. One
+/// that was read is in full ink, with its weak words underlined; the one to read now is in
+/// grey but for its words said well so far, which are in full ink; the one after it is in
+/// the same grey, since a reader who does not pause is on it before the page knows; one
+/// further on, or passed over, is fainter. Every sentence is of one size and stays where
+/// it is: the ink is all that changes while a text is read, and it is a difference of how
+/// dark it is, not of colour. Places are in UTF-16 units.
+pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_model::ReadState, size: f64) {
+    use crate::report_model::ReadState;
+    let size = size * SCALE.get();
     let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
     let whole = NSRange::new(0, string.length());
+    let inside = |(start, length): &&(usize, usize)| start + length <= whole.length;
+    // The ink of the whole, the places in full ink, and the places underlined.
+    let none: &[(usize, usize)] = &[];
+    let (ink, full, lined) = match state {
+        ReadState::Read { weak } => (NSColor::labelColor(), none, weak.as_slice()),
+        ReadState::Now { said } => (NSColor::secondaryLabelColor(), said.as_slice(), none),
+        ReadState::Next => (NSColor::secondaryLabelColor(), none, none),
+        ReadState::Ahead | ReadState::Passed => (NSColor::tertiaryLabelColor(), none, none),
+    };
     // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
     // and the ranges are inside the string.
     unsafe {
         string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, true), whole);
-        string.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::secondaryLabelColor(), whole);
-        for (start, length) in said.iter().filter(|(start, length)| start + length <= whole.length) {
+        string.addAttribute_value_range(NSForegroundColorAttributeName, &ink, whole);
+        for (start, length) in full.iter().filter(inside) {
             string.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::labelColor(), NSRange::new(*start, *length));
+        }
+        for (start, length) in lined.iter().filter(inside) {
+            string.addAttribute_value_range(NSUnderlineStyleAttributeName, &NSNumber::new_isize(1), NSRange::new(*start, *length));
         }
     }
     label.setAttributedStringValue(&string);

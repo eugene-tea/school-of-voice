@@ -708,9 +708,11 @@ the one to work on marked, how that sound is made, and the sentences it was said
   half a second of the room; the engine is told the sentence with the first four words of
   the next, so that a reader who goes straight on is seen to have done so, and a last
   word is judged as one with a word after it. A sentence ends when its last word is
-  told, or a word of the next one is, or at a pause of 0.6 s when all but the last were
-  told, or at a pause of 1.5 s once it has been heard for as long as saying it takes, or
-  when it has been heard for longer than any reading of it would take. At its end the
+  told, or a word of the next one is, or at a pause of 0.35 s when all but the last were
+  told and it has been heard for as long as saying it takes, or at a pause of 1.5 s
+  whatever was told, or when it has been heard for longer than any reading of it would
+  take. That it has ended is said at once (`Step::Ending`), and the page moves on: a
+  reader is on the next sentence by then, and scoring takes up to half a second. Then the
   sentence alone is scored against all that was heard (with the words ahead in the text
   they would count as words left out); the engine's times for its words say where its
   sound ends, and what was said after that is the next sentence's beginning, handed on
@@ -722,11 +724,19 @@ the one to work on marked, how that sound is made, and the sentences it was said
   (`session::keep_read`): a clip of the app's own, the text in the transcript's place
   (its model named `read`), the scores the engine gave at its end. So the page reads it
   back as it does anything said into it, the retention takes it as it takes any clip,
-  and none of it counts as speech. The page (`report_model::ReadingPart`) sets the
-  sentences around the one to read; the words told are set in full ink where they stand
-  (`page::mark_said`) without the page being laid out again. Where the text comes from
-  never involves the network: the readings are compiled in, a pasted text is read off
-  the clipboard on a click, and the prompt for an assistant (`readings::prompt`: the
+  and none of it counts as speech. The page (`report_model::ReadingPart`) sets the text
+  whole, in one size, and it does not move while it is read: a word told, a sentence
+  ended and a sentence kept each change the ink of a line where it stands
+  (`page::restyle`), and the page is laid out again only when the microphone closes or
+  something has to be told. (The first build enlarged the sentence to read and laid the
+  page out at each sentence: a reader who did not pause saw the page a second or two
+  behind them.) What ended each sentence, how many of its words were told and how long
+  scoring took are in the log, never what was read. Where the text comes from
+  never involves the network: the page has a bar of three ways to practise
+  (`report_model::Mode`: speaking freely, the readings, a text of one's own), a list
+  that only chooses a reading, and two buttons for the clipboard; the readings are
+  compiled in (seventy-eight, of three kinds, in seven languages), a pasted text is read
+  off the clipboard on a click, and the prompt for an assistant (`readings::prompt`: the
   language, the week's weak words, the sounds to work on) is put on the clipboard for
   the person to carry. A text chosen or pasted is the window's and is gone with it.
 - **The Practice page is spoken into** (`session.rs` in the app and in the core). Its

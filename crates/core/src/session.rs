@@ -379,6 +379,8 @@ mod tests {
                 audio: None,
             },
             behind: 0,
+            told: 6,
+            ended: crate::reading::Ended::LastWord,
         };
         let by = Scoring::new(Language::English, ScorerKind::Pronunciada);
         let id = keep_read(&mut home.db, &home.paths, by, &read, NOON, NOON + 3_000).unwrap();

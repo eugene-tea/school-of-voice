@@ -27,8 +27,10 @@ const BLOCK_MS: u32 = 100;
 /// said before it can be told from the room.
 const LEAD_MS: u32 = 500;
 /// A reader at the end of a sentence pauses at least this long, when its last word did not
-/// come out well enough to be told at once.
-const END_PAUSE_MS: u32 = 600;
+/// come out well enough to be told at once. Short, so that the page is with the reader
+/// when they begin the next sentence: it counts only once the sentence has been heard for
+/// as long as saying it takes, with all but its last word told.
+const END_PAUSE_MS: u32 = 350;
 /// Where the last words did not come out well either, a longer pause ends a sentence that
 /// has been heard for as long as saying it takes at its fastest: a reader who stops to
 /// think in the middle of one is rarely quiet this long.
@@ -153,6 +155,11 @@ pub enum Step {
     /// Words of the sentence being read have been said well: all of them so far, as where
     /// each is in the sentence's text, in bytes.
     Said { sentence: usize, said: Vec<Range<usize>> },
+    /// The reader has come to the end of the sentence, and is taken to be on the next one
+    /// from now. What the engine makes of the sentence follows, with the next thing
+    /// handed over ([`Step::Read`], or [`Step::Missed`] if it was not the sentence after
+    /// all): scoring it takes a moment, and a page should not wait for that to move on.
+    Ending { sentence: usize },
     /// A sentence was read to its end.
     Read(Box<Read>),
     /// What was heard was not the sentence, or could not be judged (`unclear`: the engine's
@@ -177,6 +184,26 @@ pub struct Read {
     /// How much has been heard since its first sample, in samples: when it began, counted
     /// back from now.
     pub behind: usize,
+    /// How many of its words were told while it was read, and what ended it: for a log.
+    pub told: usize,
+    pub ended: Ended,
+}
+
+/// What ended a sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Ended {
+    /// Its last word was told.
+    LastWord,
+    /// A word of the next sentence was told.
+    GoneOn,
+    /// A pause, with all but its last word told.
+    Pause,
+    /// A long pause, once it had been heard for as long as saying it takes.
+    LongPause,
+    /// It had been heard for longer than any reading of it would take.
+    Budget,
+    /// The microphone was closed.
+    Stopped,
 }
 
 /// Where a reading stands, for a page to draw: plain data.
@@ -208,13 +235,15 @@ pub struct Reading {
     gone_on: bool,
     /// Whether the sentence was missed once already.
     missed: bool,
+    /// What ended the sentence, once it has ended and is still to be scored.
+    ending: Option<Ended>,
 }
 
 impl Reading {
     /// A reading of `sentences` that begins at the sentence `from`.
     pub fn new(sentences: Vec<String>, language: Language, from: usize) -> Self {
         let at = from.min(sentences.len());
-        Self { sentences, language, at, begun: false, lead: Vec::new(), pcm: Vec::new(), handed: 0, places: Vec::new(), said: Vec::new(), gone_on: false, missed: false }
+        Self { sentences, language, at, begun: false, lead: Vec::new(), pcm: Vec::new(), handed: 0, places: Vec::new(), said: Vec::new(), gone_on: false, missed: false, ending: None }
     }
 
     /// The sentence being read, and whether there is one.
@@ -232,6 +261,22 @@ impl Reading {
         if self.is_over() {
             return Ok(steps);
         }
+        // A sentence that ended with what was handed over last is scored now, before
+        // anything of the next one is taken in.
+        if let Some(ended) = self.ending.take() {
+            self.end(follower, ended, &mut steps)?;
+            // What the room sounded like was said of the sentence that ended: whether
+            // anyone is speaking the next one is known with what is handed over next.
+            if !self.is_over() {
+                if self.begun {
+                    self.pcm.extend_from_slice(heard);
+                    self.hand(follower, false, &mut steps)?;
+                } else {
+                    self.lead.extend_from_slice(heard);
+                }
+            }
+            return Ok(steps);
+        }
         if !self.begun {
             self.lead.extend_from_slice(heard);
             let most = ms_to_samples(LEAD_MS);
@@ -246,8 +291,9 @@ impl Reading {
             self.pcm.extend_from_slice(heard);
         }
         self.hand(follower, false, &mut steps)?;
-        if self.ends(ear) {
-            self.end(follower, &mut steps)?;
+        if let Some(ended) = self.ends(ear) {
+            self.ending = Some(ended);
+            steps.push(Step::Ending { sentence: self.at });
         }
         Ok(steps)
     }
@@ -258,8 +304,9 @@ impl Reading {
         let mut steps = Vec::new();
         if self.begun && !self.is_over() {
             self.hand(follower, true, &mut steps)?;
-            if self.said.iter().any(|said| *said) {
-                self.end(follower, &mut steps)?;
+            let ended = self.ending.take();
+            if ended.is_some() || self.said.iter().any(|said| *said) {
+                self.end(follower, ended.unwrap_or(Ended::Stopped), &mut steps)?;
             } else {
                 self.reset();
             }
@@ -306,6 +353,7 @@ impl Reading {
         self.said.clear();
         self.places.clear();
         self.gone_on = false;
+        self.ending = None;
     }
 
     /// Hands the engine what it has not heard yet, a block at a time; `all`: the rest too.
@@ -330,7 +378,7 @@ impl Reading {
         Ok(())
     }
 
-    fn ends(&self, ear: Ear) -> bool {
+    fn ends(&self, ear: Ear) -> Option<Ended> {
         let count = self.said.len();
         let last = self.said.last().copied().unwrap_or(false);
         // All but the last word said well, and a pause: the last was said too, less well.
@@ -339,10 +387,22 @@ impl Reading {
         let whole = heard >= i64::from(LEAST_WORD_MS * count as u32);
         let budget = (BUDGET_PER_WORD_MS * count as u32 + BUDGET_SLACK_MS).max(LEAST_BUDGET_MS);
         let paused = |ms: u32| ear.speaking && ear.quiet_ms >= ms;
-        last || self.gone_on || (near && paused(END_PAUSE_MS)) || (whole && paused(LONG_PAUSE_MS)) || heard >= i64::from(budget)
+        if last {
+            Some(Ended::LastWord)
+        } else if self.gone_on {
+            Some(Ended::GoneOn)
+        } else if near && whole && paused(END_PAUSE_MS) {
+            Some(Ended::Pause)
+        } else if whole && paused(LONG_PAUSE_MS) {
+            Some(Ended::LongPause)
+        } else if heard >= i64::from(budget) {
+            Some(Ended::Budget)
+        } else {
+            None
+        }
     }
 
-    fn end(&mut self, follower: &mut dyn Follower, steps: &mut Vec<Step>) -> Result<()> {
+    fn end(&mut self, follower: &mut dyn Follower, ended: Ended, steps: &mut Vec<Step>) -> Result<()> {
         self.hand(follower, true, steps)?;
         let told = self.said.iter().filter(|said| **said).count();
         if told * TOLD_ONE_IN < self.said.len().max(1) {
@@ -373,7 +433,7 @@ impl Reading {
         let cut = (((last_end * f64::from(CLIP_RATE)) as usize) + ms_to_samples(TAIL_MS)).min(behind);
         let rest = self.pcm.split_off(cut);
         let pcm = std::mem::take(&mut self.pcm);
-        steps.push(Step::Read(Box::new(Read { sentence: self.at, text: self.sentences[self.at].clone(), pcm, scored, behind })));
+        steps.push(Step::Read(Box::new(Read { sentence: self.at, text: self.sentences[self.at].clone(), pcm, scored, behind, told, ended })));
         self.at += 1;
         self.missed = false;
         self.reset();
@@ -486,8 +546,17 @@ mod tests {
     const ROOM: Ear = Ear { speaking: false, quiet_ms: 0 };
 
     /// Hands `ms` of sound to the reading in blocks of 100 ms, the room as `ear` hears it.
+    /// A sentence that ends is scored at once, as a session has it done: with nothing more
+    /// handed over.
     fn say(reading: &mut Reading, fake: &mut Fake, ms: usize, ear: Ear) -> Vec<Step> {
-        (0..ms / 100).flat_map(|_| reading.feed(fake, &sound(100), ear).unwrap()).collect()
+        let mut steps = Vec::new();
+        for _ in 0..ms / 100 {
+            steps.extend(reading.feed(fake, &sound(100), ear).unwrap());
+            if matches!(steps.last(), Some(Step::Ending { .. })) {
+                steps.extend(reading.feed(fake, &[], ear).unwrap());
+            }
+        }
+        steps
     }
 
     fn read(steps: &[Step]) -> Vec<&Read> {
@@ -535,6 +604,10 @@ mod tests {
         let steps = say(&mut reading, &mut fake, 700, SPEAKING);
         let done = read(&steps);
         assert_eq!(done.len(), 1, "the last word was told: {steps:?}");
+        // The page is told that the reader has gone on before the sentence is scored.
+        let ending = steps.iter().position(|step| *step == Step::Ending { sentence: 0 }).expect("it is said to have ended");
+        assert!(matches!(steps[ending + 1], Step::Read(_)), "{steps:?}");
+        assert_eq!((done[0].told, done[0].ended), (5, Ended::LastWord));
         assert_eq!((done[0].sentence, done[0].text.as_str()), (0, "The ferry leaves at nine."));
         // Half a second of the room and five words of 400 ms, of which the last was told as
         // it ended: all that was heard is the sentence's.
@@ -555,6 +628,7 @@ mod tests {
         let done = read(&steps);
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].scored.words[2].prob, 0.2, "the engine's verdict on the word comes with the sentence");
+        assert_eq!((done[0].told, done[0].ended), (2, Ended::Pause));
         assert_eq!(done[0].pcm.len(), RATE * 1_450 / 1000, "to the word's end and its tail");
     }
 
@@ -599,7 +673,7 @@ mod tests {
         // An engine that hears none of the sentence in what is said.
         let mut fake = Fake::new(1_000.0, &[]);
         let steps = say(&mut reading, &mut fake, 6_600, SPEAKING);
-        assert_eq!(steps, [Step::Missed { sentence: 0, unclear: None, next: 0 }]);
+        assert_eq!(steps, [Step::Ending { sentence: 0 }, Step::Missed { sentence: 0, unclear: None, next: 0 }]);
         assert_eq!(reading.sentence(), 0);
         // And then it is read.
         let mut fake = Fake::new(0.4, &[]);

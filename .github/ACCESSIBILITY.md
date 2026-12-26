@@ -14,11 +14,14 @@ where it stands and how to report a barrier.
   of a sentence name the sentence, a microphone says Stop while it records, and a loudspeaker or a figure while it sounds. The figure before a try's result plays the try back. Each says what it does under the pointer. What a
   try is doing ("Listening…", "Scoring…") and its result are text under its line; a
   sentence try's result names the other weak words, which the page underlines. On the
-  Practice page the list of texts is called "Text to read"; with a text chosen, each of
+  Practice page the bar of the three ways to practise is called "How to practise", the
+  list of readings "Reading", and the two buttons of a text of one's own by the words on
+  them, each with what it does; with a text chosen, each of
   its sentences is a line of its own, the one to read is called so, and a sentence that
   was read names its weak words after itself. While a sentence is read, the words said
-  well turn from grey to full ink: a difference of how dark the ink is, and of size for
-  the sentence itself, not of colour. VoiceOver is not told word by word, since it would
+  well turn from grey to full ink, and the sentences still to come are in a lighter grey:
+  differences of how dark the ink is, not of colour, in a text of one size that does not
+  move. VoiceOver is not told word by word, since it would
   speak into the reading. On the
   Practice page the microphone is called by what it does and says Stop while it is open;
   what is going on is text beside it; the rating set large reads as one sentence with

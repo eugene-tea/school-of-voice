@@ -303,17 +303,21 @@ the first four real clips. None of it has been heard by a person yet.
       reading a sentence at a time (ARCHITECTURE.md). Seen: recordings of the Mac's voice
       put through it as if read (`school-of-voice read`), a wrong text (nothing kept), a
       reading that runs on, and a live reading through the loopback device from the
-      microphone to the kept clips. Not seen: the page itself while a person reads (the
-      list, the words turning to ink, the sentence moving on), a person's own pauses
-      against the three that end a sentence (0.6 s, 1.5 s, the longest), and how the
-      words told look to someone who reads with the page at arm's length.
+      microphone to the kept clips. A person read with the first build of it
+      (2026-12-25): at two words a second and without pauses between sentences, the
+      page was a second or two behind at each sentence, which is why it now moves on
+      before it scores, sets the text still and ends a sentence at a shorter pause. Not
+      seen since: whether that is enough for a reader (the log now says what ended each
+      sentence), a person's own pauses against the ones that end a sentence (0.35 s,
+      1.5 s, the longest), and how the grey and the ink read at arm's length.
       - The readings of the six languages other than English were written by the same
-        hand and have not been read by anyone fluent in them. Each of the thirty was put
-        through the engine as read by a voice of the Mac in its language (2026-12-25):
-        twenty-eight were followed to the end. The two that were not are the short
-        sentences of German and of Portuguese, where the engine called the voice's
-        recording too noisy to judge and a recording cannot read a sentence again. To be
-        checked with people: a fluent reader's eye on the texts, and whether those two
+        hand and have not been read by anyone fluent in them. Each of the seventy-eight
+        was put through the engine as read by a voice of the Mac in its language
+        (2026-12-25): seventy-five were followed to the end. The three that were not are
+        a German and a Portuguese reading of short sentences and a Russian paragraph,
+        where the engine called the voice's recording too noisy to judge, or told too few
+        of a sentence's words, and a recording cannot read a sentence again. To be
+        checked with people: a fluent reader's eye on the texts, and whether those three
         are followed when a person reads them.
       - A reader who wants a sentence again, or to begin further on, has no way to say
         so: the sentence to read is the next one, and one is passed over only after it

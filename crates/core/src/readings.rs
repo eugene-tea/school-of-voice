@@ -4,8 +4,8 @@
 //! the app's own and no other text's licence comes with it. They are of three kinds, from
 //! what is easiest to say to what is hardest: single sentences that each lean on a sound
 //! learners of the language find hard, a paragraph of everyday talk at work, and a dense
-//! paragraph of long words and numbers. English has several of each; every other language
-//! has one of each, written to the same plan and not yet read by someone fluent in it.
+//! paragraph of long words and numbers. English has many of each; every other language
+//! has two of each, written to the same plan and not yet read by someone fluent in it.
 //!
 //! A person can read a text of their own instead. [`prompt`] writes what they can hand to
 //! any assistant to get one made of the words their week came out weak on: the app sends
@@ -101,6 +101,83 @@ const ENGLISH: &[Reading] = &[
          Walk to work early, and talk at work less. My cousin came by bus with a bag and a cap. \
          Hot coffee costs a lot, so I bought a small cold one. It is a pity that the city is so busy this week.",
     ),
+    short(
+        "s, z and sh",
+        "She sells six fresh fish at the seaside shop. His eyes close as soon as the music rises. The zoo is closed on \
+         Sundays in the winter season. Please wash these dishes and shut the kitchen shelves. Susan says the prices seem \
+         to rise every season. Is this the shortest and easiest way to the station? She was sure the shoes were the wrong \
+         size. These roses smell fresh, and so does the grass.",
+    ),
+    short(
+        "ch, j and y",
+        "Each child chose a chair near the kitchen. George enjoys a large orange juice in July. Did you use the yellow \
+         jacket yesterday? The judge changed the charge after the jury joined in. Which cheese would you choose for \
+         lunch? You could join the gym just across the bridge. Young engineers often manage projects in the village. \
+         Watch the match, then catch the coach to the beach.",
+    ),
+    short(
+        "Endings: -ed and -s",
+        "She walked to work and stopped at the shops. He needed the tickets and wanted the seats. They played three games \
+         and stayed for the prizes. The teacher asked us what we had learned. It rains for weeks, and the roads get \
+         washed away. He watches films, reads books and writes letters. We missed the buses and waited for the trains. \
+         The dogs barked, the cats jumped, and the birds escaped.",
+    ),
+    short(
+        "h, and letters that are silent",
+        "He hopes to have a whole hour at home. Her husband has heard how hard it was. Who knows the answer to the \
+         writer's question? I honestly thought the island was half empty. The knight climbed the castle wall on Wednesday \
+         night. Listen to the calm sound of the autumn wind. Whose handbag is hanging behind the heavy door? She could \
+         not have known that he would write.",
+    ),
+    short(
+        "p, t and k",
+        "Peter put the paper on top of the table. Take two cups of tea to the kitchen, please. Can you keep the car keys \
+         in your coat pocket? The potatoes cost ten pounds at the corner market. Tell Kate to pick a time and a place. \
+         Park the truck close to the back of the store. A pink ticket and a paper cup lay on the carpet. Pack the camera, \
+         the tent and a couple of towels.",
+    ),
+    short(
+        "The ends of words",
+        "The bag was big, but the back of it was black. He had a bad cold and a bit of a cough. I need a cab to the club \
+         at five past five. Leave the bed made and the dog fed. She rides the bus and writes on the way. Have a piece of \
+         cheese, or some peas and rice. The bridge is wide, and the light is white. Use the wide road, not the one with \
+         the white house.",
+    ),
+    short(
+        "n, m and ng",
+        "The singer sang a long song in the spring. Thin men were thinking about the same thing. Bring the ring along \
+         when you come this evening. The sun shone on the stone wall all morning. I am running late, and the meeting is \
+         beginning. Nothing is wrong with the young man's hand. Hang the long curtains in the dining room. Some of them \
+         swim, and some of them sing.",
+    ),
+    short(
+        "Word stress",
+        "I will record the meeting and send you the record. They present the present to the president at seven. The \
+         photograph was taken by a famous photographer. We need to produce more local produce this year. The economy \
+         grows, but the economics are not simple. Please contact me if the contract is incomplete. The content of the \
+         report made nobody content. An object on the road gave us a reason to object.",
+    ),
+    short(
+        "Numbers, dates and times",
+        "The meeting starts at a quarter past nine on the thirteenth. Thirty people came, but only thirteen stayed until \
+         the end. It costs fifteen dollars, not fifty, and that is final. She was born on the twenty-third of February, \
+         nineteen ninety. Call me at half past three or at ten to four. The fourth and the fifth floors are closed until \
+         the sixth. We sold eighteen hundred units in the first three months. Two thirds of the budget went on the last \
+         third of the work.",
+    ),
+    short(
+        "Linking words together",
+        "Pick it up and put it on a table. Turn it off, and then turn it on again. I am out of time, and so are all of \
+         us. Can I have a look at it in an hour? Come on in, and sit on any of the chairs. It is an old idea, but it is a \
+         good one. Take a bit of it and leave all of the rest. What are you up to at the end of April?",
+    ),
+    short(
+        "Clusters of consonants",
+        "The strong string stretched straight across the street. She asked for the sixth text, and then the twelfth. \
+         Splash the plants, and scrub the steps and the floors. Three months of strict tests left us with strengths. The \
+         crisp crust cracked when I spread the fresh cream. Scripts and prompts are kept next to the desks. He risks his \
+         wrists when he lifts such huge trunks. Spring brings bright blossoms and sudden thunderstorms.",
+    ),
     everyday(
         "The plan for the week",
         "This morning the team met to talk through the plan for the week. Three things were on the list: the version we \
@@ -137,6 +214,89 @@ const ENGLISH: &[Reading] = &[
          had lunch in a village on the other side. The children wanted to swim, although the water was very cold. \
          I watched from the beach with a cup of coffee. It was the first quiet day in several weeks.",
     ),
+    everyday(
+        "The morning standup",
+        "Yesterday I finished the change to the login page and sent it for review. Today I am going to look at the slow \
+         report that people complained about last week. I have one question for the team: does anybody know who owns the \
+         old export job? It failed twice during the night, and I could not find a name next to it. Nothing is blocking me \
+         at the moment. If the report takes longer than a day, I will say so tomorrow.",
+    ),
+    everyday(
+        "Reviewing someone's work",
+        "Thank you for sending this over so quickly. I read through all of it this morning, and the main idea works well. \
+         There are two places where I got lost, and I have marked them in the text. The first is the name of the \
+         function, which says one thing and does another. The second is the test at the end, which passes even when the \
+         result is wrong. Could you have another look at those two? Everything else is ready to go.",
+    ),
+    everyday(
+        "Giving feedback",
+        "I wanted to tell you how the presentation went from where I was sitting. The opening was clear, and everybody \
+         understood why the project matters. In the middle you moved through the numbers very fast, and I think some \
+         people could not keep up. Next time, try showing one number at a time and saying what it means. The questions at \
+         the end were handled really well. You stayed calm, and you were honest when you did not know the answer.",
+    ),
+    everyday(
+        "Disagreeing politely",
+        "I see why you would choose that approach, and it would certainly be the fastest one. My worry is what happens \
+         six months from now, when the data is ten times larger. We tried something similar two years ago, and it had to \
+         be rewritten within a year. Could we spend one more day comparing it with the other option? If the numbers say I \
+         am wrong, I will happily go with your plan. I would rather lose a day now than a month later.",
+    ),
+    everyday(
+        "Asking what somebody meant",
+        "Sorry, could I stop you there for a second? I want to be sure I understood the last part. When you say the \
+         service is ready, do you mean that it is finished or that it can be tested? Those are different things for my \
+         team. If it can only be tested, we should wait before we tell the customer. Would you mind saying which one it \
+         is?",
+    ),
+    everyday(
+        "An update for a manager",
+        "Here is where we are at the end of the second week. The first of the three parts is finished and already in use. \
+         The second part is about half done, and it is going better than we expected. The third part worries me, because \
+         it depends on another team that has not started yet. I have asked them for a date, and I should have an answer \
+         on Monday. Apart from that, we are on time and within the budget.",
+    ),
+    everyday(
+        "Welcoming a new colleague",
+        "Welcome to the team, and thank you for joining us. This first week is mostly for reading, listening and asking \
+         questions. Nobody expects you to change anything before you know how things work here. Your laptop should arrive \
+         this afternoon, and Maria will help you set it up. We eat lunch together on Thursdays, and you are very welcome \
+         to come. If anything is unclear, just ask whoever is sitting next to you.",
+    ),
+    everyday(
+        "Presenting results",
+        "I would like to show you what we learned from the last three months. We changed the first page of the \
+         application, and more people now finish what they start. The share went up from sixty percent to almost seventy. \
+         That may not sound like much, but it means several thousand more orders every week. The change cost us about two \
+         weeks of work. On the next page you can see which part of it made the biggest difference.",
+    ),
+    everyday(
+        "A call with a customer",
+        "Thank you for taking the time to talk to us today. I understand that the last update caused problems for your \
+         team, and I am sorry about that. We found the reason on Tuesday, and a fix has been running since Wednesday \
+         evening. Could you tell me whether things look normal on your side now? If they do not, I would like to stay on \
+         the call while we check together. We will also send you a short written summary by the end of the week.",
+    ),
+    everyday(
+        "Saying no",
+        "I would really like to help with this, but I cannot take it on this month. My team is already working on two \
+         things that have to be finished before the holidays. If I said yes, one of them would be late, and that would \
+         not be fair to anybody. What I can do is look at your plan and tell you what I think. I could also suggest \
+         someone who has done this kind of work before. Would either of those be useful?",
+    ),
+    everyday(
+        "Before the meeting starts",
+        "Good morning, how was your weekend? We went to see my parents, who live about two hours away. The weather was \
+         awful on Saturday, so we stayed in and cooked all day. On Sunday it cleared up, and we walked along the river \
+         with the dog. I think we are still waiting for two people. Shall we give them another minute before we begin?",
+    ),
+    everyday(
+        "Planning a trip",
+        "We are thinking of going to the mountains for a week in August. The train takes about five hours, and there is a \
+         bus from the station to the village. I have found a small house with three bedrooms and a view of the valley. It \
+         is a little more expensive than the hotel, but we could cook for ourselves. The only question is whether to book \
+         now or wait for a better price. What do you think we should do?",
+    ),
     dense(
         "An incident",
         "Although the architecture was thoroughly reviewed, the sixth release revealed an unexpected vulnerability in the \
@@ -164,6 +324,69 @@ const ENGLISH: &[Reading] = &[
          unanimously preferred the second. Its occasional inaccuracies are negligible, whereas the unpredictability of \
          the first would be unacceptable in production.",
     ),
+    dense(
+        "A security review",
+        "The assessment identified four vulnerabilities, two of which were classified as critical. Both critical issues \
+         originated in the authorization layer, where privileges were verified inconsistently across services. An \
+         unauthenticated request could, under specific circumstances, retrieve confidential configuration values. We \
+         recommend immediately rotating the affected credentials and subsequently introducing centralized verification. \
+         The remaining weaknesses are comparatively insignificant, although they should nevertheless be addressed during \
+         the next quarterly maintenance.",
+    ),
+    dense(
+        "A statistical result",
+        "The experimental group demonstrated a statistically significant improvement over the control group. \
+         Specifically, the average completion time decreased by approximately seventeen percent, with a confidence \
+         interval of plus or minus three. However, the distribution was considerably skewed, which suggests that a \
+         minority of participants benefited disproportionately. When those outliers were excluded, the difference \
+         remained measurable but was noticeably smaller. Consequently, we hesitate to generalize the conclusion without \
+         replicating the experiment on an independent sample.",
+    ),
+    dense(
+        "An architecture decision",
+        "After considerable deliberation, we decided against decomposing the application into independently deployable \
+         services. The anticipated flexibility would have been outweighed by the operational complexity of coordinating \
+         distributed transactions. Instead, we are restructuring the existing codebase into clearly separated modules \
+         with explicitly documented interfaces. This preserves the simplicity of a single deployment while substantially \
+         reducing unintended dependencies. Should the organization quadruple in size, the modular boundaries will make a \
+         subsequent separation relatively straightforward.",
+    ),
+    dense(
+        "A company policy",
+        "Employees are entitled to twenty-five days of annual leave, exclusive of public holidays. Requests exceeding \
+         five consecutive days require written authorization from the immediate supervisor at least three weeks \
+         beforehand. Unused entitlement may be transferred to the subsequent calendar year, provided that it does not \
+         exceed ten days. In exceptional circumstances, the organization reserves the right to reschedule previously \
+         approved absences. Any disagreement regarding the interpretation of this policy shall be referred to the \
+         personnel department.",
+    ),
+    dense(
+        "A scientific summary",
+        "Photosynthesis is the biochemical process through which plants transform sunlight, water and carbon dioxide into \
+         carbohydrates. Chlorophyll molecules absorb predominantly red and blue wavelengths, which explains the \
+         characteristic green appearance of vegetation. The reaction simultaneously releases oxygen into the atmosphere \
+         as an incidental product. Researchers are currently investigating whether artificially enhanced photosynthesis \
+         could significantly increase agricultural productivity. Preliminary experiments with genetically modified \
+         tobacco plants have yielded approximately twenty percent more biomass.",
+    ),
+    dense(
+        "A financial report",
+        "Consolidated revenue increased by eleven percent compared with the corresponding quarter of the previous year. \
+         Profitability, however, deteriorated slightly because of extraordinary expenditures associated with the \
+         reorganization. Excluding those nonrecurring items, the operating margin would have reached approximately \
+         eighteen percent. Unfavourable currency fluctuations reduced the reported earnings by a further two million. \
+         Management nevertheless reaffirmed its expectations for the full financial year and anticipates accelerated \
+         growth internationally.",
+    ),
+    dense(
+        "A medical explanation",
+        "Hypertension, commonly known as high blood pressure, frequently develops without any noticeable symptoms. \
+         Persistently elevated pressure gradually damages the arteries and substantially increases the probability of \
+         cardiovascular complications. Physicians therefore recommend regular measurements, particularly for individuals \
+         with a hereditary predisposition. Moderate physical exercise, reduced sodium consumption and sufficient sleep \
+         are remarkably effective preventive measures. Where these adjustments prove inadequate, appropriate medication \
+         is typically prescribed and periodically reevaluated.",
+    ),
 ];
 
 const SPANISH: &[Reading] = &[
@@ -174,12 +397,25 @@ const SPANISH: &[Reading] = &[
          Hace mucho ruido cuando llueve en la ciudad. Quiero que vengan a verme el viernes por la tarde. \
          Ese ejercicio exige mucha paciencia y un poco de suerte. El guía de la agencia siguió hablando sin descansar.",
     ),
+    short(
+        "c, z, g and d",
+        "La cerveza de Zaragoza cuesta cinco euros. El gato de Gabriela juega en el jardín. Todos los días ha estado \
+         cansado al mediodía. Cada ciudad tiene su mercado y su catedral. ¿Dónde has dejado el dinero de la comida? \
+         Hablamos de verdad con toda la libertad del mundo. El agua del lago está helada en agosto. Dime si el médico ha \
+         llegado ya a la clínica.",
+    ),
     everyday(
         "The plan for the week",
         "Esta mañana nos reunimos para hablar del plan de la semana. Había tres cosas en la lista: la versión que \
          entregamos el jueves, la revisión que todavía está pendiente y un problema con la búsqueda que nadie ha sabido \
          explicar. Creo que las dos primeras son fáciles. La tercera me preocupa, porque solo aparece cuando varias \
          personas usan la misma pantalla a la vez. Hemos decidido medirlo antes de cambiar nada.",
+    ),
+    everyday(
+        "Asking for help",
+        "¿Puedo pedirte un favor? Llevo desde ayer mirando este error y no consigo avanzar. El servicio funciona bien con \
+         archivos pequeños, pero con los grandes se detiene a la mitad y no dice nada. Al principio pensé que era la red. \
+         Después miré la memoria, y tampoco era eso. ¿Tendrías media hora esta tarde para verlo conmigo?",
     ),
     dense(
         "An incident",
@@ -189,6 +425,14 @@ const SPANISH: &[Reading] = &[
          reprodujeron deliberadamente las circunstancias en un entorno aislado antes de recomendar nada irreversible. \
          Finalmente, la explicación resultó sorprendentemente sencilla: un parámetro de configuración se había duplicado \
          por descuido.",
+    ),
+    dense(
+        "An estimate",
+        "Estimar el esfuerzo con precisión es notoriamente difícil, sobre todo cuando los requisitos siguen \
+         evolucionando. Nuestro cálculo preliminar sugería aproximadamente catorce semanas, con una probabilidad cercana \
+         al setenta por ciento. Posteriormente, los especialistas en infraestructura identificaron tres dependencias \
+         adicionales. Siendo realistas, deberíamos comunicar un intervalo y no una cifra única: entre dieciséis y \
+         veintidós semanas. Cualquier cosa más estrecha sería estadísticamente indefendible.",
     ),
 ];
 
@@ -200,6 +444,13 @@ const FRENCH: &[Reading] = &[
          Nous prenons le chemin le plus long en juin. Il pleut depuis huit jours, et la nuit est froide. \
          Les enfants attendent leurs parents devant le grand jardin. Quel plaisir de vous revoir après toutes ces années !",
     ),
+    short(
+        "é and è, and endings that are not said",
+        "Les élèves répètent la même scène chaque semaine. Il est allé chez le médecin avant le dîner. Mes parents \
+         habitent près de la rivière depuis longtemps. Elle préfère le café très chaud avec du lait. Vous avez acheté \
+         trop de fruits et de légumes. Le premier train part tôt, le dernier très tard. Ces petits enfants sont contents \
+         de leurs cadeaux. Je me lève de bonne heure quand le temps est beau.",
+    ),
     everyday(
         "The plan for the week",
         "Ce matin, l'équipe s'est réunie pour parler du programme de la semaine. Il y avait trois points sur la liste : \
@@ -207,6 +458,13 @@ const FRENCH: &[Reading] = &[
          n'a su expliquer. Je pense que les deux premiers sont faciles. Le troisième m'inquiète, parce qu'il n'apparaît \
          que lorsque plusieurs personnes utilisent le même écran en même temps. Nous avons décidé de le mesurer avant de \
          changer quoi que ce soit.",
+    ),
+    everyday(
+        "Asking for help",
+        "Est-ce que je peux te demander un service ? Je regarde cette erreur depuis hier et je n'avance pas. Le service \
+         fonctionne bien avec les petits fichiers, mais avec les gros il s'arrête au milieu sans rien dire. Au début, \
+         j'ai pensé que c'était le réseau. Ensuite j'ai surveillé la mémoire, et ce n'était pas ça non plus. Est-ce que \
+         tu aurais une demi-heure cet après-midi pour regarder avec moi ?",
     ),
     dense(
         "An incident",
@@ -216,6 +474,14 @@ const FRENCH: &[Reading] = &[
          Les ingénieurs ont délibérément reproduit les circonstances dans un environnement isolé avant de recommander \
          quoi que ce soit d'irréversible. Finalement, l'explication s'est révélée étonnamment simple : un paramètre de \
          configuration avait été dupliqué par inadvertance.",
+    ),
+    dense(
+        "An estimate",
+        "Estimer l'effort avec précision est notoirement difficile, surtout lorsque les exigences évoluent encore. Notre \
+         calcul préliminaire suggérait environ quatorze semaines, avec une probabilité d'à peu près soixante-dix pour \
+         cent. Par la suite, les spécialistes de l'infrastructure ont identifié trois dépendances supplémentaires. Pour \
+         être réalistes, nous devrions communiquer un intervalle plutôt qu'un chiffre unique : entre seize et vingt-deux \
+         semaines. Toute fourchette plus étroite serait statistiquement indéfendable.",
     ),
 ];
 
@@ -227,6 +493,13 @@ const GERMAN: &[Reading] = &[
          Die Küche ist kühl, aber das Zimmer ist gemütlich. Achtundachtzig Bücher stehen rechts im Schrank. \
          Können Sie mir bitte sagen, wo der Bahnhof ist? Ich weiß nicht, ob er heute oder erst übermorgen kommt.",
     ),
+    short(
+        "z, s, sch and st",
+        "Zehn Ziegen ziehen zusammen durch den Zoo. Die Sonne scheint schon seit sieben Stunden. Stefan steht an der \
+         Straße und spricht mit Studenten. Unsere Schwester schreibt schöne Geschichten für Schüler. Zwei Katzen sitzen \
+         ganz still auf dem Sofa. Bitte schließen Sie das Fenster, es zieht sehr. Am Samstag spielen wir zusammen Fußball \
+         im Stadion. Der Zug nach Salzburg ist um sechs schon abgefahren.",
+    ),
     everyday(
         "The plan for the week",
         "Heute Morgen hat sich das Team getroffen, um über den Plan für die Woche zu sprechen. Drei Dinge standen auf \
@@ -235,6 +508,13 @@ const GERMAN: &[Reading] = &[
          weil es nur auftritt, wenn mehrere Leute gleichzeitig dieselbe Ansicht benutzen. Wir haben beschlossen, es zu \
          messen, bevor wir etwas ändern.",
     ),
+    everyday(
+        "Asking for help",
+        "Darf ich dich um einen Gefallen bitten? Ich schaue mir diesen Fehler seit gestern an und komme nicht weiter. Der \
+         Dienst läuft gut mit kleinen Dateien, aber bei größeren bleibt er mittendrin stehen und sagt nichts. Zuerst \
+         dachte ich, es liegt am Netzwerk. Dann habe ich den Speicher beobachtet, und das war es auch nicht. Hättest du \
+         heute Nachmittag eine halbe Stunde Zeit, um es dir mit mir anzusehen?",
+    ),
     dense(
         "An incident",
         "Obwohl die Architektur gründlich geprüft worden war, zeigte die sechste Version eine unerwartete Schwachstelle \
@@ -242,6 +522,14 @@ const GERMAN: &[Reading] = &[
          dreihundertdreißig Millisekunden, gelegentlich jedoch mehrere Tausend. Die Ingenieure stellten die Umstände \
          absichtlich in einer abgeschotteten Umgebung nach, bevor sie etwas Unumkehrbares empfahlen. Schließlich erwies \
          sich die Erklärung als überraschend einfach: Ein Konfigurationsparameter war versehentlich verdoppelt worden.",
+    ),
+    dense(
+        "An estimate",
+        "Den Aufwand genau zu schätzen ist bekanntermaßen schwierig, besonders wenn sich die Anforderungen noch \
+         entwickeln. Unsere vorläufige Berechnung ergab ungefähr vierzehn Wochen, mit einer Wahrscheinlichkeit von etwa \
+         siebzig Prozent. Anschließend entdeckten die Infrastrukturspezialisten drei zusätzliche Abhängigkeiten. \
+         Realistischerweise sollten wir daher eine Spanne nennen und keine einzelne Zahl: zwischen sechzehn und \
+         zweiundzwanzig Wochen. Alles Engere wäre statistisch nicht zu rechtfertigen.",
     ),
 ];
 
@@ -253,6 +541,13 @@ const ITALIAN: &[Reading] = &[
          Questa città è piccola, ma piace a tutti. Scendiamo a piedi fino alla spiaggia e poi usciamo in barca. \
          Mi piacerebbe sapere perché la porta è ancora aperta. Ho bevuto un caffè freddo con un cucchiaio di zucchero.",
     ),
+    short(
+        "c, g and sc before e and i",
+        "La cena comincia alle cinque in centro. Giorgio gioca a calcio ogni giovedì. Conosci il pesce che cucina lo zio? \
+         I gelati di questa città piacciono a tutti gli amici. Cerchiamo una chiave piccola per la macchina. La scienza e \
+         la coscienza non sempre si incontrano. Mangiamo gli gnocchi con il sugo di funghi. A giugno andiamo in spiaggia \
+         con gli zaini leggeri.",
+    ),
     everyday(
         "The plan for the week",
         "Stamattina la squadra si è riunita per parlare del piano della settimana. C'erano tre cose nell'elenco: la \
@@ -260,6 +555,13 @@ const ITALIAN: &[Reading] = &[
          nessuno ha saputo spiegare. Penso che le prime due siano facili. La terza mi preoccupa, perché compare soltanto \
          quando più persone usano la stessa schermata nello stesso momento. Abbiamo deciso di misurarlo prima di \
          cambiare qualsiasi cosa.",
+    ),
+    everyday(
+        "Asking for help",
+        "Posso chiederti un favore? Guardo questo errore da ieri e non riesco ad andare avanti. Il servizio funziona bene \
+         con i file piccoli, ma con quelli grandi si ferma a metà e non dice niente. All'inizio ho pensato che fosse la \
+         rete. Poi ho controllato la memoria, e non era nemmeno quella. Avresti mezz'ora questo pomeriggio per guardarlo \
+         insieme a me?",
     ),
     dense(
         "An incident",
@@ -269,6 +571,14 @@ const ITALIAN: &[Reading] = &[
          riprodotto deliberatamente le circostanze in un ambiente isolato prima di raccomandare qualcosa di \
          irreversibile. Alla fine la spiegazione si è rivelata sorprendentemente semplice: un parametro di \
          configurazione era stato duplicato inavvertitamente.",
+    ),
+    dense(
+        "An estimate",
+        "Stimare lo sforzo con precisione è notoriamente difficile, soprattutto quando i requisiti sono ancora in \
+         evoluzione. Il nostro calcolo preliminare suggeriva circa quattordici settimane, con una probabilità di circa il \
+         settanta per cento. Successivamente, gli specialisti dell'infrastruttura hanno individuato tre dipendenze \
+         aggiuntive. Realisticamente, quindi, dovremmo comunicare un intervallo anziché una singola cifra: tra sedici e \
+         ventidue settimane. Qualsiasi stima più ristretta sarebbe statisticamente indifendibile.",
     ),
 ];
 
@@ -280,12 +590,25 @@ const PORTUGUESE: &[Reading] = &[
          A gente gosta de tomar café bem cedo. Você pode me dizer onde fica a estação? \
          Os meninos chegaram tarde e saíram sozinhos. Quero experimentar o pão quente com queijo.",
     ),
+    short(
+        "s, z, x and ch, and l at the end",
+        "O Brasil é um país tropical e muito grande. A casa azul fica perto da praça central. O chefe chegou cedo e \
+         fechou a caixa. As crianças gostam de chocolate e de suco de laranja. Eu acho que o exame de hoje foi difícil. \
+         Zé trouxe dez peixes frescos do mercado. O hotel tem um jardim legal e um sol maravilhoso. Vocês vão viajar de \
+         avião ou de carro?",
+    ),
     everyday(
         "The plan for the week",
         "Hoje de manhã a equipe se reuniu para conversar sobre o plano da semana. Havia três coisas na lista: a versão \
          que entregamos na quinta-feira, a revisão que ainda está esperando e um problema com a busca que ninguém soube \
          explicar. Acho que as duas primeiras são fáceis. A terceira me preocupa, porque só aparece quando várias \
          pessoas usam a mesma tela ao mesmo tempo. Decidimos medir antes de mudar qualquer coisa.",
+    ),
+    everyday(
+        "Asking for help",
+        "Posso te pedir um favor? Estou olhando para este erro desde ontem e não consigo avançar. O serviço funciona bem \
+         com arquivos pequenos, mas com os grandes ele para no meio e não diz nada. No começo, pensei que fosse a rede. \
+         Depois observei a memória, e também não era isso. Você teria meia hora hoje à tarde para ver isso comigo?",
     ),
     dense(
         "An incident",
@@ -295,6 +618,14 @@ const PORTUGUESE: &[Reading] = &[
          deliberadamente as circunstâncias em um ambiente isolado antes de recomendar qualquer coisa irreversível. \
          No fim, a explicação se mostrou surpreendentemente simples: um parâmetro de configuração tinha sido duplicado \
          por descuido.",
+    ),
+    dense(
+        "An estimate",
+        "Estimar o esforço com precisão é notoriamente difícil, principalmente quando os requisitos ainda estão \
+         evoluindo. Nosso cálculo preliminar sugeria aproximadamente catorze semanas, com uma probabilidade de cerca de \
+         setenta por cento. Posteriormente, os especialistas em infraestrutura identificaram três dependências \
+         adicionais. Sendo realistas, deveríamos comunicar um intervalo em vez de um único número: entre dezesseis e \
+         vinte e duas semanas. Qualquer coisa mais estreita seria estatisticamente indefensável.",
     ),
 ];
 
@@ -306,6 +637,13 @@ const RUSSIAN: &[Reading] = &[
          Пожалуйста, скажите, где здесь ближайшая станция? Через час начнётся встреча, и я должен успеть. \
          Сегодня холодно, но завтра обещают тепло и солнце. Я думаю, что третий вариант лучше первых двух.",
     ),
+    short(
+        "р and л, ц and ч",
+        "Рано утром река была спокойной и прозрачной. Лариса любит лилии и белые ландыши. Молоко и хорошая погода делают \
+         утро добрым. Через четыре часа начнётся вечерний концерт. Отец купил цветы и целую корзину яиц. Учитель часто \
+         читает нам чудесные рассказы. Корабль медленно плыл вдоль холодного берега. Говорите, пожалуйста, чуть громче и \
+         не торопитесь.",
+    ),
     everyday(
         "The plan for the week",
         "Сегодня утром команда собралась, чтобы обсудить план на неделю. В списке было три пункта: версия, которую мы \
@@ -314,6 +652,13 @@ const RUSSIAN: &[Reading] = &[
          несколько человек одновременно работают с одним экраном. Мы решили сначала всё измерить, а потом уже что-то \
          менять.",
     ),
+    everyday(
+        "Asking for help",
+        "Можно попросить тебя об одолжении? Я со вчерашнего дня смотрю на эту ошибку и никак не продвинусь. Сервис хорошо \
+         работает с маленькими файлами, а на больших останавливается посередине и ничего не сообщает. Сначала я подумал, \
+         что дело в сети. Потом я проверил память, и это тоже не она. У тебя найдётся полчаса сегодня после обеда, чтобы \
+         посмотреть вместе со мной?",
+    ),
     dense(
         "An incident",
         "Хотя архитектуру тщательно проверили, шестая версия выявила неожиданную уязвимость в службе аутентификации. \
@@ -321,6 +666,14 @@ const RUSSIAN: &[Reading] = &[
          несколько тысяч. Инженеры намеренно воспроизвели обстоятельства в изолированной среде, прежде чем рекомендовать \
          что-либо необратимое. В конце концов объяснение оказалось удивительно простым: один параметр конфигурации был \
          случайно продублирован.",
+    ),
+    dense(
+        "An estimate",
+        "Точно оценить трудозатраты, как известно, сложно, особенно когда требования продолжают меняться. Наш \
+         предварительный расчёт давал примерно четырнадцать недель с вероятностью около семидесяти процентов. Позже \
+         специалисты по инфраструктуре обнаружили три дополнительные зависимости. Поэтому реалистичнее назвать интервал, \
+         а не одно число: от шестнадцати до двадцати двух недель. Более узкая оценка была бы статистически \
+         необоснованной.",
     ),
 ];
 

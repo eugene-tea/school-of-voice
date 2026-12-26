@@ -5,19 +5,26 @@ What changed, for someone who uses the app. Newest first.
 ## Unreleased
 
 - **Practice with a text on the page, scored while you read.** The Practice page has a
-  list of texts beside its microphone. With one chosen, the text is set on the page and
-  the sentence to read stands out; as you read it, each word turns to full ink a moment
-  after you have said it well, and when the sentence is over the words that did not come
-  out well are underlined and the next sentence stands out. Nothing has to be written
-  down first, so what you meant is what you are scored against. Readings come with the
-  app in three kinds, from single sentences that each lean on a sound, through a
-  paragraph of everyday talk at work, to a dense one of long words and numbers: several
-  of each in English, one of each in the other languages. **Paste Text** takes a text of
-  your own from the clipboard, and **Copy a Prompt for an Assistant** puts a prompt there
-  that asks any assistant for a text made of the words your week came out weak on: the
-  app itself sends nothing anywhere. Speaking freely, from a book of your own or just
-  talking, is as it was. It is the first scoring engine's own part: with OpenPronounce
-  chosen, the page is for speaking freely.
+  bar of three ways to practise under its title: **Speak Freely**, which is the page as
+  it was (a book of your own, or just talking); **Readings**; and **Your Text**. With a
+  text, the text is set on the page in grey and stays where it is; as you read, each word
+  turns to full ink a moment after you have said it well, one sentence after another
+  without waiting, and when a sentence is over the words of it that did not come out
+  well are underlined. Nothing has to be written down first, so what you meant is what
+  you are scored against.
+- **Readings that come with the app.** Under **Readings** a list has them in three kinds,
+  from single sentences that each lean on a sound (th, w and v, r and l, the ends of
+  words, word stress, numbers and more), through paragraphs of everyday talk at work (a
+  standup, a review, saying no, a call with a customer), to dense ones of long words and
+  numbers. English has forty-two; Spanish, French, German, Italian, Portuguese and
+  Russian have two of each kind. They were written for the app.
+- **A text of your own, and one made of your weak words.** Under **Your Text**, **Paste
+  Text** takes whatever text is on the clipboard as the text to read, and **Copy Prompt**
+  puts a request for any assistant there: a text in your language made of the words your
+  week came out weak on and the sounds you are working on. Paste what it writes. The app
+  itself sends nothing anywhere.
+- Reading a text is the first scoring engine's own part: with OpenPronounce chosen, the
+  page is for speaking freely.
 
 ## 0.2.0 — 2026-12-25
 

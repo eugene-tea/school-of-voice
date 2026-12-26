@@ -60,8 +60,11 @@ pub enum Event {
     /// Of a reading: words of the sentence being read have been said well, all of them so
     /// far, as where each is in the sentence's text.
     Said { sentence: usize, said: Vec<std::ops::Range<usize>> },
+    /// Of a reading: the reader has come to the end of a sentence and is on the next one.
+    /// What became of the sentence follows, once it is scored.
+    Ending { sentence: usize },
     /// Of a reading: a sentence was read to its end and is kept with its scores as the
-    /// clip `clip`, and the next is the one to read.
+    /// clip `clip`.
     Read { sentence: usize, clip: i64 },
     /// Of a reading: what was said was not the sentence, or could not be judged (`unclear`:
     /// what the engine says was wrong with the recording). `next` is the sentence to read
@@ -210,9 +213,17 @@ impl<'a> Reader<'a> {
         let mut engine = self.shared.scorer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let quiet = listening.quiet_after_speech_ms();
         let ear = Ear { speaking: quiet.is_some(), quiet_ms: quiet.unwrap_or(0) };
+        let mut scored_ms = 0;
         let steps = started(&mut engine, &self.engines.scorer, &self.engines.launch).and_then(|()| {
             let follower = engine.as_mut().ok_or_else(|| sov_core::Error::EngineDown("the engine did not start".into()))?;
             let mut steps = self.reading.feed(follower, block, ear)?;
+            // The page moves on before the sentence is scored: the reader already has.
+            if let Some(Step::Ending { sentence }) = steps.last() {
+                tell(Event::Ending { sentence: *sentence });
+                let began = std::time::Instant::now();
+                steps.extend(self.reading.feed(follower, &[], ear)?);
+                scored_ms = began.elapsed().as_millis();
+            }
             if last {
                 steps.extend(self.reading.stop(follower)?);
             }
@@ -232,7 +243,20 @@ impl<'a> Reader<'a> {
         for step in steps {
             match step {
                 Step::Said { sentence, said } => tell(Event::Said { sentence, said }),
+                // Told as it happened.
+                Step::Ending { .. } => {}
                 Step::Read(read) => {
+                    // What ended it and how long things took, never what was read.
+                    tracing::info!(
+                        sentence = read.sentence,
+                        words = read.scored.words.len(),
+                        told = read.told,
+                        ended = ?read.ended,
+                        heard_ms = samples_to_ms(read.behind),
+                        kept_ms = samples_to_ms(read.pcm.len()),
+                        scored_ms,
+                        "a sentence was read"
+                    );
                     let mut db = Db::open(&self.paths.db()).map_err(failed)?;
                     let began = now - samples_to_ms(read.behind);
                     let clip = sov_core::session::keep_read(&mut db, self.paths, self.settings.scoring(), &read, began, now).map_err(failed)?;
@@ -241,6 +265,7 @@ impl<'a> Reader<'a> {
                     tell(Event::Read { sentence: read.sentence, clip });
                 }
                 Step::Missed { sentence, unclear, next } => {
+                    tracing::info!(sentence, unclear = ?unclear, passed = next != sentence, "a sentence was not kept");
                     listening.again();
                     tell(Event::Missed { sentence, unclear, next });
                 }

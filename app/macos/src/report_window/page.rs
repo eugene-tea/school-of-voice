@@ -22,14 +22,14 @@ use crate::chart::{self, ChartView};
 use crate::dates::{self, Form};
 use crate::practice::Outcome;
 use crate::report_model::{
-    self, Empty, Glossary, Page, ReadState, Section, Setup, Sources, Speak, Speech, Spot, StepKind, TextChoice, Unrecorded, WordRow, WordsPart,
+    self, Empty, Glossary, Page, ReadState, Section, Setup, Sources, Speak, Speech, Spot, StepKind, Unrecorded, WordRow, WordsPart,
 };
 
 use super::Controller;
 use super::row::{OpenRow, Plate};
 use super::parts::{
     ROUND, Round, SCALE, accented, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, practised_mark, prose, read_line,
-    round_button, row_of, rule, said_line, sentence_line, serif, set_said, sounds_line, target, text,
+    round_button, row_of, rule, said_line, sentence_line, serif, set_read, sounds_line, target, text,
 };
 
 /// The room kept between the page's column and the edges of the page.
@@ -948,6 +948,14 @@ fn section_part(column: &Column, section: &Section, first: usize) {
 /// said, the newest stretch first, as a word's page lists where the word was said.
 fn speak_part(column: &Column, page: &Page, speak: &Speak) {
     let (mtm, controller) = (column.mtm, column.controller);
+    // The ways to practise, as the Summary has its spans: a bar to choose one of.
+    if let Some(bar) = &speak.texts {
+        let names = report_model::Mode::ALL.map(report_model::Mode::name);
+        let chosen = report_model::Mode::ALL.iter().position(|mode| *mode == bar.mode).unwrap_or(0);
+        let modes = choice(mtm, controller, &names, chosen, sel!(textMode:), "How to practise");
+        modes.setEnabled(bar.enabled);
+        column.add(&modes, 14.0);
+    }
     let (what, says) = if speak.open { (Round::Stop, "Stop recording") } else { (Round::Say, "Record yourself reading aloud or talking") };
     let mic = round_button(mtm, controller, what, sel!(speak:), says);
     let note = text(mtm, &speak.note, 13.0, true);
@@ -958,37 +966,43 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
         line.push(&**note as &NSView);
     }
     column.add(&row_of(mtm, &line, 10.0, NSLayoutAttribute::CenterY), 10.0);
-    if let Some(texts) = &speak.texts {
-        let label = text(mtm, "Text", 13.0, false);
-        let list = text_list(mtm, controller, texts);
-        column.add(&row_of(mtm, &[&**label as &NSView, &**list as &NSView], 8.0, NSLayoutAttribute::FirstBaseline), 10.0);
+    if let Some(bar) = &speak.texts {
+        if let Some(list) = &bar.list {
+            let list = text_list(mtm, controller, list, bar.enabled);
+            column.add(&list, 10.0);
+        }
+        if let Some(note) = &bar.own {
+            // Beside each other, as two things done with one text: bring it, or ask for it.
+            let paste = button(mtm, controller, "Paste Text", None, sel!(pasteText:), "Paste Text");
+            paste.setAccessibilityHelp(Some(&ns("Takes the text on the clipboard as the text to read")));
+            let prompt = button(mtm, controller, "Copy Prompt", None, sel!(copyPrompt:), "Copy Prompt");
+            prompt.setAccessibilityHelp(Some(&ns("Puts a request for any assistant on the clipboard: a text made of your words to work on")));
+            paste.setEnabled(bar.enabled);
+            prompt.setEnabled(bar.enabled);
+            column.add(&row_of(mtm, &[&**paste as &NSView, &**prompt as &NSView], 8.0, NSLayoutAttribute::CenterY), 6.0);
+            column.add(&text(mtm, note, 11.0, true), 10.0);
+        }
     }
     // As under Say it: what no button says.
     column.add(&text(mtm, "What you say here is practice and is not counted in your speech.", 11.0, true), 10.0);
-    NOW_LINE.with(|now| now.borrow_mut().take());
+    READING.with(|reading| *reading.borrow_mut() = Reading::default());
+    READING.with(|reading| reading.borrow_mut().note = Some(note.clone()));
     if let Some(reading) = &speak.reading {
         column.part("Read Aloud");
-        column.add(&text(mtm, &reading.place, 11.0, true), 10.0);
+        let place = text(mtm, &reading.place, 11.0, true);
+        column.add(&place, 10.0);
+        let mut lines = Vec::new();
         for line in &reading.lines {
             let set = read_line(mtm, &line.text, &line.state, READ_SIZE);
-            match &line.state {
-                ReadState::Now { .. } => {
-                    set.setAccessibilityHelp(Some(&ns("The sentence to read now")));
-                    NOW_LINE.with(|now| *now.borrow_mut() = Some((set.clone(), line.text.clone())));
-                }
-                ReadState::Read { weak } if !weak.is_empty() => {
-                    // An underline is not read aloud.
-                    let words: Vec<String> = weak.iter().map(|(at, long)| String::from_utf16_lossy(&line.text.encode_utf16().skip(*at).take(*long).collect::<Vec<u16>>())).collect();
-                    set.setAccessibilityLabel(Some(&ns(&format!("{} Weak: {}.", line.text, words.join(", ")))));
-                }
-                _ => {}
-            }
+            says_where(&set, &line.text, &line.state);
             column.add_wide(&set, 12.0);
+            lines.push((set, line.text.clone()));
         }
-        if reading.ahead > 0 {
-            let more = if reading.ahead == 1 { "and 1 more sentence".to_owned() } else { format!("and {} more sentences", reading.ahead) };
-            column.add(&text(mtm, &more, 11.0, true), 6.0);
-        }
+        READING.with(|reading| {
+            let mut reading = reading.borrow_mut();
+            reading.place = Some(place);
+            reading.lines = lines;
+        });
     }
     if let Some(rated) = &speak.rated {
         // As the Summary sets the rating of speech: a number to read from where a book is
@@ -1017,51 +1031,104 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
 /// The size a text to read is set in: a sentence's, as under What you said.
 const READ_SIZE: f64 = 16.0;
 
-thread_local! {
-    /// The sentence to read now, as the page has it, with its text: its words are set in
-    /// full ink one after another while it is read, without the page being laid out again.
-    static NOW_LINE: std::cell::RefCell<Option<(Retained<NSTextField>, String)>> = const { std::cell::RefCell::new(None) };
+/// What of the Practice page changes while a text is read, kept so that it can change
+/// where it stands: the page is not laid out again for a word said or a sentence ended,
+/// and the text does not move under the reader's eye.
+#[derive(Default)]
+struct Reading {
+    /// The line beside the microphone.
+    note: Option<Retained<NSTextField>>,
+    /// "Sentence 3 of 8".
+    place: Option<Retained<NSTextField>>,
+    /// Every sentence of the text, with its words.
+    lines: Vec<(Retained<NSTextField>, String)>,
 }
 
-/// Sets the words `said` well so far (places in UTF-16 units) of the sentence being read
-/// in full ink, if the page shows that sentence (`text`).
-pub(super) fn mark_said(text: &str, said: &[(usize, usize)]) {
-    NOW_LINE.with(|now| {
-        if let Some((label, shown)) = now.borrow().as_ref().filter(|(_, shown)| shown == text) {
-            set_said(label, shown, said, READ_SIZE);
+thread_local! {
+    static READING: std::cell::RefCell<Reading> = std::cell::RefCell::new(Reading::default());
+}
+
+/// What VoiceOver is told of a sentence beyond its words: which one is to be read, and the
+/// weak words of one that was read, since an underline is not read aloud.
+fn says_where(label: &NSTextField, text: &str, state: &ReadState) {
+    let weak = match state {
+        ReadState::Read { weak } if !weak.is_empty() => {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            let words: Vec<String> = weak.iter().filter(|(at, long)| at + long <= units.len()).map(|(at, long)| String::from_utf16_lossy(&units[*at..at + long])).collect();
+            format!("{text} Weak: {}.", words.join(", "))
+        }
+        _ => text.to_owned(),
+    };
+    label.setAccessibilityLabel(Some(&ns(&weak)));
+    label.setAccessibilityHelp(matches!(state, ReadState::Now { .. }).then(|| ns("The sentence to read now")).as_deref());
+}
+
+/// Sets the sentence `index` of the text being read by where it now stands, where it is
+/// on the page; and brings it into view when it is the one to read, in a text longer than
+/// the window.
+pub(super) fn restyle(index: usize, state: &ReadState) {
+    READING.with(|reading| {
+        if let Some((label, text)) = reading.borrow().lines.get(index) {
+            set_read(label, text, state, READ_SIZE);
+            says_where(label, text, state);
+            if matches!(state, ReadState::Now { .. }) {
+                // With a little of what comes after it.
+                let bounds = label.bounds();
+                let around = objc2_foundation::NSRect::new(
+                    objc2_foundation::NSPoint::new(bounds.origin.x, bounds.origin.y - 60.0),
+                    objc2_foundation::NSSize::new(bounds.size.width, bounds.size.height + 120.0),
+                );
+                label.scrollRectToVisible(around);
+            }
         }
     });
 }
 
-/// The list of texts to read, as a pop-up: an item's tag is its place in the list, by
-/// which what was chosen is found.
-fn text_list(mtm: MainThreadMarker, controller: &Controller, texts: &report_model::TextMenu) -> Retained<NSPopUpButton> {
+/// Says where the reader is in the text, and what the line beside the microphone says,
+/// where each stands on the page.
+pub(super) fn set_place(place: &str, note: Option<&str>) {
+    READING.with(|reading| {
+        let reading = reading.borrow();
+        if let Some(label) = &reading.place {
+            label.setStringValue(&ns(place));
+        }
+        if let (Some(label), Some(note)) = (&reading.note, note) {
+            label.setStringValue(&ns(note));
+        }
+    });
+}
+
+/// The readings to choose from, as a pop-up, under the names of their kinds. An item's
+/// tag is the reading it is, by its place among the language's; the name of a kind has
+/// none (-1) and is not to be chosen.
+fn text_list(mtm: MainThreadMarker, controller: &Controller, readings: &report_model::ReadingList, enabled: bool) -> Retained<NSPopUpButton> {
     let popup = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), objc2_foundation::NSRect::ZERO, false);
     popup.setAutoenablesItems(false);
     if let Some(list) = popup.menu() {
-        for (index, item) in texts.items.iter().enumerate() {
-            let added = match item.what {
-                TextChoice::Separator => NSMenuItem::separatorItem(mtm),
-                TextChoice::Heading => NSMenuItem::sectionHeaderWithTitle(&ns(&item.title), mtm),
-                _ => {
+        for item in &readings.items {
+            let added = match item.reading {
+                None => NSMenuItem::sectionHeaderWithTitle(&ns(&item.title), mtm),
+                Some(_) => {
                     // SAFETY: an item with no action of its own: the pop-up sends its own.
                     let added = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &ns(&item.title), None, &ns("")) };
                     added.setEnabled(true);
                     added
                 }
             };
-            added.setTag(index as isize);
+            added.setTag(item.reading.map_or(-1, |reading| reading as isize));
             list.addItem(&added);
         }
     }
-    popup.selectItemWithTag(texts.selected as isize);
-    popup.setEnabled(texts.enabled);
+    if let Some(reading) = readings.items.get(readings.selected).and_then(|item| item.reading) {
+        popup.selectItemWithTag(reading as isize);
+    }
+    popup.setEnabled(enabled);
     // SAFETY: the controller implements the selector and outlives the control.
     unsafe {
         popup.setTarget(target(controller));
         popup.setAction(Some(sel!(chooseText:)));
     }
-    popup.setAccessibilityLabel(Some(&ns("Text to read")));
+    popup.setAccessibilityLabel(Some(&ns("Reading")));
     popup
 }
 

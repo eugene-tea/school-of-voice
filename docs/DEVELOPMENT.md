@@ -289,7 +289,8 @@ scripts/picture.sh docs/assets/word.png window 16 --light --height 760
 scripts/picture.sh docs/assets/practice.png window 2 --light --height 976
 ```
 
-For the Practice page in the middle of a reading, the search argument takes
+For the Practice page as it is for a text of one's own, the search argument is `own`.
+For the page in the middle of a reading, it takes
 `read:R:S:W`: the language's reading `R`, at its sentence `S`, with the first `W` words
 of that sentence said well, and the sentences before it as they were last read in the
 folder (`school-of-voice read` reads them into it):
