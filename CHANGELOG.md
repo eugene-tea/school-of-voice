@@ -2,7 +2,7 @@
 
 What changed, for someone who uses the app. Newest first.
 
-## Unreleased
+## 0.4.0 — 2026-12-26
 
 - **The pages explain themselves.** Every page of the window was gone over for text that told
   how to read it, and what the text explained was changed until it needed none. The legends

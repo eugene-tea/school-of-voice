@@ -284,9 +284,9 @@ behind others has grey buttons and no glass on its toolbar), and photographs it 
 make sign
 export SCHOOL_OF_VOICE_HOME="$PWD/target/demo-home"
 export SCHOOL_OF_VOICE_ENGINES="$HOME/Library/Application Support/School of Voice/engines"
-scripts/picture.sh docs/assets/summary.png window 0 --light --height 976
-scripts/picture.sh docs/assets/word.png window 16 --light --height 760
-scripts/picture.sh docs/assets/practice.png window 2 --light --height 976
+scripts/picture.sh docs/assets/summary.png window 0 --press Week --light --height 788
+scripts/picture.sh docs/assets/word.png window 20 --light --height 788
+scripts/picture.sh docs/assets/practice.png window 2 read:1:4:5 --light --height 788
 ```
 
 For the Practice page as it is for a text of one's own, the search argument is `own`,
