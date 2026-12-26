@@ -153,7 +153,7 @@ impl Settings {
         self.min_speech_ms = self.min_speech_ms.clamp(100, 5_000);
         self.max_clip_secs = self.max_clip_secs.clamp(10, 900);
         self.text_size = self.text_size.clamp(TEXT_SIZES.0, TEXT_SIZES.1);
-        if !self.scorer.scores(self.language) {
+        if !ScorerKind::OFFERED.contains(&self.scorer) || !self.scorer.scores(self.language) {
             self.scorer = ScorerKind::default();
         }
         // A copy of a history that is not kept would be a copy of nothing.
@@ -367,7 +367,7 @@ mod tests {
         let odd = Settings { language: Language::German, scorer: ScorerKind::OpenPronounce, ..Settings::default() }.sanitized();
         assert_eq!(odd.scorer, ScorerKind::Pronunciada);
         let english = Settings { scorer: ScorerKind::OpenPronounce, ..Settings::default() }.sanitized();
-        assert_eq!(english.scorer, ScorerKind::OpenPronounce);
+        assert_eq!(english.scorer, ScorerKind::Pronunciada, "chosen while it was offered: the first engine scores what is still kept");
 
         // Written by a build with a ninth language: the rest of the settings must still load.
         let newer: Settings = serde_json::from_str(r#"{"language":"nl","retention_days":3}"#).unwrap();

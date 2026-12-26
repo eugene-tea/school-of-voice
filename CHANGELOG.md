@@ -2,6 +2,13 @@
 
 What changed, for someone who uses the app. Newest first.
 
+## Unreleased
+
+- **There is no scoring engine to choose any more.** Settings offered OpenPronounce beside Pronunciada. It
+  does not hear an accent, cannot score a text while you read it and knows English only, and which engine
+  scores was a question nobody could answer. If you had chosen it, Pronunciada scores you from now on, the recordings still kept
+  among it; the download it left can be deleted with the folder `engines/openpronounce`.
+
 ## 0.4.0 — 2026-12-26
 
 - **The pages explain themselves.** Every page of the window was gone over for text that told

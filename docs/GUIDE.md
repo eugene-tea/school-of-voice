@@ -164,9 +164,6 @@ all of it before **Copy** puts it on the clipboard. Paste it into any assistant,
 sends nothing; you carry both. A text of your own lasts as long as the window is
 open.
 
-Reading a text is the first engine's part: with OpenPronounce chosen there is no bar,
-and the page is for speaking freely.
-
 Practice is held to more than your speech is. Through the day the question is whether a
 listener would accept each word; here vowels are checked too for having come out as
 another sound, and the small words
@@ -259,25 +256,11 @@ so that it outlives the Mac and reaches another; it is off until you turn it on.
 
 ## The engines
 
-Transcribing is done by Whisper (through faster-whisper, MIT). Scoring is done by one of two
-engines, chosen in Settings:
-
-- **[Pronunciada](https://github.com/moglearn/Pronunciada)** (its code Apache-2.0; its speech
-  model, ZIPA by Zhu et al., CC BY 4.0), the one that is there first. It judges whether a listener would take
-  each word and each sound, and whether a consonant came out as itself or as its nearest
-  twin ("sink" for "think").
-- **[OpenPronounce](https://github.com/OpenPronounce/OpenPronounce)** (AGPL-3.0 or later). It
-  recognises the sounds that were said, and names the one it heard in place of a sound it
-  would not accept ("th: the engine heard s"). It is strict about the ends of words, with
-  fluent speakers too, and its hearing is wrong about one sound in ten by its authors' own
-  count.
-
-Each engine keeps its own scores, on its own scale, and every number is kept with the name
-of the engine that gave it. After another is chosen, the clips still kept are scored by it
-at the next run (or at once, with the button at the foot of the report's sidebar). Until it
-has numbers of its own, the report goes on showing the other engine's, and says whose they
-are: a day it has not scored yet, the Summary while it has no history, a word it has not
-rated. The two are never put into one average or one chart.
+Transcribing is done by Whisper (through faster-whisper, MIT), and scoring by
+**[Pronunciada](https://github.com/moglearn/Pronunciada)** (its code Apache-2.0; its speech model,
+ZIPA by Zhu et al., CC BY 4.0). It judges whether a listener would take each word and each
+sound, and whether a consonant came out as itself or as its nearest twin ("sink" for
+"think"). Every number is kept with the name of the engine that gave it.
 
 ### Languages
 
@@ -287,9 +270,9 @@ speech in any other language than the one chosen is left out: it is not written 
 not scored. Each language keeps a history of its own, so going from one to another and
 back loses nothing.
 
-English is where the app is furthest. Both engines score it, and each of its sounds has a
-plain name and a note on how it is made ("th as in think"). The other languages are scored
-by Pronunciada alone, and their sounds are shown by their phonetic symbols. They were
+English is where the app is furthest: each of its sounds has a plain name and a note on how
+it is made ("th as in think"). The sounds of the other languages are shown by their
+phonetic symbols. They were
 checked with the Mac's own voices and not yet with people learning them.
 
 Neither is part of the app. **Install**, in Settings or at the foot of the report's
@@ -298,26 +281,21 @@ folder from a lock file that pins the version and checksum of every package: Whi
 model is 1.5 GB, Pronunciada with its Python 0.4 GB. If another program on the Mac has
 already downloaded the same Whisper model in the form this transcriber reads, the install
 starts from a copy of it and downloads only what is missing.
-OpenPronounce is a second download of about 2.3 GB, offered the same way once it is chosen.
-Because it is under the AGPL it is never built into the app or shipped with it: it comes
-from the Python package index to your Mac and runs there as a program of its own.
-Everything runs on the Mac, and OpenPronounce's own reference voice, which would send your
-words to a service on the network, is never used. Deleting the `engines` folder in the data
+Everything runs on the Mac. Deleting the `engines` folder in the data
 folder removes all of it.
 
 ### What a score means
 
-Both engines learned from people rating learners, and both give two kinds of number.
+The engine learned from people rating learners, and gives two kinds of number.
 
 - **A verdict:** the probability that a listener would accept a word or a sound. It is near
   100% for anything a listener can follow, with an accent or without. The night's report is
   built from verdicts: it lists what a listener would stumble on.
 - **A rating:** how accurately a recording was said, out of 100, on the raters' scale. This
-  is what a practice try shows. Nobody gets 100: in English a fluent voice gets about 90
-  from Pronunciada and about 80 from OpenPronounce, in the other languages about 85, and
+  is what a practice try shows. Nobody gets 100: in English a fluent voice gets about 90, in the other languages about 85, and
   the line under a try says so.
 
-Neither engine measures an accent as such. An accent that listeners follow passes the
+The engine does not measure an accent as such. An accent that listeners follow passes the
 verdict and shows in the rating.
 
 ## What is recorded, and what is not
@@ -406,8 +384,8 @@ five panes.
   on the list, and asks what you use it for. An app that used the microphone and that nobody has
   decided about comes first, under **New Apps**: it is recorded only while it is in front, and you
   can make it one for dictation or for meetings, or never record it.
-- **Scoring:** the language you practise, the scoring engine, and when the day's speech is
-  scored. When the engine chosen is not on the Mac, a row under it says so and has
+- **Scoring:** the language you practise, and when the day's speech is
+  scored. When the engine is not on the Mac, a row under it says so and has
   **Install**; while an engine is being updated for a new version of the app, the row
   says what comes and how large it is.
 - **Storage:** under **Recordings**, how long they are kept (a day to a week, or two or
@@ -459,19 +437,16 @@ publishers and stays under their licences:
   own licences: CMUdict for English (Carnegie Mellon University, BSD-style), ipa-dict for
   German, French and Spanish (MIT), and for Italian, Portuguese and Russian data derived
   from Wiktionary (Wiktionary contributors, CC BY-SA 4.0).
-- **OpenPronounce** (AGPL-3.0 or later), only when you choose it, with the wav2vec2 model
-  it recognises sounds with (Apache-2.0). It is never built into the app or shipped with
-  it, and runs as a program of its own.
+
 
 They are installed by [uv](https://github.com/astral-sh/uv) (Apache-2.0 or MIT), which
 the app downloads from its makers' releases and does not ship either.
 
 The packages each of them depends on come from the Python package index under licences of
-their own; `scoring/uv.lock` and `scoring/openpronounce/uv.lock` name every one. Most are
+their own; `scoring/uv.lock` names every one. Most are
 permissive. Some are not: PyAV's wheel carries FFmpeg (GPL), soundfile's carries
 libsndfile and soxr is LGPL, and certifi and tqdm are MPL-2.0. None of them is part of the
 app or of its download.
 
 Mac, macOS and iCloud are trademarks of Apple Inc. School of Voice is an independent
-project, not affiliated with Apple, OpenAI, or the authors of Pronunciada, ZIPA or
-OpenPronounce.
+project, not affiliated with Apple, OpenAI, or the authors of Pronunciada or ZIPA.

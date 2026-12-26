@@ -26,8 +26,9 @@ use serde_json::{Value, json};
 
 use crate::{Error, IoContext, Language, Result};
 
-/// The scoring engines a person can choose between. Each keeps its scores under its own
-/// name, so a day can be scored by both and the two compared.
+/// The scoring engines the app can run. Each keeps its scores under its own name, so a day
+/// can be scored by both and the two compared. A person is offered those of
+/// [`ScorerKind::OFFERED`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ScorerKind {
@@ -38,6 +39,12 @@ pub enum ScorerKind {
 
 impl ScorerKind {
     pub const ALL: [ScorerKind; 2] = [ScorerKind::Pronunciada, ScorerKind::OpenPronounce];
+
+    /// The engines a person is offered. The second hears no accent, does not follow a
+    /// reading and knows one language, and which engine scores is not a question for
+    /// someone who came to work on how they speak. It is kept in working order: named
+    /// here, it is a choice again.
+    pub const OFFERED: [ScorerKind; 1] = [ScorerKind::Pronunciada];
 
     /// The name scores are stored under.
     pub fn id(self) -> &'static str {

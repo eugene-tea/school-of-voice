@@ -569,9 +569,10 @@ pub const LANGUAGE_DETAIL: &str = "Speech in other languages is ignored.";
 const LANGUAGE_HELP: &str =
     "Speech in any other language is left out: it is not written down or scored. Each language keeps its own history.";
 
-/// The engines that score `language`, as the row of the scoring engine offers them.
+/// The engines a person can choose between for `language`. The pane has a row for the
+/// choice only where there is one.
 fn engines_for(language: Language) -> Vec<ScorerKind> {
-    Scoring::all(language).map(|by| by.scorer).collect()
+    Scoring::all(language).map(|by| by.scorer).filter(|scorer| ScorerKind::OFFERED.contains(scorer)).collect()
 }
 
 /// How the pop-up names an engine: the second with what sets it apart, where it is chosen.
@@ -588,7 +589,7 @@ const SCORER_DETAIL: &str = "Each engine keeps its own scores.";
 /// What the scoring engine's pop-up says under the pointer and to VoiceOver.
 pub fn scorer_help(scorer: ScorerKind, language: Language) -> String {
     let engine = scorer_words(scorer);
-    match ScorerKind::ALL.into_iter().find(|kind| !kind.scores(language)) {
+    match ScorerKind::OFFERED.into_iter().find(|kind| !kind.scores(language)) {
         Some(other) => format!("{engine} {} scores English only.", other.name()),
         None => engine.to_owned(),
     }
@@ -1228,7 +1229,9 @@ fn scoring(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
         rows.push(stopped_row());
     }
     rows.push(Row::new("Language", Some(view(&language))).detail(LANGUAGE_DETAIL).help(LANGUAGE_HELP));
-    rows.push(Row::new("Scoring engine", Some(view(&scorer))).detail(SCORER_DETAIL).help(scorer_help(values.scorer, values.language)));
+    if engines.len() > 1 {
+        rows.push(Row::new("Scoring engine", Some(view(&scorer))).detail(SCORER_DETAIL).help(scorer_help(values.scorer, values.language)));
+    }
     if let Some(install) = install_row(values) {
         // An install needs nothing of the capture service, so the button works without it.
         let trailing = match install.button {
@@ -1649,15 +1652,13 @@ mod tests {
         assert_eq!((settings.language, settings.scorer), (Language::German, ScorerKind::Pronunciada));
         assert_eq!(Change::Language(Language::German).kind(), "language", "the log names no language");
 
-        // The row of the engine offers what scores the language, and says who does not.
-        assert_eq!(engines_for(Language::English), ScorerKind::ALL);
-        assert_eq!(engines_for(Language::German), [ScorerKind::Pronunciada]);
-        assert_eq!(scorer_index(ScorerKind::OpenPronounce, Language::English), 1);
+        // The engines offered are those that score the language. With one there is nothing
+        // to choose, and no engine is spoken of that is not offered.
+        for language in Language::ALL {
+            assert_eq!(engines_for(language), ScorerKind::OFFERED.into_iter().filter(|kind| kind.scores(language)).collect::<Vec<_>>());
+        }
         assert_eq!(scorer_index(ScorerKind::OpenPronounce, Language::German), 0);
-        let english = scorer_help(ScorerKind::Pronunciada, Language::English);
-        let german = scorer_help(ScorerKind::Pronunciada, Language::German);
-        assert!(!english.contains("English only"), "{english}");
-        assert_eq!(german, format!("{english} OpenPronounce scores English only."));
+        assert!(!scorer_help(ScorerKind::Pronunciada, Language::German).contains("OpenPronounce"));
 
         // The language is in what decides the rows: another one builds the pane again.
         let german = SettingsValues { language: Language::German, ..values() };

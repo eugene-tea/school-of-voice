@@ -76,9 +76,8 @@ check for a new version on GitHub, which Settings turns off.
 
 ## The engines
 
-The transcriber is Whisper. Scoring is done by [Pronunciada](https://github.com/moglearn/Pronunciada)
-or, for English, by [OpenPronounce](https://github.com/OpenPronounce/OpenPronounce) if you
-choose it. None of them is part of the app: **Install** in the app downloads them, about
+The transcriber is Whisper. Scoring is done by
+[Pronunciada](https://github.com/moglearn/Pronunciada). Neither is part of the app: **Install** in the app downloads them, about
 1.9 GB, of which Whisper's 1.5 GB is skipped when its model is on the Mac already. Nothing
 has to be on the Mac beforehand.
 

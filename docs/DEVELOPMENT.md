@@ -366,7 +366,7 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       sentences only the one around the word is asked for, and the rest is dimmed. The day gets its
       microphone in the chart; the word's rating and best try do not change.
       `score-line FILE WORD LINE` does the same on a recording.
-- [ ] With an engine chosen that is not installed, Settings shows a row under it with
+- [ ] (With `openpronounce` named in `ScorerKind::OFFERED`, for this one and the next.) With an engine chosen that is not installed, Settings shows a row under it with
       Install; pressed, the row names the steps beside a spinner and goes away when the
       engine is there. With the Mac offline the row says in red that uv could not be
       downloaded and offers Try Again.
