@@ -372,7 +372,7 @@ pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_mo
     let none: &[(usize, usize)] = &[];
     let (ink, full, lined) = match state {
         ReadState::Read { weak, .. } => (NSColor::labelColor(), none, weak.as_slice()),
-        ReadState::Now { said } => (NSColor::secondaryLabelColor(), said.as_slice(), none),
+        ReadState::Now { said, .. } => (NSColor::secondaryLabelColor(), said.as_slice(), none),
         ReadState::Next => (NSColor::secondaryLabelColor(), none, none),
         ReadState::Ahead | ReadState::Passed => (NSColor::tertiaryLabelColor(), none, none),
     };

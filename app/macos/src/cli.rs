@@ -429,7 +429,7 @@ fn speak(args: &[String]) -> Outcome {
     let settings = db.load_settings().map_err(text)?;
     let began = now_ms() - pcm.len() as i64 * 1000 / i64::from(audio::CLIP_RATE);
     let kept = crate::session::of_recording(&pcm, began, &paths, &crate::engines::session(&settings), &settings)?;
-    let said = sov_core::session::said(&db, settings.scoring(), began, &settings).map_err(text)?;
+    let said = sov_core::session::said(&db, settings.scoring(), sov_core::session::Since::one(began), &settings).map_err(text)?;
     println!("{kept} stretches. {}", crate::report_model::said_summary(&said, None));
     // What is read back is the log of all practice kept: the recording's own lines are the last.
     for line in said.lines.iter().filter(|line| line.said_at >= began) {
@@ -512,7 +512,7 @@ fn read(args: &[String]) -> Outcome {
         let began = now_ms() - pcm.len() as i64 * 1000 / i64::from(audio::CLIP_RATE);
         (began, crate::session::reading_of_recording(&pcm, began, &paths, &crate::engines::session(&settings), &settings, sentences, &say)?)
     };
-    let said = sov_core::session::said(&db, settings.scoring(), began, &settings).map_err(text)?;
+    let said = sov_core::session::said(&db, settings.scoring(), sov_core::session::Since::one(began), &settings).map_err(text)?;
     println!("{} {}", if over { "Read to the end." } else { "Not read to the end." }, crate::report_model::said_summary(&said, None));
     // A recording is given a moment of room before its first word, which its first
     // sentence begins in.

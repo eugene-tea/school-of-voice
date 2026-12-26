@@ -110,7 +110,9 @@ on Practice in the sidebar, returns to the page.
 
 With **Readings** or **Your Text**, a text is set on the page under **Read Aloud**, whole,
 and stays where it is while you read. The sentence to read and the one after it are in a
-darker grey than the rest. Press the microphone and read. Each word turns to full ink
+darker grey than the rest. Press the microphone and read: from that moment a bar in the
+margin marks the sentence to read, before you have said a word of it, and it moves on
+with you. Each word turns to full ink
 about half a second after you have said it well, so you see how you are doing while you
 still speak, and you can read straight on from one sentence to the next: the page is
 on the next sentence as soon as the last word of one is said, or a short pause follows
@@ -153,8 +155,12 @@ Under **How it went** the rating of what you have said is set large, out of 100,
 you can read it at a glance from a book, with how many of its words came out weak. The
 chart under it has a bar for each minute, on the scale of the chart of speech, and the
 note under the chart gives the rating of your speech this week to hold it against. The
-number and the chart are of the session: what you said since you last pressed the
-microphone, and when the window opens, what you said into the page today. Most people
+number is of the session: what you said since you last pressed the microphone, and when
+the window opens, what you said into the page today. The chart is of the whole day's
+practice, the last hour of it at the most, so that a reading stands beside the ones
+before it; a minute in which nothing was said has no bar. When you press the microphone
+again the number starts over, with a dash until something is rated, and the chart
+stays. Most people
 read aloud more carefully than they talk in the middle of work, so expect the reading to
 rate higher: the gap is what attention does. The words on the page are the ones the
 transcriber heard, so a word said badly enough to be heard as another shows as that other

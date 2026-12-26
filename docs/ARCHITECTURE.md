@@ -733,7 +733,9 @@ the one to work on marked, how that sound is made, and the sentences it was said
   the text, where the eye is, from before the first word (a dash holds its place) and is
   set again where it stands (`page::set_place`, `report_model::rated_so_far`); the chart
   of minutes is under the text here, so that the text is as near the microphone as it
-  can be. (The first build enlarged the sentence to read and laid the
+  can be. While the microphone is open the sentence to read has a bar in the column's
+  margin (`page::now_mark`), a view the column does not arrange, so that it comes and
+  goes without moving a line. (The first build enlarged the sentence to read and laid the
   page out at each sentence: a reader who did not pause saw the page a second or two
   behind them.) What ended each sentence, how many of its words were told and how long
   scoring took are in the log, never what was read. Where the text comes from
@@ -763,7 +765,12 @@ the one to work on marked, how that sound is made, and the sentences it was said
   last opened, and before that since the day began: the engine's ratings of its clips,
   weighted by their words, set large as the Summary sets the rating of speech, over a
   chart with a bar for each minute something was said in (`session::Minute`: a minute
-  begins with a stretch, so the time between two readings leaves no hole), beside the
+  begins with a stretch, so the time between two readings leaves no hole). The chart is
+  counted from a moment of its own (`session::Since`), the start of the day, and holds
+  the last sixty of those minutes: a reading of half a minute is one bar, and held
+  against nothing unless the readings before it stand beside it. So the page keeps its
+  chart when the microphone is opened again, under a dash until the session has a
+  number. It stands beside the
   same number of the last seven days' speech (`week_rating`). A week of practice in one
   number would say nothing of the reading just done.
 - **A weak word of a line opens its page.** A line is a label, which says nothing of

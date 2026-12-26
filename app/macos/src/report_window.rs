@@ -214,13 +214,22 @@ impl Text {
     }
 }
 
+/// When today began, by the Mac's clock.
+fn midnight() -> sov_core::UnixMillis {
+    let midnight = local_time(now_ms()).date_naive().and_time(chrono::NaiveTime::MIN);
+    midnight.and_local_timezone(chrono::Local).earliest().map_or_else(now_ms, |day| day.timestamp_millis())
+}
+
 /// The practice session of the window: the one going on, or the last one.
 struct Spoken {
     /// Which of the sessions it is: what an earlier one still says is not this one's.
     number: u64,
-    /// The page's rating and chart are of what was said from here on: since the microphone
-    /// was last opened, and before that since the day began. Its lines are of all that is kept.
+    /// The page's rating is of what was said from here on: since the microphone was last
+    /// opened, and before that since the day began. Its lines are of all that is kept.
     since: sov_core::UnixMillis,
+    /// When the day began: the page's chart is of the day's practice, so that a reading
+    /// stands beside the ones before it.
+    day: sov_core::UnixMillis,
     /// The microphone, while it is open.
     open: Option<Session>,
     /// Whether what was said is still being scored.
@@ -234,10 +243,14 @@ struct Spoken {
 }
 
 impl Spoken {
+    /// What the page's numbers and its chart are counted from.
+    fn counted(&self) -> sov_core::session::Since {
+        sov_core::session::Since { numbers: self.since, minutes: self.day }
+    }
+
     fn new() -> Self {
-        let midnight = local_time(now_ms()).date_naive().and_time(chrono::NaiveTime::MIN);
-        let since = midnight.and_local_timezone(chrono::Local).earliest().map_or_else(now_ms, |day| day.timestamp_millis());
-        Self { number: 0, since, open: None, scoring: false, problem: None, transcriber: SharedEngine::default(), shown: report_model::LINES_STEP }
+        let since = midnight();
+        Self { number: 0, since, day: since, open: None, scoring: false, problem: None, transcriber: SharedEngine::default(), shown: report_model::LINES_STEP }
     }
 
     fn speaking(&self) -> Speaking {
@@ -1035,7 +1048,7 @@ fn page_now(state: &State) -> Page {
         },
         (_, Some(Row::Practice), _) => {
             let by = state.settings.scoring();
-            let said = state.db.as_ref().and_then(|db| sov_core::session::said(db, by, state.spoken.since, &state.settings).ok()).unwrap_or_default();
+            let said = state.db.as_ref().and_then(|db| sov_core::session::said(db, by, state.spoken.counted(), &state.settings).ok()).unwrap_or_default();
             // A reading is followed by the first engine alone: with the other chosen, the
             // page is for speaking freely.
             let follows = by.scorer.follows();
@@ -1058,6 +1071,8 @@ fn page_now(state: &State) -> Page {
                     sentences: &state.text.sentences,
                     at: state.text.at,
                     said: &state.text.said,
+                    // Words told are of a reading going on: so a picture of one has its mark.
+                    listening: state.spoken.open.is_some() || !state.text.said.is_empty(),
                     read: &state.text.read,
                     told: state.text.told.as_deref(),
                     pending: state.text.pending,
@@ -1705,6 +1720,7 @@ fn speak(mtm: MainThreadMarker) {
             state.spoken = Spoken {
                 number,
                 since: now_ms(),
+                day: midnight(),
                 open: Some(session),
                 scoring: false,
                 problem: None,
@@ -1724,6 +1740,7 @@ fn speak(mtm: MainThreadMarker) {
         state.spoken = Spoken {
             number,
             since: now_ms(),
+            day: midnight(),
             open: Some(session),
             scoring: true,
             problem: None,
@@ -1847,11 +1864,12 @@ fn spoke(number: u64, event: session::Event) {
         // What was said so far is read back for the words that came out weak and for the
         // rating, once a sentence is kept.
         let by = state.settings.scoring();
-        let said = kept.then(|| state.db.as_ref().and_then(|db| sov_core::session::said(db, by, state.spoken.since, &state.settings).ok())).flatten();
+        let said = kept.then(|| state.db.as_ref().and_then(|db| sov_core::session::said(db, by, state.spoken.counted(), &state.settings).ok())).flatten();
         let text = report_model::TextRead {
             sentences: &state.text.sentences,
             at: state.text.at,
             said: &state.text.said,
+            listening: true,
             read: &state.text.read,
             told: None,
             pending: state.text.pending,
@@ -2130,7 +2148,7 @@ pub fn prepared(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) 
                 });
                 state.text.said = words.take(*said).collect();
             }
-            let kept = state.db.as_ref().and_then(|db| sov_core::session::said(db, state.settings.scoring(), 0, &state.settings).ok()).unwrap_or_default();
+            let kept = state.db.as_ref().and_then(|db| sov_core::session::said(db, state.settings.scoring(), sov_core::session::Since::one(0), &state.settings).ok()).unwrap_or_default();
             state.text.read = (0..state.text.at)
                 .filter_map(|sentence| kept.lines.iter().rev().find(|line| line.text == state.text.sentences[sentence]).map(|line| (sentence, line.clip_id)))
                 .collect();

@@ -11,9 +11,15 @@ What changed, for someone who uses the app. Newest first.
   turns to full ink a moment after you have said it well, one sentence after another
   without waiting, and when a sentence is over the words of it that did not come out
   well are underlined and its rating is set after it. The rating of all you have read
-  stands large over the text and changes with each sentence. Nothing has to be written
-  down first, so what you meant is what
+  stands large over the text and changes with each sentence, and a bar in the margin
+  marks the sentence to read from the moment the microphone opens. Nothing has to be
+  written down first, so what you meant is what
   you are scored against.
+- **The chart on the Practice page is of the day's practice.** It showed the minutes
+  since the microphone was last pressed, so someone who read a text several times saw
+  one bar each time. It now has a bar for each minute practised today (the last hour of
+  practice at the most) and stays where it is when the microphone is pressed again; the
+  number set large is still of the session.
 - **Readings that come with the app.** Under **Readings** a list has them in four kinds:
   single sentences that each lean on a sound (th, w and v, r and l, the ends of words,
   word stress, numbers and more); the classics of speech practice (the quick brown fox

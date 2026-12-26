@@ -19,7 +19,9 @@ where it stands and how to report a barrier.
   them, each with what it does; with a text chosen, each of
   its sentences is a line of its own, the one to read is called so, and a sentence that
   was read says its rating and names its weak words after itself. The dot beside a
-  rating repeats the number in colour and is not read; the rating set large over the
+  rating repeats the number in colour and is not read; the bar in the margin beside the
+  sentence to read is a shape, in the accent colour, and VoiceOver is told the same by
+  the sentence's help; the rating set large over the
   text is one sentence with what it is of, and is set again without being spoken while
   the microphone is open. While a sentence is read, the words said
   well turn from grey to full ink, and the sentences still to come are in a lighter grey:

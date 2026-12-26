@@ -128,7 +128,8 @@ pub struct Said {
     pub weak: u32,
     /// The stretches that were left out: too unclear to write down or to judge.
     pub unclear: u32,
-    /// The same rating a minute at a time, in the order said: what a chart of it draws.
+    /// The rating a minute at a time, in the order said: what a chart of it draws. They
+    /// are counted from a moment of their own ([`Since`]), which may be earlier.
     pub minutes: Vec<Minute>,
 }
 
@@ -160,14 +161,31 @@ impl Said {
     }
 }
 
+/// The moments a reading back of practice counts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Since {
+    /// The numbers are of what was said from here on: a session.
+    pub numbers: UnixMillis,
+    /// The minutes are of what was said from here on: the day the session is part of, so
+    /// that a reading stands beside the ones before it.
+    pub minutes: UnixMillis,
+}
+
+impl Since {
+    /// Numbers and minutes from one moment on.
+    pub fn one(at: UnixMillis) -> Self {
+        Self { numbers: at, minutes: at }
+    }
+}
+
 /// What was said into the Practice page and is still kept, in the language and by the
 /// engine of `by` (a stretch heard as another language is none of it), with how what was
 /// said from `since` on came out: a person holds one reading against another, and a
 /// week's practice in one number would say nothing of either.
-pub fn said(db: &Db, by: Scoring, since: UnixMillis, settings: &Settings) -> Result<Said> {
+pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<Said> {
     let mut said = Said::default();
     for clip in db.clips_of_app_since(APP, 0)? {
-        let counted = clip.started_at >= since;
+        let counted = clip.started_at >= since.numbers;
         if clip.status == "dropped" {
             said.unclear += u32::from(counted);
             continue;
@@ -178,17 +196,19 @@ pub fn said(db: &Db, by: Scoring, since: UnixMillis, settings: &Settings) -> Res
         let Some(transcript) = db.transcript(clip.id)? else { continue };
         let rows = db.scored_words_in(by, clip.id)?;
         let rating = db.clip_rating(clip.id, by)?.filter(|(_, words)| *words > 0);
+        if let Some((sum, words)) = rating.filter(|_| clip.started_at >= since.minutes) {
+            match said.minutes.last_mut() {
+                Some(minute) if clip.started_at < minute.at + MINUTE_MS => {
+                    minute.rating_sum += sum;
+                    minute.rated += words;
+                }
+                _ => said.minutes.push(Minute { at: clip.started_at, rating_sum: sum, rated: words }),
+            }
+        }
         if counted {
             if let Some((sum, words)) = rating {
                 said.rating_sum += sum;
                 said.rated += words;
-                match said.minutes.last_mut() {
-                    Some(minute) if clip.started_at < minute.at + MINUTE_MS => {
-                        minute.rating_sum += sum;
-                        minute.rated += words;
-                    }
-                    _ => said.minutes.push(Minute { at: clip.started_at, rating_sum: sum, rated: words }),
-                }
             }
             for row in rows.iter().filter(|row| report::counts(row, by.language, settings)) {
                 said.words += 1;
@@ -402,7 +422,7 @@ mod tests {
         let transcript = home.db.transcript(id).unwrap().unwrap();
         assert_eq!((transcript.text.as_str(), transcript.model.as_str()), ("I think the weather is fine.", READ));
 
-        let back = said(&home.db, by, NOON, &Settings::default()).unwrap();
+        let back = said(&home.db, by, Since::one(NOON), &Settings::default()).unwrap();
         assert_eq!(back.lines.len(), 1);
         let line = &back.lines[0];
         assert_eq!((line.text.as_str(), line.start_ms, line.end_ms), ("I think the weather is fine.", 0, 2_800));
@@ -425,7 +445,7 @@ mod tests {
         let unclear = keep(&home.db, &home.paths, &tone(1.0), NOON + 3_000).unwrap();
         home.db.set_clip_status(unclear, "dropped", Some("transcript not certain enough")).unwrap();
 
-        let said = said(&home.db, FIRST, NOON, &Settings::default()).unwrap();
+        let said = said(&home.db, FIRST, Since::one(NOON), &Settings::default()).unwrap();
         let lines: Vec<(&str, Vec<&str>)> = said
             .lines
             .iter()
@@ -464,12 +484,15 @@ mod tests {
         // Speech elsewhere is in no minute of practice.
         spoken(&mut home, NOON + 30 * MINUTE_MS + 1_000, Some("com.microsoft.VSCode"), Language::English, &["dictated elsewhere"]);
 
-        let said = said(&home.db, FIRST, NOON, &Settings::default()).unwrap();
+        let said = said(&home.db, FIRST, Since::one(NOON), &Settings::default()).unwrap();
         let minutes: Vec<(UnixMillis, u32)> = said.minutes.iter().map(|minute| (minute.at, minute.rated)).collect();
         assert_eq!(minutes, [(NOON, 3), (NOON + 61_000, 3), (NOON + 30 * MINUTE_MS, 1)]);
         assert!(said.minutes.iter().all(|minute| (minute.rating().unwrap() - 0.8).abs() < 1e-9));
         assert_eq!(said.minutes.iter().map(|minute| minute.rated).sum::<u32>(), said.rated);
         assert_eq!(said.lines.len(), 5, "the log is of everything kept");
+        // The minutes of a day stand behind the numbers of its last session.
+        let last = super::said(&home.db, FIRST, Since { numbers: NOON + 30 * MINUTE_MS, minutes: NOON }, &Settings::default()).unwrap();
+        assert_eq!((last.rated, last.minutes.len()), (1, 3));
     }
 
     #[test]

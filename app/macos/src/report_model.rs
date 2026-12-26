@@ -538,8 +538,9 @@ pub enum ReadState {
     Read { weak: Vec<(usize, usize)>, rated: Option<(i64, f64)> },
     /// Passed over: it was not read so that it could be judged, twice.
     Passed,
-    /// The one to read now: with its words said well so far, which stand out from the rest.
-    Now { said: Vec<(usize, usize)> },
+    /// The one to read now: with its words said well so far, which stand out from the rest,
+    /// and whether the microphone is open, which is when it is marked as the one to read.
+    Now { said: Vec<(usize, usize)>, listening: bool },
     /// The one after it, which a reader who does not pause is on before the page knows:
     /// it is set as the one to read is, so that nothing has to change for them to go on.
     Next,
@@ -554,6 +555,8 @@ pub struct TextRead<'a> {
     pub at: usize,
     /// The words of that sentence said well so far, as byte ranges of it.
     pub said: &'a [std::ops::Range<usize>],
+    /// Whether the microphone is open.
+    pub listening: bool,
     /// The sentences read since the text was chosen, each with the clip it was kept as.
     pub read: &'a [(usize, i64)],
     /// What there is to tell the reader of the last thing they said, if it was not kept.
@@ -642,7 +645,10 @@ pub fn read_state(text: &TextRead, index: usize, kept: Option<Kept>) -> ReadStat
     let utf16 = |line: &str, at: usize, long: usize| (line[..at].encode_utf16().count(), line[at..at + long].encode_utf16().count());
     let line = &text.sentences[index];
     if index == text.at {
-        ReadState::Now { said: text.said.iter().filter(|place| place.end <= line.len()).map(|place| utf16(line, place.start, place.len())).collect() }
+        ReadState::Now {
+            said: text.said.iter().filter(|place| place.end <= line.len()).map(|place| utf16(line, place.start, place.len())).collect(),
+            listening: text.listening,
+        }
     } else if index == text.at + 1 {
         ReadState::Next
     } else if index > text.at {
@@ -764,38 +770,52 @@ pub fn rated_so_far(said: &Said, by: Scoring, session: bool) -> Option<Rated> {
     Some(Rated { value: hundred(rating).to_string(), grade: Some(by.grade(rating)), detail, chart: None, note: String::new() })
 }
 
-/// How practice came out, set large over a chart of its minutes. None while nothing of it is
-/// rated, but where there is a text to read: there the place of the number is held from
-/// the start, with a dash in it. `time` writes a time of day.
+/// The bars the chart of practice has at the most: an hour of it, the last.
+const CHART_MINUTES: usize = 60;
+
+/// How practice came out: the rating of the session set large, over a chart of the day's
+/// practice a minute at a time, so that a reading stands beside the ones before it. None
+/// while nothing is rated, but where there is a text to read or the day has practice in
+/// it: there the place of the number is held from the start, with a dash in it. `time`
+/// writes a time of day.
 fn rated(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<Rated> {
     let said = of.said;
     let reads = of.text.as_ref().is_some_and(|text| !text.sentences.is_empty());
-    let Some(rating) = said.rating() else {
-        return reads.then(|| Rated { value: "–".to_owned(), grade: None, detail: "nothing read yet".to_owned(), chart: None, note: String::new() });
+    let all: Vec<(UnixMillis, f64)> = said.minutes.iter().filter_map(|minute| Some((minute.at, minute.rating()?))).collect();
+    let minutes = &all[all.len().saturating_sub(CHART_MINUTES)..];
+    let head = match rated_so_far(said, of.by, of.session) {
+        Some(head) => head,
+        None if reads || !minutes.is_empty() => {
+            let detail = if reads { "nothing read yet" } else { "nothing said yet" };
+            Rated { value: "–".to_owned(), grade: None, detail: detail.to_owned(), chart: None, note: String::new() }
+        }
+        None => return None,
     };
-    let head = rated_so_far(said, of.by, of.session)?;
+    if minutes.is_empty() {
+        return Some(head);
+    }
     let fluent = of.by.fluent_rating();
-    let minutes: Vec<(UnixMillis, f64)> = said.minutes.iter().filter_map(|minute| Some((minute.at, minute.rating()?))).collect();
     // When it began and where it is now: the bars between are a minute each.
     let mut ticks: Vec<(usize, String)> = minutes.first().map(|(at, _)| (0, time(*at))).into_iter().collect();
     if let Some((at, _)) = minutes.last().filter(|_| minutes.len() > 2) {
         ticks.push((minutes.len() - 1, time(*at)));
     }
-    let named = if of.session { "This session of practice" } else { "Today’s practice" };
+    let (sum, rated) = said.minutes.iter().fold((0.0, 0), |(sum, rated), minute| (sum + minute.rating_sum, rated + minute.rated));
+    let day = sum / f64::from(rated.max(1));
     let lowest = minutes.iter().map(|(_, rating)| *rating).min_by(f64::total_cmp);
     let highest = minutes.iter().map(|(_, rating)| *rating).max_by(f64::total_cmp);
     let spoken = match (lowest, highest) {
         (Some(lowest), Some(highest)) if minutes.len() > 1 => format!(
-            "{named}: {} over {}. Lowest {}, highest {}, the last {}.",
-            hundred(rating),
+            "Today’s practice: {} over {}. Lowest {}, highest {}, the last {}.",
+            hundred(day),
             count(minutes.len(), "minute", "minutes"),
             hundred(lowest),
             hundred(highest),
             hundred(minutes[minutes.len() - 1].1)
         ),
-        _ => format!("{named}: {}.", hundred(rating)),
+        _ => format!("Today’s practice: {}.", hundred(day)),
     };
-    let mut note = format!("A bar is a minute of it. The dashed line is a fluent voice ({}); nobody gets 100.", hundred(fluent));
+    let mut note = format!("A bar is a minute of today’s practice. The dashed line is a fluent voice ({}); nobody gets 100.", hundred(fluent));
     if let Some(week) = of.week {
         note.push_str(&format!(" Your speech this week is rated {}.", hundred(week)));
     }
@@ -851,8 +871,8 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
         (Speaking::Over, None) if reading.is_some() => "Press the microphone and read the text aloud.".to_owned(),
         (Speaking::Over, None) if of.texts.as_ref().is_some_and(|texts| texts.mode == Mode::Own) => "Paste a text, then press the microphone to read it.".to_owned(),
         (Speaking::Over, None) if said.lines.is_empty() && said.unclear == 0 => "Press the microphone, then read aloud or just talk.".to_owned(),
-        // With no rating to say it under, it is said here.
-        (Speaking::Over, None) if rated.is_none() => unclear(said).unwrap_or_default(),
+        // With no chart to say it under, it is said here.
+        (Speaking::Over, None) if rated.as_ref().is_none_or(|rated| rated.chart.is_none()) => unclear(said).unwrap_or_default(),
         (Speaking::Over, None) => String::new(),
     };
     let utf16 = |text: &str, at: usize, long: usize| (text[..at].encode_utf16().count(), text[at..at + long].encode_utf16().count());
@@ -4117,7 +4137,7 @@ mod tests {
         // The second was kept as the session's second line, whose weak words are known.
         let read = [(0, 77), (1, said.lines[1].clip_id)];
         let now = [0..3, 4..8];
-        let text = |at, said| Some(TextRead { sentences: &sentences, at, said, read: &read, told: None, pending: None });
+        let text = |at, said| Some(TextRead { sentences: &sentences, at, said, listening: true, read: &read, told: None, pending: None });
         let page = practice(&Practising { text: text(2, &now), ..practising(&said, Speaking::Open) });
         let speak = page.speak.unwrap();
         assert_eq!(speak.note, "Listening… read on from the grey. Press again to stop.");
@@ -4138,13 +4158,13 @@ mod tests {
         let fresh = practice(&Practising { text: text(0, &[]), ..practising(&nothing, Speaking::Open) }).speak.unwrap().rated.unwrap();
         assert_eq!((fresh.value.as_str(), fresh.grade, fresh.detail.as_str(), fresh.chart.is_none()), ("–", None, "nothing read yet", true));
         assert_eq!(rated_so_far(&nothing, BY, true), None);
-        assert_eq!(part.lines[2], ReadLine { text: "Now this one, please.".into(), state: ReadState::Now { said: vec![(0, 3), (4, 4)] } });
+        assert_eq!(part.lines[2], ReadLine { text: "Now this one, please.".into(), state: ReadState::Now { said: vec![(0, 3), (4, 4)], listening: true } });
         assert_eq!(part.lines[3].state, ReadState::Next, "a reader who does not pause is on it before the page knows");
         assert!(part.lines[4..].iter().all(|line| line.state == ReadState::Ahead));
 
         // A sentence the reader has just finished is read, with nothing known of how yet;
         // one that was never kept was passed over.
-        let finished = TextRead { sentences: &sentences, at: 4, said: &[], read: &read, told: None, pending: Some(3) };
+        let finished = TextRead { sentences: &sentences, at: 4, said: &[], listening: true, read: &read, told: None, pending: Some(3) };
         assert_eq!(read_state(&finished, 3, None), ReadState::Read { weak: Vec::new(), rated: None });
         assert_eq!(read_state(&finished, 2, None), ReadState::Passed);
         assert_eq!(read_state(&finished, 2, Some(Kept { weak: vec![(0, 3)], rated: None })), ReadState::Read { weak: vec![(0, 3)], rated: None });
@@ -4152,9 +4172,11 @@ mod tests {
         assert_eq!(kept_of(&finished, 2, &said, BY), None);
 
         // Before the microphone is pressed, and once the text is read.
-        let waiting = practice(&Practising { text: text(0, &[]), ..practising(&said, Speaking::Over) }).speak.unwrap();
+        let closed = Some(TextRead { listening: false, ..text(0, &[]).unwrap() });
+        let waiting = practice(&Practising { text: closed, ..practising(&said, Speaking::Over) }).speak.unwrap();
         assert_eq!(waiting.note, "Press the microphone and read the text aloud.");
-        assert_eq!(waiting.reading.as_ref().unwrap().lines[0].state, ReadState::Now { said: Vec::new() });
+        // It is marked as the one to read once the microphone is open.
+        assert_eq!(waiting.reading.as_ref().unwrap().lines[0].state, ReadState::Now { said: Vec::new(), listening: false });
         let done = practice(&Practising { text: text(8, &[]), ..practising(&said, Speaking::Over) }).speak.unwrap();
         assert_eq!(done.note, "Read to the end. Press the microphone to read it again.");
         let part = done.reading.unwrap();
@@ -4165,11 +4187,11 @@ mod tests {
         let told = missed_note(Some("too_noisy"), false);
         assert_eq!(told, "That could not be judged: too much noise. Read the sentence again.");
         assert_eq!(missed_note(None, true), "That was not the sentence. The sentence is passed over.");
-        let missed = TextRead { sentences: &sentences, at: 2, said: &[], read: &read, told: Some(&told), pending: None };
+        let missed = TextRead { sentences: &sentences, at: 2, said: &[], listening: true, read: &read, told: Some(&told), pending: None };
         assert_eq!(practice(&Practising { text: Some(missed), ..practising(&said, Speaking::Open) }).speak.unwrap().note, told);
         // A text with no sentence in it is no text.
         let none: Vec<String> = Vec::new();
-        let empty = TextRead { sentences: &none, at: 0, said: &[], read: &[], told: None, pending: None };
+        let empty = TextRead { sentences: &none, at: 0, said: &[], listening: false, read: &[], told: None, pending: None };
         assert!(practice(&Practising { text: Some(empty), ..practising(&said, Speaking::Over) }).speak.unwrap().reading.is_none());
     }
 
@@ -4230,8 +4252,9 @@ mod tests {
         let fluent = BY.fluent_rating();
         assert_eq!((chart.mark, chart.high), (Some(fluent), 1.0));
         assert_eq!(chart.ticks, [(0, "t1000".to_owned())]);
-        assert_eq!(chart.spoken, "This session of practice: 86 over 2 minutes. Lowest 82, highest 90, the last 82.");
-        assert!(rated.note.starts_with("A bar is a minute of it."));
+        // The chart is of the day's practice, whatever the number is of.
+        assert_eq!(chart.spoken, "Today’s practice: 86 over 2 minutes. Lowest 82, highest 90, the last 82.");
+        assert!(rated.note.starts_with("A bar is a minute of today’s practice."));
         assert!(rated.note.ends_with("Your speech this week is rated 78."), "{}", rated.note);
 
         // Before the microphone is pressed in a window, the numbers are of the day.
@@ -4245,11 +4268,24 @@ mod tests {
         assert_eq!(rated.detail, "this session · none of 6 words came out weak");
         assert!(rated.note.ends_with("2 stretches were not clear enough to score."));
 
-        // A long session says when it began and where it is now.
+        // A long day says when it began and where it is now.
         let minute = |nth: i64| sov_core::session::Minute { at: nth * 60_000, rating_sum: 0.8, rated: 1 };
         let long = Said { minutes: (0..5).map(minute).collect(), ..session() };
         let rated = practice(&practising(&long, Speaking::Open)).speak.unwrap().rated.unwrap();
         assert_eq!(rated.chart.unwrap().ticks, [(0, "t0".to_owned()), (4, "t240000".to_owned())]);
+        // And of a longer one the chart holds the last hour of practice.
+        let longer = Said { minutes: (0..75).map(minute).collect(), ..session() };
+        let chart = practice(&practising(&longer, Speaking::Open)).speak.unwrap().rated.unwrap().chart.unwrap();
+        assert_eq!((chart.values.len(), chart.ticks[0].1.as_str()), (60, "t900000"));
+
+        // The microphone has just been opened again: the session has no number yet, and
+        // the day's chart stays under a dash, so that the page does not jump.
+        let again = Said { rating_sum: 0.0, rated: 0, words: 0, weak: 0, ..session() };
+        let rated = practice(&practising(&again, Speaking::Open)).speak.unwrap().rated.unwrap();
+        assert_eq!((rated.value.as_str(), rated.grade, rated.detail.as_str(), rated.chart.unwrap().values.len()), ("–", None, "nothing said yet", 2));
+        // With no practice in the day either, there is nothing to set.
+        let nothing = Said::default();
+        assert!(practice(&practising(&nothing, Speaking::Open)).speak.unwrap().rated.is_none());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use objc2::rc::Retained;
 use objc2::runtime::Bool;
 use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityCustomAction, NSButton, NSClickGestureRecognizer, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
+    NSAccessibility, NSAccessibilityCustomAction, NSBox, NSBoxType, NSButton, NSClickGestureRecognizer, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
     NSFontWeightRegular, NSFontWeightSemibold, NSGridCellPlacement, NSGridView, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
     NSLineBreakMode, NSMenuItem, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSUserInterfaceLayoutOrientation,
     NSView,
@@ -123,6 +123,11 @@ pub(super) fn lay_out(mtm: MainThreadMarker, stack: &NSStackView, controller: &C
     }
     // The button that asked for this page is among them, and is still sending its action.
     crate::form::release_later(old);
+    // What stood in the column's margin beside one of them (the mark of a sentence to
+    // read) goes with them.
+    for view in stack.subviews().to_vec() {
+        view.removeFromSuperview();
+    }
 
     SCALE.set(shown.scale);
     let column = Column { mtm, stack, controller };
@@ -1016,7 +1021,9 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
             let set = read_line(mtm, &line.text, &line.state, READ_SIZE);
             says_where(&set, &line.text, &line.state);
             column.add_wide(&set, 12.0);
-            lines.push((set, line.text.clone()));
+            let mark = now_mark(mtm, column.stack, &set);
+            mark.setHidden(!marked(&line.state));
+            lines.push((set, line.text.clone(), mark));
         }
         READING.with(|reading| {
             let mut reading = reading.borrow_mut();
@@ -1067,8 +1074,39 @@ struct Reading {
     rating: Option<RatingValue>,
     /// "Sentence 3 of 8".
     place: Option<Retained<NSTextField>>,
-    /// Every sentence of the text, with its words.
-    lines: Vec<(Retained<NSTextField>, String)>,
+    /// Every sentence of the text, with its words and the mark that is shown beside the
+    /// one to read.
+    lines: Vec<(Retained<NSTextField>, String, Retained<NSBox>)>,
+}
+
+/// Whether a sentence is marked as the one to read: it is the one, and the microphone is
+/// open.
+fn marked(state: &ReadState) -> bool {
+    matches!(state, ReadState::Now { listening: true, .. })
+}
+
+/// The mark of the sentence to read: a bar of the accent colour in the margin beside it,
+/// as tall as the sentence. It is there from the moment the microphone opens, before a
+/// word is said, and it is a shape, so that it reads without colour; it stands in the
+/// column beside the line and is none of what the column arranges, so that showing it
+/// moves nothing.
+fn now_mark(mtm: MainThreadMarker, column: &NSStackView, line: &NSTextField) -> Retained<NSBox> {
+    let mark = NSBox::new(mtm);
+    mark.setBoxType(NSBoxType::Custom);
+    mark.setBorderWidth(0.0);
+    mark.setCornerRadius(2.0);
+    mark.setFillColor(&NSColor::controlAccentColor());
+    mark.setTranslatesAutoresizingMaskIntoConstraints(false);
+    // The line says that it is the one to read.
+    hide_from_voiceover(&mark);
+    column.addSubview(&mark);
+    activate(&[
+        mark.widthAnchor().constraintEqualToConstant(4.0),
+        mark.trailingAnchor().constraintEqualToAnchor_constant(&line.leadingAnchor(), -10.0),
+        mark.topAnchor().constraintEqualToAnchor_constant(&line.topAnchor(), 2.0),
+        mark.bottomAnchor().constraintEqualToAnchor_constant(&line.bottomAnchor(), -2.0),
+    ]);
+    mark
 }
 
 thread_local! {
@@ -1108,9 +1146,10 @@ fn says_where(label: &NSTextField, text: &str, state: &ReadState) {
 /// the window.
 pub(super) fn restyle(index: usize, state: &ReadState) {
     READING.with(|reading| {
-        if let Some((label, text)) = reading.borrow().lines.get(index) {
+        if let Some((label, text, mark)) = reading.borrow().lines.get(index) {
             set_read(label, text, state, READ_SIZE);
             says_where(label, text, state);
+            mark.setHidden(!marked(state));
             if matches!(state, ReadState::Now { .. }) {
                 // With a little of what comes after it.
                 let bounds = label.bounds();
