@@ -21,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_9.sql"),
     include_str!("schema_10.sql"),
     include_str!("schema_11.sql"),
+    include_str!("schema_12.sql"),
 ];
 
 /// What an engine made of a clip as a whole. Sums over its words, so that the stretches of a
@@ -844,6 +845,31 @@ mod tests {
         Db::open(&path).unwrap();
         let db = Db::open(&path).unwrap();
         assert_eq!(db.clip_totals().unwrap(), ClipTotals::default());
+    }
+
+    #[test]
+    fn a_clip_rated_before_it_was_asked_how_native_it_sounded_is_scored_once_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("coach.db");
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            for step in &MIGRATIONS[..11] {
+                conn.execute_batch(step).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 11).unwrap();
+            conn.execute_batch(
+                "INSERT INTO clips (id, path, started_at, local_date, duration_ms, status, language) VALUES
+                     (1, 'a.opus', 1000, '2026-12-19', 3000, 'scored', 'en'), (2, 'b.opus', 2000, '2026-12-19', 3000, 'scored', 'en');
+                 INSERT INTO clip_ratings (clip_id, engine, rating_sum, words, native_sum, native_words) VALUES
+                     (1, 'pronunciada', 0.8, 1, 0, 0), (1, 'openpronounce', 0.6, 1, 0, 0), (2, 'pronunciada', 0.8, 1, -1.5, 1);
+                 INSERT INTO day_totals (date, language, engine, words, accepted, rating_sum, rated) VALUES ('2026-12-19', 'en', 'pronunciada', 2, 2, 1.6, 2);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let rated = |clip, by| db.clip_rating(clip, by).unwrap().is_some();
+        assert_eq!((rated(1, FIRST), rated(2, FIRST), rated(1, SECOND)), (false, true, true), "the second engine has no such number");
+        assert_eq!(crate::history::day_totals(&db, FIRST).unwrap()[0].rated, 2, "and the day keeps its rating");
     }
 
     #[test]

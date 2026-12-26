@@ -540,7 +540,8 @@ day's clips, kept in `day_totals` (`history::record_rating`) and never replaced 
 made of fewer words: a day's clips go a few at a time once they are a week old, and what is
 left of the day must not become the day. A clip's rating says when someone spoke, so it
 goes with its clip; the hours of a day (`history::hours`) exist only while its clips do. A
-clip that has scores and no rating is scored once more at the next run, for its rating.
+clip that has scores and no rating is scored once more at the next run, for its rating: so
+are, once, the clips the first engine rated before it was asked how native they sounded (schema 12).
 
 Beside the rating, and in the same way, is kept how native the speech sounded (`native_sum`,
 `native_words`): the first engine's probability that a native speaker said a stretch, in log
