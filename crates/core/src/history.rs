@@ -525,13 +525,32 @@ pub(crate) fn record_words(db: &mut Db, date: &str, by: Scoring, rows: &[WordRow
     if cleared_on(db)?.is_some_and(|cleared| date < cleared.as_str()) {
         return Ok(());
     }
-    let tally = report::tally(rows, date, by.language, settings);
-    record_speech(db, date, by, &tally.words, tally.counted, tally.accepted, settings.keep_history)?;
+    if is_whole(db, date, by)? {
+        let tally = report::tally(rows, date, by.language, settings);
+        record_speech(db, date, by, &tally.words, tally.counted, tally.accepted, settings.keep_history)?;
+    }
     record_rating(db, date, by)?;
     if settings.keep_history {
         take_in_kept_days(db, by, settings)?;
     }
     Ok(())
+}
+
+/// Whether as much of a day's speech is still kept as its counts were made of. A day's clips
+/// go a few at a time, and what is left of one that is scored again is not the day: its
+/// counts stay, as its rating does ([`record_rating`]).
+fn is_whole(db: &Db, date: &str, by: Scoring) -> Result<bool> {
+    let (kept, counted): (u32, u32) = db.conn().query_row(
+        &format!(
+            "SELECT (SELECT COALESCE(SUM(r.words), 0) FROM clip_ratings r JOIN clips c ON c.id = r.clip_id
+                      WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND {}),
+                    COALESCE((SELECT rated FROM day_totals WHERE date = ?1 AND language = ?2 AND engine = ?3), 0)",
+            crate::db::SPEECH
+        ),
+        params![date, by.language.id(), by.engine()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(kept >= counted)
 }
 
 /// The words the history follows, in `by`'s language: those it has a day of from `by`'s
@@ -1496,6 +1515,54 @@ mod tests {
         record_try(&other, "2026-12-11", ENGINE, "right", 0.70).unwrap();
         record_try(&other, "2026-12-05", ENGINE, "right", 0.60).unwrap();
         assert_eq!(merge(&mut db, &export(&other, 0).unwrap()).unwrap(), 1, "the day after the clearing, not the one before");
+    }
+
+    #[test]
+    fn a_day_whose_recordings_have_begun_to_go_keeps_its_counts_when_the_rest_is_scored_again() {
+        let settings = Settings::default();
+        let mut db = Db::open_in_memory().unwrap();
+        let word = |word: &str, score: f64| crate::db::NewWordScore {
+            word: word.into(),
+            position: 0,
+            segment: 0,
+            score,
+            strict: None,
+            start_ms: 0,
+            end_ms: 300,
+            omitted: false,
+            heard: Some(0.9),
+            in_dictionary: true,
+            stress: None,
+            phones: vec![crate::db::StoredPhone { ipa: "θ".into(), prob: score, start_ms: 0, end_ms: 50, distinct: None, heard: None }],
+        };
+        let score = |db: &mut Db, clip: i64, name: &str| {
+            let rating = crate::db::ClipRating { rating_sum: 0.8, rated: 1, ..Default::default() };
+            db.save_word_scores(clip, ENGINE, &[word(name, 0.2)], rating).unwrap();
+        };
+        let (morning, evening) = (rated_clip(&mut db, 9, 15, 0.9, 1), rated_clip(&mut db, 21, 30, 0.9, 1));
+        score(&mut db, morning, "thorough");
+        score(&mut db, evening, "method");
+        record_day(&mut db, "2026-12-09", ENGINE, &settings).unwrap();
+        let kept = |db: &Db| {
+            let mut words: Vec<String> = word_days(db, ENGINE).unwrap().into_iter().filter(|day| day.said > 0).map(|day| day.word).collect();
+            words.sort();
+            (words, day_totals(db, ENGINE).unwrap()[0].words)
+        };
+        let whole = (vec!["method".to_owned(), "thorough".to_owned()], 2);
+        assert_eq!(kept(&db), whole);
+
+        // The morning's recording goes, and the evening's is scored once more.
+        db.conn().execute("DELETE FROM clips WHERE id = ?1", [morning]).unwrap();
+        score(&mut db, evening, "method");
+        record_day(&mut db, "2026-12-09", ENGINE, &settings).unwrap();
+        assert_eq!(kept(&db), whole, "the evening is not the day");
+
+        // A day that is all there takes what it is counted to be now.
+        let later = rated_clip(&mut db, 22, 0, 0.9, 1);
+        score(&mut db, later, "rather");
+        record_day(&mut db, "2026-12-09", ENGINE, &settings).unwrap();
+        assert_eq!(kept(&db).1, 2);
+        assert!(kept(&db).0.contains(&"rather".to_owned()));
     }
 
     #[test]

@@ -538,7 +538,7 @@ stretches of rating times words and those words (`clip_ratings`), so that clips 
 an hour or a day with every word weighing the same. The day's rating is that sum over the
 day's clips, kept in `day_totals` (`history::record_rating`) and never replaced by one
 made of fewer words: a day's clips go a few at a time once they are a week old, and what is
-left of the day must not become the day. A clip's rating says when someone spoke, so it
+left of the day must not become the day. The same holds for its counts and its words, when what is left is scored again (`history::is_whole`). A clip's rating says when someone spoke, so it
 goes with its clip; the hours of a day (`history::hours`) exist only while its clips do. A
 clip that has scores and no rating is scored once more at the next run, for its rating: so
 are, once, the clips the first engine rated before it was asked how native they sounded
