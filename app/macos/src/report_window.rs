@@ -132,6 +132,8 @@ struct State {
     lists: Lists,
     /// The words that are bookmarked now.
     marked: HashSet<String>,
+    /// The reading made of them, once it is asked for ([`bookmarked`]).
+    bookmarked: std::cell::OnceCell<Vec<String>>,
     /// What is being searched for; empty when nothing is.
     query: String,
     /// The places visited, for back and forward.
@@ -203,11 +205,16 @@ struct Text {
 
 impl Text {
     /// Makes `mode` the way to practise, with its text read from its first sentence: the
-    /// reading last chosen, or what was pasted.
-    fn choose(&mut self, mode: Mode, language: Language) {
+    /// reading last chosen, or what was pasted. `bookmarked` is the reading that comes after
+    /// the app's own ones.
+    fn choose(&mut self, mode: Mode, language: Language, bookmarked: &[String]) {
+        let readings = sov_core::readings::of(language);
+        if self.reading >= readings.len() && bookmarked.is_empty() {
+            self.reading = 0;
+        }
         self.sentences = match mode {
             Mode::Free => Vec::new(),
-            Mode::Readings => sov_core::readings::of(language).get(self.reading).map(|reading| sov_core::reading::sentences(reading.text)).unwrap_or_default(),
+            Mode::Readings => readings.get(self.reading).map_or_else(|| bookmarked.to_vec(), |reading| sov_core::reading::sentences(reading.text)),
             Mode::Own => self.pasted.as_deref().map(sov_core::reading::sentences).unwrap_or_default(),
         };
         // A text longer than one reading is read from its beginning.
@@ -221,6 +228,21 @@ impl Text {
         self.told = None;
         self.pending = None;
     }
+}
+
+/// Makes `mode` the way to practise on the page.
+fn choose_text(state: &mut State, mode: Mode) {
+    let bookmarked = bookmarked(state).to_vec();
+    state.text.choose(mode, state.settings.language, &bookmarked);
+}
+
+/// The person's own sentences with their bookmarked words, to read aloud. Looked for once,
+/// and again when the bookmarks or what is kept has changed.
+fn bookmarked(state: &State) -> &[String] {
+    state.bookmarked.get_or_init(|| {
+        let Some(db) = &state.db else { return Vec::new() };
+        sov_core::readings::of_bookmarks(db, &state.settings, &local_date(now_ms())).unwrap_or_default()
+    })
 }
 
 /// When today began, by the Mac's clock.
@@ -804,7 +826,7 @@ define_class!(
         #[unsafe(method(editText:))]
         fn edit_text(&self, _sender: Option<&AnyObject>) {
             with_state(|state| {
-                state.text.choose(Mode::Own, state.settings.language);
+                choose_text(state, Mode::Own);
                 state.text.writing = true;
             });
             after_the_click(show_page);
@@ -816,7 +838,7 @@ define_class!(
             let chosen = sender.and_then(|sender| sender.downcast_ref::<NSSegmentedControl>()).map(|control| control.selectedSegment());
             let Some(mode) = chosen.and_then(|at| report_model::Mode::ALL.get(usize::try_from(at).ok()?).copied()) else { return };
             with_state(|state| {
-                state.text.choose(mode, state.settings.language);
+                choose_text(state, mode);
                 keep_way(state);
             });
             show_page(self.mtm());
@@ -829,10 +851,17 @@ define_class!(
             let Some(reading) = tag.and_then(|tag| usize::try_from(tag).ok()) else { return };
             with_state(|state| {
                 state.text.reading = reading;
-                state.text.choose(Mode::Readings, state.settings.language);
+                choose_text(state, Mode::Readings);
                 keep_way(state);
             });
             show_page(self.mtm());
+        }
+
+        /// The bookmarked words are to be practised, in the sentences they were said in.
+        #[unsafe(method(practiceBookmarks:))]
+        fn practice_bookmarks(&self, _sender: Option<&AnyObject>) {
+            let reading = with_state(|state| sov_core::readings::of(state.settings.language).len());
+            open_practice(self.mtm(), reading);
         }
 
         /// A prompt for an assistant is to go on the clipboard.
@@ -877,7 +906,8 @@ fn turned_on(sender: Option<&AnyObject>) -> bool {
 /// opened: a choice, and nothing of what was said.
 fn keep_way(state: &mut State) {
     let way = state.text.mode;
-    let reading = sov_core::readings::of(state.settings.language).get(state.text.reading).map(|reading| reading.title.to_owned());
+    let title = sov_core::readings::of(state.settings.language).get(state.text.reading).map_or(sov_core::readings::BOOKMARKED, |reading| reading.title);
+    let reading = Some(title.to_owned());
     state.settings.practice_way = way;
     state.settings.practice_reading = reading.clone();
     (state.save)(Box::new(move |settings| {
@@ -892,7 +922,7 @@ fn open_practice(_mtm: MainThreadMarker, reading: Option<usize>) {
     let row = with_state(|state| {
         if let Some(reading) = reading {
             state.text.reading = reading;
-            state.text.choose(Mode::Readings, state.settings.language);
+            choose_text(state, Mode::Readings);
             keep_way(state);
         }
         state.rows.iter().position(|row| *row == Row::Practice)
@@ -1099,7 +1129,7 @@ fn speech_for(state: &State, standing: &Standing, span: Span, end: chrono::Naive
 /// The words of the stretch the chart of speech is on. None while no history of words is
 /// kept: then there is no word to follow.
 fn words_of(state: &State, standing: &Standing) -> Option<report_model::WordsPart> {
-    if standing.words.is_empty() {
+    if standing.words.is_empty() || state.settings.speech_span == Span::Day {
         return None;
     }
     words_for(state, standing, state.settings.speech_span, state.speech_anchor)
@@ -1205,8 +1235,8 @@ fn page_now(state: &State) -> Page {
                 let mut page = report_model::summary_page(standing, kept, scorer, state.settings.keep_history);
                 if page.empty.is_none() {
                     page.speech = speech_of(state, standing);
-                    // A day lists the words its own report puts forward, while its
-                    // recordings are kept: it needs no history to do so.
+                    // A day lists the words that came out weak on it, which it needs no
+                    // history for while its recordings are kept.
                     page.words = day_words_of(state, standing).or_else(|| words_of(state, standing));
                     if let Some(words) = &mut page.words {
                         with_sounds(state, &mut words.rows, false);
@@ -1245,6 +1275,7 @@ fn page_now(state: &State) -> Page {
                 shown: state.spoken.shown,
                 texts: follows.then(|| report_model::Texts {
                     readings: sov_core::readings::of(by.language),
+                    bookmarked: !bookmarked(state).is_empty(),
                     mode: state.text.mode,
                     reading: state.text.reading,
                     own: state.text.pasted.as_deref().unwrap_or_default(),
@@ -1269,10 +1300,14 @@ fn page_now(state: &State) -> Page {
             let order = state.settings.bookmarks_order;
             // As the list beside the page counts them, over the week it is of.
             let last = state.report.as_ref().map_or_else(|| local_date(now_ms()), |report| report.date.clone());
-            let marked = state.standing.as_ref().map(|standing| history::marked(standing, order, &report::window_start(&last), &last)).unwrap_or_default();
-            let mut page = report_model::bookmarks_page(&marked, order, &week_name(state));
-            for group in page.glossary.iter_mut().flat_map(|glossary| &mut glossary.groups) {
-                with_sounds(state, &mut group.words, false);
+            let first = report::window_start(&last);
+            let marked = state.standing.as_ref().map(|standing| history::marked(standing, order, &first, &last)).unwrap_or_default();
+            let mut page = report_model::bookmarks_page(&marked, order, (&first, &last), &week_name(state));
+            if let Some(glossary) = &mut page.glossary {
+                glossary.practice = state.settings.scorer.follows() && !bookmarked(state).is_empty();
+                for group in &mut glossary.groups {
+                    with_sounds(state, &mut group.words, false);
+                }
             }
             page
         }
@@ -1352,16 +1387,19 @@ fn stretch(state: &State, standing: &Standing) -> Option<(String, String)> {
     Some((write(first), write(last)))
 }
 
-/// The words of the day the Summary is on, when it is on a day whose scored words are
-/// still kept: the ones that came out weak on it, each counted over the week up to it.
+/// The words of the day the Summary is on, when it is on a day: the ones that came out
+/// weak on it. None where nothing says which they were: its recordings are gone, and no
+/// history of words is kept.
 fn day_words_of(state: &State, standing: &Standing) -> Option<report_model::WordsPart> {
     if state.settings.speech_span != Span::Day {
         return None;
     }
     let (_, day) = stretch(state, standing)?;
-    let report = report::load(state.db.as_ref()?, &day, &state.settings).ok()?;
-    report.overall()?;
-    let words = trend::day_words(&report, &standing.words, &standing.days, trend::WordRank::Weakest);
+    let report = report::load(state.db.as_ref()?, &day, &state.settings).ok().filter(|report| report.overall().is_some());
+    if report.is_none() && standing.words.is_empty() {
+        return None;
+    }
+    let words = trend::day_words(&day, report.as_ref(), &standing.words, &standing.days);
     Some(report_model::day_words_part(&words, state.words_shown))
 }
 
@@ -1553,6 +1591,7 @@ fn load(mtm: MainThreadMarker) {
         read_standing(state);
         let standing = state.standing.as_ref();
         state.marked = standing.map(|standing| standing.bookmarks.iter().cloned().collect()).unwrap_or_default();
+        state.bookmarked = std::cell::OnceCell::new();
         state.lists.bookmarks = standing.map(|standing| standing.bookmarks.clone()).unwrap_or_default();
         find(state);
         rebuild_rows(state);
@@ -1729,6 +1768,7 @@ fn toggle_bookmark(mtm: MainThreadMarker) {
             standing.bookmarks = bookmarks.clone();
         }
         state.lists.bookmarks = bookmarks;
+        state.bookmarked = std::cell::OnceCell::new();
         let here = state.rows.get(state.selected).copied();
         rebuild_rows(state);
         if let Some(row) = here.and_then(|here| state.rows.iter().position(|row| *row == here)) {
@@ -1848,8 +1888,10 @@ fn hear_it() {
 /// Moves the Summary to the stretch after the one its chart shows, or to the one before.
 fn step_stretch(mtm: MainThreadMarker, later: bool) {
     with_state(|state| {
+        // No further than the newest day with a rating: what comes after it is empty.
         let today = local_time(now_ms()).date_naive();
-        state.speech_anchor = trend::step(state.settings.speech_span, state.speech_anchor, if later { 1 } else { -1 }, today);
+        let newest = state.standing.as_ref().and_then(|standing| trend::rated_day(&standing.days, today)).unwrap_or(today);
+        state.speech_anchor = trend::step(state.settings.speech_span, state.speech_anchor, if later { 1 } else { -1 }, newest);
         state.words_shown = report_model::WORDS_FIRST;
     });
     show_page(mtm);
@@ -1992,7 +2034,7 @@ fn own_text_changed(written: String) {
             return None;
         }
         state.text.pasted = Some(written);
-        state.text.choose(Mode::Own, state.settings.language);
+        choose_text(state, Mode::Own);
         let ready = !state.text.sentences.is_empty();
         if let Some(speak) = &mut state.page.speak {
             speak.ready = ready;
@@ -2363,7 +2405,7 @@ pub fn prepared(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) 
     let typed = query.and_then(|query| query.strip_prefix("own:"));
     let own = query == Some("own") || typed.is_some();
     if own {
-        with_state(|state| state.text.choose(Mode::Own, state.settings.language));
+        with_state(|state| choose_text(state, Mode::Own));
     }
     // `tried:FILE`: the page's word with FILE (16 kHz mono WAV) scored as a try of it, and
     // `said:FILE` as a try of its first sentence. Neither is kept.
@@ -2372,7 +2414,7 @@ pub fn prepared(mtm: MainThreadMarker, row: Option<usize>, query: Option<&str>) 
     if let Some([chosen, at, said]) = reading.as_deref() {
         with_state(|state| {
             state.text.reading = *chosen;
-            state.text.choose(Mode::Readings, state.settings.language);
+            choose_text(state, Mode::Readings);
             state.text.at = (*at).min(state.text.sentences.len());
             if let Some(line) = state.text.sentences.get(state.text.at) {
                 let words = line.split_whitespace().scan(0, |from, word| {
@@ -2435,7 +2477,7 @@ pub fn press(window: &NSWindow, name: &str) -> Result<(), String> {
     fn within(view: &NSView, found: &mut dyn FnMut(&NSView) -> bool) -> bool {
         !view.isHidden() && (found(view) || view.subviews().iter().any(|inner| within(&inner, found)))
     }
-    let goes: [Sel; 11] = [
+    let goes: [Sel; 12] = [
         sel!(openWord:),
         sel!(openSound:),
         sel!(openReading:),
@@ -2447,6 +2489,7 @@ pub fn press(window: &NSWindow, name: &str) -> Result<(), String> {
         sel!(spanChanged:),
         sel!(periodStep:),
         sel!(textMode:),
+        sel!(practiceBookmarks:),
     ];
     let practises = EmptyDoes::ALL.iter().position(|does| *does == EmptyDoes::Practise).map_or(-1, |at| at as isize);
     let mut pressed = Err(format!("nothing on the page is called {name}"));
@@ -2742,10 +2785,13 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
     // window it was written in.
     let mut text = Text::default();
     let readings = sov_core::readings::of(settings.language);
-    text.reading = settings.practice_reading.as_ref().and_then(|title| readings.iter().position(|reading| reading.title == title)).unwrap_or(0);
-    text.choose(settings.practice_way, settings.language);
+    text.reading = match settings.practice_reading.as_deref() {
+        Some(sov_core::readings::BOOKMARKED) => readings.len(),
+        title => title.and_then(|title| readings.iter().position(|reading| reading.title == title)).unwrap_or(0),
+    };
+    let way = settings.practice_way;
     let views = Views { window: window.clone(), head, head_height, table, nav, search, page, foot, action, update, foot_line, foot_row };
-    let state = State {
+    let mut state = State {
         paths,
         db,
         settings,
@@ -2755,6 +2801,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         elsewhere: Vec::new(),
         lists: Lists::default(),
         marked: HashSet::new(),
+        bookmarked: std::cell::OnceCell::new(),
         query: String::new(),
         trail: Trail::default(),
         opened: None,
@@ -2777,6 +2824,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         spoken: Spoken::new(),
         text,
     };
+    choose_text(&mut state, way);
     OPEN.with(|open| *open.borrow_mut() = Some(Open { views, state, controller }));
 
     load(mtm);

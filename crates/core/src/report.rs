@@ -31,7 +31,7 @@
 //! Its recogniser mishears about one sound in ten of a native reading, by its authors'
 //! count, so what it heard is shown as the engine's hearing and never as a fact.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
@@ -117,6 +117,8 @@ pub struct HabitWord {
     pub word: String,
     pub said: u32,
     pub weak: u32,
+    /// Each of those times, the oldest first ([`crate::history::turns`]).
+    pub turns: Vec<bool>,
 }
 
 /// What to work on in a word.
@@ -330,20 +332,23 @@ fn count_whole_days(report: &mut Report, rows: &[WordRow], history: &[crate::his
             *day = (kept.said, kept.weak);
         }
     }
-    let mut words: HashMap<&str, (u32, u32)> = HashMap::new();
-    for ((word, _), (said, weak)) in days {
-        let whole = words.entry(word).or_default();
-        whole.0 += said;
-        whole.1 += weak;
+    // By the word, its days in order.
+    let mut words: HashMap<&str, BTreeMap<&str, (u32, u32)>> = HashMap::new();
+    for ((word, date), day) in days {
+        words.entry(word).or_default().insert(date, day);
     }
+    let whole = |days: &BTreeMap<&str, (u32, u32)>| days.values().fold((0, 0), |(said, weak), day| (said + day.0, weak + day.1));
+    let today = report.date.clone();
     for word in &mut report.focus {
-        if let Some(whole) = words.get(word.word.as_str()) {
-            (word.said, word.weak) = *whole;
+        if let Some(days) = words.get(word.word.as_str()) {
+            (word.said, word.weak) = whole(days);
+            (word.said_today, word.weak_today) = days.get(today.as_str()).copied().unwrap_or_default();
         }
     }
     for word in report.sounds.iter_mut().flat_map(|sound| &mut sound.words) {
-        if let Some(whole) = words.get(word.word.as_str()) {
-            (word.said, word.weak) = *whole;
+        if let Some(days) = words.get(word.word.as_str()) {
+            (word.said, word.weak) = whole(days);
+            word.turns = crate::history::turns(days.values().copied());
         }
     }
     let put = report.focus.len().min(TOP_WORDS);
@@ -535,8 +540,14 @@ pub fn build_with(rows: &[WordRow], date: &str, by: Scoring, settings: &Settings
             .and_then(|sound| level_of_share(lower_share(sound.weak, sound.said)))
     };
     let habit_word = |word: &str| {
-        let (said, weak) = rows.iter().filter(|row| row.word == word).fold((0, 0), |(said, weak), row| (said + 1, weak + u32::from(is_weak(row))));
-        HabitWord { word: word.to_owned(), said, weak }
+        let mut days: BTreeMap<&str, (u32, u32)> = BTreeMap::new();
+        for row in rows.iter().filter(|row| row.word == word) {
+            let day = days.entry(&row.local_date).or_default();
+            day.0 += 1;
+            day.1 += u32::from(is_weak(row));
+        }
+        let (said, weak) = days.values().fold((0, 0), |(said, weak), day| (said + day.0, weak + day.1));
+        HabitWord { word: word.to_owned(), said, weak, turns: crate::history::turns(days.into_values()) }
     };
     let mut habits: Vec<SoundHabit> = sounds
         .iter()
@@ -747,35 +758,30 @@ mod tests {
     }
 
     #[test]
-    fn a_days_page_lists_the_reports_words_in_its_order_by_the_week_of_evidence() {
-        use crate::trend::{WordRank, day_words};
+    fn a_days_page_lists_the_words_weak_on_it_by_that_day_alone() {
+        use crate::trend::day_words;
         let before = |days: i64| (chrono::NaiveDate::parse_from_str(TODAY, "%Y-%m-%d").unwrap() - chrono::Duration::days(days)).format("%Y-%m-%d").to_string();
         let weak = |date: &str, word: &str| said(date, word, &[("w", 0.9), ("ɛ", 0.2)]);
         let mut rows = Vec::new();
-        // Weak once on the day and three times earlier in the week: the week puts it first.
+        // Weak once of two on the day, and weak every time earlier in the week.
         rows.push(weak(TODAY, "weather"));
+        rows.push(fine(TODAY, "weather"));
         rows.extend((0..3).map(|_| weak(&before(3), "weather")));
-        rows.extend((0..4).map(|_| fine(&before(2), "weather")));
-        // Weak twice on the day and never before: the day alone would put it first.
+        // Weak both times on the day and never before.
         rows.extend((0..2).map(|_| weak(TODAY, "little")));
-        // Weak in the week and right on the day: not a word of the day's report.
+        rows.extend((0..4).map(|_| fine(&before(2), "little")));
+        // Weak in the week and right on the day: not a word of the day's.
         rows.push(weak(&before(1), "figure"));
         rows.push(fine(TODAY, "figure"));
-        // The rest of the week's speech, which came out right: the usual the words are held against.
         rows.extend((0..20).map(|_| fine(&before(4), "man")));
         let report = build(&rows, TODAY, &[]);
-        let names = |words: &[crate::trend::WordTrend]| words.iter().map(|word| word.word.clone()).collect::<Vec<_>>();
-        let focus: Vec<String> = report.focus.iter().map(|word| word.word.clone()).collect();
-        // Both are put forward; the one that never came out right is shown first.
-        assert_eq!(focus, ["little", "weather"]);
-        // The list to work from holds the week: the word that was weak on another day of it
-        // too, with every time it was said, and it is the same whichever day is looked at.
-        let settings = Settings::default();
-        let week = super::build_with(&rows, TODAY, FIRST, &settings, Focus::Week);
-        let listed: Vec<(&str, usize)> = week.focus.iter().map(|word| (word.word.as_str(), word.occurrences.len())).collect();
-        assert_eq!(listed.iter().map(|(word, _)| *word).collect::<Vec<_>>(), ["little", "weather", "figure"], "half right, the one weak more often first");
-        assert!(listed[1].1 > report.focus[1].occurrences.len(), "the times of the whole week, and not of the day alone");
-        assert_eq!((week.words, week.accepted), (report.words, report.accepted), "the day's own counts are the day's");
+        let told = |words: &crate::trend::Words| words.words.iter().map(|word| (word.word.clone(), word.said, word.weak)).collect::<Vec<_>>();
+        let by_the_day = [("little".to_owned(), 2, 2), ("weather".to_owned(), 2, 1)];
+
+        // With no history kept they are the report's.
+        let alone = day_words(TODAY, Some(&report), &[], &[]);
+        assert_eq!(told(&alone), by_the_day, "the week's counts, 4 of 5 and 2 of 6, would put them the other way round");
+        assert_eq!((alone.words[1].turns.as_slice(), alone.words[1].before(), alone.counted), (&[true, false][..], None, 0));
 
         let day = |date: String, word: &str, said: u32, weak: u32, tries: u32| crate::history::WordDay {
             date,
@@ -788,23 +794,46 @@ mod tests {
             best: None,
             last: None,
         };
-        // The history: the week before the week of evidence, and a try inside it.
-        let kept = [day(before(9), "weather", 6, 3, 0), day(before(7), "weather", 2, 0, 0), day(before(1), "little", 0, 0, 2), day(before(20), "little", 9, 9, 0)];
+        // The history has the day whole, though a recording of it is gone; a word the report
+        // no longer has; one that was right, and one that was only practised.
+        let kept = [
+            day(TODAY.into(), "weather", 3, 2, 1),
+            day(TODAY.into(), "path", 1, 1, 0),
+            day(TODAY.into(), "figure", 1, 0, 0),
+            day(TODAY.into(), "month", 0, 0, 2),
+            day(before(1), "queue", 2, 2, 0),
+        ];
         let standing = crate::history::standing(FIRST, &kept, &[], TODAY);
+        let whole = [("little".to_owned(), 2, 2), ("path".to_owned(), 1, 1), ("weather".to_owned(), 3, 2)];
+        let listed = day_words(TODAY, Some(&report), &standing.words, &standing.days);
+        assert_eq!(told(&listed), whole);
+        assert!(listed.words[2].practised && !listed.words[0].practised);
+        // The recordings all gone, the history has the words alone.
+        assert_eq!(told(&day_words(TODAY, None, &standing.words, &standing.days)), whole[1..]);
+        // A report of another day says nothing of this one.
+        assert_eq!(told(&day_words(&before(1), Some(&report), &standing.words, &standing.days)), [("queue".to_owned(), 2, 2)]);
+    }
 
-        let listed = day_words(&report, &standing.words, &standing.days, WordRank::Weakest);
-        assert_eq!(names(&listed.words), focus, "the report's own order: the list beside the page is the same list");
-        let weather = &listed.words[1];
-        assert_eq!((weather.said, weather.weak), (word(&report, "weather").said, word(&report, "weather").weak), "counted as the report counts it");
-        assert_eq!((weather.said, weather.weak, weather.before_said, weather.before_weak, weather.practised), (8, 4, 8, 3, false));
-        let little = &listed.words[0];
-        assert_eq!((little.said, little.weak, little.before_said, little.practised), (2, 2, 0, true), "three weeks ago is not the week before");
-
-        let changed = day_words(&report, &standing.words, &standing.days, WordRank::Changed);
-        assert_eq!(names(&changed.words), ["weather", "little"], "the one that can be compared first");
-        // With no history kept the words are the report's all the same, with nothing to compare.
-        let alone = day_words(&report, &[], &[], WordRank::Weakest);
-        assert_eq!((names(&alone.words), alone.words[0].before_said, alone.counted), (focus, 0, 0));
+    #[test]
+    fn the_list_to_work_from_holds_the_week_whichever_day_is_looked_at() {
+        let before = |days: i64| (chrono::NaiveDate::parse_from_str(TODAY, "%Y-%m-%d").unwrap() - chrono::Duration::days(days)).format("%Y-%m-%d").to_string();
+        let weak = |date: &str, word: &str| said(date, word, &[("w", 0.9), ("ɛ", 0.2)]);
+        let mut rows = vec![weak(TODAY, "weather")];
+        rows.extend((0..3).map(|_| weak(&before(3), "weather")));
+        rows.extend((0..4).map(|_| fine(&before(2), "weather")));
+        rows.extend((0..2).map(|_| weak(TODAY, "little")));
+        rows.push(weak(&before(1), "figure"));
+        rows.push(fine(TODAY, "figure"));
+        rows.extend((0..20).map(|_| fine(&before(4), "man")));
+        let report = build(&rows, TODAY, &[]);
+        let focus: Vec<&str> = report.focus.iter().map(|word| word.word.as_str()).collect();
+        assert_eq!(focus, ["little", "weather"], "the day's report puts forward what was weak on the day");
+        // The word that was weak on another day of it too, with every time it was said.
+        let week = super::build_with(&rows, TODAY, FIRST, &Settings::default(), Focus::Week);
+        let listed: Vec<(&str, usize)> = week.focus.iter().map(|word| (word.word.as_str(), word.occurrences.len())).collect();
+        assert_eq!(listed.iter().map(|(word, _)| *word).collect::<Vec<_>>(), ["little", "weather", "figure"], "half right, the one weak more often first");
+        assert!(listed[1].1 > report.focus[1].occurrences.len(), "the times of the whole week, and not of the day alone");
+        assert_eq!((week.words, week.accepted), (report.words, report.accepted), "the day's own counts are the day's");
     }
 
     #[test]
@@ -880,6 +909,7 @@ mod tests {
         // The earlier day whole; today as it is kept, which is more than the history has yet;
         // and nothing from before the week.
         assert_eq!((report.focus[0].said, report.focus[0].weak), (5, 3));
+        assert_eq!((report.focus[0].said_today, report.focus[0].weak_today), (3, 1));
         // With no history it is what is kept.
         let mut alone = build(&rows, TODAY, &[]);
         count_whole_days(&mut alone, &rows, &[], &Settings::default());

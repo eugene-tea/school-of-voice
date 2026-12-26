@@ -534,8 +534,11 @@ it ends with and is not cut by the calendar (`trend::period`): seven days, a mon
 day after the same day a month before, twelve whole months. Cut by the calendar, each
 would begin again with a single day in it, and its words would be held against a whole
 stretch before. A month up to a month's last day is the calendar's month, which is what a
-bar of a year opens. `Scoring::grade` says where a rating stands between poor (thirty points
-under a fluent voice) and fluent, which a UI turns into a colour.
+bar of a year opens. `Scoring::grade` says where a rating stands between poor and good, which a UI turns into a colour: good from
+where a practice try is clean, poor from fifteen points under that. It is one rule for a day, a bar, a
+sentence and a try, and of the rating as it is written, so that the same number never has two
+colours. That practice is held to more is said by the lines under its words. A later stretch to go to is one with a rating: what comes
+after the newest one is empty until it is scored.
 
 The nightly run writes a day's speech when it saves the day (`report::save_day`); doing a
 day again replaces its speech and leaves its practice. A practice try joins its day as it
@@ -594,9 +597,8 @@ Dock's menu and VoiceOver, and is not drawn: the page has it in large letters.
   Under them: the words to work on, twenty at most, in the report's order, and the sounds
   that are habits. Both are of the week up to the newest day scored (`report::load_week`),
   whatever stretch the Summary is on: the list is what to work from, and it moves a day's
-  worth at a time and not with the page looked at. A heading has those
-  days at its trailing edge (`report_model::heading_days`), and under the pointer how the
-  rows were chosen. Words, sounds and sentences are the
+  worth at a time and not with the page looked at. A heading has at its trailing edge what the numbers under it are, "Right this week" or, where the sidebar is
+  too narrow for it, "Right" (`report_model::heading_days`), and under the pointer which days those are and how the rows were chosen. Words, sounds and sentences are the
   person's own speech and are set in the page's serif face. A word and a sound have, small
   at the trailing edge, how often it came out right in that week; a word has a small microphone
   after it if it was practised in that week (`parts::practised_mark`: the symbol of the
@@ -605,8 +607,7 @@ Dock's menu and VoiceOver, and is not drawn: the page has it in large letters.
   as in Mail and the Finder.
 - **The sidebar's foot** (`report_model::footer`) stays under the list, under a hairline
   that runs from edge to edge. It is empty when
-  there is nothing to do. While clips wait it is a line that counts them (**12 to
-  score**) with **Score Now** beside it; a line too long to stand beside its button
+  there is nothing to do. While clips wait it is a line that counts them (**12 recordings**) with **Score Now** beside it; a line too long to stand beside its button
   (`FOOT_BESIDE`) has the button under it. While what the
   engine chosen needs is not installed it is a line that says so and **Install**; while
   either runs it names the step or the clip in hand. A page that asks for the same thing
@@ -637,17 +638,20 @@ Dock's menu and VoiceOver, and is not drawn: the page has it in large letters.
   `report_model::bookmarks_page`): the words from A to Z, or the weakest first, each with how
   often it came out right in the week the sidebar is of, so that a word has one number
   wherever it is shown. From twenty-five words on they are under their first letters
-  (`LETTERS_FROM`). The order is a setting. A word opened from the page is shown with the list still on
+  (`LETTERS_FROM`). The order is a setting. **Practice These Words** opens Practice with a reading made of the person's own
+  sentences with those words (`readings::of_bookmarks`): it is made of the transcripts still kept each time it is
+  asked for, held while the window is open and written nowhere, so it needs no row in the purge; what is read of it is kept as any practice is. A word opened from the page is shown with the list still on
   Bookmarks (`Target::Marked`), so that back, or a click on Bookmarks, returns to the words.
 - **A list of words is one thing wherever a page has one** (`report_model::WordRow`,
   `page::word_row`; the Summary, the Bookmarks, a sound's page): the word in the serif
   face and its sounds after it with the one to work on marked (`report_window::with_sounds`: from the week's list, or
-  from what is still kept of the word); the share of the times it came out right, after where it stood
-  before and an arrow for the way it went where there is something to hold it against; a block for each time it was said
-  (`chart::TimesView`), since a share says nothing of how many times are behind it; and
-  the mark of a row that leads somewhere. The blocks of a list are of one size and of one width of room, so that a longer
-  line is a word said more and the numbers stand in one column; in a narrow window or with large text they give way
-  first, then the sounds, and the word last. The word is a button, for the keyboard and
+  from what is still kept of the word); the share of the times it came out right, or for a day
+  the times themselves, near its word and in one column (`page::NUMBERS`); a block for each time it was said
+  (`chart::TurnsView`), since a share says nothing of how many times are behind it; at the row's end what the
+  share is up or down from; and the mark of a row that leads somewhere. The blocks are in the order of the days (`history::turns`: only a
+  day's counts are kept, so within one the times that came out right are first) and are always of one size: they go
+  on to a second line, and more than two lines of them are a count. In a narrow window what the share was
+  gives way first, then the sounds, and the word last. The word is a button, for the keyboard and
   VoiceOver, and says the whole row; the row around it (`report_window/row.rs`) takes a
   click anywhere and presses it. Words are in an order the number shows: how far they moved,
   or the one that came out right least often first.
@@ -665,9 +669,8 @@ the one to work on marked, how that sound is made, and the sentences it was said
 - **A day** is the Summary on its Day: the chart of speech by the hour, for the day the
   stretch ends with. Its rows of words are that day's report's
   (`report_window::day_words_of`, `trend::day_words`): the words that came out weak
-  on the day, counted over the report's week of evidence and held
-  against the week before, set out as the Summary's other lists are. The report is read
-  from the scored words while they are kept, so a day lists its words without a history.
+  on the day, by that day alone, the one right least often first. They are the history's, which has them when the
+  recordings are gone, and the day's report's, which is read from the scored words while they are kept, so a day lists its words without a history.
   The chart has the hours from the first with a rating to the last (`hours_shown`), and at
   least six, so that one hour does not stand as wide as a day.
 - **Where You Spoke** is under the words of every stretch: the apps the speech came from
@@ -804,9 +807,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   how far off it was (`engine::Weakness`), by its shape and its colour (`parts::underline`):
   solid and red where the engine does not accept the word at its default, dotted and orange
   where it does and a sound of it came out as another. The rating is the engine's one
-  for both, which no strictness moves; it is coloured and drawn on half the scale of speech
-  (`Scoring::practice_grade`), since people's ratings, which it learned, stand close
-  together. The lines are a
+  for both, which no strictness moves, in the colour a rating has everywhere (`Scoring::grade`). The lines are a
   log of everything said into the page that is still kept, twenty listed at a time, in sittings
   (`session::sittings`: lines less than ten minutes apart), each under when it was and with
   its rating. The session's rating, counted since the microphone was last opened
@@ -884,13 +885,13 @@ the one to work on marked, how that sound is made, and the sentences it was said
   (`parts::accented`).
 - **The summary** is a page of the `Standing`. It opens with the chart of speech
   (`report_model::speech` over a `Trend`): a choice of Day, Week, Month and Year, the way
-  to the stretch before and after and to the latest, the stretch's rating set large beside how it stands against the stretch
+  to the stretch before and after and to the latest, the stretch's rating set large, called Pronunciation, over how it stands against the stretch
   before (`Trend::before`), and bars on one scale
   whatever the stretch (forty points under a fluent voice to 100), in the system's red, orange or green by
   where the rating stands (`chart::graded` of `Scoring::grade`), with a
   dashed line at a fluent voice, called so. Three colours and no yellow: a bar of system yellow on white is hardly
-  there. Up to twelve bars have their value written in their top (`chart::ink_on` picks the ink that reads on the bar), where it cuts no line and is plainly the bar's: under the name of the day or the hour it read as a second row of the names. Any bar has it under the pointer. A bar, or a stretch, of fewer than fifty words is
-  grey and paler than any grade, and is held against nothing (`trend::ENOUGH_TO_GRADE`, `Bar::is_thin`): on
+  there. Up to twelve bars have their value written in their top (`chart::ink_on` picks the ink that reads on the bar), where it cuts no line and is plainly the bar's: under the name of the day or the hour it read as a second row of the names. Any bar has it under the pointer. A slot of fewer than fifty words has their count in place of a bar, or a stub where a month's slots are too
+  narrow to write in, and a stretch of so few has no colour; neither is held against anything (`trend::ENOUGH_TO_GRADE`, `Bar::is_thin`): on
   few words a rating is mostly luck, and the shortest clips rate some ten points over the long ones. It counts in
   the averages as every word does. The minutes of practice are left as they are: they are of the same texts, read again. The window opens on the span that holds what has come
   since it was last opened (`trend::span_since` over `Settings::last_look`: the day up to

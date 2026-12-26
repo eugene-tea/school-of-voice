@@ -7,8 +7,7 @@ where it stands and how to report a barrier.
 
 - **VoiceOver.** The report's sidebar is two tables whose rows read by their words: the
   three rows that stay in sight, and the list under them that scrolls. A word in the sidebar
-  says how often it came out right, whether it was practised and whether it is bookmarked, a
-  heading names the days its rows are of, and a sentence that a search shows
+  says how often it came out right, whether it was practised and whether it is bookmarked, a heading says what the numbers under it are, and a sentence that a search shows
   from its middle adds the whole of it.
   A button with words on it is called by them and adds what it does, and one with a symbol
   alone is called by what it does, which it also says under the pointer. The microphone, the
@@ -20,7 +19,7 @@ where it stands and how to report a barrier.
   Every list of words, on the Summary, the Bookmarks page and a sound's page, is of buttons,
   each of which says its whole row: how often the word came out right and of how many times,
   whether that is up or down and from what, and whether it was practised. The row around the
-  word opens the same page for a click; the light under the pointer, the arrow, the blocks and the mark at the row's end are its picture and are not read.
+  word opens the same page for a click; the light under the pointer, the blocks and the mark at the row's end are its picture and are not read.
   The chart of speech says its stretch, its average and its lowest and highest bar. A
   click on one of its bars opens the stretch inside it, which is a shortcut for the
   pointer: the same is done with the choice of span and the steps beside it. The rating over
@@ -78,11 +77,9 @@ where it stands and how to report a barrier.
   move. The app has no other animation of its own.
 - **Without colour.** Nothing is told by colour alone. The four states of the menu bar
   item differ by shape. The sound to work on is heavier and underlined. The
-  red, orange and green of a rating repeat its number and its bar's height; a bar of too few
-  words to grade is grey, paler than the others, and says how few in words; in a word's chart the
+  red, orange and green of a rating repeat its number and its bar's height; where there are too few words to grade there is their count and no bar; in a word's chart the
   times it came out right are full bars and the others outlines; a practised day has a small
-  microphone under its bar, and a practised word one after it in the sidebar. The arrow of a word that changed points
-  the way it went and is green or red besides, with both numbers beside it. The line under a
+  microphone under its bar, and a practised word one after it in the sidebar. That a word went up or down is said in words. The line under a
   weak word is solid or dotted, so that its red and orange repeat what its shape says. While a
   text is read, what is still to be said is greyer than what was said: a difference of how
   dark the ink is, and the sentence to read has a bar beside it.

@@ -40,16 +40,16 @@ The sidebar starts with three rows that stay in sight while the list under them 
 **Summary** (where you stand, by the day, the week, the month or the year),
 **Bookmarks** and **Practice**. Under them are the **words to work on**, twenty at most, and the **sounds**
 that are habits. Both are of the seven days up to the newest day scored, whatever stretch
-the Summary is on, and those days stand beside each heading. Beside
+the Summary is on, and each heading says what its numbers are (**Right this week**). Beside
 each word and each sound is how often it came out right in those days, and a small microphone after a word if
 you practised it in them. While recordings wait to be scored, the foot of the sidebar counts
-them (**12 to score**) beside **Score Now**, which scores them without waiting for
+them (**12 recordings**) beside **Score Now**, which scores them without waiting for
 the night.
 
 The window opens on the Summary, on what has come since you last looked: the day if that
 was today or yesterday, the week after up to a week away, then the month, then the year.
 Its **Day** shows one day: the score by the hour, and the words that came out weak on that
-day, each counted over the week up to it. Under the words, whatever the stretch, is where
+day, each with how often it came out right that day (**0 of 2**). Under the words, whatever the stretch, is where
 you spoke: the apps, each with how long, and under them the ones that had the microphone
 and were not recorded, each with **Record…** and **Never**. The apps go as far back as the
 recordings are kept: which app you spoke in is not kept longer than they are.
@@ -136,7 +136,8 @@ its weak words opened where it stands, how many words came out weak is beside th
 microphone, and pressing it again reads the text from the start.
 
 **Readings** are the texts that come with the app, in a list over the text, in four
-kinds. **Short Sentences**, eight to a reading, each reading leaning on sounds that
+kinds, and over them **Bookmarked Words**, made of your own sentences, while there are any with the words you
+bookmarked. **Short Sentences**, eight to a reading, each reading leaning on sounds that
 learners of the language find hard (in English: th, w and v, r and l, long and short
 vowels, s and sh, the ends of words, word stress, numbers, words that run together, and
 more). **Classics**: what a language has handed down for practice, which in English is
@@ -191,9 +192,12 @@ microphone closes when you leave the page.
 
 The bookmark beside a word's name puts the word on the **Bookmarks** page: a list of
 the words you are keeping an eye on, from A to Z or the weakest first, each with its sounds, the
-one to work on marked, how often it
-came out right this week after the week before, and a block for each time you said it this week, green
-where it came out right and outlined in red where it did not. The number is the one the sidebar has for it. From twenty-five words on
+one to work on marked, how often it came out right this week, and a block for each time you said
+it, the oldest first, green where it came out right and outlined in red where it did not. At the row's
+end is how that is against the week before, where the window has the room. The number is the one
+the sidebar has for it. **Practice These Words** goes to Practice with a reading made of your own
+sentences, one for each word, the weakest words first; it is made of the recordings still kept,
+and a sentence is gone from it when its recording goes. From twenty-five words on
 they are under their first letters. A click on a word opens its page. A bookmarked word is followed in
 your history from then on, whether or not it gives trouble.
 
@@ -212,21 +216,21 @@ included. No recording and no sentence is part of it.
   said, as one number out of 100 on the scale of a practice try. It can be looked at by
   the **day**, the **week**, the **month** or the **year**, and opens on the one that holds
   what has come since you last looked. A week, a month and a year have a bar for each day
-  or month, red, orange or
-  green by how near it is to a fluent voice (about 90, the line across the chart), with the average of the
-  stretch above it and how that stands against the stretch before. A bar of fewer than fifty words is
-  grey: so few say little of how you speak. Each is counted back from the newest day that has a score, and is not
+  or month, green from 85, orange
+  from 70 and red under that, as a rating is wherever the app shows one. The line across the chart is a
+  fluent voice (about 90). Over the chart is the average of the stretch and how that stands against the stretch before. Fewer than fifty words say
+  little of how you speak: they have no bar, and their count in its place (**21 words**). Each is counted back from the newest day that has a score, and is not
   cut by the calendar: the last seven days, the last month, the last twelve months, so
   that a week is a whole week on a Monday too. The arrows go a whole stretch back and
   forward, and **Latest** goes to the newest day that has a score, from wherever you are
-  (not to today, which is scored tonight); it is grey while you are there. **Day** shows one day by the hour, to see whether the morning goes
+  (not to today, which is scored tonight); it is grey while you are there, and so is the arrow
+  where nothing later is scored. **Day** shows one day by the hour, to see whether the morning goes
   better than the evening. A click on a bar goes into it: a month of the year, the week up
   to a day of the month, a day of the week. The day's number is kept until you clear the history, so the
   chart goes back as far as you have used the app; the hours of a day go with its
   recordings.
 - **What Changed**, for the same stretch as the chart: the words that moved furthest since
-  the stretch before, each with where it stood, where it stands and an arrow for the way it
-  went. **Show More** goes on to every other word of your history that you
+  the stretch before, each with where it stands, each time you said it, and what it is up or down from. **Show More** goes on to every other word of your history that you
   said in the stretch, the one that came out right least often first. A word said fewer than
   three times on either side has nothing to compare and has its number alone. A click on a
   word's row opens the word's page. On **Day** the words are the ones that came out weak on

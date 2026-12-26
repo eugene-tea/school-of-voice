@@ -615,12 +615,17 @@ fn chart_view(mtm: MainThreadMarker, chart: &chart::Chart, opens: Vec<bool>) -> 
     view
 }
 
-/// A rating set large, with a dot of its colour and what stands beside it; its parts are
-/// kept, for the one that is set again where it stands as a text is read.
+/// What the large number is of. It is not a share of anything, and the percents beside it on
+/// the page are: a number without a name was taken for one of them.
+const RATED: &str = "Pronunciation";
+
+/// A rating set large, with a dot of its colour, and beside it what it is and how it stands;
+/// its parts are kept, for the one that is set again where it stands as a text is read.
 struct RatingValue {
     row: Retained<NSStackView>,
     value: Retained<NSTextField>,
     dot: Retained<NSTextField>,
+    beside: Retained<NSTextField>,
 }
 
 impl RatingValue {
@@ -630,8 +635,9 @@ impl RatingValue {
         self.row.setAccessibilityElement(rated.is_some());
         let Some(rated) = rated else { return };
         self.value.setStringValue(&ns(&rated.value));
+        self.beside.setStringValue(&ns(&rated.of));
         self.dot.setTextColor(Some(&chart::graded(rated.grade)));
-        self.row.setAccessibilityLabel(Some(&ns(&format!("{}, {}", rated.value, rated.of))));
+        self.row.setAccessibilityLabel(Some(&ns(&format!("{RATED} {}, {}", rated.value, rated.of))));
         self.row.setToolTip(Some(&ns(&format!("Your rating, {}, out of 100", rated.of))));
     }
 }
@@ -639,7 +645,7 @@ impl RatingValue {
 /// The rating of the session, beside the microphone: the same number and dot, at the row's
 /// end, in a place of its own whatever stands before it.
 fn rating_now(mtm: MainThreadMarker, now: Option<&report_model::Rated>) -> RatingValue {
-    let rating = rating_value(mtm, "00", Some(1.0), "");
+    let rating = rating_value(mtm, "00", Some(1.0), "this session");
     rating.row.setContentHuggingPriority_forOrientation(900.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
     rating.set(now);
     rating
@@ -656,30 +662,45 @@ fn rating_value(mtm: MainThreadMarker, value: &str, grade: Option<f64>, beside: 
     if let Some(grade) = grade {
         dot.setTextColor(Some(&chart::graded(grade)));
     }
+    let name = NSTextField::labelWithString(&ns(RATED), mtm);
+    // SAFETY: a constant of AppKit.
+    name.setFont(Some(&NSFont::systemFontOfSize_weight(13.0 * scale, unsafe { NSFontWeightSemibold })));
     let what = NSTextField::labelWithString(&ns(beside), mtm);
     what.setFont(Some(&NSFont::systemFontOfSize(13.0 * scale)));
     what.setTextColor(Some(&NSColor::secondaryLabelColor()));
     what.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     what.setHidden(beside.is_empty());
-    let row = row_of(mtm, &[&**number as &NSView, &**dot as &NSView, &**what as &NSView], 8.0, NSLayoutAttribute::FirstBaseline);
+    let lines = column_of(mtm, &[(&**name as &NSView, 1.0), (&**what as &NSView, 0.0)]);
+    let row = row_of(mtm, &[&**number as &NSView, &**dot as &NSView, &**lines as &NSView], 8.0, NSLayoutAttribute::CenterY);
     // The number says what the dot's colour repeats, and the row says all of it.
-    for part in row.arrangedSubviews().iter() {
-        hide_from_voiceover(&part);
+    for part in [&**number as &NSView, &**dot as &NSView, &**name as &NSView, &**what as &NSView] {
+        hide_from_voiceover(part);
     }
     row.setAccessibilityElement(true);
     // SAFETY: a constant of AppKit.
     row.setAccessibilityRole(Some(unsafe { objc2_app_kit::NSAccessibilityStaticTextRole }));
-    // One thing to VoiceOver: "84, up from 81 the week before". A dash is not a word.
-    let value = if grade.is_some() { value } else { "No rating" };
-    row.setAccessibilityLabel(Some(&ns(if beside.is_empty() { value.to_owned() } else { format!("{value}, {beside}") }.as_str())));
-    RatingValue { row, value: number, dot }
+    // One thing to VoiceOver: "Pronunciation 84, up from 81 the week before". A dash is not a word.
+    let value = if grade.is_some() { format!("{RATED} {value}") } else { "No rating".to_owned() };
+    row.setAccessibilityLabel(Some(&ns(&if beside.is_empty() { value } else { format!("{value}, {beside}") })));
+    RatingValue { row, value: number, dot, beside: what }
 }
 
 /// The bookmarked words: their order, then the words, under their letters when they are many.
 fn glossary_part(column: &Column, glossary: &Glossary) {
     let mtm = column.mtm;
     column.space(14.0);
-    column.add(&order_control(mtm, column.controller, glossary), 14.0);
+    let order = order_control(mtm, column.controller, glossary);
+    if glossary.practice {
+        let filler = NSView::new(mtm);
+        filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+        let practice = button(mtm, column.controller, "Practice These Words", None, sel!(practiceBookmarks:), "Practice These Words");
+        practice.setToolTip(Some(&ns("Read aloud sentences of your own that have them")));
+        practice.setAccessibilityHelp(Some(&ns("Read aloud sentences of your own that have them")));
+        let views = [&**order as &NSView, &filler, &**practice as &NSView];
+        column.add_within(&row_of(mtm, &views, 12.0, NSLayoutAttribute::CenterY), 14.0, COLUMN);
+    } else {
+        column.add(&order, 14.0);
+    }
     let mut at = 0;
     for group in &glossary.groups {
         if let Some(letter) = &group.letter {
@@ -739,30 +760,25 @@ fn flush(mtm: MainThreadMarker, button: &NSButton, room: f64) -> Retained<NSView
 /// A list of words, wherever a page has one: a row for each, all of it the way to the word's
 /// page. `first` is the place of its first word among all the words the page lists.
 fn word_list(column: &Column, words: &[WordRow], first: usize) {
-    let mut lead: Option<Retained<NSView>> = None;
-    let most = words.iter().filter_map(|row| row.times).map(|times| times.said).max().unwrap_or(0);
     for (at, row) in words.iter().enumerate() {
         // A word and its number are far apart: the line between two rows leads from one to
         // the other.
         if at > 0 {
             column.add_within(&rule(column.mtm), 0.0, COLUMN);
         }
-        let (whole, times) = word_row(column.mtm, column.controller, row, first + at, most);
-        column.add_within(&whole, 0.0, COLUMN);
-        // The rows give the times one width, whichever of them has the least room: the numbers
-        // before them stand in one column.
-        match &lead {
-            Some(lead) => activate(&[times.widthAnchor().constraintEqualToAnchor(&lead.widthAnchor())]),
-            None => lead = Some(times),
-        }
+        column.add_within(&word_row(column.mtm, column.controller, row, first + at), 0.0, COLUMN);
     }
 }
 
-/// One word of a list: its name and its sounds; how often it comes out right, after
-/// where it stood before and an arrow for the way it went; and the times it was said, whose
-/// view is given beside the row. The whole row opens the word's
+/// Where a list's numbers end, so that they stand in one column near their words.
+const NUMBERS: f64 = 300.0;
+/// The room of a number: "100%", or of a day "12 of 14".
+const NUMBER: f64 = 62.0;
+
+/// One word of a list: its name and its sounds; how often it comes out right; and the times
+/// it was said, with how that is against the stretch before. The whole row opens the word's
 /// page; the name is the button that does it, and says the row to VoiceOver.
-fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: usize, most: u32) -> (Retained<OpenRow>, Retained<NSView>) {
+fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: usize) -> Retained<OpenRow> {
     let scale = SCALE.get();
     let open = button(mtm, controller, &row.word, None, sel!(openWord:), &row.word);
     open.setBordered(false);
@@ -781,16 +797,6 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
     open.setAccessibilityHelp(Some(&ns("Opens the word's page")));
     open.setContentCompressionResistancePriority_forOrientation(250.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
 
-    let number = |words: &str, size: f64, main: bool| {
-        let label = NSTextField::labelWithString(&ns(words), mtm);
-        // SAFETY: a constant of AppKit.
-        let weight = if main { unsafe { NSFontWeightMedium } } else { 0.0 };
-        label.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(size * scale, weight)));
-        let ink = if main { NSColor::labelColor() } else { NSColor::secondaryLabelColor() };
-        label.setTextColor(Some(&ink));
-        label.setAlignment(NSTextAlignment::Right);
-        label
-    };
     let symbol = |name: &str, size: f64, tint: Retained<NSColor>| -> Retained<NSView> {
         let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), None) else { return NSView::new(mtm) };
         let mark = NSImageView::imageViewWithImage(&image, mtm);
@@ -801,7 +807,7 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
     };
     let filler = NSView::new(mtm);
     filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
-    let mut parts: Vec<Retained<NSView>> = vec![flush(mtm, &open, 2.0)];
+    let mut name: Vec<Retained<NSView>> = vec![flush(mtm, &open, 2.0)];
     if let Some((sounds, marks)) = &row.sounds {
         let sounds = sounds_line(mtm, sounds, marks, 15.0);
         // The row takes the click, wherever on it; and in a narrow window this gives way.
@@ -809,59 +815,40 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
         sounds.setMaximumNumberOfLines(1);
         sounds.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         sounds.setContentCompressionResistancePriority_forOrientation(200.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
-        parts.push(Retained::into_super(Retained::into_super(sounds)));
+        hide_from_voiceover(&sounds);
+        name.push(Retained::into_super(Retained::into_super(sounds)));
     }
-    parts.push(filler);
-    let mut widths = Vec::new();
-    // The way it went is the arrow's direction, which its colour repeats.
-    if let Some(before) = &row.before {
-        let turn = match row.turn {
-            report_model::Turn::Up => symbol("arrow.up", 10.0, NSColor::systemGreenColor()),
-            report_model::Turn::Down => symbol("arrow.down", 10.0, NSColor::systemRedColor()),
-            report_model::Turn::None => NSView::new(mtm),
-        };
-        widths.push(turn.widthAnchor().constraintEqualToConstant(14.0 * scale));
-        let before = number(&format!("{before} →"), 14.0, false);
-        widths.push(before.widthAnchor().constraintEqualToConstant(62.0 * scale));
-        parts.push(turn);
-        parts.push(Retained::into_super(Retained::into_super(before)));
-    }
-    match &row.now {
-        Some(now) => {
-            let now = number(now, 14.0, true);
-            // Room for "100%".
-            widths.push(now.widthAnchor().constraintEqualToConstant(45.0 * scale));
-            parts.push(Retained::into_super(Retained::into_super(now)));
-        }
-        None => parts.push(Retained::into_super(Retained::into_super(number("not said this week", 11.0, false)))),
-    }
+    name.push(filler);
+    let views: Vec<&NSView> = name.iter().map(|view| &**view).collect();
+    let name = row_of(mtm, &views, 6.0, NSLayoutAttribute::CenterY);
+    let now = NSTextField::labelWithString(&ns(row.now.as_deref().unwrap_or_default()), mtm);
+    // SAFETY: a constant of AppKit.
+    now.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(14.0 * scale, unsafe { NSFontWeightMedium })));
+    now.setAlignment(NSTextAlignment::Right);
     // What the share is made of, a block for each time: the number is by its word, and how
     // much there is behind it in the room after them.
-    let times: Retained<NSView> = match row.times {
-        Some(times) => Retained::into_super(chart::TimesView::new(mtm, times, most, scale)),
-        None => NSView::new(mtm),
-    };
-    // In a narrow window these are the first to give way, then the sounds, and the word last.
-    let room = times.widthAnchor().constraintEqualToConstant(240.0 / scale.max(1.0) + chart::TimesView::BEFORE * scale);
-    room.setPriority(150.0);
-    widths.push(room);
-    widths.push(times.heightAnchor().constraintEqualToConstant(20.0 * scale));
-    parts.push(times.clone());
+    let turns = chart::TurnsView::new(mtm, &row.turns, row.change.as_deref(), &row.unsaid, scale);
+    let beside = 6.0;
+    let named = name.widthAnchor().constraintEqualToConstant((NUMBERS - NUMBER) * scale - beside);
+    named.setPriority(500.0);
+    // In a narrow window the name's column gives way, and never all of what comes after it.
+    let least = turns.widthAnchor().constraintGreaterThanOrEqualToConstant(150.0);
+    least.setPriority(600.0);
+    let mut widths = vec![named, least, now.widthAnchor().constraintEqualToConstant(NUMBER * scale), turns.heightAnchor().constraintEqualToConstant(24.0 * scale)];
     // The mark of a row that leads somewhere, as a row of System Settings has it.
     let leads = symbol("chevron.right", 10.0, NSColor::tertiaryLabelColor());
     widths.push(leads.widthAnchor().constraintEqualToConstant(10.0 * scale));
-    parts.push(leads);
-    for part in &parts[1..] {
-        // The word's button says the row.
+    // The word's button says the row.
+    for part in [&**now as &NSView, &**turns as &NSView, &*leads] {
         hide_from_voiceover(part);
     }
-    let views: Vec<&NSView> = parts.iter().map(|view| &**view).collect();
-    let line = row_of(mtm, &views, 6.0, NSLayoutAttribute::CenterY);
+    let line = row_of(mtm, &[&**name as &NSView, &**now as &NSView, &**turns as &NSView, &*leads], beside, NSLayoutAttribute::CenterY);
+    line.setCustomSpacing_afterView(20.0 * scale, &now);
     widths.push(line.heightAnchor().constraintEqualToConstant(38.0 * scale));
     activate(&widths);
     let whole = OpenRow::new(mtm, &line, &open);
     whole.setToolTip(Some(&ns(&row.spoken)));
-    (whole, times)
+    whole
 }
 
 /// The sentences the page's word was said in, a line for each: a microphone before it, which

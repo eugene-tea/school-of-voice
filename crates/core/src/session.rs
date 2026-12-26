@@ -409,6 +409,29 @@ mod tests {
     }
 
     #[test]
+    fn the_bookmarks_make_a_reading_of_the_persons_own_sentences() {
+        let mut home = home();
+        let day = 86_400_000;
+        spoken(&mut home, NOON, Some("notes"), Language::English, &["We THINK about the third plan every day."]);
+        // Weak, and newer; and the newest of all, where the word came out right.
+        spoken(&mut home, NOON + day, Some("notes"), Language::English, &["So.", "Then I THINK we should wait a while."]);
+        spoken(&mut home, NOON + 2 * day, Some("notes"), Language::English, &["Now I think it is all fine."]);
+        // Too short to be read as a sentence, and one said for practice.
+        spoken(&mut home, NOON + 60_000, Some("notes"), Language::English, &["The METHOD works."]);
+        spoken(&mut home, NOON + day + 60_000, None, Language::English, &["Read the METHOD out loud to me."]);
+        spoken(&mut home, NOON + 120_000, Some("notes"), Language::English, &["One MONTH and a third of a WINTER."]);
+        let bookmark = |word: &str| crate::history::set_bookmark(&home.db, Language::English, word, true, NOON).unwrap();
+        ["think", "method", "month", "winter", "never"].into_iter().for_each(bookmark);
+        let read = |settings: &Settings| crate::readings::of_bookmarks(&home.db, settings, "2026-12-08").unwrap();
+        assert_eq!(
+            read(&Settings::default()),
+            ["One MONTH and a third of a WINTER.", "Then I THINK we should wait a while."],
+            "one for each word there is a sentence of, and one that has two of them once"
+        );
+        assert!(read(&Settings { language: Language::German, ..Settings::default() }).is_empty(), "the bookmarks of another language");
+    }
+
+    #[test]
     fn a_stretch_is_kept_as_a_clip_of_the_app_itself() {
         let home = home();
         let id = keep(&home.db, &home.paths, &tone(1.5), NOON).unwrap();

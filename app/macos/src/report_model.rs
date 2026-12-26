@@ -201,12 +201,16 @@ pub fn first_choice(rows: &[Row], searching: bool) -> usize {
     rows.iter().position(|row| row.is_place() && !row.is_anchor()).unwrap_or(rows.len())
 }
 
-/// The days a heading's rows are of, at its trailing edge: the numbers under it are the
-/// week's whatever stretch the Summary beside them is on.
-pub fn heading_days(report: Option<&Report>, row: Row) -> Option<String> {
+/// What the numbers under a heading are, at its trailing edge: how often a word came out
+/// right, in the week (`in_week`, as [`week_name`] calls it) whatever stretch the Summary
+/// beside them is on.
+pub fn heading_days(report: Option<&Report>, row: Row, in_week: &str) -> Option<String> {
     let last = parse_day(&report?.date)?;
-    let first = parse_day(&sov_core::report::window_start(&report?.date))?;
-    matches!(row, Row::WordsHeading | Row::SoundsHeading).then(|| dates::days(first, last, Form::Short))
+    // A sidebar too narrow for the line has its first word alone: the others hold together.
+    matches!(row, Row::WordsHeading | Row::SoundsHeading).then(|| match in_week {
+        "this week" => "Right this\u{a0}week".to_owned(),
+        _ => format!("Right to\u{a0}{}", dates::day(last, Form::Short).replace(' ', "\u{a0}")),
+    })
 }
 
 /// Where and when a found sentence was said, under it in the list.
@@ -638,8 +642,10 @@ pub fn missed_note(unclear: Option<&str>, passed: bool) -> String {
 /// The ways there are to practise, and which is chosen.
 pub struct Texts<'a> {
     pub readings: &'a [sov_core::readings::Reading],
+    /// Whether there is a reading of the bookmarked words too ([`sov_core::readings::of_bookmarks`]).
+    pub bookmarked: bool,
     pub mode: Mode,
-    /// The reading chosen, by its place among `readings`.
+    /// The reading chosen, by its place among `readings`; the bookmarks' comes after them.
     pub reading: usize,
     /// The text of one's own, as it was typed or pasted in this window.
     pub own: &'a str,
@@ -652,6 +658,10 @@ pub struct Texts<'a> {
 fn text_bar(texts: &Texts, open: bool, place: String) -> TextBar {
     let list = (texts.mode == Mode::Readings).then(|| {
         let mut items = Vec::new();
+        if texts.bookmarked {
+            items.push(TextItem { title: "From Your Speech".to_owned(), reading: None });
+            items.push(TextItem { title: sov_core::readings::BOOKMARKED.to_owned(), reading: Some(texts.readings.len()) });
+        }
         for kind in sov_core::readings::Kind::ALL {
             let of_kind: Vec<(usize, &sov_core::readings::Reading)> = texts.readings.iter().enumerate().filter(|(_, reading)| reading.kind == kind).collect();
             if of_kind.is_empty() {
@@ -735,7 +745,7 @@ pub fn kept_of(text: &TextRead, index: usize, said: &Said, by: Scoring) -> Optio
     let kept = said.lines.iter().find(|kept| kept.clip_id == clip && kept.text == *line);
     Some(kept.map_or_else(Kept::default, |kept| Kept {
         weak: kept.weak.iter().map(|weak| WeakPlace::of(line, weak)).collect(),
-        rated: kept.rating.map(|rating| (hundred(rating), by.practice_grade(rating))),
+        rated: kept.rating.map(|rating| (hundred(rating), by.grade(rating))),
     }))
 }
 
@@ -818,7 +828,7 @@ pub fn said_summary(said: &Tally, week: Option<f64>) -> String {
 /// again there as each sentence is rated.
 pub fn rated_now(said: &Said, by: Scoring) -> Option<Rated> {
     let rating = said.session.rating()?;
-    Some(Rated { value: hundred(rating).to_string(), grade: by.practice_grade(rating), of: "this session".to_owned() })
+    Some(Rated { value: hundred(rating).to_string(), grade: by.grade(rating), of: "this session".to_owned() })
 }
 
 /// The bars the chart of practice has at the most: an hour of it, the last.
@@ -837,7 +847,7 @@ fn practice_day(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<
     if let Some(week) = of.week {
         whose.push_str(&format!("; your speech this week is rated {}", hundred(week)));
     }
-    let rated = Rated { value: hundred(rating).to_string(), grade: of.by.practice_grade(rating), of: whose };
+    let rated = Rated { value: hundred(rating).to_string(), grade: of.by.grade(rating), of: whose };
     let fluent = of.by.fluent_rating();
     // Each bar has its time under it: the bars of a day are minutes apart or hours, and
     // nothing else says which. The chart leaves out the ones it has no room for.
@@ -854,7 +864,7 @@ fn practice_day(of: &Practising, time: &dyn Fn(UnixMillis) -> String) -> Option<
             thin: Vec::new(),
             low: fluent - 0.4,
             high: 1.0,
-            graded: (fluent - Scoring::PRACTICE_BELOW, fluent),
+            by: of.by,
         },
         level: Some((fluent, FLUENT)),
         ticks,
@@ -941,7 +951,7 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
         sentences.extend(lines.iter().rev().take(room).map(&sentence_of));
         log.push(Sitting {
             title: clock(lines[0].said_at),
-            rated: sov_core::session::rating_of(lines).map(|rating| Rated { value: hundred(rating).to_string(), grade: of.by.practice_grade(rating), of: "this sitting".to_owned() }),
+            rated: sov_core::session::rating_of(lines).map(|rating| Rated { value: hundred(rating).to_string(), grade: of.by.grade(rating), of: "this sitting".to_owned() }),
             lines: lines.len().min(room),
         });
     }
@@ -1410,7 +1420,9 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
         (Some(now), Some(before)) if now > before => format!("up from {before} the {whole} before"),
         (Some(now), Some(before)) if now < before => format!("down from {before} the {whole} before"),
         (Some(_), Some(_)) => format!("same as the {whole} before"),
-        (Some(_), None) => String::new(),
+        // Nothing to hold it against: what it is made of.
+        (Some(_), None) if trend.days > 1 => format!("over {}", count(trend.days as usize, "day", "days")),
+        (Some(_), None) => words_said(trend.words),
     };
     let mut help = format!("Rated by {}, out of 100. A fluent voice gets about {}, and nobody 100.", by.scorer.name(), hundred(fluent));
     if trend.average.is_some() {
@@ -1431,10 +1443,10 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
             // One scale for every stretch, so that a week and a year read alike.
             bars: Bars::Ratings {
                 values: bars.iter().map(|bar| bar.score).collect(),
-                thin: (0..bars.len()).filter(|slot| bars[*slot].is_thin()).collect(),
+                thin: bars.iter().enumerate().filter(|(_, bar)| bar.is_thin()).map(|(slot, bar)| (slot, bar.words)).collect(),
                 low: fluent - 0.4,
                 high: 1.0,
-                graded: (fluent - 0.3, fluent),
+                by,
             },
             level: Some((fluent, FLUENT)),
             ticks,
@@ -1461,6 +1473,8 @@ fn words_said(words: u32) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Glossary {
     pub order: WordOrder,
+    /// Whether there are sentences of the person's own with these words, to read aloud.
+    pub practice: bool,
     pub groups: Vec<GlossaryGroup>,
 }
 
@@ -1492,9 +1506,11 @@ pub fn order_name(order: WordOrder) -> &'static str {
 }
 
 /// The page of bookmarked words, in one run or under their first letters as a dictionary
-/// has them, each as it came out in the week the list beside the page is of (`in_week`).
-pub fn bookmarks_page(marked: &[Marked], order: WordOrder, in_week: &str) -> Page {
-    let mut page = Page { title: "Bookmarks".into(), ..Page::default() };
+/// has them, each as it came out in the week the list beside the page is of, from `first`
+/// to `last`, which a row calls `in_week`.
+pub fn bookmarks_page(marked: &[Marked], order: WordOrder, (first, last): (&str, &str), in_week: &str) -> Page {
+    let days = parse_day(first).zip(parse_day(last)).map(|(first, last)| dates::days(first, last, Form::DayMonthYear));
+    let mut page = Page { title: "Bookmarks".into(), summary: days.unwrap_or_default(), ..Page::default() };
     if marked.is_empty() {
         return Empty::page("Bookmarks", "bookmark", "No Bookmarks", "Bookmark a word on its page to keep it here.");
     }
@@ -1504,13 +1520,13 @@ pub fn bookmarks_page(marked: &[Marked], order: WordOrder, in_week: &str) -> Pag
         let letter = letters.then(|| {
             word.word.chars().next().filter(|first| first.is_alphabetic()).map_or_else(|| "#".to_owned(), |first| first.to_uppercase().collect())
         });
-        let row = WordRow::of(&word.word, word.said, word.weak, in_week).against(word.right().unwrap_or_default(), word.before(), "week before");
+        let row = WordRow::of(&word.word, word.weak, &word.turns, in_week).against(word.right().unwrap_or_default(), word.before(), "week before");
         match groups.last_mut() {
             Some(group) if group.letter == letter => group.words.push(row),
             _ => groups.push(GlossaryGroup { letter, words: vec![row] }),
         }
     }
-    page.glossary = Some(Glossary { order, groups });
+    page.glossary = Some(Glossary { order, practice: false, groups });
     page
 }
 
@@ -1538,13 +1554,14 @@ pub struct WordRow {
     /// The share of the times it came out right: "67%". None for a word not said in the
     /// days the list is of.
     pub now: Option<String>,
-    /// The same in the stretch before, when there is enough on both sides to compare.
-    pub before: Option<String>,
-    /// Which way it went from there.
-    pub turn: Turn,
-    /// The times it was said in those days, and how many of them came out right: how much
-    /// there is behind the share.
-    pub times: Option<Times>,
+    /// How that is against the stretch before, when there is enough on both sides to
+    /// compare: "up from 25%".
+    pub change: Option<String>,
+    /// Each time it was said in those days, the oldest first, and whether it came out
+    /// right: how much there is behind the share, and which way it is going.
+    pub turns: Vec<bool>,
+    /// In place of them, for a word not said: "not said this week".
+    pub unsaid: String,
     /// The word written out in its sounds, and where the one to work on is: what is wrong
     /// with a word beside how often it is. None where nothing of the word is kept.
     pub sounds: Option<(String, Vec<(usize, usize)>)>,
@@ -1552,33 +1569,27 @@ pub struct WordRow {
     pub spoken: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Turn {
-    Up,
-    Down,
-    /// It stands where it stood, or there is nothing to say of it.
-    None,
-}
-
 impl WordRow {
-    /// A word said `said` times in the days `when` names, `weak` of them weak.
-    pub fn of(word: &str, said: u32, weak: u32, when: &str) -> Self {
+    /// A word said as often as there are `turns` in the days `when` names, `weak` of them
+    /// weak.
+    pub fn of(word: &str, weak: u32, turns: &[bool], when: &str) -> Self {
+        let said = turns.len() as u32;
         let now = history::right(said, weak).map(|right| format!("{}%", hundred(right)));
-        let spoken = if now.is_some() { format!("{word}: {}", right_of(said, weak, when)) } else { format!("{word}: not said {when}") };
-        WordRow { word: word.to_owned(), now, before: None, turn: Turn::None, times: (said > 0).then(|| Times { right: said - weak.min(said), said }), sounds: None, spoken }
+        let unsaid = if now.is_some() { String::new() } else { format!("not said {when}") };
+        let spoken = if now.is_some() { format!("{word}: {}", right_of(said, weak, when)) } else { format!("{word}: {unsaid}") };
+        WordRow { word: word.to_owned(), now, change: None, turns: turns.to_vec(), unsaid, sounds: None, spoken }
     }
 
     /// The same held against where it stood `before`, in what `earlier` names.
     fn against(mut self, right: f64, before: Option<f64>, earlier: &str) -> Self {
         let Some(before) = before.map(hundred) else { return self };
-        let now = hundred(right);
-        self.before = Some(format!("{before}%"));
-        self.turn = if now > before { Turn::Up } else if now < before { Turn::Down } else { Turn::None };
-        self.spoken.push_str(&match self.turn {
-            Turn::Up => format!(", up from {before}% in the {earlier}"),
-            Turn::Down => format!(", down from {before}% in the {earlier}"),
-            Turn::None => format!(", as in the {earlier}"),
-        });
+        let (change, spoken) = match hundred(right).cmp(&before) {
+            std::cmp::Ordering::Greater => (format!("up from {before}%"), format!("up from {before}% in the {earlier}")),
+            std::cmp::Ordering::Less => (format!("down from {before}%"), format!("down from {before}% in the {earlier}")),
+            std::cmp::Ordering::Equal => ("unchanged".to_owned(), format!("as in the {earlier}")),
+        };
+        self.change = Some(change);
+        self.spoken.push_str(&format!(", {spoken}"));
         self
     }
 }
@@ -1615,11 +1626,16 @@ pub fn words_part(words: &trend::Words, span: Span, shown: usize) -> WordsPart {
 }
 
 /// The words of a day's page (`trend::day_words`): the ones that came out weak on the
-/// day, each counted over the week up to it, as the list beside the page counts them.
+/// day, each by that day alone. It was said a time or two, and is told by its times: a
+/// share of one is all or nothing.
 pub fn day_words_part(words: &trend::Words, shown: usize) -> WordsPart {
+    let mut rows = word_rows(words, shown, "on this day", "");
+    for (row, word) in rows.iter_mut().zip(&words.words) {
+        row.now = Some(format!("{} of {}", word.said - word.weak.min(word.said), word.said));
+    }
     WordsPart {
         heading: "Weak on This Day",
-        rows: word_rows(words, shown, "in the week up to the day", "week before"),
+        rows,
         more: words.words.len().saturating_sub(shown),
         none: if words.counted == 0 { "No speech of this day is scored yet." } else { "No word came out weak." },
     }
@@ -1644,7 +1660,7 @@ fn word_rows(words: &trend::Words, shown: usize, when: &str, earlier: &str) -> V
         .iter()
         .take(shown)
         .map(|word| {
-            let mut row = WordRow::of(&word.word, word.said, word.weak, when).against(word.right(), word.before(), earlier);
+            let mut row = WordRow::of(&word.word, word.weak, &word.turns, when).against(word.right(), word.before(), earlier);
             if word.practised {
                 row.spoken.push_str(", practiced");
             }
@@ -2049,7 +2065,7 @@ pub fn sound_page(habit: &SoundHabit, language: Language, in_week: &str) -> Page
     }
     if !habit.words.is_empty() {
         // How the word came out, whatever the sound did in it.
-        let words = habit.words.iter().map(|word| WordRow::of(&word.word, word.said, word.weak, in_week)).collect();
+        let words = habit.words.iter().map(|word| WordRow::of(&word.word, word.weak, &word.turns, in_week)).collect();
         sections.push(Section { words, ..section("Words", "") });
     }
     if !habit.heard.is_empty() {
@@ -2297,11 +2313,14 @@ pub fn verdicted(outcome: &Outcome) -> Verdicted {
                 against.extend(attempt.previous.map(|previous| format!("last try {}", hundred(previous))));
                 against.extend(attempt.best_before.map(|best| if hundred(attempt.score) > hundred(best) { "new best".to_owned() } else { format!("best {}", hundred(best)) }));
             }
-            let (words, grade) = match attempt.grade {
-                Grade::Clean => ("Clean", 1.0),
-                Grade::Close => ("Close", 0.5),
-                Grade::NotYet => ("Not yet", 0.0),
+            let words = match attempt.grade {
+                Grade::Clean => "Clean",
+                Grade::Close => "Close",
+                Grade::NotYet => "Not yet",
             };
+            // The number has the colour every such number has; what the engine asks beside it
+            // is said by the word.
+            let grade = Scoring::new(attempt.language, attempt.scorer).grade(attempt.score);
             Verdicted { rated: Some((hundred(attempt.score).to_string(), grade)), right: None, words: words.to_owned(), aside: against.join(" · ") }
         }
         Outcome::Said(said) => {
@@ -2772,7 +2791,7 @@ pub fn footer(
     let (waiting, _today) = waiting;
     let score = || (waiting > 0).then_some(("Score Now".to_owned(), FootAction::Score));
     // Short: it stands beside its button in the narrowest sidebar.
-    let waits = if waiting == 0 { String::new() } else { format!("{waiting} to score") };
+    let waits = if waiting == 0 { String::new() } else { count(waiting as usize, "recording", "recordings") };
     let update = matches!(missing, Some(Missing::Update(_)));
     let install = || Some((if update { "Update" } else { "Install" }.to_owned(), FootAction::Install));
     match work {
@@ -2912,7 +2931,10 @@ mod tests {
             level: 1,
             said: 40,
             weak: 30,
-            words: vec![HabitWord { word: "think".into(), said: 7, weak: 5 }, HabitWord { word: "method".into(), said: 3, weak: 0 }],
+            words: vec![
+                HabitWord { word: "think".into(), said: 7, weak: 5, turns: history::turns([(4, 4), (3, 1)]) },
+                HabitWord { word: "method".into(), said: 3, weak: 0, turns: vec![true; 3] },
+            ],
             heard: Vec::new(),
         }
     }
@@ -2966,9 +2988,10 @@ mod tests {
         // A week that began in another month names both.
         let early = Report { date: "2026-12-03".into(), ..week.clone() };
         assert!(heading_tip(Some(&early), Row::WordsHeading).unwrap().starts_with("Your speech of 27 November – 3 December,"));
-        // The days themselves stand beside the heading, in the few letters there are for them.
-        assert_eq!(heading_days(Some(&week), Row::SoundsHeading).as_deref(), Some("1 – 7 Dec"));
-        assert_eq!((heading_days(Some(&week), Row::FoundWordsHeading), heading_days(None, Row::WordsHeading)), (None, None));
+        // What the numbers are stands beside the heading. Its first word can stand alone.
+        assert_eq!(heading_days(Some(&week), Row::SoundsHeading, "this week").as_deref(), Some("Right this\u{a0}week"));
+        assert_eq!(heading_days(Some(&week), Row::WordsHeading, "in the week to 7 Dec").as_deref(), Some("Right to\u{a0}7\u{a0}Dec"));
+        assert_eq!((heading_days(Some(&week), Row::FoundWordsHeading, "this week"), heading_days(None, Row::WordsHeading, "this week")), (None, None));
         // Only a heading has one, and only with a report to be of.
         assert_eq!(heading_tip(Some(&week), Row::Word(0)), None);
         assert_eq!(heading_tip(None, Row::WordsHeading), None);
@@ -3340,7 +3363,7 @@ mod tests {
 
     /// A word of a stretch, by how it came out in it and in the one before.
     fn listed(word: &str, said: u32, weak: u32, before_said: u32, before_weak: u32, practised: bool) -> trend::WordTrend {
-        trend::WordTrend { word: word.into(), said, weak, before_said, before_weak, practised }
+        trend::WordTrend { word: word.into(), said, weak, turns: history::turns([(said, weak)]), before_said, before_weak, practised }
     }
 
     #[test]
@@ -3357,15 +3380,15 @@ mod tests {
         let part = words_part(&words, Span::Week, WORDS_FIRST);
         assert_eq!((part.heading, part.rows.len(), part.more), ("What Changed", 2, 2));
         let kind = &part.rows[0];
-        assert_eq!((kind.before.as_deref(), kind.turn, kind.now.as_deref()), (Some("54%"), Turn::Up, Some("67%")));
+        assert_eq!((kind.change.as_deref(), kind.now.as_deref(), kind.turns.len()), (Some("up from 54%"), Some("67%"), 9));
         assert_eq!(kind.spoken, "kind: Right 6 of 9 times in the week, up from 54% in the week before, practiced");
-        assert_eq!((part.rows[1].turn, part.rows[1].spoken.as_str()), (Turn::Down, "like: Right 16 of 21 times in the week, down from 85% in the week before"));
+        assert_eq!((part.rows[1].change.as_deref(), part.rows[1].spoken.as_str()), (Some("down from 85%"), "like: Right 16 of 21 times in the week, down from 85% in the week before"));
 
         let all = words_part(&words, Span::Week, WORDS_FIRST + WORDS_STEP);
         assert_eq!((all.rows.len(), all.more), (4, 0));
-        assert_eq!((all.rows[2].turn, all.rows[2].spoken.as_str()), (Turn::None, "well: Right 9 of 10 times in the week, as in the week before"));
+        assert_eq!((all.rows[2].change.as_deref(), all.rows[2].spoken.as_str()), (Some("unchanged"), "well: Right 9 of 10 times in the week, as in the week before"));
         // Nothing to hold it against: its number alone.
-        assert_eq!((all.rows[3].before.as_deref(), all.rows[3].now.as_deref(), all.rows[3].turn), (None, Some("25%"), Turn::None));
+        assert_eq!((all.rows[3].change.as_deref(), all.rows[3].now.as_deref()), (None, Some("25%")));
 
         // Where nothing moved, or there is no stretch before, they are the stretch's words.
         let first = trend::Words { words: vec![listed("settings", 4, 3, 0, 0, false)], ..words.clone() };
@@ -3379,10 +3402,10 @@ mod tests {
     }
 
     #[test]
-    fn a_days_words_say_that_they_are_counted_over_the_week_up_to_it() {
+    fn a_days_words_are_told_by_their_times_on_that_day() {
         let words = trend::Words {
             rank: trend::WordRank::Weakest,
-            words: vec![listed("kind", 9, 3, 10, 6, true), listed("settings", 4, 3, 0, 0, false)],
+            words: vec![listed("settings", 2, 2, 0, 0, false), listed("kind", 3, 1, 0, 0, true)],
             counted: 100,
             accepted: 94,
             before_counted: 700,
@@ -3390,11 +3413,10 @@ mod tests {
         };
         let part = day_words_part(&words, 1);
         assert_eq!((part.heading, part.rows.len(), part.more), ("Weak on This Day", 1, 1));
-        let kind = &part.rows[0];
-        // The number the list beside the page has for the same word.
-        let beside = word_speech(&FocusWord { said: 9, weak: 3, ..focus("kind", 1, th()) }, true, "this week");
-        assert_eq!((kind.now.as_deref(), beside.value.as_str()), (Some("67%"), "67%"));
-        assert_eq!(kind.spoken, "kind: Right 6 of 9 times in the week up to the day, up from 40% in the week before, practiced");
+        let rows = day_words_part(&words, 20).rows;
+        assert_eq!((rows[0].now.as_deref(), rows[1].now.as_deref()), (Some("0 of 2"), Some("2 of 3")), "a share of two times would say more than it knows");
+        assert_eq!((rows[1].turns.as_slice(), rows[1].change.as_deref()), (&[true, true, false][..], None));
+        assert_eq!(rows[1].spoken, "kind: Right 2 of 3 times on this day, practiced");
 
         let quiet = trend::Words { words: Vec::new(), ..words };
         assert_eq!(day_words_part(&quiet, 20).none, "No word came out weak.");
@@ -3458,24 +3480,24 @@ mod tests {
         let week = sov_core::trend::trend(Span::Week, day("2026-12-11"), day("2026-12-11"), &standing.days, &[]);
         let shown = speech(&week, scorer, &hour, 7, true, None);
         assert_eq!((shown.period.as_str(), shown.value.as_str()), ("5 – 11 December 2026", "84"));
-        // Beside the number how it stands against the stretch before, of which there is none;
-        // what it is made of is its help.
-        assert_eq!(shown.compared, "");
+        // Beside the number how it stands against the stretch before, or with none how much
+        // it is of; the rest is its help.
+        assert_eq!(shown.compared, "over 2 days");
         assert_eq!(shown.help, "Your average over 300 words on 2 days. Rated by Pronunciada, out of 100. A fluent voice gets about 90, and nobody 100.");
-        let Bars::Ratings { values, thin, low, high, graded: (red, green) } = &shown.chart.bars else { panic!("ratings") };
+        let Bars::Ratings { values, thin, low, high, by } = &shown.chart.bars else { panic!("ratings") };
         assert_eq!(*values, [None, None, None, Some(0.82), None, Some(0.88), None]);
         assert!(thin.is_empty() && !shown.thin);
         let names: Vec<&str> = shown.chart.ticks.iter().map(|(_, name)| name.as_str()).collect();
         assert_eq!(names, ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"], "the days up to the last, whatever day that is");
-        // One scale whatever the stretch; red thirty points under a fluent voice, green at it.
+        // One scale whatever the stretch, and each rating in the colour its engine's has everywhere.
         assert_eq!((*low, *high, shown.chart.level), (0.5, 1.0, Some((0.9, "Fluent"))));
-        assert!((red - 0.6).abs() < 1e-9 && (green - 0.9).abs() < 1e-9);
+        assert_eq!(*by, scorer);
         assert!(shown.chart.tall && shown.chart.marks.is_empty());
         // Under the pointer each bar says its day in full.
         assert_eq!(shown.chart.tips[3].as_deref(), Some("Tuesday, 8 December: 82, 200 words"));
         assert_eq!(shown.chart.tips[4], None);
         assert_eq!(shown.chart.spoken, "Your speech, 5 – 11 December 2026: 84 on average over 2 days. Lowest 82 (Tuesday), highest 88 (Thursday).");
-        assert!((shown.grade.unwrap() - 0.8).abs() < 1e-9);
+        assert!((shown.grade.unwrap() - scorer.grade(0.84)).abs() < 1e-9);
         assert!(!shown.earlier && !shown.later);
 
         // A stretch is called by its first and last day, and a month or a year that is the
@@ -3513,7 +3535,7 @@ mod tests {
         let of = |end: &str, hours: &[history::HourPoint]| speech(&sov_core::trend::trend(Span::Day, day(end), day("2026-12-11"), &days, hours), Scoring::default(), &hour, 7, true, None);
         let shown = of("2026-12-10", &[at(9, 0.75, 100), at(10, 0.77, 100), at(14, 0.86, 21)]);
         let Bars::Ratings { thin, .. } = &shown.chart.bars else { panic!("ratings") };
-        assert_eq!((thin.as_slice(), shown.chart.tips[5].as_deref()), (&[5][..], Some("14h: 86, only 21 words")));
+        assert_eq!((thin.as_slice(), shown.chart.tips[5].as_deref()), (&[(5, 21)][..], Some("14h: 86, only 21 words")));
         assert_eq!(shown.chart.tips[0].as_deref(), Some("9h: 75, 100 words"));
         assert!(shown.chart.spoken.ends_with("Lowest 75 (9h), highest 77 (10h). 1 hour had too few words to grade."), "{}", shown.chart.spoken);
         // Of a whole day of few words the same is said beside its number, and nothing of up or down.
@@ -3538,7 +3560,7 @@ mod tests {
         assert_eq!(shown.opens.len(), 13);
         assert!(shown.chart.spoken.ends_with("Lowest 70 (21h), highest 90 (9h)."), "{}", shown.chart.spoken);
         assert_eq!(shown.note, "");
-        assert!(shown.later);
+        assert!(shown.earlier && !shown.later, "nothing after it is rated yet");
         // One hour alone does not stand as wide as a day, and the first and the last hour
         // of the clock have as many beside them.
         assert_eq!(names(&of(&[at(9, 90.0)])), ["7h", "8h", "9h", "10h", "11h", "12h"]);
@@ -3567,19 +3589,19 @@ mod tests {
         rows.push(spoken_on("2026-12-01", "right", 10, 10));
         let mut marked = standing(&rows);
         marked.bookmarks = vec!["morning".into(), "report".into(), "right".into(), "Never".into(), "42".into()];
-        let page = |marked: &Standing, order| bookmarks_page(&history::marked(marked, order, "2026-12-05", "2026-12-11"), order, "this week");
+        let page = |marked: &Standing, order| bookmarks_page(&history::marked(marked, order, "2026-12-05", "2026-12-11"), order, ("2026-12-05", "2026-12-11"), "this week");
         let few = page(&marked, WordOrder::Alphabet);
-        assert_eq!((few.title.as_str(), few.summary.as_str()), ("Bookmarks", ""), "what is counted under the title is counted under it already");
+        assert_eq!((few.title.as_str(), few.summary.as_str()), ("Bookmarks", "5 – 11 December 2026"), "the days its numbers are of");
         let glossary = few.glossary.unwrap();
         assert_eq!((glossary.groups.len(), &glossary.groups[0].letter), (1, &None), "a letter over each of five words is more than the words");
         let words = |glossary: &Glossary| glossary.words().map(|word| word.word.clone()).collect::<Vec<_>>();
         assert_eq!(words(&glossary), ["42", "morning", "Never", "report", "right"]);
         let right = glossary.words().nth(4).unwrap();
         // Held against the week before, as the Summary holds a word.
-        assert_eq!((right.now.as_deref(), right.before.as_deref(), right.turn), (Some("90%"), Some("0%"), Turn::Up));
+        assert_eq!((right.now.as_deref(), right.change.as_deref(), right.turns.len()), (Some("90%"), Some("up from 0%"), 10));
         assert_eq!(right.spoken, "right: Right 9 of 10 times this week, up from 0% in the week before");
         let morning = glossary.words().nth(1).unwrap();
-        assert_eq!((morning.now.as_deref(), morning.spoken.as_str()), (None, "morning: not said this week"));
+        assert_eq!((morning.now.as_deref(), morning.unsaid.as_str(), morning.spoken.as_str()), (None, "not said this week", "morning: not said this week"));
 
         let lowest = page(&marked, WordOrder::Lowest).glossary.unwrap();
         assert_eq!(words(&lowest), ["report", "right", "42", "morning", "Never"]);
@@ -3591,7 +3613,7 @@ mod tests {
         assert_eq!(letters, [Some("#"), Some("M"), Some("N"), Some("R"), Some("W")]);
         assert_eq!(page(&marked, WordOrder::Lowest).glossary.unwrap().groups.len(), 1);
 
-        let none = bookmarks_page(&[], WordOrder::Alphabet, "this week");
+        let none = bookmarks_page(&[], WordOrder::Alphabet, ("2026-12-05", "2026-12-11"), "this week");
         let said = none.empty.as_ref().unwrap();
         assert_eq!((said.symbol, said.title.as_str(), none.title.as_str()), ("bookmark", "No Bookmarks", "Bookmarks"));
         assert!(none.glossary.is_none() && said.text == "Bookmark a word on its page to keep it here.");
@@ -3971,11 +3993,13 @@ mod tests {
         // On the page: the number and a word for it, and at the line's end what to hold it against.
         let short = |attempt: &Attempt| {
             let came_to = verdicted(&Outcome::Scored(attempt.clone()));
-            (came_to.rated.unwrap(), came_to.words, came_to.aside)
+            let (value, grade) = came_to.rated.unwrap();
+            assert_eq!(grade, Scoring::default().grade(attempt.score), "in the colour every rating has");
+            (value, came_to.words, came_to.aside)
         };
-        assert_eq!(short(&clean), (("92".to_owned(), 1.0), "Clean".to_owned(), String::new()));
-        assert_eq!(short(&close), (("77".to_owned(), 0.5), "Close".to_owned(), "last try 92".to_owned()));
-        assert_eq!(short(&not_yet), (("45".to_owned(), 0.0), "Not yet".to_owned(), String::new()));
+        assert_eq!(short(&clean), ("92".to_owned(), "Clean".to_owned(), String::new()));
+        assert_eq!(short(&close), ("77".to_owned(), "Close".to_owned(), "last try 92".to_owned()));
+        assert_eq!(short(&not_yet), ("45".to_owned(), "Not yet".to_owned(), String::new()));
         assert_eq!((short(&best).2.as_str(), short(&same).2.as_str()), ("last try 80 · new best", "last try 80 · best 86"));
         // A poor recording is held against nothing.
         assert_eq!(short(&Attempt { doubt: Some("clipping".into()), ..best.clone() }).2, "not a clear recording, try again");
@@ -4083,9 +4107,9 @@ mod tests {
         let button = |title: &str, does: FootAction| Some((title.to_owned(), does));
         // Clips that wait are counted in the line, short, beside the button that scores them.
         assert_eq!(footer(&idle, None, (0, false), None), (String::new(), None));
-        assert_eq!(footer(&idle, None, (1, false), None), ("1 to score".into(), button("Score Now", Score)));
-        assert_eq!(footer(&idle, None, (12, false), None), ("12 to score".into(), button("Score Now", Score)));
-        assert_eq!(footer(&idle, None, (33, true), None), ("33 to score".into(), button("Score Now", Score)));
+        assert_eq!(footer(&idle, None, (1, false), None), ("1 recording".into(), button("Score Now", Score)));
+        assert_eq!(footer(&idle, None, (12, false), None), ("12 recordings".into(), button("Score Now", Score)));
+        assert_eq!(footer(&idle, None, (33, true), None), ("33 recordings".into(), button("Score Now", Score)));
 
         // Nothing can be scored before what is missing is installed.
         let nothing = footer(&idle, Some(Missing::Engines), (12, false), None);
@@ -4164,7 +4188,7 @@ mod tests {
     fn the_practice_page_has_a_bar_of_the_three_ways_to_practise() {
         let said = session();
         let readings = sov_core::readings::of(Language::English);
-        let texts = |mode| Texts { readings, mode, reading: 2, own: "", writing: false, copied: false };
+        let texts = |mode| Texts { readings, bookmarked: false, mode, reading: 2, own: "", writing: false, copied: false };
         let page = |texts, speaking| practice(&Practising { texts: Some(texts), ..practising(&said, speaking) }).speak.unwrap();
         assert_eq!(Mode::ALL.map(mode_name), ["Speak Freely", "Readings", "Your Text"]);
 
@@ -4204,7 +4228,7 @@ mod tests {
             .map(|sentence| (*sentence).to_owned())
             .collect();
         let readings = sov_core::readings::of(Language::English);
-        let bar = || Some(Texts { readings, mode: Mode::Readings, reading: 0, own: "", writing: false, copied: false });
+        let bar = || Some(Texts { readings, bookmarked: false, mode: Mode::Readings, reading: 0, own: "", writing: false, copied: false });
         // The second was kept as the session's second line, whose weak words are known.
         let read = [(0, 77), (1, said.lines[1].clip_id)];
         let now = [0..3, 4..8];
@@ -4217,7 +4241,7 @@ mod tests {
         assert_eq!(lines.len(), 8);
         assert_eq!(lines[0].state, ReadState::Read { weak: Vec::new(), rated: None }, "read, and what it was kept as is gone");
         // Rough and crossing, as AppKit counts the text; and its own rating, to set after it.
-        let rated = Some((82, BY.practice_grade(said.lines[1].rating.unwrap())));
+        let rated = Some((82, BY.grade(said.lines[1].rating.unwrap())));
         assert_eq!(lines[1].state, ReadState::Read { weak: weak_two(), rated });
         // The rating of the session is the one the page sets again beside the microphone
         // as a sentence is rated.
@@ -4334,7 +4358,7 @@ mod tests {
         let readings = sov_core::readings::of(Language::English);
         let sentences = vec!["The ferry leaves at nine.".to_owned()];
         let of = |said: &Said, mode, speaking| {
-            let texts = Some(Texts { readings, mode, reading: 0, own: "", writing: false, copied: false });
+            let texts = Some(Texts { readings, bookmarked: false, mode, reading: 0, own: "", writing: false, copied: false });
             let text = (mode != Mode::Free).then(|| TextRead { sentences: &sentences, at: 0, said: &[], listening: true, cut: false, read: &[], told: None, pending: None });
             practice(&Practising { texts, text, ..practising(said, speaking) }).speak.unwrap()
         };
@@ -4367,7 +4391,7 @@ mod tests {
         let chart = &day.chart;
         let fluent = BY.fluent_rating();
         // The scale of the chart of speech, and its line.
-        assert_eq!(chart.bars, Bars::Ratings { values: vec![Some(0.9), Some(0.82)], thin: vec![], low: fluent - 0.4, high: 1.0, graded: (fluent - Scoring::PRACTICE_BELOW, fluent) });
+        assert_eq!(chart.bars, Bars::Ratings { values: vec![Some(0.9), Some(0.82)], thin: vec![], low: fluent - 0.4, high: 1.0, by: BY });
         assert_eq!(chart.level, Some((fluent, "Fluent")));
         assert_eq!(chart.ticks, [(0, "t1000".to_owned()), (1, "t71000".to_owned())], "each bar says when it was");
         assert_eq!(chart.tips[1].as_deref(), Some("t71000: 82"));

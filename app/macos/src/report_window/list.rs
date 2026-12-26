@@ -228,7 +228,7 @@ pub(super) fn line(row: NSInteger) -> Option<Line> {
         };
         let aside = match (kind, &state.lists.found) {
             (Row::FoundSentence(index), Some(found)) => found.sentences.get(index).map(|sentence| report_model::found_source(sentence, crate::names::app_name)),
-            _ => report_model::heading_days(report, kind),
+            _ => report_model::heading_days(report, kind, &super::week_name(state)),
         };
         let mut tip = report_model::heading_tip(report, kind).or_else(|| speech.as_ref().map(|speech: &report_model::WordSpeech| speech.tip.clone()));
         let mut title = title;
@@ -368,9 +368,17 @@ pub(super) fn row_view(mtm: MainThreadMarker, shown: &Line) -> Retained<NSView> 
                 aside_label.topAnchor().constraintEqualToAnchor_constant(&label.bottomAnchor(), 1.0),
             ]);
         } else {
+            // Where the line has no room it ends after its first word, and not in the
+            // middle of one.
+            aside_label.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+            aside_label.setMaximumNumberOfLines(1);
+            aside_label.setAlignment(objc2_app_kit::NSTextAlignment::Right);
+            let across = objc2_app_kit::NSLayoutConstraintOrientation::Horizontal;
+            aside_label.setContentCompressionResistancePriority_forOrientation(200.0, across);
+            label.setContentHuggingPriority_forOrientation(900.0, across);
             constraints.extend([
                 // The row of a heading reaches further out than the rows under it, whose
-                // numbers the days end with.
+                // numbers this ends with.
                 aside_label.trailingAnchor().constraintEqualToAnchor_constant(&edge, gap - 8.0),
                 aside_label.lastBaselineAnchor().constraintEqualToAnchor(&label.lastBaselineAnchor()),
             ]);

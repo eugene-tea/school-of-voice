@@ -17,7 +17,8 @@
 
 use serde::Serialize;
 
-use crate::Language;
+use crate::history::{self, WordOrder};
+use crate::{Db, Language, Result, Settings, report, session};
 
 /// How a person practises: one of three ways.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, serde::Deserialize)]
@@ -110,6 +111,51 @@ pub fn for_sound(language: Language, ipa: &str) -> Option<usize> {
     }
     let (title, _) = LEANS_ON.iter().find(|(_, sounds)| sounds.contains(&ipa))?;
     of(language).iter().position(|reading| reading.title == *title)
+}
+
+/// What the reading made of a person's bookmarks is called ([`of_bookmarks`]).
+pub const BOOKMARKED: &str = "Bookmarked Words";
+/// A sentence of that reading has this many words: fewer is no sentence, and more is not
+/// said in one breath.
+const SENTENCE_WORDS: std::ops::RangeInclusive<usize> = 4..=15;
+/// How many sentences it has at the most: a few minutes.
+const MOST_BOOKMARKED: usize = 12;
+
+/// A reading of the person's own sentences, one for each bookmarked word they said it in,
+/// the words that come out right least often first: what they really say, with the words
+/// they chose to work on in it. Of the sentences of a word it is one the word was weak in,
+/// and of those the newest. A sentence with several of the words is there once.
+///
+/// It is made of the recordings still kept, each time it is asked for, and is written
+/// nowhere: a sentence is gone from it when its recording goes.
+pub fn of_bookmarks(db: &Db, settings: &Settings, today: &str) -> Result<Vec<String>> {
+    let by = settings.scoring();
+    let standing = history::load_by(db, settings, today, by)?;
+    let mut sentences: Vec<String> = Vec::new();
+    for marked in history::marked(&standing, WordOrder::Lowest, &report::window_start(today), today) {
+        if sentences.len() == MOST_BOOKMARKED {
+            break;
+        }
+        let has = |sentence: &str| session::written(sentence).iter().any(|(_, word)| *word == marked.word);
+        if sentences.iter().any(|sentence| has(sentence)) {
+            continue;
+        }
+        let Some(word) = report::find_word(db, &marked.word, settings)? else { continue };
+        let mut said: Vec<&report::Occurrence> = word.occurrences.iter().filter(|said| !said.bundle_id.as_deref().is_some_and(session::is_here)).collect();
+        said.sort_by_key(|said| (!said.weak, std::cmp::Reverse((said.clip_started_at, said.position))));
+        for said in said {
+            let Some(transcript) = db.transcript(said.clip_id)? else { continue };
+            let Some(segment) = usize::try_from(said.segment).ok().and_then(|at| transcript.segments.get(at)) else { continue };
+            let found = crate::reading::sentences(&segment.text)
+                .into_iter()
+                .find(|sentence| SENTENCE_WORDS.contains(&sentence.split_whitespace().count()) && has(sentence));
+            if let Some(sentence) = found {
+                sentences.push(sentence);
+                break;
+            }
+        }
+    }
+    Ok(sentences)
 }
 
 /// The readings of `language`, the easiest kind first.

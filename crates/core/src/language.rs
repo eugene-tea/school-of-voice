@@ -175,25 +175,18 @@ impl Scoring {
         }
     }
 
-    /// Where a rating stands between poor and fluent, 0 to 1: 0 for a rating thirty points
-    /// under a fluent voice's or lower, 1 for a fluent voice's or higher. A chart colours by
-    /// it, from red to green.
+    /// Where a rating stands between poor and fluent, 0 to 1, for its colour: a quarter and
+    /// below is poor, three quarters and above good (`chart::graded` in the app). One rule
+    /// for every rating wherever it is shown, of speech and of practice: the same 86 was good
+    /// on one page and middling on the next, and a colour that has two meanings has none.
+    /// Good begins where a practice try is clean, and poor fifteen points under that: a
+    /// Russian voice reading English sentences is rated 76 where voices of English are rated
+    /// 91 (2026-12-25). It is of the rating as it is written, so that no two 85s differ.
     pub fn grade(self, rating: f64) -> f64 {
-        const BELOW: f64 = 0.3;
-        (1.0 + (rating - self.fluent_rating()) / BELOW).clamp(0.0, 1.0)
+        let written = (rating * 100.0).round() / 100.0;
+        // Three quarters of the way at a clean rating, one quarter fifteen points under it.
+        (0.75 + (written - self.clean_rating()) / 0.3 + 1e-9).clamp(0.0, 1.0)
     }
-
-    /// The same for practice, whose aim is to sound like a native speaker: 0 for a rating
-    /// fifteen points under a fluent voice's. The ratings people give, which the engine
-    /// learned, stand close together: a Russian voice reading English sentences is rated
-    /// 76 where voices of English are rated 91 (2026-12-25), so on [`Self::grade`]'s scale
-    /// the strongest accent looks half right.
-    pub fn practice_grade(self, rating: f64) -> f64 {
-        (1.0 + (rating - self.fluent_rating()) / Self::PRACTICE_BELOW).clamp(0.0, 1.0)
-    }
-
-    /// How far under a fluent voice's rating practice is as poor as it is shown.
-    pub const PRACTICE_BELOW: f64 = 0.15;
 
     /// A practice try is clean from this rating up: a little under where the lowest tenth
     /// of the same voice's words began (English 0.89 by the first engine and 0.69 by the
@@ -340,16 +333,26 @@ mod tests {
     fn a_fluent_reading_can_be_clean_in_every_language_by_every_engine() {
         for by in Language::ALL.into_iter().flat_map(Scoring::all) {
             assert!(by.clean_rating() < by.fluent_rating(), "{by:?}");
-            assert_eq!(by.grade(by.fluent_rating()), 1.0);
-            assert!(by.grade(by.fluent_rating() - 0.3) < 1e-9 && by.grade(by.fluent_rating() - 0.15) > 0.49);
+            assert!(by.grade(by.fluent_rating()) > 0.75, "{by:?}: a fluent voice's is good");
         }
-        // Practice is held to more: what speech is let through with is half way there.
-        let by = Scoring::default();
-        assert_eq!((by.practice_grade(0.9), by.practice_grade(0.75)), (1.0, 0.0));
-        assert!(by.practice_grade(0.86) < by.grade(0.86) && by.practice_grade(0.8) < 0.34 && by.grade(0.8) > 0.66);
-        // A language's own scale: what is fluent in German is short of it in English.
+        // A language's own scale: what is good in German is short of it in English.
         let (english, german) = (Scoring::default(), Scoring::new(Language::German, ScorerKind::Pronunciada));
-        assert!(german.grade(0.86) == 1.0 && english.grade(0.86) < 1.0);
-        assert!(german.clean_rating() < english.clean_rating());
+        assert!(german.grade(0.82) > 0.75 && english.grade(0.82) < 0.75);
+    }
+
+    #[test]
+    fn a_rating_has_one_colour_wherever_it_is_shown() {
+        let of = |scorer, rating| {
+            let grade = Scoring::new(Language::English, scorer).grade(rating);
+            if grade < 0.25 { "red" } else if grade < 0.75 { "orange" } else { "green" }
+        };
+        use ScorerKind::{OpenPronounce, Pronunciada};
+        // Good from where a practice try is clean, poor under fifteen points less.
+        assert_eq!([0.85, 0.84, 0.70, 0.69].map(|rating| of(Pronunciada, rating)), ["green", "orange", "orange", "red"]);
+        assert_eq!([0.70, 0.69, 0.55, 0.54].map(|rating| of(OpenPronounce, rating)), ["green", "orange", "orange", "red"], "each engine by its own scale");
+        // It is the number as it is written that has the colour: two 85s are alike.
+        assert_eq!([0.8451, 0.8549, 0.8449].map(|rating| of(Pronunciada, rating)), ["green", "green", "orange"]);
+        let scoring = Scoring::new(Language::English, Pronunciada);
+        assert_eq!((scoring.grade(0.2), scoring.grade(1.0)), (0.0, 1.0));
     }
 }

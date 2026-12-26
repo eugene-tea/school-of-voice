@@ -18,8 +18,7 @@ What changed, for someone who uses the app. Newest first.
   used to have no bar at all, has its block. The chart of a day's practice has the scale of the
   Summary's.
 - **The Summary leads with what changed.** The rating says how it stands against the stretch
-  before, and under the chart are the words that moved, with where each was and is (**50% →
-  20%**). The arrows through time and **Latest** are one control. Your own week is the
+  before, and under the chart are the words that moved, with where each is and was (**20%**, down from 50%). The arrows through time and **Latest** are one control. Your own week is the
   same seven days in the Summary, the sidebar, the bookmarks and Practice: a word has one
   number wherever it is shown.
 - **Practice is calmer.** The microphone is large, and red with its stop while it is open; a soft
@@ -42,14 +41,23 @@ What changed, for someone who uses the app. Newest first.
   in them, where it no longer cuts the line of a fluent voice. Text made bigger with ⌘+ now makes the charts and ratings bigger too.
 - **A word in a list is written as a dictionary writes it**, with its sounds and the one to work on
   marked, on the Summary, the Bookmarks and a sound's page. The rows are larger, the number stands by
-  its word with where it stood the week before, and after it is a block for each time you said the word:
-  67% of three times and 65% of twenty-three looked like the same news.
+  its word, and after it is a block for each time you said the word, in the order you said it: 67% of
+  three times and 65% of twenty-three looked like the same news, and now you see whether the wrong
+  ones are behind you. How it was the week before is at the row's end, in words.
 - **A word has one number, all day.** The sidebar counted a word from the recordings still kept, and
   the oldest day's go one by one: "thing" could be 56% there and 50% on the Bookmarks page. Both
   count whole days now.
 - **An hour you hardly spoke in is no longer your best hour.** A rating of fewer than fifty words is
-  mostly luck, and very short dictations rate high: such a bar is now pale and grey, says "only 21
-  words" under the pointer, and nothing is compared with it.
+  mostly luck, and very short dictations rate high: it has no bar now and says **21 words** in its place, and nothing is compared with it.
+- **A rating has one colour everywhere.** 86 was green on the Summary and orange in Practice. Green
+  begins at 85 and orange at 70, for a day, a bar, a sentence and a try alike; the lines under the
+  words of a reading are as strict as before.
+- **The large number says what it is**: **Pronunciation**, and beside it how it stands. Among the
+  percentages of the words it was taken for one of them.
+- **Weak on This Day is that day.** Its words had the numbers of the whole week; they have the day's
+  now, **0 of 2**. The arrow to the next day is grey where nothing after it is scored yet.
+- **Practice These Words**, on the Bookmarks: a reading made of your own sentences, one for each
+  bookmarked word, the weakest words first. It is among the **Readings** too, as **Bookmarked Words**.
 - Search keeps Summary, Bookmarks and Practice in sight, and a sentence it finds says where and
   when you said it. Sentences you practised are said in **Practice**, not in School of Voice.
 - ⌘R is **Record**, on the Practice page too.

@@ -123,6 +123,13 @@ pub fn right(said: u32, weak: u32) -> Option<f64> {
     (said > 0).then(|| f64::from(said - weak.min(said)) / f64::from(said))
 }
 
+/// The times a word was said over `days` (how often on each, and how often weak), the
+/// oldest day first: whether each came out right. Only a day's counts are kept, so within
+/// one the times that came out right are first.
+pub fn turns(days: impl IntoIterator<Item = (u32, u32)>) -> Vec<bool> {
+    days.into_iter().flat_map(|(said, weak)| (0..said).map(move |nth| nth < said - weak.min(said))).collect()
+}
+
 /// One calendar day.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DayPoint {
@@ -190,7 +197,9 @@ pub struct Marked {
     /// a word not said in them.
     pub said: u32,
     pub weak: u32,
-    /// The same over as many days before those.
+    /// Each of those times, the oldest first ([`turns`]).
+    pub turns: Vec<bool>,
+    /// The same counts over as many days before those.
     pub before_said: u32,
     pub before_weak: u32,
 }
@@ -228,7 +237,8 @@ pub fn marked(standing: &Standing, order: WordOrder, first: &str, last: &str) ->
             let days = standing.word(word).map_or(&[][..], |known| &known.days);
             let (said, weak) = between(days, first, last);
             let (before_said, before_weak) = earlier.as_ref().map_or((0, 0), |(first, last)| between(days, first, last));
-            Marked { word: word.clone(), said, weak, before_said, before_weak }
+            let inside = days.iter().filter(|day| day.date.as_str() >= first && day.date.as_str() <= last);
+            Marked { word: word.clone(), said, weak, turns: turns(inside.map(|day| (day.said, day.weak))), before_said, before_weak }
         })
         .collect();
     let by_word = |a: &Marked, b: &Marked| a.word.to_lowercase().cmp(&b.word.to_lowercase());
@@ -1436,6 +1446,14 @@ mod tests {
         said(&mut db, 9, 10, "method", 0.2);
         record_day(&mut db, "2026-12-09", ENGINE, &settings).unwrap();
         assert_eq!(days_of(&db, "method"), [("2026-12-09".to_owned(), 1, 1)]);
+    }
+
+    #[test]
+    fn a_words_turns_are_in_the_order_of_its_days() {
+        // Weak on the first day, half right on the second, right on the third.
+        assert_eq!(turns([(2, 2), (2, 1), (0, 0), (1, 0)]), [false, false, true, false, true]);
+        assert_eq!(turns([(1, 3)]), [false], "never more than it was said");
+        assert!(turns([]).is_empty());
     }
 
     #[test]

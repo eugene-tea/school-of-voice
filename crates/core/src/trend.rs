@@ -17,14 +17,16 @@
 //! before. Speech is the measure; that a word was practised is noted beside it and counts
 //! for nothing, since a word said well for the microphone is not yet a word said well.
 //!
-//! A day's own page lists other words ([`day_words`]): the ones its report puts forward,
-//! in the report's order and by the report's week of evidence, so that the page and any
-//! list of the day's words beside it are one list.
+//! A day's own page lists other words ([`day_words`]): the ones that came out weak on it,
+//! by that day alone. A day is too short to say how a word stands, and what it can say is
+//! what happened: weak both times it was said.
+
+use std::collections::BTreeMap;
 
 use chrono::{Datelike, Days, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::history::{DayPoint, HourPoint, WordStanding};
+use crate::history::{DayPoint, HourPoint, WordStanding, turns};
 use crate::report::{self, Report};
 
 /// How much time a chart of speech holds.
@@ -87,7 +89,7 @@ pub struct Trend {
     pub words: u32,
     /// How many days of the stretch have a rating.
     pub days: u32,
-    /// Whether there is anything to see before this stretch, and whether a later stretch
+    /// Whether there is anything to see before this stretch, and whether anything after it
     /// has begun.
     pub earlier: bool,
     pub later: bool,
@@ -217,7 +219,9 @@ pub struct WordTrend {
     /// In the stretch: times said and counted, and times weak. Said at least once.
     pub said: u32,
     pub weak: u32,
-    /// The same in the stretch before.
+    /// Each of those times, the oldest first ([`crate::history::turns`]).
+    pub turns: Vec<bool>,
+    /// The same counts in the stretch before.
     pub before_said: u32,
     pub before_weak: u32,
     /// Whether the word was practised on a day of the stretch.
@@ -277,6 +281,7 @@ pub fn words(span: Span, end: NaiveDate, words: &[WordStanding], days: &[DayPoin
                 word: word.word.clone(),
                 said: 0,
                 weak: 0,
+                turns: Vec::new(),
                 before_said: 0,
                 before_weak: 0,
                 practised: false,
@@ -291,6 +296,7 @@ pub fn words(span: Span, end: NaiveDate, words: &[WordStanding], days: &[DayPoin
                     trend.before_weak += day.weak;
                 }
             }
+            trend.turns = turns(word.days.iter().filter(|day| day.date >= first && day.date <= last).map(|day| (day.said, day.weak)));
             (trend.said > 0).then_some(trend)
         })
         .collect();
@@ -337,51 +343,37 @@ fn spoken(days: &[DayPoint], from: &str, to: &str) -> (u32, u32) {
         .fold((0, 0), |(counted, accepted), (words, right)| (counted + words, accepted + right))
 }
 
-/// The words of a day's page: the ones `report` puts forward, which came out weak on its
-/// day. Each is counted as the report counts it, over the week of evidence up to the day,
-/// against the week before that, which the history has (`words`; a word it does not
-/// follow has nothing to compare). Weakest first is the report's own order, kept as it is:
-/// one day is too little to rank a word by, and a second order beside the report's would
-/// be another list of the same words. The stretch as a whole is the day against the seven
-/// days before it, as in [`words`].
-pub fn day_words(report: &Report, words: &[WordStanding], days: &[DayPoint], rank: WordRank) -> Words {
+/// The words that came out weak on the day `date`, counted on that day alone and held
+/// against nothing: the ones right least often first, and of two alike the one weak more
+/// often. They are the history's (`words`), which has every word that was weak on a day and
+/// has them when the recordings are gone, and the ones of the day's `report`, for a person
+/// who keeps no history. The stretch as a whole is the day against the seven days before
+/// it, as in [`words`].
+pub fn day_words(date: &str, report: Option<&Report>, words: &[WordStanding], days: &[DayPoint]) -> Words {
     let write = |day: NaiveDate| day.format("%Y-%m-%d").to_string();
-    let parse = |date: &str| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok();
-    let first = report::window_start(&report.date);
-    // The week before the week of evidence.
-    let earlier = parse(&first).map(|start| (write(start - chrono::Duration::days(7)), write(start - chrono::Duration::days(1))));
-    let mut listed: Vec<WordTrend> = report
-        .focus
-        .iter()
-        .map(|focus| {
-            let mut trend = WordTrend {
-                word: focus.word.clone(),
-                said: focus.said,
-                weak: focus.weak,
-                before_said: 0,
-                before_weak: 0,
-                practised: false,
-            };
-            for day in words.iter().filter(|kept| kept.word == focus.word).flat_map(|kept| &kept.days) {
-                if day.date >= first && day.date <= report.date {
-                    trend.practised |= day.tries > 0;
-                } else if earlier.as_ref().is_some_and(|(from, to)| day.date >= *from && day.date <= *to) {
-                    trend.before_said += day.said;
-                    trend.before_weak += day.weak;
-                }
-            }
-            trend
-        })
-        .collect();
-    if rank == WordRank::Changed {
-        listed.sort_by(most_changed);
+    let mut found: BTreeMap<&str, (u32, u32, bool)> = BTreeMap::new();
+    for (word, day) in words.iter().flat_map(|word| word.days.iter().filter(|day| day.date == date).map(|day| (word.word.as_str(), day))) {
+        found.insert(word, (day.said, day.weak, day.tries > 0));
     }
-    let (counted, accepted) = spoken(days, &report.date, &report.date);
-    let (before_counted, before_accepted) = match parse(&report.date) {
-        Some(day) => spoken(days, &write(day - chrono::Duration::days(7)), &write(day - chrono::Duration::days(1))),
-        None => (0, 0),
+    // The newest words may not have come to the history yet, nor all of a word's times.
+    for focus in report.filter(|report| report.date == date).iter().flat_map(|report| &report.focus) {
+        let known = found.entry(&focus.word).or_default();
+        if focus.said_today > known.0 {
+            (known.0, known.1) = (focus.said_today, focus.weak_today);
+        }
+    }
+    let mut listed: Vec<WordTrend> = found
+        .into_iter()
+        .filter(|(_, (_, weak, _))| *weak > 0)
+        .map(|(word, (said, weak, practised))| WordTrend { word: word.to_owned(), said, weak, turns: turns([(said, weak)]), before_said: 0, before_weak: 0, practised })
+        .collect();
+    listed.sort_by(most_changed);
+    let (counted, accepted) = spoken(days, date, date);
+    let (before_counted, before_accepted) = match NaiveDate::parse_from_str(date, "%Y-%m-%d") {
+        Ok(day) => spoken(days, &write(day - chrono::Duration::days(7)), &write(day - chrono::Duration::days(1))),
+        Err(_) => (0, 0),
     };
-    Words { rank, words: listed, counted, accepted, before_counted, before_accepted }
+    Words { rank: WordRank::Weakest, words: listed, counted, accepted, before_counted, before_accepted }
 }
 
 fn rated(sum: f64, words: u32) -> Option<f64> {
@@ -446,7 +438,7 @@ pub fn trend(span: Span, end: NaiveDate, today: NaiveDate, days: &[DayPoint], ho
         words,
         days: inside.iter().filter(|day| day.score_words > 0).count() as u32,
         earlier: days.iter().any(|day| day.score_words > 0 && day.date < first),
-        later: end < today,
+        later: days.iter().any(|day| day.score_words > 0 && day.date > last),
         latest: latest.map(write),
         start: first,
         end: last,
@@ -547,7 +539,8 @@ mod tests {
         assert_eq!((week.words, week.days), (500, 3));
         assert!(week.earlier, "the week before has a day");
         assert!(!week.later, "it ends today");
-        assert!(trend(Span::Week, date("2026-12-09"), date("2026-12-10"), &days(), &[]).later, "it ends before today");
+        assert!(trend(Span::Week, date("2026-12-09"), date("2026-12-10"), &days(), &[]).later, "the 10th is rated and comes after it");
+        assert!(!trend(Span::Week, date("2026-12-10"), date("2026-12-12"), &days(), &[]).later, "what comes after it has no rating yet");
     }
 
     #[test]

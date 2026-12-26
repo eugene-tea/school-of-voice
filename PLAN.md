@@ -127,8 +127,8 @@ the first four real clips. None of it has been heard by a person yet.
       against 91), and is not shown.
 - [ ] **One rule for speech and practice.** Since 0.3.0 practice is held to more than
       speech: its vowels are asked the engine's second question, its words of grammar count
-      by that question, and its colours have half the scale (ARCHITECTURE.md, "The Practice
-      page is spoken into"). Two rules are for now: the maintainer wants one, for the night,
+      by that question (ARCHITECTURE.md, "The Practice page is spoken into"). The colours
+      are one rule already. Two rules are for now: the maintainer wants one, for the night,
       practice and a single word's try alike, set for each engine, and does not mind that
       earlier numbers change. Wanted first: a way to hear an accent that is worth holding
       speech to (the item above), and how the vowels and the words of grammar fall in fast

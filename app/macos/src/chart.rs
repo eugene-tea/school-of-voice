@@ -25,6 +25,7 @@ use objc2_app_kit::{
 use objc2_foundation::{
     MainThreadMarker, NSAttributedString, NSDictionary, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
+use sov_core::Scoring;
 
 /// The chart's height in points, and that of a chart set large.
 pub const HEIGHT: f64 = 110.0;
@@ -61,10 +62,11 @@ pub struct Times {
 /// nothing to show.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Bars {
-    /// Ratings from `low` to `high`, each coloured by where it stands between the second
-    /// pair: red at the first of these and below, green at the second and above. The slots
-    /// in `thin` have too little behind them to be graded, and are pale and grey.
-    Ratings { values: Vec<Option<f64>>, thin: Vec<usize>, low: f64, high: f64, graded: (f64, f64) },
+    /// Ratings `by` an engine in a language, from `low` to `high`, each in the colour it has
+    /// wherever it is shown ([`Scoring::grade`]). The slots
+    /// in `thin`, with the words behind each, have too few to be rated by: they have no bar,
+    /// and say how many words there were where one would stand.
+    Ratings { values: Vec<Option<f64>>, thin: Vec<(usize, u32)>, low: f64, high: f64, by: Scoring },
     /// The times a word was said, a block for each: the ones that came out right full and
     /// the others hollow over them. A share of one time is all or nothing, and
     /// drawn as a share a day it came out wrong is a day with no bar.
@@ -169,11 +171,6 @@ impl Chart {
         };
         self.over() + plot + self.under()
     }
-}
-
-/// Where `value` stands between the red end and the green end of a scale of colours, 0 to 1.
-fn grade(value: f64, (red, green): (f64, f64)) -> f64 {
-    ((value - red) / (green - red).max(f64::EPSILON)).clamp(0.0, 1.0)
 }
 
 /// Where the chart's marks go in a view of `width` by `height` points, y down.
@@ -381,94 +378,104 @@ impl ChartView {
     }
 }
 
-/// The times a word was said in a stretch, in its row of a list: a block for each, as the
-/// chart on the word's page has them, the ones that came out right first. A share of three
-/// times and one of thirty are the same number, and are not the same news.
-pub struct Stretch {
-    times: Times,
-    /// The most times a word of the list was said.
-    most: u32,
+/// What a row of a list has after its word's number: a block for each time the word was
+/// said, as the chart on its page has them, in the order they were said; and, at the row's
+/// end, how the number stands against the stretch before. A share of three times and one of
+/// thirty are the same number, and are not the same news.
+pub struct Turns {
+    /// Whether each came out right, the oldest first.
+    turns: Vec<bool>,
+    /// "up from 25%"
+    change: Option<String>,
+    /// In place of the blocks, where there are none.
+    unsaid: String,
     scale: f64,
 }
 
 /// A block in a row, and the space after it, at the page's usual size.
 const SMALL: f64 = 8.0;
 const APART: f64 = 2.5;
-/// Closer than this the blocks run together: the times are then a bar of two parts.
-const CLOSEST: f64 = 4.0;
+/// The size of what is written beside the blocks.
+const BESIDE: f64 = 12.0;
+/// The room kept for it at the row's end, the same in every row.
+const CHANGE: f64 = 104.0;
+/// The change is written only beside room for this many blocks: the times are what the
+/// number is made of, and come before what it was.
+const FEWEST_BLOCKS: f64 = 14.0;
+/// More times than fill this many lines are written as a count: a hundred blocks are
+/// counted by nobody.
+const LINES: usize = 2;
 
-/// How far apart the blocks of a list are, whose word said most was said `most` times, in
-/// `room` points: one for the whole list, so that a longer line is a word said more.
-fn pitch(most: u32, room: f64, scale: f64) -> f64 {
-    ((SMALL + APART) * scale).min(room / f64::from(most.max(1)))
+/// How the blocks of a row go into `width` points: how many stand on a line, none where
+/// there are too many of them to show, and whether there is room for the change after them.
+fn blocks_in(turns: usize, width: f64, scale: f64) -> (Option<usize>, bool) {
+    let pitch = (SMALL + APART) * scale;
+    let beside = width - CHANGE * scale >= FEWEST_BLOCKS * pitch;
+    let room = if beside { width - CHANGE * scale } else { width };
+    let line = ((room + APART * scale) / pitch).max(0.0) as usize;
+    ((turns <= line * LINES).then_some(line), beside)
 }
 
 define_class!(
     // SAFETY: NSView has no subclassing requirements; the ivars are plain data.
     #[unsafe(super = NSView)]
     #[thread_kind = MainThreadOnly]
-    #[name = "SOVTimesView"]
-    #[ivars = Stretch]
-    pub struct TimesView;
+    #[name = "SOVTurnsView"]
+    #[ivars = Turns]
+    pub struct TurnsView;
 
     // SAFETY: NSObjectProtocol has no safety requirements.
-    unsafe impl NSObjectProtocol for TimesView {}
+    unsafe impl NSObjectProtocol for TurnsView {}
 
-    impl TimesView {
+    impl TurnsView {
         // SAFETY: signature matches NSView's `drawRect:`.
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
-            let Stretch { times, most, scale } = self.ivars();
+            let Turns { turns, change, unsaid, scale } = self.ivars();
             let size = self.bounds().size;
-            // Between the number and its blocks; and with no room for blocks there are none.
-            let from = TimesView::BEFORE * scale;
-            let room = size.width - from;
-            if room < 2.0 * SMALL {
-                return;
+            let write = |words: &str, at_end: bool| {
+                let words = label(words, BESIDE * scale, &NSColor::secondaryLabelColor());
+                let wide = words.size();
+                words.drawAtPoint(NSPoint::new(if at_end { size.width - wide.width } else { 0.0 }, ((size.height - wide.height) / 2.0).round()));
+            };
+            if turns.is_empty() {
+                return write(unsaid, false);
             }
-            let (pitch, tall) = (pitch(*most, room, *scale), SMALL * scale);
-            let y = ((size.height - tall) / 2.0).round();
-            let part = |first: u32, last: u32, gap: f64| {
-                NSRect::new(NSPoint::new(from + f64::from(first) * pitch, y), NSSize::new((f64::from(last - first) * pitch - gap).max(1.0), tall))
+            let (line, beside) = blocks_in(turns.len(), size.width, *scale);
+            if let Some(change) = change.as_ref().filter(|_| beside) {
+                write(change, true);
+            }
+            let Some(line) = line else {
+                let right = turns.iter().filter(|right| **right).count();
+                return write(&format!("Right {right} of {}", turns.len()), false);
             };
-            let round = |rect: NSRect| {
-                let radius = (rect.size.width / 3.0).min(2.0);
-                NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius)
-            };
-            let full = |rect: NSRect| {
-                NSColor::systemGreenColor().set();
-                round(rect).fill();
-            };
-            let hollow = |rect: NSRect| {
-                NSColor::systemRedColor().set();
-                let inner = NSRect::new(NSPoint::new(rect.origin.x + 0.6, rect.origin.y + 0.6), NSSize::new((rect.size.width - 1.2).max(0.5), rect.size.height - 1.2));
-                let outline = round(inner);
-                outline.setLineWidth(1.2);
-                outline.stroke();
-            };
-            let Times { right, said } = *times;
-            if pitch >= CLOSEST {
-                let gap = APART.min(pitch * 0.25);
-                (0..said).for_each(|nth| if nth < right { full(part(nth, nth + 1, gap)) } else { hollow(part(nth, nth + 1, gap)) });
-            } else {
-                if right > 0 {
-                    full(part(0, right, 0.0));
-                }
-                if said > right {
-                    hollow(part(right, said, 0.0));
+            let (block, pitch) = (SMALL * scale, (SMALL + APART) * scale);
+            let lines = turns.len().div_ceil(line);
+            // The first line is the upper one, and all of them are in the row's middle.
+            let top = ((size.height + (lines as f64 - 1.0) * pitch - block) / 2.0).round();
+            for (nth, right) in turns.iter().enumerate() {
+                let at = NSPoint::new((nth % line) as f64 * pitch, top - (nth / line) as f64 * pitch);
+                let round = |inset: f64| {
+                    let inner = NSRect::new(NSPoint::new(at.x + inset, at.y + inset), NSSize::new(block - 2.0 * inset, block - 2.0 * inset));
+                    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(inner, 2.0, 2.0)
+                };
+                if *right {
+                    NSColor::systemGreenColor().set();
+                    round(0.0).fill();
+                } else {
+                    NSColor::systemRedColor().set();
+                    let outline = round(0.6);
+                    outline.setLineWidth(1.2);
+                    outline.stroke();
                 }
             }
         }
     }
 );
 
-impl TimesView {
-    /// The space before the first block, at the page's usual size.
-    pub const BEFORE: f64 = 14.0;
-
-    /// `most`: the most times a word of the list was said.
-    pub fn new(mtm: MainThreadMarker, times: Times, most: u32, scale: f64) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(Stretch { times: Times { right: times.right.min(times.said), ..times }, most, scale });
+impl TurnsView {
+    pub fn new(mtm: MainThreadMarker, turns: &[bool], change: Option<&str>, unsaid: &str, scale: f64) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Turns { turns: turns.to_vec(), change: change.map(str::to_owned), unsaid: unsaid.to_owned(), scale });
         // SAFETY: NSView's init on a freshly allocated instance.
         unsafe { msg_send![super(this), init] }
     }
@@ -487,17 +494,9 @@ pub fn graded(grade: f64) -> Retained<NSColor> {
     }
 }
 
-/// The colour of a rating with too little behind it to be graded: grey, and paler than any
-/// grade, so that it stands back without colour too. It is mixed and not see-through: the
-/// line of the level is behind the bars.
+/// The colour of what is too little to be graded.
 pub fn ungraded() -> Retained<NSColor> {
-    let grey = NSColor::systemGrayColor();
-    grey.blendedColorWithFraction_ofColor(0.55, &NSColor::textBackgroundColor()).unwrap_or(grey)
-}
-
-/// The colour of a bar of ratings.
-fn bar_color(value: f64, thin: bool, ends: (f64, f64)) -> Retained<NSColor> {
-    if thin { ungraded() } else { graded(grade(value, ends)) }
+    NSColor::tertiaryLabelColor()
 }
 
 fn label(text: &str, size: f64, color: &NSColor) -> Retained<NSAttributedString> {
@@ -585,10 +584,18 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius)
     };
     match &chart.bars {
-        Bars::Ratings { values, thin, graded: ends, .. } => {
+        Bars::Ratings { values, thin, by, .. } => {
             for (slot, ((middle, top), value)) in plot.points.iter().zip(values).enumerate() {
                 let (Some(top), Some(value)) = (*top, *value) else { continue };
-                bar_color(value, thin.contains(&slot), *ends).set();
+                if thin.iter().any(|(at, _)| *at == slot) {
+                    // Something was said: a stub, where its words have no room to be written.
+                    if !chart.writes() {
+                        ungraded().set();
+                        rounded(bar_at(*middle, foot - 3.0, foot)).fill();
+                    }
+                    continue;
+                }
+                graded(by.grade(value)).set();
                 // A day with something in it always shows, however low it is.
                 rounded(bar_at(*middle, top.min(foot - 2.0), foot)).fill();
             }
@@ -678,11 +685,21 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
     // And the value of each of few bars in its top, where it is the bar's own whatever stands
     // over it: the line of the level is there, and a number on that line cuts it. A bar too
     // short or too thin to hold its number has it over it.
-    if let (true, Bars::Ratings { values, thin, graded: ends, .. }) = (chart.writes(), &chart.bars) {
+    if let (true, Bars::Ratings { values, thin, by, .. }) = (chart.writes(), &chart.bars) {
         for (slot, ((middle, top), value)) in plot.points.iter().zip(values).enumerate() {
             let (Some(top), Some(value)) = (*top, *value) else { continue };
+            if let Some((_, words)) = thin.iter().find(|(at, _)| *at == slot) {
+                // On two lines: a slot of twelve is narrower than "21 words".
+                let mut at = foot - 3.0;
+                for line in [if *words == 1 { "word" } else { "words" }.to_owned(), words.to_string()] {
+                    let text = small(&line);
+                    at -= text.size().height - 1.0;
+                    text.drawAtPoint(NSPoint::new(middle - text.size().width / 2.0, at));
+                }
+                continue;
+            }
             let top = top.min(foot - 2.0);
-            let bar = bar_color(value, thin.contains(&slot), *ends);
+            let bar = graded(by.grade(value));
             let set = |ink: &NSColor| label(&written(value), (TEXT + 1.0) * scale, ink);
             let within = set(&ink_on(&bar));
             let size = within.size();
@@ -701,7 +718,7 @@ mod tests {
     use super::*;
 
     fn ratings(values: Vec<Option<f64>>) -> Chart {
-        Chart { bars: Bars::Ratings { values, thin: Vec::new(), low: 0.6, high: 1.0, graded: (0.6, 0.9) }, level: Some((0.85, "Fluent")), ..Chart::default() }
+        Chart { bars: Bars::Ratings { values, thin: Vec::new(), low: 0.6, high: 1.0, by: Scoring::default() }, level: Some((0.85, "Fluent")), ..Chart::default() }
     }
 
     #[test]
@@ -763,12 +780,17 @@ mod tests {
     }
 
     #[test]
-    fn the_blocks_of_a_list_are_of_one_size_and_fit_the_word_said_most() {
-        assert_eq!(pitch(15, 250.0, 1.0), SMALL + APART, "few enough: as large as they come");
-        assert_eq!(pitch(15, 250.0, 0.8), (SMALL + APART) * 0.8, "with the page's text");
-        assert_eq!(pitch(50, 250.0, 1.0), 5.0, "more of them stand closer");
-        assert!(pitch(200, 250.0, 1.0) < CLOSEST, "and very many are a bar");
-        assert_eq!(pitch(0, 250.0, 1.0), SMALL + APART);
+    fn a_rows_blocks_keep_their_size_and_give_way_to_a_count() {
+        // The widest row: the change at its end, and two lines of blocks before it.
+        assert_eq!(blocks_in(5, 340.0, 1.0), (Some(22), true));
+        assert_eq!(blocks_in(44, 340.0, 1.0), (Some(22), true));
+        assert_eq!(blocks_in(45, 340.0, 1.0), (None, true), "a third line would not be counted");
+        // A narrow one: the change goes first, and the blocks have its room.
+        assert_eq!(blocks_in(20, 200.0, 1.0), (Some(19), false));
+        assert_eq!(blocks_in(39, 200.0, 1.0), (None, false));
+        // Larger text has larger blocks, and fewer on a line.
+        assert_eq!(blocks_in(20, 200.0, 1.3), (Some(14), false));
+        assert_eq!(blocks_in(1, 0.0, 1.0), (None, false), "with no room there are none");
     }
 
     #[test]
@@ -784,8 +806,6 @@ mod tests {
 
     #[test]
     fn a_rating_is_poor_middling_or_fluent() {
-        let of = |value| grade(value, (0.6, 0.9));
-        assert_eq!((of(0.4), of(0.6), (of(0.75) * 100.0).round(), of(0.9), of(0.97)), (0.0, 0.0, 50.0, 1.0, 1.0));
         let colors: Vec<Retained<NSColor>> = [0.0, 0.5, 0.8, 1.0].into_iter().map(graded).collect();
         assert!(colors[0] != colors[1] && colors[1] != colors[2]);
         assert_eq!(colors[2], colors[3], "a point more is not another colour");
