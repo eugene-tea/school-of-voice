@@ -1101,7 +1101,9 @@ fn page_now(state: &State) -> Page {
             let follows = by.scorer.follows();
             let of = report_model::Practising {
                 said: &said,
-                speaking: state.spoken.speaking(),
+                // Words told with no session in the window are a reading put on the page for a
+                // picture, which shows it going on.
+                speaking: if state.spoken.number == 0 && !state.text.said.is_empty() { Speaking::Open } else { state.spoken.speaking() },
                 by,
                 week: week_rating(state),
                 problem: state.spoken.problem.as_deref(),

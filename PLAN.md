@@ -112,19 +112,31 @@ the first four real clips. None of it has been heard by a person yet.
       recording a probability that the speaker sounds native (0.07 to 0.38 on the first
       person's clips), which it says is not for ranking learners and which jumps about on
       single words (0.01 for the Mac's own voice saying "these"). Shown per day it could
-      be the number that moves as an accent does; not used yet. Since 2026-12-25 practice is
-      asked at the engine's strictest (ARCHITECTURE.md, "The Practice page is spoken into"),
-      which tells a Russian voice's English from native voices' by their words (52% weak
-      against 4 to 9%). Not known: whether it tells one person's stronger accent from their
-      better one, which is to be tried with the same text read both ways: one sentence that was said to
-      be read with a heavy accent had no word marked. The engine's rating of prosody stood
+      be the number that moves as an accent does; not used yet. The
+      engine's strictest bar tells a Russian voice's English from native voices' by their
+      words (52% weak against 4 to 9%). Whether it tells one person's stronger accent from
+      their better one was tried on 2026-12-25 with the same text read both ways by the
+      first person: it does not (12 and 10 words of 73 weak, the rating 84 both times). What did was the engine's
+      check of two sounds by name (`contrast(against=)`) for the swaps of the person's first
+      language: 2 words in the best reading, 11 in the heavy one, 1 of a US voice's and 52
+      of a Russian voice's. A list for each pair of languages does not scale. Asked of the
+      engine's author: https://github.com/moglearn/pronunciada/issues/24. To be tried
+      meanwhile: whether a person's own list can be learned from their week of speech. The
+      engine's rating of prosody stood
       further apart than its rating of sounds (83 against 92 and 93, where the other had 85
       against 91), and is not shown.
-- [ ] **The night's bar and the first engine's strictness.** The night counts a word weak
-      under a verdict of 0.5 at the engine's default strictness, where 3% of the first
-      person's words fall. At full strictness it is 7%, and the sounds that fall most are
-      the oʊ of "go", z, the th of "this", and v. Practice has the stricter one; for speech
-      it would cut the history in two: a setting, or never?
+- [ ] **One rule for speech and practice.** Since 0.3.0 practice is held to more than
+      speech: its vowels are asked the engine's second question, its words of grammar count
+      by that question, and its colours have half the scale (ARCHITECTURE.md, "The Practice
+      page is spoken into"). Two rules are for now: the maintainer wants one, for the night,
+      practice and a single word's try alike, set for each engine, and does not mind that
+      earlier numbers change. Wanted first: a way to hear an accent that is worth holding
+      speech to (the item above), and how the vowels and the words of grammar fall in fast
+      dictation, where a native speaker blurs them too, and in single words. Then: the
+      second engine has no strictness and no second question, only a probability for each
+      word and sound and what it heard in their place, so its bar is a number to measure;
+      clips still kept are scored again; and days whose recordings are gone keep the old
+      rule's numbers, so the history is marked, left or cleared where the rule changed.
 - [ ] **The second engine and the ends of words.** It hears an s for the z at the end of
       "these" and "those" said by the Mac's voice, and a d for the t of "right": 19 of 24
       z's of the first person's clips were weak by it. Is a final z worth a habit of its

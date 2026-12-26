@@ -17,14 +17,23 @@ dictation in a code editor, in a terminal, to an assistant, and your own side of
 During the day it keeps a recording of what you say. At night it writes it down and scores
 how each word and each sound came out. In the morning it lists the words worth practising.
 
+<p align="center">
+  <picture>
+    <source srcset="docs/assets/summary.png" media="(prefers-color-scheme: light)">
+    <img src="docs/assets/summary-dark.png" width="760" alt="The Summary: a week of speech rated day by day, the words to work on first with how often each came out right, and the same words in the sidebar.">
+  </picture>
+</p>
+
 - **The words to work on**, from your last seven days, the one that comes out right least
   often first, and the sounds that keep coming back.
 - **A page for each word**, set like a dictionary entry: its sounds, how to make the one
   that came out weak, and the sentences you said it in.
 - **Hear and say.** Your own recording beside a model voice, and a microphone button that
   rates a try at once.
-- **A page to read aloud into.** What you say is written down and scored as you go, with
-  the weak words underlined.
+- **A page to read aloud from.** Choose a reading or paste a text of your own: each word
+  lights up a moment after you have said it well, and the ones that did not come out are
+  underlined when the sentence is over. Or just talk, and what you say is written down and
+  scored as you go.
 - **Whether practice shows.** A chart for each word of how often it came out right in your
   speech, day by day, with the days you practised marked. What counts is your real speech,
   not the practice.
@@ -32,6 +41,25 @@ how each word and each sound came out. In the morning it lists the words worth p
   Portuguese and Russian. English is the furthest along.
 
 It never interrupts. Nothing is shown, played or asked while you work.
+
+A word’s page, with its sounds, how to make the one that came out weak, and the sentences you
+said it in:
+
+<p align="center">
+  <picture>
+    <source srcset="docs/assets/word.png" media="(prefers-color-scheme: light)">
+    <img src="docs/assets/word-dark.png" width="760" alt="A word’s page: the word written out in its sounds with one marked, a chart of how often it came out right day by day, the word and a sentence it was said in, each with a microphone to say it again, and how to make the sound.">
+  </picture>
+</p>
+
+A text read aloud on the Practice page, scored while it is read:
+
+<p align="center">
+  <picture>
+    <source srcset="docs/assets/practice.png" media="(prefers-color-scheme: light)">
+    <img src="docs/assets/practice-dark.png" width="760" alt="The Practice page in the middle of a reading: a microphone with the rating of the session set large beside it; a text of eight sentences, of which the first ones are read, each with its rating and its weak words underlined, and the next is half said, its words turned from grey to full ink; and under it a chart of the day’s practice.">
+  </picture>
+</p>
 
 ## What is recorded
 

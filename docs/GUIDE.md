@@ -158,12 +158,12 @@ Reading a text is the first engine's part: with OpenPronounce chosen there is no
 and the page is for speaking freely.
 
 Practice is held to more than your speech is. Through the day the question is whether a
-listener would accept each word; here the engine is asked at its strictest, vowels are
-checked for having come out as another vowel as consonants are, and the small words
-("the", "this") count where one of their sounds was another. A native voice has about one
-word in fifteen marked this way, so an orange line is a hint, and one that comes back on
-the same word is worth its page. The lines are about the sounds of words: the melody and
-the rhythm of an accent are not in them.
+listener would accept each word; here vowels are checked too for having come out as
+another sound, and the small words
+("the", "this") count where one of their sounds was another. The lines are about the
+sounds of words: the melody and the rhythm of an accent are not in them. The rating is the
+engine's own and forgives an accent that is easy to follow, so the underlined words say
+more than the number does.
 
 The page has two numbers, and they are the same in all three ways to practise. Beside the
 microphone is the rating of **this session**, out of 100: what you said since you last

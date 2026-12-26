@@ -221,9 +221,9 @@ pub(crate) fn is_weak(row: &WordRow) -> bool {
 }
 
 /// The same, with how far off the word was. A word of practice is held to more than one of
-/// speech: it has the engine's strictest verdict too, and its vowels are asked about.
+/// speech: its vowels are asked about too.
 pub(crate) fn weakness(row: &WordRow) -> Option<Weakness> {
-    Weakness::of(row.score, ACCEPT, came_out_as_another(row) || row.strict.is_some_and(|strict| strict < ACCEPT))
+    Weakness::of(row.score, ACCEPT, came_out_as_another(row))
 }
 
 fn came_out_as_another(row: &WordRow) -> bool {
@@ -418,11 +418,7 @@ fn focus_word(
 /// grammar or one the person leaves out is still found when it is looked up. `None`: it
 /// was not said, or is not scored by this engine.
 pub fn find_word(db: &Db, word: &str, settings: &Settings) -> Result<Option<FocusWord>> {
-    let mut rows = db.scored_words_of(settings.scoring(), word)?;
-    // In practice a word of grammar is held to its sounds alone ([`practised`]).
-    if !settings.language.is_content(word) {
-        rows.iter_mut().for_each(|row| row.strict = None);
-    }
+    let rows = db.scored_words_of(settings.scoring(), word)?;
     let said: Vec<&WordRow> = rows.iter().filter(|row| is_evidence(row)).collect();
     if said.is_empty() {
         return Ok(None);
@@ -841,11 +837,9 @@ mod tests {
         let came = |row: &WordRow| practised(row, Language::English, &settings);
         let good = fine(TODAY, "man");
         assert_eq!(came(&good), Some(None));
-        // A listener would take the word, and the engine at its strictest would not.
-        let short = WordRow { strict: Some(0.3), ..good.clone() };
-        assert_eq!((came(&short), weakness(&short)), (Some(Some(Weakness::Accent)), Some(Weakness::Accent)));
-        assert_eq!(came(&WordRow { strict: Some(0.8), ..good.clone() }), Some(None));
-        assert_eq!(came(&WordRow { strict: Some(0.1), score: 0.2, ..good.clone() }), Some(Some(Weakness::Word)));
+        assert_eq!(came(&WordRow { score: 0.2, ..good.clone() }), Some(Some(Weakness::Word)));
+        // What the engine says of a word at its strictest is kept, and judges nothing.
+        assert_eq!(came(&WordRow { strict: Some(0.1), ..good.clone() }), Some(None));
         // A vowel is asked about as a consonant is: "man" said as "men".
         let mut men = good.clone();
         men.phones[1].distinct = Some(0.1);
@@ -853,15 +847,14 @@ mod tests {
 
         // A word of grammar counts for a sound that was another, and for nothing else.
         let mut the = said(TODAY, "the", &[("ð", 0.9), ("ə", 0.9)]);
-        the.strict = Some(0.1);
         the.score = 0.3;
         assert_eq!(came(&the), Some(None), "a native speaker shortens it");
         the.phones[0].distinct = Some(0.1);
         assert_eq!(came(&the), Some(Some(Weakness::Accent)));
         assert!(!counts(&the, Language::English, &settings), "of speech it is no evidence still");
         // What was not surely said is evidence of nothing, and a word left out stays out.
-        assert_eq!(came(&WordRow { omitted: true, ..short.clone() }), None);
-        assert_eq!(practised(&short, Language::English, &Settings { ignore_words: vec!["man".into()], ..Settings::default() }), None);
+        assert_eq!(came(&WordRow { omitted: true, ..men.clone() }), None);
+        assert_eq!(practised(&men, Language::English, &Settings { ignore_words: vec!["man".into()], ..Settings::default() }), None);
     }
 
     #[test]

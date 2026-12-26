@@ -2,7 +2,7 @@
 
 What changed, for someone who uses the app. Newest first.
 
-## Unreleased
+## 0.3.0 — 2026-12-25
 
 - **Practice with a text on the page, scored while you read.** The Practice page has a
   bar of three ways to practise under its microphone: **Speak Freely**, which is the page as
@@ -16,12 +16,12 @@ What changed, for someone who uses the app. Newest first.
   you are scored against.
 - **Practice is held to more than speech.** Your speech is judged by whether a listener
   would accept each word; on the Practice page, where the aim is to sound like a native
-  speaker, the engine is now asked at its strictest. Vowels are checked for having come
+  speaker, more is asked. Vowels are checked for having come
   out as another vowel, as consonants were; the small words ("the", "this") count, where
   one of their sounds was another; and the colours and the chart of practice are drawn on
-  a narrower scale, since the engine gives a strong accent 76 and a native voice 91. What
-  you say through the day is judged as before, and what you practised before this version
-  keeps the verdicts it had.
+  a narrower scale, since the engine gives a strong accent about 75 and a native voice
+  about 91. What you say through the day is judged as before, and the vowels of what you
+  practised before this version are not checked.
 - **An underline says how far off a word was.** On the Practice page a weak word had a
   thin line in the colour of the text, easy to miss while reading. The line is now thicker
   and has two forms: solid and red where a listener would not have taken it for the word,

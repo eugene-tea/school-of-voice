@@ -120,7 +120,8 @@ pub struct NewWordScore {
     pub segment: i64,
     /// The probability that a listener would accept the word.
     pub score: f64,
-    /// The same at the engine's strictest, for a word of practice.
+    /// The same at the engine's strictest, for a word of practice: kept, and judges nothing
+    /// (`engine::STRICTEST`).
     pub strict: Option<f64>,
     pub start_ms: i64,
     pub end_ms: i64,

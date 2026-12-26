@@ -198,7 +198,7 @@ pub enum Weakness {
     /// A listener would not take it for the word.
     Word,
     /// It came across as the word, and not as a native speaker says it: one of its sounds
-    /// came out as another or, in practice, it falls short of the engine's strictest bar.
+    /// came out as another.
     Accent,
 }
 
@@ -263,8 +263,8 @@ pub enum Aim {
     /// A listener would take each word: how a person's speech is judged, day after day.
     Understood,
     /// A native speaker would have said it so, as far as an engine can tell one: how
-    /// practice is judged. The engine is asked more of it, and what it says of
-    /// [`Aim::Understood`] is there beside it, unchanged.
+    /// practice is judged. The engine is asked about the vowels too, and gives each word's
+    /// probability at its strictest beside the usual one, which is unchanged.
     Native,
 }
 
@@ -272,8 +272,11 @@ pub enum Aim {
 /// "understandable" to "fully correct", and it takes up to this, going on along the same
 /// line. Measured on 2026-12-25 with 16 sentences read by voices of the Mac: at 1 it finds
 /// fault with 0 to 0.7% of the words of six voices of English and 14% of a Russian voice's
-/// reading of the English; at 1.5 with 4 to 9% and 52%. An accent is told apart here, and
-/// at 1 hardly.
+/// reading of the English; at 1.5 with 4 to 9% and 52%. It judges no word: it tells one
+/// speaker from another, and not one person's strong accent from their best one (10 and 12
+/// words of the same 73), so that what it marks is no use to someone practising. It is
+/// kept with a word of practice for as long as the recording, to weigh one bar for speech
+/// and practice against (PLAN.md).
 const STRICTEST: f64 = 1.5;
 
 impl Aim {
