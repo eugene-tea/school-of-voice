@@ -496,9 +496,16 @@ impl AppRules {
         };
         let mut stops = holders.iter().flat_map(|holder| holder.ids().filter_map(|id| stopped(id, Some(holder))).collect::<Vec<_>>()).collect::<Vec<_>>();
         stops.extend(front.and_then(|front| stopped(front, None)));
-        // A call anywhere comes first: a meeting beside it is not recorded either.
-        if let Some(call) = stops.iter().find(|stop| matches!(stop, Verdict::Blocked { .. })).or(stops.first()) {
-            return call.clone();
+        // A call anywhere comes first: a meeting beside it is not recorded either. And a private
+        // one before any other, so that one that begins beside a tab that has had the
+        // microphone all day is news.
+        let weight = |stop: &Verdict| match stop {
+            Verdict::Blocked { by } if self.role(by) == Some(Role::Never) => 0,
+            Verdict::Blocked { .. } => 1,
+            _ => 2,
+        };
+        if let Some(call) = stops.into_iter().min_by_key(weight) {
+            return call;
         }
         for holder in holders {
             if holder.ids().any(|id| self.allows(id)) {
@@ -886,6 +893,8 @@ mod tests {
                 rules.at(&[tab(), app(21, FACETIME)], Some(SAFARI), meetings),
                 Verdict::Blocked { .. }
             ));
+            // And it is the private one that is told of, though the tab had the microphone before.
+            assert_eq!(rules.at(&[tab(), app(50, FACETIME)], Some(VSCODE), meetings), Verdict::Blocked { by: FACETIME.into() });
             // Nor dictation while the call is on.
             assert_eq!(
                 rules.at(&[helper(10, VSCODE, "com.microsoft.VSCode.helper"), app(21, FACETIME)], Some(VSCODE), meetings),

@@ -9,7 +9,9 @@ and what was settled on the way is under [Decided](#decided).
 Three readings of the whole code by fresh eyes are done (2026-12-26), and what they found is mended.
 
 - [ ] **The mends on a second look,** and with a real call: a meeting put on the speakers in Zoom itself while the
-      Mac is on headphones, a call in an app no list names, a call that begins during practice.
+      Mac is on headphones, a call in an app no list names, a call that begins during practice. And
+      with a USB microphone that has a headphone socket: macOS may count it as an output of the
+      call, and a meeting on headphones would then be taken for one on speakers.
 - [ ] **A few days of use** of the new score, and of a word's page without a number.
 - [ ] **A stranger's Mac.** The DMG on a Mac that never had the app: Gatekeeper, the microphone
       question, **Install** with nothing on the disk, the first rating.

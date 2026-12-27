@@ -686,8 +686,8 @@ pub fn app_detail(row: &AppRow) -> Option<String> {
     match (Kind::of(row), row.role) {
         (Kind::New, _) => Some(match row.unrecorded {
             0 => "You were recorded in it on headphones".to_owned(),
-            1 => "Not recorded once this week".to_owned(),
-            times => format!("Not recorded {times} times this week"),
+            1 => "Used the microphone once this week, not recorded".to_owned(),
+            times => format!("Used the microphone {times} times this week, not recorded"),
         }),
         (Kind::Dictation, Some(Role::Tool)) => Some("In any app".to_owned()),
         _ => None,
@@ -1688,8 +1688,8 @@ mod tests {
         // Under a name only what the heading does not say.
         assert_eq!(app_detail(&row("com.apple.Safari", Some(Role::Meeting), 0)), None);
         assert_eq!(app_detail(&row("com.superduper.superwhisper", Some(Role::Tool), 0)).as_deref(), Some("In any app"));
-        assert_eq!(app_detail(&row("com.example.chat", None, 1)).as_deref(), Some("Not recorded once this week"));
-        assert_eq!(app_detail(&row("com.example.chat", None, 3)).as_deref(), Some("Not recorded 3 times this week"));
+        assert_eq!(app_detail(&row("com.example.chat", None, 1)).as_deref(), Some("Used the microphone once this week, not recorded"));
+        assert_eq!(app_detail(&row("com.example.chat", None, 3)).as_deref(), Some("Used the microphone 3 times this week, not recorded"));
         assert!(row("x", Some(Role::Tool), 0).is_on() && !row("x", None, 3).is_on() && !row("x", Some(Role::Never), 0).is_on());
         // One that was recorded on headphones is as undecided as the others, and says so.
         let new = AppRow { recorded: true, ..row("com.example.chat", None, 0) };

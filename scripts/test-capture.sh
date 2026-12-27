@@ -4,10 +4,11 @@
 # holds a microphone, and the capture service records alongside it. Passes when one clip is
 # kept and it is the sentence that was spoken.
 #
-# Then the same "tool" stands in for a meeting, twice: with the sound's output said to be
-# headphones, where the meeting has to be recorded, and said to be speakers, where it must
-# not be. Nothing about the Mac's sound is changed: the test folder's settings say what
-# the output in use counts as.
+# Then the same "tool" stands in for a meeting, twice. What it plays goes to the loopback
+# device and not to the Mac's own output, as a call app plays where it was told to: with the
+# loopback said to be headphones the meeting has to be recorded while it plays, whatever the Mac's
+# own output is, and with it said to be speakers it must not be. Nothing about the Mac's
+# sound is changed: the test folder's settings say what the loopback counts as.
 #
 # Needs a loopback device (BlackHole 2ch by default; LOOPBACK names another), sox, and a
 # terminal that has microphone access and is on the allow list (Terminal, iTerm, an editor's
@@ -118,19 +119,15 @@ sys.exit(0 if ok else 1)
 PY
 
 # A meeting. Every app is a place for meetings here, this shell's with them, so the "tool"
-# is one; what the output in use counts as is the one thing that differs between the two.
-OUTPUT_ID="$("$BIN" devices | sed -n 's/^sound goes to: .*  \[\(.*\)\]  (.*)$/\1/p')"
-if [ -z "$OUTPUT_ID" ]; then
-  echo "The Mac has no sound output: the meeting half of the test is left out."
-  exit 0
-fi
+# is one; what the output it plays on counts as is the one thing that differs between the two.
+OUTPUT_ID="${DEVICE_ID#*:}"
 meeting() {
   python3 -c 'import json, sys
 print(json.dumps({"record_meetings": True, sys.argv[1]: [sys.argv[2]],
                   "rules": {"allow": [], "dictation": [], "block": ["*"], "meetings": ["*"]}}))' "$1" "$OUTPUT_ID"
 }
 
-echo; echo "A meeting, the output counted as headphones:"
+echo; echo "A meeting that plays on what is counted as headphones:"
 settings "$(meeting headphones)"
 spoken "$WORK/headphones.txt"
 if ! grep -q "recording your side of a meeting" "$WORK/headphones.txt" || ! grep -q "clip 2 kept" "$WORK/headphones.txt"; then
@@ -138,7 +135,7 @@ if ! grep -q "recording your side of a meeting" "$WORK/headphones.txt" || ! grep
   exit 1
 fi
 
-echo; echo "A meeting, the output counted as speakers:"
+echo; echo "A meeting that plays on what is counted as speakers:"
 settings "$(meeting speakers)"
 spoken "$WORK/speakers.txt"
 if ! grep -q "the sound is not on headphones" "$WORK/speakers.txt" || grep -q "kept" "$WORK/speakers.txt"; then
