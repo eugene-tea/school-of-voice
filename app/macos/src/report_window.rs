@@ -19,7 +19,7 @@
 //! its full height and the line beside it are the system's. Standard controls, system
 //! fonts and system colours only. Main thread only.
 
-mod halo;
+mod heard;
 mod list;
 mod page;
 mod parts;

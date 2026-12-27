@@ -109,8 +109,8 @@ opens a text on the Practice page that leans on it, where there is one.
 **Practice** is a page to speak into, in one of three ways: **Speak Freely**, **Readings**
 and **Your Text**. Under the bar that chooses between them is the microphone, with what to
 do beside it and, once something is rated, the rating of the session at the end of the row.
-While the microphone is open a soft ring round it swells as you speak and settles as you
-stop, which says that it hears you; if it has heard nothing after a few seconds, the page says so.
+While the microphone is open five marks beside it show how well it hears you, as the Mac's Sound settings
+do: three or four for an everyday voice, one when you are too quiet. If it has heard nothing after a few seconds, the page says so.
 The choices that wait for it to close are out of sight. The page opens on the way and the reading you
 last used.
 

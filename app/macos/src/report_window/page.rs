@@ -975,7 +975,7 @@ fn say_line(column: &Column, shown: &Shown, index: usize, spoken: &str, body: &N
 /// What stands beside the button of a try while its microphone is open. A try is over in a
 /// second or two, and its result says when nothing was heard: there is no level to follow.
 fn hearing(mtm: MainThreadMarker) -> Retained<NSTextField> {
-    text(mtm, super::halo::LISTENING, 13.0, true)
+    text(mtm, super::heard::LISTENING, 13.0, true)
 }
 
 /// The dot of how a try came out, before the words that say it: as a sentence that was read
@@ -1143,27 +1143,27 @@ fn speak_part(column: &Column, page: &Page, speak: &Speak) {
     // SAFETY: a constant of AppKit.
     note.setFont(Some(&NSFont::systemFontOfSize_weight(15.0 * SCALE.get(), unsafe { NSFontWeightSemibold })));
     let across = objc2_app_kit::NSLayoutConstraintOrientation::Horizontal;
-    let beside = column_of(mtm, &[(&**note as &NSView, 2.0)]);
+    let line: Retained<NSView> = if speak.open {
+        // Open, it shows that it hears, and the line beside it stands back from the text.
+        if speak.note == super::heard::LISTENING {
+            note.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        }
+        Retained::into_super(row_of(mtm, &[&**note as &NSView, &super::heard::marks(mtm, &note)], 10.0, NSLayoutAttribute::CenterY))
+    } else {
+        Retained::into_super(Retained::into_super(note.clone()))
+    };
+    let beside = column_of(mtm, &[(&line, 2.0)]);
     if let Some(came) = speak.came.filter(|_| !speak.open) {
         beside.addArrangedSubview(&came_line(mtm, came));
     }
     // The lines have the room between the two, and wrap in it.
     note.setContentHuggingPriority_forOrientation(1.0, across);
     note.setContentCompressionResistancePriority_forOrientation(250.0, across);
-    // Open, it shows that it hears, and the line beside it stands back from the text.
-    let microphone: Retained<NSView> = if speak.open {
-        if speak.note == super::halo::LISTENING {
-            note.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        }
-        super::halo::around(mtm, &mic, &note)
-    } else {
-        Retained::into_super(Retained::into_super(mic.clone()))
-    };
     beside.setContentHuggingPriority_forOrientation(200.0, across);
     let filler = NSView::new(mtm);
     filler.setContentHuggingPriority_forOrientation(1.0, across);
     let now = rating_now(mtm, speak.now.as_ref(), speak.open);
-    column.add_wide(&row_of(mtm, &[&microphone, &**beside as &NSView, &filler, &**now.row as &NSView], 14.0, NSLayoutAttribute::CenterY), 18.0);
+    column.add_wide(&row_of(mtm, &[&**mic as &NSView, &**beside as &NSView, &filler, &**now.row as &NSView], 14.0, NSLayoutAttribute::CenterY), 18.0);
 
     let mut place = None;
     if let Some(bar) = &speak.texts {

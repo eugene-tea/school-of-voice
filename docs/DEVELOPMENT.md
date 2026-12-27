@@ -394,8 +394,8 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       small microphone under each day it was practised, today's appearing with the first
       try.
 - [ ] **Practice**: the way and the reading are the ones last chosen, after a quit too. The
-      microphone opened and closed moves no line of the text; while it is open the ring round it
-      swells with the voice and does not flicker with its syllables, and after four seconds of silence
+      microphone opened and closed moves no line of the text; while it is open the marks beside it
+      light with the voice, three or four of the five, and do not flicker with its syllables, and after four seconds of silence
       from the start the line beside it says "Nothing heard yet", until something is. Of a text of one's own the box gives way to its sentences, and **Edit Text**
       brings it back with the text in it; with nothing written the microphone cannot be pressed.
 - [ ] With no engine installed Practice asks for it and has **Install**; the foot of the

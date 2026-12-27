@@ -27,6 +27,8 @@ What changed, for someone who uses the app. Newest first.
 - **The microphone you open to practise closes when a call begins, when you pause, and after five minutes with nothing said.** The menu says **Recording your
   practice** while it is open, where it could say that nothing was recorded, and a newer version waits for it. **Stop** closes it
   at once; it waited for the engine to answer.
+- **Practice shows how well the microphone hears you:** five marks beside it, as in the Mac's Sound settings, that light with your voice and
+  do not run to and fro. Three or four is an everyday voice, one is too quiet. The ring round the button is gone.
 - **Pause** takes hold at once, however busy the disk is.
 - **One recording no longer holds up all the others.** Where the engine gave up over one, everything after it waited, night after
   night, until that one was a week old. It is set aside for the night, and the rest is scored.
