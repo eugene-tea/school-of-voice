@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_15.sql"),
     include_str!("schema_16.sql"),
     include_str!("schema_17.sql"),
+    include_str!("schema_18.sql"),
 ];
 
 /// What an engine made of a clip as a whole. Sums over its words, so that the stretches of a
@@ -835,6 +836,10 @@ mod tests {
                 "clips",
                 "day_totals",
                 "hour_totals",
+                "macs",
+                "other_day_totals",
+                "other_hour_totals",
+                "other_word_days",
                 "practice_attempts",
                 "progress_stats",
                 "settings",

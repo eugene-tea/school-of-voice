@@ -444,8 +444,10 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 - [ ] The School of Voice window opened with a newer version out and closed at once: nothing
       comes up over other apps, and the offer is there when the window is opened again.
 - [ ] **Keep a copy in iCloud Drive**: macOS may ask once for iCloud Drive; then
-      `School of Voice/history.json` is there in the Finder. Refused, the row says in red
-      where to allow it. **Clear…** asks first, and with a copy kept removes the file too.
+      a `history-….json` is there in `School of Voice` in the Finder. Refused, the row says in red
+      where to allow it. **Clear…** asks first, and with a copy kept removes the files too, the other Macs' among them.
+- [ ] Two Macs with the copy turned on in one iCloud account, both spoken on during a day: after both have scored it, the Summary of that
+      day is the same on both, with the hours of both, and there are two files in `School of Voice`.
 - [ ] With VoiceOver each control reads its row's title, and what there is to know of it as
       help, which is under the pointer too.
 

@@ -2558,6 +2558,14 @@ pub fn reload(mtm: MainThreadMarker) {
     }
 }
 
+/// Numbers of another Mac came in: an open window adds them, but for one that is being spoken into, which
+/// has them when it is opened next.
+pub fn copied_in(mtm: MainThreadMarker) {
+    if with_state(|state| hears(state)) == Some(false) {
+        load(mtm);
+    }
+}
+
 /// Something was installed, or is being installed, from elsewhere: the foot of an open
 /// window says what is still needed.
 pub fn engines_changed() {
@@ -2577,6 +2585,14 @@ pub fn show(mtm: MainThreadMarker, save: SaveSettings) {
         None => open(mtm, save),
     }
     visit();
+    // What the person's other Macs have counted since this one looked last.
+    if let Some(settings) = with_state(|state| state.settings.clone()) {
+        crate::history_copy::sync_later(&settings, |result| {
+            if matches!(result, Ok(taken) if taken > 0) {
+                DispatchQueue::main().exec_async(|| MainThreadMarker::new().map_or((), copied_in));
+            }
+        });
+    }
     let Some((views, _)) = views() else { return };
     #[allow(deprecated)] // An accessory app is not brought forward by the cooperative call.
     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);

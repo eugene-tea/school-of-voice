@@ -51,7 +51,7 @@ Notes for anyone changing this code, people and coding agents alike.
   starts, without a second question (what differs is fetched, never the transcriber's
   model again). A first install of the engines is always a click of its own. No recording, transcript or sentence is ever written outside the data
   folder. The one thing that may be is the history's copy
-  (`history.json`, numbers and words), into the person's own iCloud Drive, and only while
+  (a file for each of the person's Macs, numbers and words), into the person's own iCloud Drive, and only while
   they have turned it on.
 - **A week, three at most, for recordings and for what was said.** The retention is there so that nobody who gets at
   the disk finds months of someone's speech on it. Audio, a transcript, a sentence, and anything that tells what was said, gets a row in the purge
@@ -68,7 +68,9 @@ Notes for anyone changing this code, people and coding agents alike.
   (`day_totals`, `hour_totals`) name no word and no app, and are kept whatever is set, until the person clears
   their history. A chart is never taken away because recordings were deleted: whatever it is made of is counted before
   they go. The data folder is in no backup, because of the recordings, so the history's copy, and whatever other place a copy is ever kept in,
-  holds every statistic there is: a new one goes into it in the change that adds it. A new number is collected from the day it can be, before there is a chart for it, because what was not collected
+  holds every statistic there is: a new one goes into it in the change that adds it. A person is one on however many Macs they
+  speak: each Mac counts what it heard into its own tables and writes only its own file, what the others counted is kept beside it, and what is shown
+  is the sum (`history::of_every_mac`), with a test for a day that two of them heard. A new number is collected from the day it can be, before there is a chart for it, because what was not collected
   cannot be shown later.
 - **Other UIs will follow.** Where a person stands (the report, the history's `Standing`)
   is worked out in `crates/core` as plain data that can be written as JSON; a UI words it

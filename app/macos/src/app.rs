@@ -300,6 +300,9 @@ impl App {
     fn copy_history(&self) {
         crate::history_copy::sync_later(&self.settings, |result| {
             on_main(move |app| {
+                if matches!(result, Ok(taken) if taken > 0) {
+                    crate::report_window::copied_in(app.mtm);
+                }
                 app.drive = match result {
                     Ok(_) => crate::history_copy::drive(),
                     Err(why) => Drive::Problem(why),

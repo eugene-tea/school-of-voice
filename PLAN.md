@@ -117,7 +117,9 @@ desk the sound is on speakers.
 - [ ] Korean, Mandarin and Japanese. The first engine scores them. Korean words change their endings, so
       one would be many rows; the other two need packages the lock does not have, and words that are
       not set apart by spaces.
-- [ ] The history's copy in an iCloud container of the app's own, and two Macs on one day added up.
+- [ ] The history's copy in an iCloud container of the app's own.
+- [ ] A Mac set up from another by Migration Assistant has the other's name in the copy (`history::this_mac`), and the two write one
+      file: neither sees the other. A new name when the hardware is another, with what came along counted as the old Mac's.
 - [ ] The engine's C++ core in place of Python, once it turns text into sounds as well (in 1.6.0 it does not).
 - [ ] The advice for each sound (`sounds.rs`) read by a teacher.
 - [ ] **Words to leave out.** One that keeps coming into **Words to work on** and is of no interest (a product's
@@ -152,7 +154,7 @@ desk the sound is on speakers.
 - **Statistics are for life.** For a while no hour outlived the recordings, because a year of hours shows when someone works. The retention is there for
   the recordings, which somebody could get at; a time and a score say nothing of what was said, and they are the part worth having years
   later, as a solar panel's or a house's are. So the hours are kept, and so is what practice came to, before there is a chart for it; and every
-  copy holds them, in iCloud Drive and wherever else one is ever kept (2026-12-27).
+  copy holds them, in iCloud Drive and wherever else one is ever kept. They are the person's and not a Mac's: several Macs are added up (2026-12-27).
 - **A week by default, three at most.** The retention was seven days and no more. A person
   who wants to look further back can choose two or three weeks; the report's evidence stays
   the week up to the day, so the levels mean what they meant.

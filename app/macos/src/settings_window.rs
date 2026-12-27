@@ -552,8 +552,9 @@ pub fn copy_detail(drive: &Drive) -> (Option<String>, bool) {
     }
 }
 
-const COPY_HELP: &str = "The history as one file, School of Voice/history.json in your iCloud Drive, so that it outlives this \
-                         Mac and reaches another. macOS carries it; the app makes no connection. Recordings never go there.";
+const COPY_HELP: &str = "The history and your scores, in the folder School of Voice of your iCloud Drive, so that they outlive this \
+                         Mac. With more than one Mac, each has a file there and what you see is all of them together. macOS \
+                         carries the files; the app makes no connection. Recordings never go there.";
 
 /// The line under the login switch, when something is in the way.
 pub fn login_detail(login: &Login) -> Option<String> {

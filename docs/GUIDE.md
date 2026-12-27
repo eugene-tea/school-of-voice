@@ -254,8 +254,14 @@ Nothing reminds you of any of it. The count is there when you open the report.
 
 The history stays until you clear it (Settings, Storage, **Clear…**), and you can turn it off. What was cleared stays cleared: what you said until then does not come back from the
 recordings still kept or from a copy, and the history begins again with what you say next. Another Mac that keeps the copy
-clears its own. **Keep a copy in iCloud Drive** writes it as one file, `School of Voice/history.json`,
-so that it outlives the Mac and reaches another; it is off until you turn it on.
+clears its own.
+
+**Keep a copy in iCloud Drive** puts your history and your scores into the folder `School of Voice` there, so that they outlive the Mac. It is off until you
+turn it on. **With more than one Mac**, turn it on on each: every Mac has a file of its own in that folder, and what you see on any of them is all of them
+together. A day at the office and an evening at home are one day, with the hours of both in its chart; a word said five times on one and
+twice on the other was said seven times. Bookmarks are the same on all. A new Mac has everything from the first day, and one you no longer use stays in the sum.
+What stays with the Mac it was made on are the recordings, the sentences, the settings and which words are in **Words to work on**: those are the ones you said on that Mac.
+The Macs hear of each other when the app starts, after the night's scoring and when you open the window, as soon as iCloud Drive has brought the files. Each needs version 0.5.0 or later.
 
 ## The engines
 

@@ -684,18 +684,28 @@ their ratings) and shown as that: a mark on the day. Nothing is worked out from 
 of a word, no goal of a day and no run of days: a word said well for the microphone is not
 yet a word said well, and a count of tries rewards trying.
 
-**The copy.** `history::sync` reads `history.json` from a folder, takes in the rows the
-database does not have, and writes the file again, whole or not at all. Where both have the
-same word on the same day, the row with more behind it (times said plus tries) stays: two
-Macs that both heard a day cannot be added up, since neither knows what the other counted. A day's hours are taken as a whole,
-from the one that heard more of the day. Every statistic that is kept is in the file, because the data folder is in no backup.
+**The copy, and more Macs than one.** Every Mac has a file of its own in the copy's folder (`history-<id>.json`; the id is made up once and says nothing of
+the Mac), written from its own tables alone, whole or not at all, and only when it would say something new. `history::sync` reads the others' files and keeps what each
+says beside this Mac's numbers (`other_word_days`, `other_day_totals`, `other_hour_totals`, by `mac`), a Mac's rows replaced together when its file has changed; one that is as long and as old as it was is not opened. So no file has two
+writers, for iCloud Drive to make two versions of, and nothing is counted twice. Whatever is shown is read from the sum of all
+(`history::of_every_mac`, `history::word_days`), and whatever is counted goes into this Mac's own tables: a day that is scored again is held against what this Mac had of it. A word one Mac follows is
+counted on all, or it would come out right less often than it did. A file that cannot be read, or is of a newer format, is passed over, and what was taken from it before stays.
+
+The Macs shared one file once (`history.json`), in which the Mac that had heard more of a day stood for the day. It is merged into this Mac's own numbers as it was before (`history::merge`) and
+taken away. Two Macs that had it both have the same days as their own: a day up to the last one something may have come through that file (`Copy::since`), of which both have the very same rating, is
+counted once (`history::Past`).
+
+Bookmarks are one list and not a sum: each is as it was last changed, on whichever Mac. A Mac that is out of use has them as they were, and a word taken off is
+remembered as that for a month only, so the bookmarks of a file a month older than the newest are not read. Clearing takes the other Macs' files away, after this Mac's file says that it was
+done and when; a Mac that reads that clears its own.
+
 The file has a part for each language; one written before there were languages has a
 single part and is read as English. A language or an engine the build does not know is
-passed over, and a file of a newer format is left alone. The core knows only a folder; on a Mac the app
+passed over. Every statistic that is kept is in the file, because the data folder is in no backup. The core knows only a folder; on a Mac the app
 gives it `School of Voice` in iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs`),
 an ordinary folder that macOS carries. That needs no entitlement, which a build signed with
 a local certificate could not have. The copy is brought up to date at the app's start,
-after a nightly run and when the report window closes, never on a timer, and only while
+after a nightly run and when the report window opens and closes, never on a timer, and only while
 the setting is on. One at a time (`history_copy::WRITING`): a copy read before the history was
 cleared is not written after it.
 
@@ -1316,6 +1326,8 @@ names no app and nothing that was said; a day's log goes with the recordings, an
 | bookmarks | word, whether it is marked, the day that changed | until taken off; thirty days more where a copy has to tell another Mac |
 | progress_stats | date, sound, average score, count | until cleared |
 | day_totals | date, engine, words counted, words accepted, the day's rating as a sum and its words, how native the day sounded the same way | until cleared |
+| hour_totals | a day's hour, speech or practice: how long, its words and their rating, how native it sounded | until the person clears the history |
+| other_word_days, other_day_totals, other_hour_totals, macs | the same as another Mac of the person's counted it, and when its file was written | until the person clears the history |
 | word_days | date, engine, word, said, weak, tries, sum of ratings, best, last | until cleared; written only while a history is kept |
 | word_sounds | word, its sounds by the engine's dictionary | as long as the word is in word_days or bookmarked |
 | settings | one JSON value | |

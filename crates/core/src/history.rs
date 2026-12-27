@@ -40,7 +40,7 @@
 //! not, and writes the file again. The app makes no connection for it.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::NaiveDate;
 use rusqlite::{OptionalExtension, params};
@@ -54,7 +54,8 @@ use crate::scale::Manner;
 use crate::{Db, IoContext, Language, Result, Scoring, Settings, UnixMillis, report};
 
 /// The file a copy of the history is kept in.
-pub const COPY_FILE: &str = "history.json";
+/// The one file the Macs shared before each had its own. Taken in once, and then it goes.
+pub const SHARED_FILE: &str = "history.json";
 const COPY_FORMAT: u32 = 2;
 
 /// A word on a day, by one engine, in one language.
@@ -81,6 +82,15 @@ impl WordDay {
         right(self.said, self.weak)
     }
 
+    /// Adds what another Mac counted of the word that day.
+    fn add(&mut self, other: &WordDay) {
+        self.said += other.said;
+        self.weak += other.weak;
+        self.tries += other.tries;
+        self.rating_sum += other.rating_sum;
+        self.best = [self.best, other.best].into_iter().flatten().reduce(f64::max);
+        self.last = self.last.or(other.last);
+    }
 }
 
 /// A day's speech: the words that counted, and how many a listener would accept.
@@ -385,6 +395,7 @@ pub fn bookmarks(db: &Db, language: Language) -> Result<Vec<String>> {
 pub fn unspelled(db: &Db) -> Result<Vec<(Language, Vec<String>)>> {
     let mut stmt = db.conn().prepare(
         "SELECT word FROM (SELECT word FROM word_days WHERE language = ?1
+                           UNION SELECT word FROM other_word_days WHERE language = ?1
                            UNION SELECT word FROM bookmarks WHERE language = ?1 AND marked = 1)
           WHERE word NOT IN (SELECT word FROM word_sounds WHERE language = ?1) ORDER BY word",
     )?;
@@ -431,6 +442,7 @@ pub(crate) fn forget_sounds(conn: &rusqlite::Connection) -> Result<()> {
     conn.execute(
         "DELETE FROM word_sounds
           WHERE NOT EXISTS (SELECT 1 FROM word_days d WHERE d.language = word_sounds.language AND d.word = word_sounds.word)
+            AND NOT EXISTS (SELECT 1 FROM other_word_days o WHERE o.language = word_sounds.language AND o.word = word_sounds.word)
             AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.language = word_sounds.language AND b.word = word_sounds.word AND b.marked = 1)",
         [],
     )?;
@@ -479,12 +491,46 @@ pub fn to_json(standing: &Standing) -> Result<String> {
     Ok(serde_json::to_string_pretty(standing)?)
 }
 
-/// The rows kept of one engine in one language, by word and day.
+/// Where a statistic is read from: this Mac's own `table`, or with the numbers of the person's
+/// other Macs added to it, once there are any. A person is one, on however many Macs they
+/// speak: whatever is shown is the sum. What is counted here is counted into the table itself.
+fn of_every_mac(db: &Db, table: &str) -> Result<String> {
+    let others: bool = db.conn().query_row("SELECT EXISTS (SELECT 1 FROM macs)", [], |row| row.get(0))?;
+    Ok(if others { format!("all_{table}") } else { table.to_owned() })
+}
+
+/// The rows kept of one engine in one language, by word and day, of every Mac together. They
+/// are read after every try, and a year has tens of thousands: both tables are read in one order and
+/// joined, where a view had them sorted once more and took four times as long.
 pub fn word_days(db: &Db, by: Scoring) -> Result<Vec<WordDay>> {
-    let mut stmt = db.conn().prepare(
-        "SELECT date, word, said, weak, tries, rating_sum, best, last FROM word_days
+    let (own, others) = (word_days_in(db, by, "word_days")?, word_days_in(db, by, "other_word_days")?);
+    if others.is_empty() {
+        return Ok(own);
+    }
+    let mut all: Vec<WordDay> = Vec::with_capacity(own.len() + others.len());
+    let (mut own, mut others) = (own.into_iter().peekable(), others.into_iter().peekable());
+    loop {
+        let own_first = match (own.peek(), others.peek()) {
+            (None, None) => return Ok(all),
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            // This Mac's first, of the same day: of the last tries it says its own.
+            (Some(own), Some(other)) => (&own.word, &own.date) <= (&other.word, &other.date),
+        };
+        let Some(next) = (if own_first { own.next() } else { others.next() }) else { return Ok(all) };
+        match all.last_mut().filter(|last| last.date == next.date && last.word == next.word) {
+            Some(day) => day.add(&next),
+            None => all.push(next),
+        }
+    }
+}
+
+/// The rows of one of the two tables that hold words by the day, by word and day.
+fn word_days_in(db: &Db, by: Scoring, table: &str) -> Result<Vec<WordDay>> {
+    let mut stmt = db.conn().prepare(&format!(
+        "SELECT date, word, said, weak, tries, rating_sum, best, last FROM {table}
          WHERE language = ?1 AND engine = ?2 ORDER BY word, date",
-    )?;
+    ))?;
     let rows = stmt.query_map([by.language.id(), by.engine()], |row| {
         Ok(WordDay {
             date: row.get(0)?,
@@ -502,11 +548,12 @@ pub fn word_days(db: &Db, by: Scoring) -> Result<Vec<WordDay>> {
 }
 
 pub fn day_totals(db: &Db, by: Scoring) -> Result<Vec<DayTotal>> {
-    let mut stmt = db.conn().prepare(
+    let table = of_every_mac(db, "day_totals")?;
+    let mut stmt = db.conn().prepare(&format!(
         "SELECT d.date, d.words, d.accepted, d.rating_sum, d.rated, COALESCE(a.native_sum, 0.0), COALESCE(a.native_words, 0)
-           FROM day_totals d LEFT JOIN day_totals a ON a.date = d.date AND a.language = d.language AND a.engine = ?3
+           FROM {table} d LEFT JOIN {table} a ON a.date = d.date AND a.language = d.language AND a.engine = ?3
           WHERE d.language = ?1 AND d.engine = ?2 ORDER BY d.date",
-    )?;
+    ))?;
     let rows = stmt.query_map([by.language.id(), by.engine(), by.accent_by().engine()], |row| {
         Ok(DayTotal {
             date: row.get(0)?,
@@ -554,6 +601,7 @@ pub fn record_speech(
             "INSERT INTO word_days (date, language, engine, word, said, weak)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6
               WHERE ?6 > 0 OR EXISTS (SELECT 1 FROM word_days WHERE language = ?2 AND engine = ?3 AND word = ?4)
+                 OR EXISTS (SELECT 1 FROM other_word_days WHERE language = ?2 AND engine = ?3 AND word = ?4)
                  OR EXISTS (SELECT 1 FROM bookmarks WHERE language = ?2 AND word = ?4 AND marked = 1)
              ON CONFLICT (date, language, engine, word) DO UPDATE SET said = excluded.said, weak = excluded.weak",
         )?;
@@ -633,10 +681,12 @@ fn kept_and_counted(db: &Db, date: &str, by: Scoring, since: UnixMillis) -> Resu
 }
 
 /// The words the history follows, in `by`'s language: those it has a day of from `by`'s
-/// engine, and the bookmarked ones.
+/// engine, on this Mac or on another, and the bookmarked ones. A word that gave trouble at work
+/// and comes out right at home is right that often.
 fn words_followed(db: &Db, by: Scoring) -> Result<std::collections::HashSet<String>> {
     let mut stmt = db.conn().prepare(
         "SELECT word FROM word_days WHERE language = ?1 AND engine = ?2
+         UNION SELECT word FROM other_word_days WHERE language = ?1 AND engine = ?2
          UNION SELECT word FROM bookmarks WHERE language = ?1 AND marked = 1",
     )?;
     let rows = stmt.query_map([by.language.id(), by.engine()], |row| row.get(0))?;
@@ -826,13 +876,14 @@ pub struct HourPoint {
 
 /// A day's speech by the hour ([`record_hours`]).
 pub fn hours(db: &Db, by: Scoring, date: &str) -> Result<Vec<HourPoint>> {
-    let mut stmt = db.conn().prepare(
+    let table = of_every_mac(db, "hour_totals")?;
+    let mut stmt = db.conn().prepare(&format!(
         "SELECT h.hour, h.rating_sum, h.rated, COALESCE(a.native_sum, 0.0), COALESCE(a.native_words, 0)
-           FROM hour_totals h
-           LEFT JOIN hour_totals a ON a.date = h.date AND a.hour = h.hour AND a.language = h.language AND a.kind = h.kind AND a.engine = ?4
+           FROM {table} h
+           LEFT JOIN {table} a ON a.date = h.date AND a.hour = h.hour AND a.language = h.language AND a.kind = h.kind AND a.engine = ?4
           WHERE h.date = ?1 AND h.language = ?2 AND h.engine = ?3 AND h.kind = ?5 AND h.rated > 0
           ORDER BY h.hour",
-    )?;
+    ))?;
     let kept = stmt.query_map(params![date, by.language.id(), by.engine(), by.accent_by().engine(), SPOKEN], |row| {
         Ok((row.get::<_, u32>(0)?, ClipRating { rating_sum: row.get(1)?, rated: row.get(2)?, native_sum: row.get(3)?, native_words: row.get(4)? }))
     })?;
@@ -895,7 +946,8 @@ pub fn catch_up(db: &mut Db, settings: &Settings) -> Result<usize> {
 pub fn record_try(db: &Db, date: &str, by: Scoring, word: &str, rating: f64) -> Result<Option<f64>> {
     let (language, engine) = (by.language.id(), by.engine());
     let best: Option<f64> = db.conn().query_row(
-        "SELECT MAX(best) FROM word_days WHERE language = ?1 AND engine = ?2 AND word = ?3",
+        "SELECT MAX(best) FROM (SELECT best FROM word_days WHERE language = ?1 AND engine = ?2 AND word = ?3
+                                UNION ALL SELECT best FROM other_word_days WHERE language = ?1 AND engine = ?2 AND word = ?3)",
         params![language, engine, word],
         |row| row.get(0),
     )?;
@@ -923,7 +975,8 @@ pub fn note_practice(db: &Db, date: &str, by: Scoring, word: &str) -> Result<()>
 /// The languages that have a history, in the order of the list: what a person has, in
 /// whichever language they practise now.
 pub fn languages(db: &Db) -> Result<Vec<Language>> {
-    let mut stmt = db.conn().prepare("SELECT language FROM day_totals UNION SELECT language FROM word_days")?;
+    let mut stmt = db.conn().prepare("SELECT language FROM day_totals UNION SELECT language FROM word_days
+                                         UNION SELECT language FROM other_day_totals UNION SELECT language FROM other_word_days")?;
     let kept: Vec<String> = stmt.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
     Ok(Language::ALL.into_iter().filter(|language| kept.iter().any(|code| code == language.id())).collect())
 }
@@ -951,6 +1004,8 @@ pub fn clear(db: &mut Db, now: UnixMillis, copied: bool) -> Result<usize> {
 
 /// The tables of the history that are kept by the day.
 const KEPT_BY_DAY: [&str; 4] = ["word_days", "day_totals", "hour_totals", "progress_stats"];
+/// The ones that hold what the other Macs counted, and the Macs: read again from their files.
+const OF_OTHER_MACS: [&str; 4] = ["other_word_days", "other_day_totals", "other_hour_totals", "macs"];
 
 /// Clears what the history has up to the instant `at`, by the days it is kept in, and keeps
 /// that it did: what was cleared would else come back from the recordings still kept
@@ -960,6 +1015,9 @@ fn clear_up_to(tx: &rusqlite::Transaction<'_>, at: UnixMillis) -> Result<usize> 
     let mut gone = 0;
     for table in KEPT_BY_DAY {
         gone += tx.execute(&format!("DELETE FROM {table} WHERE date <= ?1"), [&day])?;
+    }
+    for table in OF_OTHER_MACS {
+        tx.execute(&format!("DELETE FROM {table}"), [])?;
     }
     forget_sounds(tx)?;
     for (key, value) in [(CLEARED_KEY, day), (CLEARED_AT_KEY, at.to_string())] {
@@ -1031,6 +1089,10 @@ pub struct Copy {
     /// they would bring it all back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared_at: Option<UnixMillis>,
+    /// The last day something may have come to this Mac from another through the one file they
+    /// shared: the day it began a file of its own, or last found that one there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
     /// By the language's code.
     #[serde(default)]
     pub languages: BTreeMap<String, CopiedLanguage>,
@@ -1074,7 +1136,7 @@ impl Copy {
 pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
     // Every row as it is kept, whatever its language or engine: a copy written by this
     // build must not lose what a newer one put into the database.
-    let mut copy = Copy { format: COPY_FORMAT, written_at: now, cleared_at: cleared_told(db)?, languages: BTreeMap::new() };
+    let mut copy = Copy { format: COPY_FORMAT, written_at: now, cleared_at: cleared_told(db)?, since: None, languages: BTreeMap::new() };
     let conn = db.conn();
     {
         let mut stmt = conn.prepare(
@@ -1138,7 +1200,8 @@ pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
     Ok(copy)
 }
 
-/// Takes in what `copy` has and the database has not. Where both have the same word on
+/// Takes the one file the Macs shared into this Mac's own numbers: what it has and the
+/// database has not. Where both have the same word on
 /// the same day, the row with more behind it stays (more times said and tried): two Macs
 /// that both heard a day cannot be added up, since neither knows what the other counted.
 /// A bookmark is as it was last changed, on whichever side. A language or an engine this
@@ -1153,13 +1216,9 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
     }
     // A copy written before the history was cleared, or by another Mac that still has
     // those days, does not bring them back to this one.
-    let mut cleared = cleared(db)?;
+    let before = cleared(db)?;
     let tx = db.conn_mut().transaction()?;
-    if let Some(at) = copy.cleared_at.filter(|at| *at <= crate::now_ms() + DAY_MS && cleared.as_ref().is_none_or(|cleared| cleared.at < *at)) {
-        clear_up_to(&tx, at)?;
-        tell_cleared(&tx, at)?;
-        cleared = Some(Cleared { on: local_date(at), at });
-    }
+    let cleared = clear_as_told(&tx, before, copy)?;
     let mut taken = 0;
     {
         let mut word = tx.prepare(
@@ -1185,18 +1244,11 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
              ON CONFLICT (date, kind, key, language, engine) DO UPDATE SET avg_score = excluded.avg_score, count = excluded.count
              WHERE excluded.count > count",
         )?;
-        let mut bookmark = tx.prepare(
-            "INSERT INTO bookmarks (language, word, marked, changed_at) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (language, word) DO UPDATE SET marked = excluded.marked, changed_at = excluded.changed_at
-             WHERE excluded.changed_at > changed_at OR (excluded.changed_at = changed_at AND excluded.marked < marked)",
-        )?;
         for (language, rows) in &copy.languages {
             if Language::from_id(language).is_none() {
                 continue;
             }
-            let known = |date: &str, engine: &str| {
-                day(date).is_some() && Scoring::from_ids(language, engine).is_some() && cleared.as_ref().is_none_or(|cleared| date > cleared.on.as_str())
-            };
+            let known = |date: &str, engine: &str| is_history(language, date, engine, cleared.as_ref());
             for (date, engine, name, said, weak, tries, rating_sum, best, last) in &rows.word_days {
                 // A row with nothing behind it, or with a date that is none, is not history.
                 if said + tries > 0 && known(date, engine) {
@@ -1222,12 +1274,8 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
             // A day's hours are of one Mac, the one that heard more of the day: hours of two
             // put beside each other would be a day neither of them had.
             let mut days: BTreeMap<(&str, &str, &str), Vec<&CopiedHour>> = BTreeMap::new();
-            for row in &rows.hours {
-                let (date, hour, engine, kind, spoken_ms, sum, rated, native, _) = row;
-                let whole = *hour < 24 && *spoken_ms >= 0 && sum.is_finite() && *sum >= 0.0 && *sum <= f64::from(*rated) && native.is_finite();
-                if whole && [SPOKEN, PRACTISED_TALKING, PRACTISED_READING].contains(&kind.as_str()) && known(date, engine) {
-                    days.entry((date, engine, kind)).or_default().push(row);
-                }
+            for row in whole_hours(rows).filter(|(date, _, engine, ..)| known(date, engine)) {
+                days.entry((&row.0, &row.2, &row.3)).or_default().push(row);
             }
             for ((date, engine, kind), hours) in days {
                 let of_the_day = params![date, language, engine, kind];
@@ -1250,58 +1298,340 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
                     taken += sound.execute(params![date, language, engine, key, average, count])?;
                 }
             }
-            for (name, marked, changed_at) in &rows.bookmarks {
-                if !name.is_empty() {
-                    taken += bookmark.execute(params![language, name, marked, by_the_day(*changed_at)])?;
-                }
-            }
         }
     }
+    taken += take_bookmarks(&tx, copy)?;
     tx.commit()?;
     Ok(taken)
 }
 
-fn copy_path(folder: &Path) -> PathBuf {
-    folder.join(COPY_FILE)
+/// Clears what this Mac has, where `copy` says that the history was cleared on another since it
+/// was `cleared` here. Gives when it was cleared last, then.
+fn clear_as_told(tx: &rusqlite::Transaction<'_>, cleared: Option<Cleared>, copy: &Copy) -> Result<Option<Cleared>> {
+    let told = copy.cleared_at.filter(|at| *at <= crate::now_ms() + DAY_MS && cleared.as_ref().is_none_or(|cleared| cleared.at < *at));
+    let Some(at) = told else { return Ok(cleared) };
+    clear_up_to(tx, at)?;
+    tell_cleared(tx, at)?;
+    Ok(Some(Cleared { on: local_date(at), at }))
 }
 
-/// The copy in `folder`, if there is one.
-pub fn read_copy(folder: &Path) -> Result<Option<Copy>> {
-    let path = copy_path(folder);
-    match std::fs::read(&path) {
+/// Whether a copy's row of `date` is history here: a day, by an engine that scores the
+/// language, and since the history was `cleared`.
+fn is_history(language: &str, date: &str, engine: &str, cleared: Option<&Cleared>) -> bool {
+    day(date).is_some() && Scoring::from_ids(language, engine).is_some() && cleared.is_none_or(|cleared| date > cleared.on.as_str())
+}
+
+/// Takes in the bookmarks of `copy`: each is as it was last changed, on whichever Mac.
+fn take_bookmarks(tx: &rusqlite::Transaction<'_>, copy: &Copy) -> Result<usize> {
+    let mut bookmark = tx.prepare(
+        "INSERT INTO bookmarks (language, word, marked, changed_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (language, word) DO UPDATE SET marked = excluded.marked, changed_at = excluded.changed_at
+         WHERE excluded.changed_at > changed_at OR (excluded.changed_at = changed_at AND excluded.marked < marked)",
+    )?;
+    let mut taken = 0;
+    for (language, rows) in copy.languages.iter().filter(|(language, _)| Language::from_id(language).is_some()) {
+        for (name, marked, changed_at) in rows.bookmarks.iter().filter(|(name, ..)| !name.is_empty()) {
+            taken += bookmark.execute(params![language, name, marked, by_the_day(*changed_at)])?;
+        }
+    }
+    Ok(taken)
+}
+
+/// The hours of `rows` that are ones, by the day they are of.
+fn whole_hours(rows: &CopiedLanguage) -> impl Iterator<Item = &CopiedHour> {
+    rows.hours.iter().filter(|(_, hour, _, kind, spoken_ms, sum, rated, native, _)| {
+        let whole = *hour < 24 && *spoken_ms >= 0 && sum.is_finite() && *sum >= 0.0 && *sum <= f64::from(*rated) && native.is_finite();
+        whole && [SPOKEN, PRACTISED_TALKING, PRACTISED_READING].contains(&kind.as_str())
+    })
+}
+
+/// Which Mac this is in the copy, and until when it may have shared a file ([`Copy::since`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Mac {
+    id: String,
+    since: String,
+}
+
+/// Under these keys, beside the settings. The name is made up once: it is the name of a file
+/// and says nothing of the Mac or of its person.
+const MAC_KEY: &str = "mac";
+const MAC_SINCE_KEY: &str = "mac_since";
+
+fn this_mac(db: &Db, now: UnixMillis) -> Result<Mac> {
+    let conn = db.conn();
+    conn.execute("INSERT INTO settings (key, value) VALUES (?1, lower(hex(randomblob(6)))) ON CONFLICT (key) DO NOTHING", [MAC_KEY])?;
+    conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO NOTHING", params![MAC_SINCE_KEY, local_date(now)])?;
+    let kept = |key: &str| conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get(0));
+    Ok(Mac { id: kept(MAC_KEY)?, since: kept(MAC_SINCE_KEY)? })
+}
+
+fn file_of(mac: &str) -> String {
+    format!("history-{mac}.json")
+}
+
+/// The Mac whose file is called `name`; none of a file that is no Mac's, such as one iCloud
+/// Drive put beside another when both were written at once.
+fn mac_of(name: &str) -> Option<&str> {
+    let mac = name.strip_prefix("history-")?.strip_suffix(".json")?;
+    (mac.len() == 12 && mac.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(mac)
+}
+
+fn read_file(path: &Path) -> Result<Option<Copy>> {
+    match std::fs::read(path) {
         Ok(bytes) => Ok(Some(Copy::from_json(&bytes)?)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err).at(&path),
+        Err(err) => Err(err).at(path),
     }
 }
 
-/// Writes the copy into `folder` (made if it is not there), whole or not at all.
+/// The other Macs that have a file in `folder`, by their names.
+fn other_macs(folder: &Path, this: &str) -> Result<Vec<String>> {
+    let files = match std::fs::read_dir(folder) {
+        Ok(files) => files,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err).at(folder),
+    };
+    let names = files.filter_map(|file| file.ok()?.file_name().into_string().ok());
+    let mut macs: Vec<String> = names.filter_map(|name| mac_of(&name).filter(|mac| *mac != this).map(str::to_owned)).collect();
+    macs.sort_unstable();
+    Ok(macs)
+}
+
+/// Writes this Mac's file into `folder` (made if it is not there), whole or not at all, and not
+/// when it would say what it says already: a file that is new is one the other Macs read.
 pub fn write_copy(db: &Db, folder: &Path, now: UnixMillis) -> Result<()> {
+    let mac = this_mac(db, now)?;
+    let copy = Copy { since: Some(mac.since), ..export(db, now)? };
     std::fs::create_dir_all(folder).at(folder)?;
-    let path = copy_path(folder);
-    let partial = folder.join(format!(".{COPY_FILE}.partial"));
-    let written = std::fs::write(&partial, serde_json::to_vec(&export(db, now)?)?).at(&partial).and_then(|()| std::fs::rename(&partial, &path).at(&path));
+    let path = folder.join(file_of(&mac.id));
+    // One that cannot be read is written anew.
+    if read_file(&path).ok().flatten().is_some_and(|there| Copy { written_at: now, ..there } == copy) {
+        return Ok(());
+    }
+    let partial = folder.join(format!(".{}.partial", file_of(&mac.id)));
+    let written = std::fs::write(&partial, serde_json::to_vec(&copy)?).at(&partial).and_then(|()| std::fs::rename(&partial, &path).at(&path));
     if written.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
     written
 }
 
-/// Brings the database and the copy in `folder` to the same state: takes in what the copy
-/// has, then writes the copy. Gives how many rows came from the copy.
-pub fn sync(db: &mut Db, folder: &Path, now: UnixMillis) -> Result<usize> {
+/// Takes the copies in `folder` away, once the history was cleared: the other Macs' too, and the one they
+/// shared. This Mac's, written after it, tells them to clear theirs.
+pub fn remove_copies(db: &Db, folder: &Path, now: UnixMillis) -> Result<()> {
+    let this = this_mac(db, now)?.id;
+    let others = other_macs(folder, &this)?.into_iter().map(|mac| file_of(&mac));
+    for file in others.chain([SHARED_FILE.to_owned()]) {
+        let path = folder.join(file);
+        match std::fs::remove_file(&path) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err).at(&path),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// What bringing the copy up to date came to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Synced {
+    /// Rows that came from the copy.
+    pub taken: usize,
+    /// The other Macs whose numbers are in this one's.
+    pub macs: usize,
+    /// The ones whose file could not be read, or is of a newer version of the app: what was
+    /// taken from it before stays.
+    pub passed_over: usize,
+}
+
+/// Brings the database and the copies in `folder` to the same state: takes in what the other
+/// Macs' files have, each beside this Mac's own numbers, and writes this Mac's file. No
+/// two Macs write one file, and none counts what another did.
+pub fn sync(db: &mut Db, folder: &Path, now: UnixMillis) -> Result<Synced> {
     let before = said_since(db)?;
-    let taken = match read_copy(folder)? {
-        Some(copy) => merge(db, &copy)?,
-        None => 0,
+    let mut synced = Synced::default();
+    let shared = folder.join(SHARED_FILE);
+    let was_shared = read_file(&shared)?;
+    if let Some(copy) = &was_shared {
+        synced.taken += merge(db, copy)?;
+        // An older version on another Mac still writes it. What came through it is of that Mac
+        // too, up to today, whenever that one begins a file of its own.
+        db.conn().execute("DELETE FROM settings WHERE key = ?1", [MAC_SINCE_KEY])?;
+    }
+    let mac = this_mac(db, now)?;
+    let files: Vec<(String, String)> = other_macs(folder, &mac.id)?.into_iter().map(|other| { let stamp = stamp_of(&folder.join(file_of(&other))); (other, stamp) }).collect();
+    let known: BTreeMap<String, String> = {
+        let mut stmt = db.conn().prepare("SELECT id, stamp FROM macs")?;
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<rusqlite::Result<_>>()?
     };
+    // Most of the time nothing is new, and nothing is opened. When something is, all of them
+    // are: what a day is worth depends on what the others have of it ([`Past`]).
+    if files.iter().any(|(other, stamp)| known.get(other) != Some(stamp)) {
+        let mut others = Vec::new();
+        for (other, stamp) in files {
+            match read_file(&folder.join(file_of(&other))) {
+                Ok(Some(copy)) if copy.format <= COPY_FORMAT => others.push(OtherMac { id: other, stamp, copy }),
+                Ok(None) => {}
+                _ => synced.passed_over += 1,
+            }
+        }
+        synced.taken += take_others(db, &mac, &others)?;
+    }
     // Cleared by another Mac: what was said here since is still history.
     if said_since(db)? != before {
         let settings = db.load_settings()?;
         catch_up(db, &settings)?;
     }
     write_copy(db, folder, now)?;
+    // All it had is in this Mac's file.
+    if was_shared.is_some() {
+        std::fs::remove_file(&shared).at(&shared)?;
+    }
+    synced.macs = db.conn().query_row("SELECT COUNT(*) FROM macs", [], |row| row.get::<_, u32>(0))? as usize;
+    Ok(synced)
+}
+
+/// How long the file at `path` is and when it was changed, by which it is known to be the one that was
+/// read. Taken before it is read: a change in between is one to read again.
+fn stamp_of(path: &Path) -> String {
+    let changed = |file: &std::fs::Metadata| file.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|since| since.as_nanos());
+    std::fs::metadata(path).map_or_else(|_| String::new(), |file| format!("{} {}", file.len(), changed(&file).unwrap_or_default()))
+}
+
+/// What another Mac's file says, and which file that was.
+struct OtherMac {
+    id: String,
+    stamp: String,
+    copy: Copy,
+}
+
+/// Takes in the files of the other Macs that have changed since they were last read, each in place
+/// of what was taken from it before. Gives how many rows that was.
+fn take_others(db: &mut Db, this: &Mac, others: &[OtherMac]) -> Result<usize> {
+    if others.is_empty() {
+        return Ok(0);
+    }
+    let mut cleared = cleared(db)?;
+    let mut past = Past::default();
+    past.add(&export(db, 0)?, &this.since);
+    let newest = others.iter().map(|other| other.copy.written_at).max().unwrap_or_default();
+    let tx = db.conn_mut().transaction()?;
+    // Whichever of them was cleared last, first: nothing from before it is taken from any.
+    for other in others {
+        cleared = clear_as_told(&tx, cleared, &other.copy)?;
+    }
+    let mut taken = 0;
+    for OtherMac { id: mac, stamp, copy } in others {
+        let since = copy.since.as_deref().unwrap_or_default();
+        let read: Option<UnixMillis> = tx.query_row("SELECT written_at FROM macs WHERE id = ?1", [mac], |row| row.get(0)).optional()?;
+        if read != Some(copy.written_at) {
+            // One that knows of the clearing has nothing from before it, and of its day what came after.
+            let cleared = cleared.as_ref().filter(|cleared| copy.cleared_at.is_none_or(|at| at < cleared.at));
+            taken += take_mac(&tx, mac, copy, cleared, &past)?;
+            // A Mac that is out of use keeps the bookmarks it had. A word taken off since is
+            // remembered as that for a while, and after it nothing would say so.
+            if copy.written_at >= newest - TAKEN_OFF_DAYS * DAY_MS {
+                taken += take_bookmarks(&tx, copy)?;
+            }
+        }
+        tx.execute("INSERT INTO macs (id, written_at, stamp) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET written_at = ?2, stamp = ?3", params![mac, copy.written_at, stamp])?;
+        past.add(copy, since);
+    }
+    forget_sounds(&tx)?;
+    tx.commit()?;
     Ok(taken)
+}
+
+/// Puts the numbers of `mac` in place of the ones taken from it before.
+fn take_mac(tx: &rusqlite::Transaction<'_>, mac: &str, copy: &Copy, cleared: Option<&Cleared>, past: &Past) -> Result<usize> {
+    for table in ["other_word_days", "other_day_totals", "other_hour_totals"] {
+        tx.execute(&format!("DELETE FROM {table} WHERE mac = ?1"), [mac])?;
+    }
+    let since = copy.since.as_deref().unwrap_or_default();
+    let mut taken = 0;
+    {
+        let mut word = tx.prepare("INSERT OR REPLACE INTO other_word_days VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)")?;
+        let on_the_day = |columns: &str, values: &str, set: &str| {
+            format!("INSERT INTO other_day_totals (mac, date, language, engine, {columns}) VALUES (?1, ?2, ?3, ?4, {values}) ON CONFLICT DO UPDATE SET {set}")
+        };
+        let mut total = tx.prepare(&on_the_day("words, accepted", "?5, ?6", "words = ?5, accepted = ?6"))?;
+        let mut rating = tx.prepare(&on_the_day("rating_sum, rated", "?5, ?6", "rating_sum = ?5, rated = ?6"))?;
+        let mut native = tx.prepare(&on_the_day("native_sum, native_words", "?5, ?6", "native_sum = ?5, native_words = ?6"))?;
+        let mut hour = tx.prepare("INSERT OR REPLACE INTO other_hour_totals VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)")?;
+        for (language, rows) in copy.languages.iter().filter(|(language, _)| Language::from_id(language).is_some()) {
+            let shared = past.shared_with(language, rows, since);
+            let new = |date: &str, engine: &str, row: String| is_history(language, date, engine, cleared) && !(shared.contains(&(date.to_owned(), engine.to_owned())) && past.has(language, &row));
+            for row in &rows.word_days {
+                let (date, engine, name, said, weak, tries, rating_sum, best, last) = row;
+                if said + tries > 0 && new(date, engine, Past::row("word", row)) {
+                    taken += word.execute(params![mac, date, language, engine, name, said, (*weak).min(*said), tries, rating_sum, best, last])?;
+                }
+            }
+            for row in &rows.day_totals {
+                let (date, engine, words, accepted) = row;
+                if new(date, engine, Past::row("total", row)) {
+                    taken += total.execute(params![mac, date, language, engine, words, (*accepted).min(*words)])?;
+                }
+            }
+            for row in &rows.day_ratings {
+                let (date, engine, sum, rated) = row;
+                let whole = sum.is_finite() && *sum >= 0.0 && *sum <= f64::from(*rated) && *rated > 0;
+                if whole && new(date, engine, Past::row("rating", row)) {
+                    taken += rating.execute(params![mac, date, language, engine, sum, rated])?;
+                }
+            }
+            for row in &rows.day_nativeness {
+                let (date, engine, sum, words) = row;
+                if sum.is_finite() && *words > 0 && new(date, engine, Past::row("native", row)) {
+                    taken += native.execute(params![mac, date, language, engine, sum, words])?;
+                }
+            }
+            for row in whole_hours(rows) {
+                let (date, at, engine, kind, spoken_ms, sum, rated, native, native_words) = row;
+                if new(date, engine, Past::row("hour", row)) {
+                    taken += hour.execute(params![mac, date, at, language, engine, kind, spoken_ms, sum, rated, native, native_words])?;
+                }
+            }
+        }
+    }
+    Ok(taken)
+}
+
+/// What Macs that shared one file both have of the days up to when they stopped: the same rows,
+/// which are counted once. A day they shared is one both have the very same rating of, to the
+/// last digit; on any other day two rows that are alike (a word said once, on each) are two.
+#[derive(Default)]
+struct Past {
+    /// The rows of the days before a Mac had a file of its own, each with its language.
+    rows: std::collections::HashSet<String>,
+}
+
+impl Past {
+    /// A row as it is written, by which it is known again.
+    fn row(kind: &str, row: &impl Serialize) -> String {
+        format!("{kind}{}", serde_json::to_string(row).unwrap_or_default())
+    }
+
+    fn has(&self, language: &str, row: &str) -> bool {
+        self.rows.contains(&format!("{language} {row}"))
+    }
+
+    /// Adds what a Mac has of the days up to `since`, when it began its own file.
+    fn add(&mut self, copy: &Copy, since: &str) {
+        for (language, rows) in &copy.languages {
+            let words = rows.word_days.iter().filter(|row| row.0.as_str() <= since).map(|row| Past::row("word", row));
+            let totals = rows.day_totals.iter().filter(|row| row.0.as_str() <= since).map(|row| Past::row("total", row));
+            let ratings = rows.day_ratings.iter().filter(|row| row.0.as_str() <= since).map(|row| Past::row("rating", row));
+            let natives = rows.day_nativeness.iter().filter(|row| row.0.as_str() <= since).map(|row| Past::row("native", row));
+            let hours = rows.hours.iter().filter(|row| row.0.as_str() <= since).map(|row| Past::row("hour", row));
+            self.rows.extend(words.chain(totals).chain(ratings).chain(natives).chain(hours).map(|row| format!("{language} {row}")));
+        }
+    }
+
+    /// The days and engines of `rows`, up to `since`, that another Mac has the same rating of.
+    fn shared_with(&self, language: &str, rows: &CopiedLanguage, since: &str) -> std::collections::HashSet<(String, String)> {
+        let past = rows.day_ratings.iter().filter(|row| row.0.as_str() <= since);
+        past.filter(|row| self.has(language, &Past::row("rating", row))).map(|row| (row.0.clone(), row.1.clone())).collect()
+    }
 }
 
 #[cfg(test)]
@@ -1542,6 +1872,15 @@ mod tests {
         assert_eq!(bookmarks(&db, ENGLISH).unwrap(), ["morning"]);
     }
 
+    /// The file `db`'s Mac has in `folder`.
+    fn file_in(folder: &Path, db: &Db) -> std::path::PathBuf {
+        folder.join(file_of(&this_mac(db, 0).unwrap().id))
+    }
+
+    fn copy_of(folder: &Path, db: &Db) -> Copy {
+        read_file(&file_in(folder, db)).unwrap().unwrap()
+    }
+
     #[test]
     fn a_bookmark_taken_off_is_not_brought_back_by_an_older_copy() {
         let folder = tempfile::tempdir().unwrap();
@@ -1550,7 +1889,7 @@ mod tests {
         set_bookmark(&db, ENGLISH, "morning", true, 10 * DAY_MS + 7).unwrap();
         sync(&mut db, folder.path(), 11).unwrap();
         set_bookmark(&db, ENGLISH, "morning", false, 10 * DAY_MS + 9).unwrap();
-        assert_eq!(sync(&mut db, folder.path(), 21).unwrap(), 0, "the copy says it is marked, as of earlier that day");
+        assert_eq!(sync(&mut db, folder.path(), 21).unwrap().taken, 0, "the copy says it is marked, as of earlier that day");
         assert!(bookmarks(&db, ENGLISH).unwrap().is_empty());
 
         // And one put on elsewhere arrives.
@@ -1558,7 +1897,7 @@ mod tests {
         set_bookmark(&other, ENGLISH, "morning", true, 30 * DAY_MS).unwrap();
         set_bookmark(&other, ENGLISH, "thorough", true, 31 * DAY_MS).unwrap();
         sync(&mut other, folder.path(), 32).unwrap();
-        assert_eq!(sync(&mut db, folder.path(), 33).unwrap(), 2);
+        assert_eq!(sync(&mut db, folder.path(), 33).unwrap().taken, 2);
         assert_eq!(bookmarks(&db, ENGLISH).unwrap(), ["morning", "thorough"]);
 
         // No hour is kept of any, and a word that was taken off is forgotten after a month.
@@ -1572,17 +1911,18 @@ mod tests {
         set_bookmark(&db, ENGLISH, "morning", true, 40 * DAY_MS + 20_000).unwrap();
         sync(&mut db, folder.path(), 41).unwrap();
         set_bookmark(&db, ENGLISH, "morning", false, 40 * DAY_MS + 30_000).unwrap();
-        assert_eq!((sync(&mut db, folder.path(), 42).unwrap(), &kept(&db)[0]), (0, &("morning".to_owned(), 40 * DAY_MS + 2)));
-        // An older build on the other Mac still writes the time of day into the copy. It says which
-        // day, and no more.
-        let mut copy = read_copy(folder.path()).unwrap().unwrap();
+        assert_eq!((sync(&mut db, folder.path(), 42).unwrap().taken, &kept(&db)[0]), (0, &("morning".to_owned(), 40 * DAY_MS + 2)));
+        // An older build on another Mac still writes the one file, with the time of day in it. It says
+        // which day, and no more.
+        let shared = folder.path().join(SHARED_FILE);
+        let mut copy = copy_of(folder.path(), &db);
         for (_, _, changed_at) in &mut copy.languages.get_mut("en").unwrap().bookmarks {
             *changed_at += 35_425_801;
         }
-        std::fs::write(copy_path(folder.path()), serde_json::to_vec(&copy).unwrap()).unwrap();
-        assert_eq!(sync(&mut db, folder.path(), 43).unwrap(), 0);
+        std::fs::write(&shared, serde_json::to_vec(&copy).unwrap()).unwrap();
+        assert_eq!(sync(&mut db, folder.path(), 43).unwrap().taken, 0);
         copy.languages.get_mut("en").unwrap().bookmarks[0].2 = 41 * DAY_MS + 35_425_801;
-        std::fs::write(copy_path(folder.path()), serde_json::to_vec(&copy).unwrap()).unwrap();
+        std::fs::write(&shared, serde_json::to_vec(&copy).unwrap()).unwrap();
         let mut newer = Db::open_in_memory().unwrap();
         sync(&mut newer, folder.path(), 44).unwrap();
         assert_eq!(kept(&newer)[0], ("morning".to_owned(), 41 * DAY_MS));
@@ -1627,33 +1967,186 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_brings_a_history_to_an_empty_database_and_the_fuller_row_wins() {
+    fn a_new_mac_has_everything_from_the_copy_and_what_two_macs_hear_is_added_up() {
         let folder = tempfile::tempdir().unwrap();
         let mut first = Db::open_in_memory().unwrap();
         record_try(&first, "2026-12-09", ENGINE, "never", 0.74).unwrap();
         record_try(&first, "2026-12-09", ENGINE, "never", 0.80).unwrap();
         record_speech(&mut first, "2026-12-09", ENGINE, &[("report".to_owned(), 3, 1)], 50, 40, true).unwrap();
         first.save_sound_progress("2026-12-09", ENGINE, &[("θ".to_owned(), 0.4, 12)]).unwrap();
-        assert_eq!(sync(&mut first, folder.path(), 1).unwrap(), 0, "nothing there yet to take in");
+        assert_eq!(sync(&mut first, folder.path(), 1).unwrap(), Synced::default(), "nothing there yet to take in");
 
-        // A new Mac: everything comes from the copy.
+        // A new Mac: everything comes from the copy, and none of it is said to be its own.
         let mut second = Db::open_in_memory().unwrap();
-        assert_eq!(sync(&mut second, folder.path(), 2).unwrap(), 4);
+        assert_eq!(sync(&mut second, folder.path(), 2).unwrap(), Synced { taken: 3, macs: 1, passed_over: 0 });
         assert_eq!(all_word_days(&second), all_word_days(&first));
         assert_eq!(all_day_totals(&second), all_day_totals(&first));
-        assert_eq!(export(&second, 0).unwrap().languages, export(&first, 0).unwrap().languages);
-        assert_eq!(sync(&mut second, folder.path(), 3).unwrap(), 0, "a second time takes nothing");
+        assert!(copy_of(folder.path(), &second).languages.is_empty());
+        assert_eq!(sync(&mut second, folder.path(), 3).unwrap().taken, 0, "a second time takes nothing");
+        assert_eq!(copy_of(folder.path(), &second).written_at, 2, "nor is a file written that says the same");
 
-        // Both practise the word on one day: the Mac with more tries has the day.
-        record_try(&second, "2026-12-09", ENGINE, "never", 0.90).unwrap();
-        record_try(&first, "2026-12-10", ENGINE, "right", 0.70).unwrap();
-        sync(&mut second, folder.path(), 4).unwrap();
-        assert_eq!(sync(&mut first, folder.path(), 5).unwrap(), 1);
-        let never = all_word_days(&first).into_iter().find(|day| day.word == "never").unwrap();
-        assert_eq!((never.tries, never.best), (3, Some(0.90)));
-        sync(&mut second, folder.path(), 6).unwrap();
-        assert_eq!(all_word_days(&second), all_word_days(&first), "and both end the same");
-        assert!(!folder.path().join(format!(".{COPY_FILE}.partial")).exists());
+        // Both practise the word on one day, and both say another in their speech.
+        assert_eq!(record_try(&second, "2026-12-09", ENGINE, "never", 0.90).unwrap(), Some(0.80), "the best before was on the other Mac");
+        record_speech(&mut second, "2026-12-09", ENGINE, &[("report".to_owned(), 4, 0), ("quiet".to_owned(), 2, 0)], 20, 19, true).unwrap();
+        for now in [4, 6] {
+            sync(&mut second, folder.path(), now).unwrap();
+            sync(&mut first, folder.path(), now + 1).unwrap();
+        }
+        for db in [&first, &second] {
+            let words = all_word_days(db);
+            let of = |word: &str| words.iter().find(|day| day.word == word).map(|day| (day.said, day.weak, day.tries, day.best));
+            assert_eq!(of("never"), Some((0, 0, 3, Some(0.90))));
+            assert_eq!(of("report"), Some((7, 1, 0, None)), "the word gave trouble on one Mac and is counted on both");
+            assert_eq!(of("quiet"), None);
+            assert_eq!(all_day_totals(db).iter().map(|day| (day.words, day.accepted)).collect::<Vec<_>>(), [(70, 59)]);
+        }
+        // Of the last tries each Mac says its own.
+        let last = |db: &Db| all_word_days(db).into_iter().find(|day| day.word == "never").unwrap().last;
+        assert_eq!((last(&first), last(&second)), (Some(0.80), Some(0.90)));
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2, "a file for each Mac, and nothing else");
+    }
+
+    #[test]
+    fn a_day_at_work_and_an_evening_at_home_are_one_day() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut work, mut home) = (Db::open_in_memory().unwrap(), Db::open_in_memory().unwrap());
+        rated_clip(&mut work, 9, 15, 0.9, 200);
+        rated_clip(&mut work, 16, 0, 0.8, 200);
+        rated_clip(&mut home, 16, 30, 0.6, 50);
+        rated_clip(&mut home, 21, 0, 0.7, 50);
+        for db in [&work, &home] {
+            record_rating(db, "2026-12-09", ENGINE).unwrap();
+        }
+        let day = |db: &Db| (day_totals(db, ENGINE).unwrap()[0].rated, hours(db, ENGINE, "2026-12-09").unwrap().iter().map(|hour| (hour.hour, hour.score_words)).collect::<Vec<_>>());
+        sync(&mut work, folder.path(), 1).unwrap();
+        sync(&mut home, folder.path(), 2).unwrap();
+        sync(&mut work, folder.path(), 3).unwrap();
+        let whole = (500, vec![(9, 200), (16, 250), (21, 50)]);
+        assert_eq!((day(&work), day(&home)), (whole.clone(), whole));
+        // One scale for one person: the two Macs score the day alike.
+        let score = |db: &Db| day_totals(db, ENGINE).unwrap()[0].score(None).unwrap();
+        assert!((score(&work) - score(&home)).abs() < 1e-9);
+
+        // Nothing is new, and no file is opened: one of the same length and time could say anything.
+        let (file, was) = (file_in(folder.path(), &home), std::fs::read(file_in(folder.path(), &home)).unwrap());
+        let changed = std::fs::metadata(&file).unwrap().modified().unwrap();
+        std::fs::write(&file, vec![b' '; was.len()]).unwrap();
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(changed).unwrap();
+        assert_eq!(sync(&mut work, folder.path(), 3).unwrap(), Synced { taken: 0, macs: 1, passed_over: 0 });
+        std::fs::write(&file, was).unwrap();
+        // More is said at home, and what was taken from it before is replaced, not added to.
+        rated_clip(&mut home, 22, 0, 0.7, 30);
+        record_rating(&home, "2026-12-09", ENGINE).unwrap();
+        sync(&mut home, folder.path(), 4).unwrap();
+        sync(&mut work, folder.path(), 5).unwrap();
+        assert_eq!(day(&work).0, 530);
+        // The recordings go on one Mac: its numbers are its own, and nobody's else change them.
+        home.conn().execute("DELETE FROM clips", []).unwrap();
+        record_rating(&home, "2026-12-09", ENGINE).unwrap();
+        catch_up(&mut home, &Settings::default()).unwrap();
+        sync(&mut home, folder.path(), 6).unwrap();
+        assert_eq!((day(&home).0, copy_of(folder.path(), &home).languages["en"].day_ratings[0].3), (530, 130));
+
+        // A third has both, and a Mac that is out of use is still in the sum.
+        let mut third = Db::open_in_memory().unwrap();
+        assert_eq!((sync(&mut third, folder.path(), 7).unwrap().macs, day(&third).0), (2, 530));
+    }
+
+    #[test]
+    fn what_two_macs_had_through_the_one_file_is_counted_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let shared = folder.path().join(SHARED_FILE);
+        // Both kept the one copy: each has the other's days as its own.
+        let mut first = Db::open_in_memory().unwrap();
+        rated_clip(&mut first, 9, 15, 0.9, 200);
+        record_rating(&first, "2026-12-09", ENGINE).unwrap();
+        record_speech(&mut first, "2026-12-09", ENGINE, &[("report".to_owned(), 3, 1)], 200, 180, true).unwrap();
+        std::fs::write(&shared, serde_json::to_vec(&export(&first, 1).unwrap()).unwrap()).unwrap();
+        let mut second = Db::open_in_memory().unwrap();
+        merge(&mut second, &read_file(&shared).unwrap().unwrap()).unwrap();
+
+        let now = at(10, 12, 0);
+        sync(&mut first, folder.path(), now).unwrap();
+        assert!(!shared.exists(), "all it had is in the Mac's own file");
+        sync(&mut second, folder.path(), now + 1).unwrap();
+        sync(&mut first, folder.path(), now + 2).unwrap();
+        for db in [&first, &second] {
+            assert_eq!(all_day_totals(db).iter().map(|day| (day.words, day.rated)).collect::<Vec<_>>(), [(200, 200)]);
+            assert_eq!(all_word_days(db).iter().map(|day| (day.said, day.weak)).collect::<Vec<_>>(), [(3, 1)]);
+            assert_eq!(hours(db, ENGINE, "2026-12-09").unwrap()[0].score_words, 200);
+        }
+        // An older version on a Mac writes the one file still, and is brought up to date days later: what it
+        // heard meanwhile came to the others through that file, and is counted once.
+        let mut late = Db::open_in_memory().unwrap();
+        record_speech(&mut late, "2026-12-10", ENGINE, &[("report".to_owned(), 9, 1)], 90, 80, true).unwrap();
+        late.conn().execute("UPDATE day_totals SET rating_sum = 70.5, rated = 90", []).unwrap();
+        std::fs::write(&shared, serde_json::to_vec(&export(&late, 1).unwrap()).unwrap()).unwrap();
+        sync(&mut first, folder.path(), at(12, 9, 0)).unwrap();
+        sync(&mut late, folder.path(), at(14, 9, 0)).unwrap();
+        sync(&mut first, folder.path(), at(14, 10, 0)).unwrap();
+        for db in [&first, &late] {
+            assert_eq!(all_day_totals(db).iter().map(|day| (day.date.as_str(), day.words)).collect::<Vec<_>>(), [("2026-12-09", 200), ("2026-12-10", 90)]);
+        }
+        let now = at(15, 12, 0);
+        // A third that begins now has them once too; and what each hears from now on is its own, alike or not.
+        for db in [&mut first, &mut second] {
+            record_speech(db, "2026-12-15", ENGINE, &[("report".to_owned(), 1, 1)], 1, 0, true).unwrap();
+        }
+        sync(&mut first, folder.path(), now + 3).unwrap();
+        sync(&mut second, folder.path(), now + 4).unwrap();
+        let mut third = Db::open_in_memory().unwrap();
+        sync(&mut third, folder.path(), now + 5).unwrap();
+        assert_eq!(all_word_days(&third).iter().map(|day| (day.date.as_str(), day.said)).collect::<Vec<_>>(), [("2026-12-09", 3), ("2026-12-10", 9), ("2026-12-15", 2)]);
+    }
+
+    #[test]
+    fn a_file_of_another_mac_that_cannot_be_read_changes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut here, mut there) = (Db::open_in_memory().unwrap(), Db::open_in_memory().unwrap());
+        record_try(&there, "2026-12-09", ENGINE, "never", 0.8).unwrap();
+        sync(&mut there, folder.path(), 1).unwrap();
+        sync(&mut here, folder.path(), 2).unwrap();
+        let file = file_in(folder.path(), &there);
+        let whole = std::fs::read(&file).unwrap();
+        let newer = serde_json::to_vec(&Copy { format: COPY_FORMAT + 1, written_at: 9, ..Copy::default() }).unwrap();
+        for odd in [&whole[..whole.len() / 2], b"", newer.as_slice()] {
+            std::fs::write(&file, odd).unwrap();
+            assert_eq!(sync(&mut here, folder.path(), 3).unwrap(), Synced { taken: 0, macs: 1, passed_over: 1 });
+            assert_eq!(all_word_days(&here).len(), 1, "what it said before stays");
+            assert_eq!(std::fs::read(&file).unwrap(), odd, "and it is not written over");
+        }
+        // What iCloud Drive puts beside a file, or a person does, is no Mac's.
+        std::fs::write(&file, &whole).unwrap();
+        let name = file.file_stem().unwrap().to_str().unwrap().to_owned();
+        for name in [format!("{name} 2.json"), format!(".{name}.json.partial"), "history-notes.json".to_owned()] {
+            std::fs::write(folder.path().join(name), &whole).unwrap();
+        }
+        assert_eq!(sync(&mut here, folder.path(), 4).unwrap(), Synced { taken: 0, macs: 1, passed_over: 0 });
+        assert_eq!(all_word_days(&here)[0].tries, 1);
+        // A Mac whose file is gone was there all the same.
+        std::fs::remove_file(&file).unwrap();
+        sync(&mut here, folder.path(), 5).unwrap();
+        assert_eq!(all_word_days(&here).len(), 1);
+    }
+
+    #[test]
+    fn a_mac_out_of_use_brings_no_bookmark_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let day = |day: i64| day * DAY_MS;
+        let [mut old, mut here, mut new] = [(); 3].map(|()| Db::open_in_memory().unwrap());
+        here.save_settings(&Settings { history_copy: true, ..Settings::default() }).unwrap();
+        set_bookmark(&old, ENGLISH, "morning", true, day(10)).unwrap();
+        sync(&mut old, folder.path(), day(10)).unwrap();
+        sync(&mut here, folder.path(), day(11)).unwrap();
+        assert_eq!(bookmarks(&here, ENGLISH).unwrap(), ["morning"]);
+        // Taken off, and so long ago that nothing remembers it: the old Mac's file still has it.
+        set_bookmark(&here, ENGLISH, "morning", false, day(12)).unwrap();
+        forget_taken_off(here.conn(), day(60)).unwrap();
+        set_bookmark(&here, ENGLISH, "thorough", true, day(60)).unwrap();
+        sync(&mut here, folder.path(), day(60)).unwrap();
+        assert_eq!(bookmarks(&here, ENGLISH).unwrap(), ["thorough"]);
+        sync(&mut new, folder.path(), day(61)).unwrap();
+        assert_eq!(bookmarks(&new, ENGLISH).unwrap(), ["thorough"]);
     }
 
     /// `hour`:`minute` on a day of December by the clock on the wall.
@@ -1834,9 +2327,10 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut db = Db::open_in_memory().unwrap();
         let newer = Copy { format: COPY_FORMAT + 1, ..Copy::default() };
-        std::fs::write(folder.path().join(COPY_FILE), serde_json::to_vec(&newer).unwrap()).unwrap();
+        let shared = folder.path().join(SHARED_FILE);
+        std::fs::write(&shared, serde_json::to_vec(&newer).unwrap()).unwrap();
         assert!(sync(&mut db, folder.path(), 1).is_err());
-        assert_eq!(read_copy(folder.path()).unwrap().unwrap().format, COPY_FORMAT + 1, "not written over");
+        assert_eq!(read_file(&shared).unwrap().unwrap().format, COPY_FORMAT + 1, "not taken away");
 
         // Rows that are no history are passed by.
         let first = || ENGINE.engine().to_owned();
@@ -1846,6 +2340,7 @@ mod tests {
             format: COPY_FORMAT,
             written_at: 1,
             cleared_at: None,
+            since: None,
             languages: BTreeMap::from([
                 ("en".to_owned(), rows(vec![day("not a day", first(), 1), day("2026-12-09", "an engine of tomorrow".into(), 1), day("2026-12-09", first(), 0)])),
                 ("a language of tomorrow".to_owned(), rows(vec![day("2026-12-09", first(), 1)])),
@@ -1864,15 +2359,15 @@ mod tests {
             "day_totals":[["2026-12-09","pronunciada",50,40]],
             "sounds":[["2026-12-09","pronunciada","θ",0.4,12]],
             "bookmarks":[["never",true,5]]}"#;
-        std::fs::write(folder.path().join(COPY_FILE), old).unwrap();
+        std::fs::write(folder.path().join(SHARED_FILE), old).unwrap();
         let mut db = Db::open_in_memory().unwrap();
-        assert_eq!(sync(&mut db, folder.path(), 2).unwrap(), 4);
+        assert_eq!(sync(&mut db, folder.path(), 2).unwrap().taken, 4);
         let never = &word_days(&db, ENGINE).unwrap()[0];
         assert_eq!((never.word.as_str(), never.said, never.weak, never.tries, never.best), ("never", 3, 1, 2, Some(0.8)));
         assert_eq!(day_totals(&db, ENGINE).unwrap()[0].accepted, 40);
         assert_eq!(bookmarks(&db, ENGLISH).unwrap(), ["never"]);
         // And it is written back with its language named.
-        let written = read_copy(folder.path()).unwrap().unwrap();
+        let written = copy_of(folder.path(), &db);
         assert_eq!((written.format, written.languages["en"].sounds.len()), (COPY_FORMAT, 1));
     }
 
@@ -1903,7 +2398,7 @@ mod tests {
         assert!(!all_day_totals(&db).is_empty(), "the day is in the history");
         record_try(&db, "2026-12-09", ENGINE, "never", 0.74).unwrap();
         sync(&mut db, folder.path(), 1).unwrap();
-        let before = read_copy(folder.path()).unwrap().unwrap();
+        let before = copy_of(folder.path(), &db);
 
         let noon = at(9, 12, 0);
         clear(&mut db, noon, false).unwrap();
@@ -2094,18 +2589,31 @@ mod tests {
         record_try(&there, "2026-12-10", ENGINE, "method", 0.8).unwrap();
         sync(&mut here, folder.path(), 1).unwrap();
 
+        // A Mac that is out of use has a file there too, which would keep all of it.
+        let mut old = Db::open_in_memory().unwrap();
+        record_try(&old, "2026-11-08", ENGINE, "never", 0.74).unwrap();
+        sync(&mut old, folder.path(), 1).unwrap();
+        sync(&mut here, folder.path(), 1).unwrap();
+
         assert_eq!(clear(&mut here, at(9, 12, 0), true).unwrap(), 3);
         write_copy(&here, folder.path(), at(9, 12, 0)).unwrap();
-        assert!(!std::fs::read_to_string(folder.path().join(COPY_FILE)).unwrap().contains("never"));
-        assert_eq!(sync(&mut here, folder.path(), 2).unwrap(), 0);
+        remove_copies(&here, folder.path(), at(9, 12, 0)).unwrap();
+        let nowhere = |word: &str| std::fs::read_dir(folder.path()).unwrap().all(|file| !std::fs::read_to_string(file.unwrap().path()).unwrap().contains(word));
+        assert!(nowhere("never"));
+        assert_eq!(sync(&mut here, folder.path(), 2).unwrap(), Synced::default());
         assert!(all_word_days(&here).is_empty() && all_day_totals(&here).is_empty());
 
         sync(&mut there, folder.path(), 3).unwrap();
         let left = |db: &Db| all_word_days(db).into_iter().map(|day| day.word).collect::<Vec<_>>();
         assert_eq!((left(&there), all_day_totals(&there).len()), (vec!["method".to_owned()], 0));
-        assert!(!std::fs::read_to_string(folder.path().join(COPY_FILE)).unwrap().contains("never"));
+        assert!(nowhere("never"));
         sync(&mut here, folder.path(), 4).unwrap();
         assert_eq!(left(&here), ["method"], "and what came after it is both's");
+        // What the other said later on the day of the clearing is history, because it knows of it.
+        record_try(&there, "2026-12-09", ENGINE, "evening", 0.8).unwrap();
+        sync(&mut there, folder.path(), 5).unwrap();
+        sync(&mut here, folder.path(), 6).unwrap();
+        assert_eq!(left(&here), ["evening", "method"]);
 
         // One made with no copy kept was this Mac's alone: turned on later, the copy takes
         // nothing from the other.
@@ -2116,13 +2624,14 @@ mod tests {
         let shared = tempfile::tempdir().unwrap();
         sync(&mut laptop, shared.path(), 1).unwrap();
         sync(&mut desk, shared.path(), 2).unwrap();
+        sync(&mut laptop, shared.path(), 3).unwrap();
         assert_eq!((left(&desk), left(&laptop)), (vec!["third".to_owned()], vec![]));
 
         // A clearing that a clock running ahead put into next year clears nothing.
         let mut odd = export(&there, 5).unwrap();
         odd.cleared_at = Some(crate::now_ms() + 300 * DAY_MS);
         merge(&mut here, &odd).unwrap();
-        assert_eq!(left(&here), ["method"]);
+        assert_eq!(left(&here), ["evening", "method"]);
     }
 
     #[test]
