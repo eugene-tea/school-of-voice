@@ -9,7 +9,7 @@ use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityCustomAction, NSBorderType, NSBox, NSBoxType, NSButton, NSClickGestureRecognizer, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
-    NSFontWeightRegular, NSFontWeightSemibold, NSGridCellPlacement, NSGridView, NSImage, NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute,
+    NSFontWeightRegular, NSFontWeightSemibold, NSGridCellPlacement, NSGridView, NSImage, NSImageSymbolConfiguration, NSImageSymbolScale, NSImageView, NSLayoutAttribute,
     NSCellImagePosition, NSLineBreakMode, NSMenuItem, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSTextInputClient, NSTextView, NSUserInterfaceLayoutOrientation,
     NSView,
 };
@@ -1433,10 +1433,15 @@ fn request_button(mtm: MainThreadMarker, controller: &Controller, shown: bool) -
     let name = "Get a Text from an AI Assistant";
     // With a space after it: the mark stands apart from the last letter.
     let open = button(mtm, controller, &format!("{name} "), Some(if shown { "chevron.down" } else { "chevron.right" }), sel!(turnRequest:), name);
+    // The room `button` puts before the words is for a symbol that comes first.
+    open.setTitle(&ns(&format!("{name} ")));
     open.setAccessibilityLabel(Some(&ns(name)));
     open.setImagePosition(NSCellImagePosition::ImageTrailing);
+    // Small beside the words, and of their own type size: a button centres its words and its
+    // symbol together, and one of a smaller size takes the words down with it.
     // SAFETY: a constant of AppKit.
-    open.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(9.0, unsafe { NSFontWeightSemibold })));
+    let small = NSImageSymbolConfiguration::configurationWithPointSize_weight_scale(NSFont::systemFontSize(), unsafe { NSFontWeightSemibold }, NSImageSymbolScale::Small);
+    open.setSymbolConfiguration(Some(&small));
     open.setAccessibilityHelp(Some(&ns(if shown { "Closes the request" } else { "Shows a request to copy, with your words to work on" })));
     open
 }

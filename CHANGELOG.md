@@ -35,6 +35,7 @@ What changed, for someone who uses the app. Newest first.
   grey, so that **Record** is seen first, and three sentences show, with **Show 2 More**, so that the chart is in sight.
   The days you practised have the small outline microphone of **Practice** under them again, where a dot was.
 - **Practice** is second in the sidebar, after **Summary**, and **Bookmarks** third.
+- The words of **Get a Text from an AI Assistant** stand in the middle of their button.
 - **Nothing plays into an open microphone.** While you recorded a word or a sentence, **Mac's Voice** still played when it was pressed, and on speakers it
   could be scored as you. Whatever makes a sound waits until the microphone is closed.
 - The ratings of a text you read stand in one column. A day with one hour of enough words has its number and no chart. The first
