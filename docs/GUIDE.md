@@ -305,7 +305,7 @@ and 95. In the other languages it was set with the Mac's own voices, and is less
 Under it are two things the engine says of a recording: how accurately the words were said, and
 how much it sounds like a native speaker's. The second takes up to fifteen points off the
 first. It is told from six words up, so a try at a single word has no score: without the accent, native
-speakers and learners get the same there (98 and 97, in a test with 190 people).
+speakers and learners get the same there (96 and 95, in a test with 190 people).
 
 What the lists count is something else, **a verdict** on each word: would a listener have taken it? An
 accent that listeners follow passes it. A word is right or weak by its verdict, and the score is of how

@@ -121,7 +121,7 @@ pub type SharedEngine = Arc<Mutex<Option<Sidecar>>>;
 ///
 /// The number itself is not shown. A word alone is too short to tell an accent by, and what is
 /// left tells nobody apart: of 4657 words of the Speech Accent Archive, each by itself, the
-/// middle one of 110 natives is at 98 and of 80 Russians at 97, and the second engine does no
+/// middle one of 110 natives is at 96 and of 80 Russians at 95, and the second engine does no
 /// better (97 and 95; 2026-12-26). What can be said of one word is whether it was the word,
 /// and which sound was off. A number is for a sentence ([`sov_core::readings::of_word`]).
 ///

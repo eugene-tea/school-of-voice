@@ -905,8 +905,8 @@ the one to work on marked, how that sound is made, and the sentences it was said
   the engine's rating is of the line, and nothing of the line is written anywhere.
 - **A try at a word has three grades and no number.** A score has the accent in it, which is
   told from six words up; what is left of it for one word tells nobody apart. Of 4657 words
-  of the Speech Accent Archive, each by itself, the middle one of 110 natives was at 98 and
-  of 80 Russians at 97; the second engine, on 400 of them, gave 97 and 95 (2026-12-26). For a
+  of the Speech Accent Archive, each by itself, the middle one of 110 natives was at 96 and
+  of 80 Russians at 95; the second engine, on 400 of them, gave 97 and 95 (2026-12-26). For a
   number the page has **Read Them for a Score**: Practice, with a reading of the person's own sentences with
   the word (`readings::of_word`), made when it is asked for, gone with the window, and never named in the settings. A try is *not yet* when the engine would not accept the word, *clean* when its score is good (95, near where the lowest tenth of a fluent
   voice's words began) with every sound accepted and every consonant come out as itself, and

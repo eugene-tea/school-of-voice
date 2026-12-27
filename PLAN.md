@@ -138,6 +138,12 @@ the first four real clips. None of it has been heard by a person yet.
       sounds does. Asked of the first engine's author, with what was tried:
       https://github.com/moglearn/pronunciada/issues/24. The first person's days are the
       test: whether the score moves as they do, over some weeks.
+- [ ] **Whether the accent in the score ranks learners, in the languages beside English.** What takes up to
+      fifteen points tells natives from learners in all of them, and its author found it no better than chance
+      against people's ratings of learners of French, German and Spanish. In English it holds: of 47
+      Russian speakers who live where it is spoken, the earlier they came the more native they
+      sounded (0.62, between 0.39 and 0.79; the Speech Accent Archive, 2026-12-26). To find out: the same of learners of
+      the others, before anyone is told their Spanish got better by it.
 - [ ] **The second engine and the ends of words.** It hears an s for the z at the end of
       "these" and "those" said by the Mac's voice, and a d for the t of "right": 19 of 24
       z's of the first person's clips were weak by it. Is a final z worth a habit of its
