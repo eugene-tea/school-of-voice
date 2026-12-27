@@ -328,6 +328,8 @@ thread_local! {
     static TRIES: Cell<u64> = const { Cell::new(0) };
     /// Whether the app was last told that a microphone of the practice is open.
     static PRACTISING: Cell<bool> = const { Cell::new(false) };
+    /// When the engines of the practice go ([`rest_engines`]).
+    static WAITS: RefCell<practice::Waits> = RefCell::default();
 }
 
 /// Runs `f` with the window's state. `None` when no window is open, or when the state is in
@@ -2215,6 +2217,9 @@ fn request_for(state: &State) -> String {
 /// Session `number` says something of itself, on the main thread.
 fn spoke(number: u64, event: session::Event) {
     let Some(mtm) = MainThreadMarker::new() else { return };
+    if matches!(event, session::Event::Over(_)) {
+        rest_engines();
+    }
     // `Some(true)`: it is over, and it is the session the window is on.
     let over = with_state(|state| {
         if state.spoken.number != number {
@@ -2311,6 +2316,7 @@ fn spoke(number: u64, event: session::Event) {
 /// The result of try `number` is here, seconds after the try and on the main thread.
 fn tried(number: u64, outcome: Outcome) {
     let Some(mtm) = MainThreadMarker::new() else { return };
+    rest_engines();
     let waited_for = with_state(|state| {
         let waited_for = state.practice.arrived(number, outcome);
         // Waited for or not, the try is in the history now: the word's page and the
@@ -2334,6 +2340,27 @@ fn say_try() {
     let said = with_state(|state| state.practice.last().map(report_model::outcome_text)).flatten();
     if let (Some(said), Some((views, _))) = (said, views()) {
         announce(&views.window, &said);
+    }
+}
+
+/// The engines were used and are not for now: unless they are again, they go in a while,
+/// however long the window stays open.
+fn rest_engines() {
+    let wait = WAITS.with(|waits| waits.borrow_mut().begin());
+    let when = dispatch2::DispatchTime::try_from(practice::ENGINES_KEPT).unwrap_or(dispatch2::DispatchTime::NOW);
+    let waiting = DispatchQueue::main().after(when, move || {
+        let gone = with_state(|state| {
+            let in_use = state.spoken.open.is_some() || state.practice.awaited().is_some();
+            // Whoever still has a hold of an engine keeps it until they are done with it.
+            WAITS.with(|waits| waits.borrow().ends(wait, in_use)).then(|| [std::mem::take(&mut state.engine), std::mem::take(&mut state.spoken.transcriber)])
+        });
+        if let Some(engines) = gone.flatten() {
+            tracing::info!("nothing was practised for a while: the engines are let go");
+            engines.into_iter().for_each(retire);
+        }
+    });
+    if waiting.is_err() {
+        tracing::warn!("the engines stay until the window is closed");
     }
 }
 

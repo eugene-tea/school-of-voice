@@ -319,7 +319,7 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       since the window was last opened (the day the same day or the day after, the week up
       to a week later). The sidebar is Summary, Bookmarks and Practice (each with a symbol), then
       **Words to work on**, twenty at most, the one that comes out right least often first,
-      each with its percentage and a small microphone if it was practised that week, and
+      each with its percentage, and
       **Sounds**, each with its percentage, and can be dragged wider. Opening the app again from the Finder shows the
       same window, on the same row.
 - [ ] With a list longer than the window, the three places stay in sight while the
@@ -391,13 +391,15 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 - [ ] A word that was said or practised in the last 30 days ends with a chart of them:
       for each day it was said a stack of blocks, one for each time, green for the ones that came out right and
       outlined in red for the others, and a
-      small microphone under each day it was practised, today's appearing with the first
+      dot under each day it was practised, in a row called **Practiced**, today's appearing with the first
       try.
 - [ ] **Practice**: the way and the reading are the ones last chosen, after a quit too. The
       microphone opened and closed moves no line of the text; while it is open the marks beside it
       light with the voice, three or four of the five, and do not flicker with its syllables, and after four seconds of silence
       from the start the line beside it says "Nothing heard yet", until something is. Of a text of one's own the box gives way to its sentences, and **Edit Text**
       brings it back with the text in it; with nothing written the microphone cannot be pressed.
+- [ ] Five minutes after the last try or session the engines are gone (`ps -axo rss,command | grep sidecar.py` lists none), the
+      window still open, and the next try starts them again. A microphone that is open keeps them.
 - [ ] With no engine installed Practice asks for it and has **Install**; the foot of the
       sidebar does not say it a second time.
 - [ ] A first start (`SCHOOL_OF_VOICE_HOME` of an empty folder, signed build): macOS does not ask for the microphone

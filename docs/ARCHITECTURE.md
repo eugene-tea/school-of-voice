@@ -821,8 +821,11 @@ the one to work on marked, how that sound is made, and the sentences it was said
   are rounded off. A microphone set for a dictation tool gave clips 5 to 10 dB under the
   voice, and a headset's as low as -42 dBFS. Only what is played is changed, never the clip.
 - **A try** (`practice.rs`) records the word alone, or one of the sentences under it, ends
-  when it is over, and has it scored at once by an engine process that lives as long as
-  the window. The recording is kept in memory, to be heard back. One try is on the page at
+  when it is over, and has it scored at once by an engine process that stays for the next
+  one. Five minutes after the last try or session the engines go, and with the window at once
+  (`report_window::rest_engines`): the transcriber alone, which speaking freely needs, holds some 3.7 GB, and a window
+  left open overnight held it until the morning. One timer is set as each use ends, and nothing looks at a clock meanwhile. From nothing the scoring
+  engine has a word scored in under half a second. The recording is kept in memory, to be heard back. One try is on the page at
   a time, under the line it was a try of (`report_model::Spot`).
 - **A sentence is said again as the engine is given any speech:** the recording and the
   text it should be. No transcriber runs. The engine rates the line and gives each word a

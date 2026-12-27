@@ -29,6 +29,8 @@ What changed, for someone who uses the app. Newest first.
   at once; it waited for the engine to answer.
 - **Wherever you practise, you see how well the microphone hears you,** on the Practice page and in a try of a word or a sentence: five marks beside it, as in the Mac's Sound settings, that light with your voice and
   do not run to and fro. Three or four is an everyday voice, one is too quiet. The ring round the button is gone.
+- **The engines leave the memory five minutes after you stop practising.** They stayed for as long as the window was open, up to 4 GB of
+  it once you had used **Speak Freely**.
 - **Pause** takes hold at once, however busy the disk is.
 - **One recording no longer holds up all the others.** Where the engine gave up over one, everything after it waited, night after
   night, until that one was a week old. It is set aside for the night, and the rest is scored.

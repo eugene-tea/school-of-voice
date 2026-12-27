@@ -110,6 +110,29 @@ pub struct LineTry {
 /// process.
 pub type SharedEngine = Arc<Mutex<Option<Sidecar>>>;
 
+/// How long the engines stay in memory after the last try or session: long enough to think
+/// and say it again, and no longer, because the transcriber alone takes near four gigabytes.
+pub const ENGINES_KEPT: Duration = Duration::from_secs(5 * 60);
+
+/// The waits for the engines to be let go, one after each time they were used. Only the
+/// one that began last counts, and nobody looks at a clock meanwhile.
+#[derive(Debug, Default)]
+pub struct Waits(u64);
+
+impl Waits {
+    /// The engines have done what they were asked for: a wait begins, and this is which.
+    pub fn begin(&mut self) -> u64 {
+        self.0 += 1;
+        self.0
+    }
+
+    /// Whether the engines go now that `wait` is over. While they are in use they stay: a
+    /// wait of its own begins after that.
+    pub fn ends(&self, wait: u64, in_use: bool) -> bool {
+        wait == self.0 && !in_use
+    }
+}
+
 /// How a try is judged.
 ///
 /// An engine gives two kinds of number. Its probabilities are verdicts: would a listener
@@ -608,6 +631,18 @@ mod tests {
 
     fn weak(sounds: &[TriedSound]) -> Vec<&str> {
         sounds.iter().filter(|sound| sound.weak).map(|sound| sound.ipa.as_str()).collect()
+    }
+
+    #[test]
+    fn the_engines_go_after_the_last_use_and_never_during_one() {
+        let mut waits = Waits::default();
+        let first = waits.begin();
+        assert!(waits.ends(first, false));
+        // A microphone was opened meanwhile, or a try is still being scored.
+        assert!(!waits.ends(first, true));
+        // Another try since: its own wait is the one that counts.
+        let second = waits.begin();
+        assert!(!waits.ends(first, false) && waits.ends(second, false));
     }
 
     #[test]
