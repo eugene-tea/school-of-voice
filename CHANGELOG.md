@@ -35,6 +35,9 @@ What changed, for someone who uses the app. Newest first.
   grey, so that **Record** is seen first, and three sentences show, with **Show 2 More**, so that the chart is in sight.
   The days you practised have the small outline microphone of **Practice** under them again, where a dot was.
 - **Practice** is second in the sidebar, after **Summary**, and **Bookmarks** third.
+- **Your statistics are for life.** The chart of a day by the hour was gone with its recordings, after a week or three. The hours stay now, as the days do, until you
+  clear your history: when you spoke, for how long and how it was rated, and never what was said. What your practice came to by the hour is kept as well,
+  for charts to come. The hours of days whose recordings had gone before this version cannot be brought back.
 - The words of **Get a Text from an AI Assistant** stand in the middle of their button.
 - **Nothing plays into an open microphone.** While you recorded a word or a sentence, **Mac's Voice** still played when it was pressed, and on speakers it
   could be scored as you. Whatever makes a sound waits until the microphone is closed.

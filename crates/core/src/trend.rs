@@ -7,10 +7,8 @@
 //! again with a single day in them, and a word's turn since the stretch before would hold
 //! a day against a whole week.
 //!
-//! This is the number to watch for years, so it is made of what stays: a day's rating is
-//! part of the history and is never purged. The hours of a day are made of its clips'
-//! ratings and go with the clips; a day older than the retention still has its rating and
-//! no hours. A UI words the bars and draws them; nothing is decided there.
+//! This is the number to watch for years, so it is made of what stays: a day's rating and
+//! its hours' are part of the history and are never purged. A UI words the bars and draws them; nothing is decided there.
 //!
 //! Under the rating are the words ([`words`]): for the same stretch, each word of the
 //! history that was said in it, how often it came out right, and how often in the stretch

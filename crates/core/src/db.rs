@@ -27,6 +27,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_14.sql"),
     include_str!("schema_15.sql"),
     include_str!("schema_16.sql"),
+    include_str!("schema_17.sql"),
 ];
 
 /// What an engine made of a clip as a whole. Sums over its words, so that the stretches of a
@@ -833,6 +834,7 @@ mod tests {
                 "clip_skips",
                 "clips",
                 "day_totals",
+                "hour_totals",
                 "practice_attempts",
                 "progress_stats",
                 "settings",
@@ -880,6 +882,7 @@ mod tests {
         assert_eq!((waits(FIRST), waits(SECOND)), (vec![1], vec![2]), "the second engine has no such number to be asked for");
         // Until then it is what it was: the hours of its day are there to be seen.
         assert_eq!(db.clip_rating(1, FIRST).unwrap().map(|rating| (rating.rating_sum, rating.rated)), Some((0.8, 1)));
+        crate::history::keep_hours(&db, crate::UnixMillis::MAX).unwrap();
         assert_eq!(crate::history::hours(&db, FIRST, "2026-12-19").unwrap().iter().map(|hour| hour.score_words).sum::<u32>(), 2);
         crate::history::record_rating(&db, "2026-12-19", FIRST).unwrap();
         let day = &crate::history::day_totals(&db, FIRST).unwrap()[0];

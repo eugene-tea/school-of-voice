@@ -86,8 +86,6 @@ desk the sound is on speakers.
       averaged. Take the loudest?
 - [ ] A Bluetooth loudspeaker is taken for a headset until Settings are told. Asking the system for its
       kind needs the Bluetooth permission.
-- [ ] The hours of a day move with the Mac's time zone while the day stays where it was: the hour a
-      recording was made at is worked out when it is shown.
 - [ ] The engines: a way to stop an install without quitting, its progress in bytes, and a way to remove them from the app
       (today: delete the `engines` folder).
 - [ ] The engine's process kept off the network by the system and not by the libraries' own switches. Scoring
@@ -151,6 +149,9 @@ desk the sound is on speakers.
   now: only words that gave trouble, were practised or were bookmarked; a day and numbers,
   never audio, a sentence, an app or a time; a setting that turns it off; a button that
   clears it.
+- **Statistics are for life.** For a while no hour outlived the recordings, because a year of hours shows when someone works. The retention is there for
+  the recordings, which somebody could get at; a time and a score say nothing of what was said, and they are the part worth having years
+  later, as a solar panel's or a house's are. So the hours are kept, and so is what practice came to, before there is a chart for it (2026-12-27).
 - **A week by default, three at most.** The retention was seven days and no more. A person
   who wants to look further back can choose two or three weeks; the report's evidence stays
   the week up to the day, so the levels mean what they meant.

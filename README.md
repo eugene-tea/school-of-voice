@@ -69,7 +69,8 @@ A text read aloud on the Practice page, scored while it is read:
   only while the sound is on headphones. Private calls are never recorded, and an app it does
   not know is recorded on headphones only until you say what you use it for.
 - Recordings are deleted after a week (three at most, if you choose). What stays longer is
-  numbers: a word, a day, how often it was said and how often it came out weak.
+  numbers: when you spoke, for how long and how it was rated; and of a word, the day, how often it was said and
+  how often it came out weak.
 - Everything is scored on the Mac. No recording, transcript or sentence leaves it.
 
 The app goes online for two things: the engines' download, which you start, and a daily

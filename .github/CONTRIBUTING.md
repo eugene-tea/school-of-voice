@@ -17,7 +17,7 @@ into most often:
   nothing runs while no dictation is going on.
 - **Fully local.** No new network connection. No recording, transcript or sentence leaves
   the data folder.
-- **A week, three at most.** Anything derived from what someone said is removed by the
+- **A week, three at most, for recordings and what was said.** Anything that tells what someone said is removed by the
   purge, in the same change that adds it, with a test.
 - **Other people are not recorded.** A change to what is recorded comes with a test for
   the call case.

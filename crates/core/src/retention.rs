@@ -1,10 +1,10 @@
-//! The purge: nothing about a day's speech outlives the retention.
+//! The purge: no recording of a day's speech, and nothing of what was said, outlives the retention.
 //!
 //! Clips, their transcripts and scores, daily reports, practice attempts and the recordings
 //! of best tries go once they are older than the retention (a week unless a person chose
 //! otherwise, three at most: [`crate::MAX_RETENTION_DAYS`]). What stays
-//! is the history (`history.rs`), which is numbers: averages by sound and a day's two
-//! counts, which name no word, and, while the person keeps a history, a word's day, with
+//! is the history (`history.rs`), which is numbers: averages by sound, and a day's and an hour's
+//! counts and ratings, which name no word, and, while the person keeps a history, a word's day, with
 //! no audio, sentence, app or time of day. The history goes when the person clears it.
 //!
 //! The files are the ground truth. A clip file older than the retention is deleted whether
@@ -60,6 +60,9 @@ pub fn purge(db: &Db, paths: &DataPaths, now: UnixMillis, retention_days: u32) -
     let conn = db.conn();
     // As old as it is now known to be: it goes a retention from here.
     conn.execute("UPDATE clips SET started_at = ?1 WHERE started_at > ?2", params![now, now + AHEAD_MS])?;
+    // The recordings go and the statistics made of them do not: whatever is about to be deleted is
+    // counted first.
+    crate::history::keep_hours(db, cutoff)?;
     report.clips = conn.execute("DELETE FROM clips WHERE started_at < ?1", [cutoff])? as u64;
     let old = params![cutoff, now + AHEAD_MS];
     report.practice_attempts = conn.execute("DELETE FROM practice_attempts WHERE attempted_at < ?1 OR attempted_at > ?2", old)? as u64;
@@ -295,19 +298,22 @@ mod tests {
     }
 
     #[test]
-    fn a_clips_rating_goes_with_the_clip_and_the_days_rating_stays() {
+    fn a_clips_rating_goes_with_the_clip_and_the_ratings_of_its_day_and_hour_stay() {
         let mut fx = fixture();
         let (old_id, _) = fx.clip(7.01);
         fx.db.conn().execute("UPDATE clips SET language = 'en' WHERE id = ?1", [old_id]).unwrap();
         fx.db.save_word_scores(old_id, FIRST, &[], crate::db::ClipRating { rating_sum: 45.0, rated: 50, ..Default::default() }).unwrap();
         let date = crate::paths::local_date(NOW - (7.01 * DAY_MS as f64) as i64);
         crate::history::record_rating(&fx.db, &date, FIRST).unwrap();
+        fx.db.conn().execute("DELETE FROM hour_totals", []).unwrap();
 
         purge(&fx.db, &fx.paths, NOW, 7).unwrap();
 
         let kept: i64 = fx.db.conn().query_row("SELECT COUNT(*) FROM clip_ratings", [], |row| row.get(0)).unwrap();
-        assert_eq!(kept, 0, "it says when someone spoke");
-        assert!(crate::history::hours(&fx.db, FIRST, &date).unwrap().is_empty());
+        assert_eq!((kept, fx.count("clips")), (0, 0), "the recording and all that is of it alone");
+        // Nobody had counted the hour until now: the purge does before it deletes.
+        let hours = crate::history::hours(&fx.db, FIRST, &date).unwrap();
+        assert_eq!(hours.iter().map(|hour| hour.score_words).collect::<Vec<_>>(), [50]);
         let day = &crate::history::day_totals(&fx.db, FIRST).unwrap()[0];
         assert_eq!((day.rating_sum, day.rated), (45.0, 50), "the day's one number is history");
     }

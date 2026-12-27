@@ -275,7 +275,10 @@ pub fn clip_now<E: Transcriber + Scorer>(
     let by = clip.language.map(|language| Scoring::new(language, settings.scorer)).filter(|by| by.scorer.scores(by.language));
     let Some(by) = by else { return Ok(Now::Waiting) };
     match score(db, paths, &work, engine, &clip, by) {
-        Ok(Ok(_)) => Ok(Now::Scored),
+        Ok(Ok(_)) => {
+            crate::history::record_hours(db, &clip.local_date, by, crate::history::Recount::AsMany)?;
+            Ok(Now::Scored)
+        }
         Ok(Err(reason)) => {
             db.set_clip_status(clip.id, "dropped", Some(&reason))?;
             Ok(Now::Dropped(reason))

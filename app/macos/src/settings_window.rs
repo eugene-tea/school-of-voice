@@ -539,8 +539,8 @@ const HISTORY_HELP: &str = "For each word that gave trouble, was practised or is
                             sentence, an app or a time of day. Turned off, no more is added; what is there stays until \
                             you clear it.";
 /// What clearing takes, and what it leaves.
-const CLEAR_DETAIL: &str = "The words, and each day’s totals, which are kept until then.";
-const CLEAR_HELP: &str = "Removes the history of words, each day's totals and the averages by sound. Recordings and bookmarks stay.";
+const CLEAR_DETAIL: &str = "The words, and your scores by the day and the hour, which are kept until then.";
+const CLEAR_HELP: &str = "Removes the history of words, the totals of each day and hour, and the averages by sound. Recordings and bookmarks stay.";
 
 /// The line under the iCloud switch, when there is something to say, and whether that is
 /// that something is wrong.

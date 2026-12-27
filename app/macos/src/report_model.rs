@@ -1394,10 +1394,9 @@ fn hours_shown(bars: &[sov_core::trend::Bar]) -> (usize, usize) {
 }
 
 /// The chart of speech for a stretch of time. `hour_name` writes an hour of the clock as
-/// the person's Mac does ("9 AM"); `kept_days` is how long recordings are kept, which is
-/// how long a day's hours can be shown; `rated_ever` is whether any day has a rating yet;
+/// the person's Mac does ("9 AM"); `rated_ever` is whether any day has a rating yet;
 /// `words` is how the stretch's words came out, which the number's help says beside it.
-pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kept_days: u32, rated_ever: bool, words: Option<&trend::Words>) -> Speech {
+pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, rated_ever: bool, words: Option<&trend::Words>) -> Speech {
     let (from, to) = if trend.span == Span::Day { hours_shown(&trend.bars) } else { (0, trend.bars.len()) };
     let bars = &trend.bars[from..to];
     let ticks: Vec<(usize, String)> = match trend.span {
@@ -1466,7 +1465,7 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
     };
     let mut notes: Vec<String> = Vec::new();
     if trend.span == Span::Day && rated.is_empty() && trend.average.is_some() {
-        notes.push(format!("The hours went with the recordings, after {}. The day’s rating stays.", count(kept_days as usize, "day", "days")));
+        notes.push("This day’s hours were not kept.".to_owned());
     }
     if !rated_ever {
         notes.push("Nothing is rated yet. That happens tonight, or now with Score Now.".to_owned());
@@ -3628,7 +3627,7 @@ mod tests {
         let standing = standing(&[]);
         let scorer = Scoring::default();
         let week = sov_core::trend::trend(Span::Week, day("2026-12-11"), day("2026-12-11"), &standing.days, &[]);
-        let shown = speech(&week, scorer, &hour, 7, true, None);
+        let shown = speech(&week, scorer, &hour, true, None);
         assert_eq!((shown.period.as_str(), shown.value.as_str()), ("5 – 11 December 2026", "84"));
         // Beside the number how it stands against the stretch before, or with none how much
         // it is of; the rest is its help.
@@ -3651,7 +3650,7 @@ mod tests {
 
         // A stretch is called by its first and last day, and a month or a year that is the
         // calendar's own by its name.
-        let of = |span, end: &str, today: &str| speech(&sov_core::trend::trend(span, day(end), day(today), &standing.days, &[]), scorer, &hour, 7, true, None);
+        let of = |span, end: &str, today: &str| speech(&sov_core::trend::trend(span, day(end), day(today), &standing.days, &[]), scorer, &hour, true, None);
         let ticks = |shown: &Speech| shown.chart.ticks.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>();
         let year = of(Span::Year, "2026-12-11", "2026-12-11");
         assert_eq!((year.period.as_str(), year.chart.ticks.len(), year.chart.ticks[11].1.as_str()), ("2026", 12, "Dec"));
@@ -3666,7 +3665,7 @@ mod tests {
         assert_eq!(of(Span::Week, "2026-12-03", "2026-12-11").period, "27 November – 3 December 2026");
         assert_eq!(of(Span::Week, "2027-01-02", "2027-01-02").period, "27 December 2026 – 2 January 2027");
         // Against the stretch before.
-        let against = |before| speech(&Trend { before, ..week.clone() }, scorer, &hour, 7, true, None).compared;
+        let against = |before| speech(&Trend { before, ..week.clone() }, scorer, &hour, true, None).compared;
         assert_eq!(against(Some(0.81)), "up from 81 the week before");
         assert_eq!(against(Some(0.86)), "down from 86 the week before");
         assert_eq!(against(Some(0.842)), "same as the week before", "what does not show in the number is no change");
@@ -3681,7 +3680,7 @@ mod tests {
     fn a_rating_of_few_words_says_how_few_and_is_not_the_best_hour() {
         let days = [history::DayPoint { date: "2026-12-10".into(), spoken: None, score_sum: 170.0, score_words: 221 }, history::DayPoint { date: "2026-12-11".into(), spoken: None, score_sum: 18.0, score_words: 21 }];
         let at = |hour: u32, rating: f64, words: u32| history::HourPoint { hour, score_sum: rating * f64::from(words), score_words: words };
-        let of = |end: &str, hours: &[history::HourPoint]| speech(&sov_core::trend::trend(Span::Day, day(end), day("2026-12-11"), &days, hours), Scoring::default(), &hour, 7, true, None);
+        let of = |end: &str, hours: &[history::HourPoint]| speech(&sov_core::trend::trend(Span::Day, day(end), day("2026-12-11"), &days, hours), Scoring::default(), &hour, true, None);
         let shown = of("2026-12-10", &[at(9, 0.75, 100), at(10, 0.77, 100), at(14, 0.86, 21)]);
         let Bars::Ratings { thin, .. } = &shown.chart.bars else { panic!("ratings") };
         assert_eq!((thin.as_slice(), shown.chart.tips[5].as_deref()), (&[(5, 21)][..], Some("14h: 86, only 21 words")));
@@ -3692,7 +3691,7 @@ mod tests {
         assert_eq!((little.value.as_str(), little.compared.as_str(), little.thin), ("86", "only 21 words", true));
         // A chart is of two hours that can be graded, or more; of a week it always is.
         assert!(shown.charted && !little.charted && !of("2026-12-10", &[at(9, 0.93, 100), at(14, 0.86, 21)]).charted);
-        assert!(speech(&sov_core::trend::trend(Span::Week, day("2026-12-11"), day("2026-12-11"), &days[..1], &[]), Scoring::default(), &hour, 7, true, None).charted);
+        assert!(speech(&sov_core::trend::trend(Span::Week, day("2026-12-11"), day("2026-12-11"), &days[..1], &[]), Scoring::default(), &hour, true, None).charted);
     }
 
     #[test]
@@ -3701,7 +3700,7 @@ mod tests {
         let scorer = Scoring::default();
         let at = |hour: u32, score_sum: f64| history::HourPoint { hour, score_sum, score_words: 100 };
         let of = |hours: &[history::HourPoint]| {
-            speech(&sov_core::trend::trend(Span::Day, day("2026-12-10"), day("2026-12-11"), &standing.days, hours), scorer, &hour, 7, true, None)
+            speech(&sov_core::trend::trend(Span::Day, day("2026-12-10"), day("2026-12-11"), &standing.days, hours), scorer, &hour, true, None)
         };
         let shown = of(&[at(9, 90.0), at(21, 70.0)]);
         assert_eq!(shown.period, "Thursday, 10 December 2026");
@@ -3722,12 +3721,12 @@ mod tests {
         assert_eq!(shown.latest, None);
 
         let gone = sov_core::trend::trend(Span::Day, day("2026-12-08"), day("2026-12-11"), &standing.days, &[]);
-        let shown = speech(&gone, scorer, &hour, 7, true, None);
+        let shown = speech(&gone, scorer, &hour, true, None);
         assert_eq!(shown.value, "82");
-        assert_eq!(shown.note, "The hours went with the recordings, after 7 days. The day’s rating stays.");
+        assert_eq!(shown.note, "This day’s hours were not kept.");
 
         let empty = sov_core::trend::trend(Span::Week, day("2026-11-02"), day("2026-12-11"), &standing.days, &[]);
-        let shown = speech(&empty, scorer, &hour, 7, false, None);
+        let shown = speech(&empty, scorer, &hour, false, None);
         assert_eq!((shown.value.as_str(), shown.compared.as_str(), shown.grade), ("–", "Nothing rated in this week", None));
         assert_eq!(shown.note, "Nothing is rated yet. That happens tonight, or now with Score Now.");
     }

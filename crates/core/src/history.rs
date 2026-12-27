@@ -1,8 +1,8 @@
 //! The history: what stays of a person's words after their week, and what it says.
 //!
 //! Everything else about a day's speech goes with the retention, a week unless a person
-//! chose otherwise. Getting better at a word takes longer than that, so three things are
-//! kept until the person clears them, as numbers only (no audio, no sentence, no app, no
+//! chose otherwise. Getting better takes longer than that, so these are kept until the
+//! person clears them, as numbers only (no audio, no sentence, no app, and of a word no
 //! time of day):
 //!
 //! - **a word on a day** (`word_days`): how often it was said in that day's speech and how
@@ -11,7 +11,12 @@
 //!   never did either is never listed. Only while the person keeps a history.
 //! - **a day's speech** (`day_totals`): the words that counted and how many of them a
 //!   listener would accept. It names no word.
+//! - **an hour** (`hour_totals`): how long someone spoke in it and how that was rated, in the
+//!   day's speech and in practice. It names no word and no app.
 //! - the averages by sound, which the report keeps (`progress_stats`).
+//!
+//! The retention is for recordings and for what was said. A number that says nothing of it is
+//! not lost to it, and is kept from the day it can be counted, whether or not a chart shows it yet.
 //!
 //! A person can also **bookmark** a word. A bookmarked word is theirs to list and to take
 //! off the list, and is followed from then on whether or not it gives trouble.
@@ -725,6 +730,88 @@ pub fn record_rating(db: &Db, date: &str, by: Scoring) -> Result<()> {
     if native_words > 0 {
         db.conn().execute(KEEP_NATIVE, params![date, language, engine, native, native_words])?;
     }
+    record_hours(db, date, by, Recount::AsMany)
+}
+
+/// Whether hours counted anew take the place of the ones kept when both are of as many words: a
+/// day that was scored again is a later measurement of the same, and one that is only looked
+/// through is the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recount {
+    AsMany,
+    More,
+}
+
+/// The kinds of speech an hour is kept of (`hour_totals.kind`): the day's own, and what was
+/// said into the Practice page, freely or from a text.
+const SPOKEN: &str = "speech";
+const PRACTISED_TALKING: &str = "talk";
+const PRACTISED_READING: &str = "read";
+
+/// Keeps a day by its hours, for each kind of speech: how long it was, and the ratings of its
+/// clips added up. The clips go with the retention and these numbers do not. They are of the
+/// whole day or not taken: a day's clips go a few at a time, and what is left of one is never put in its
+/// place; nor are hours of it added to others that a Mac in another time zone counted.
+pub(crate) fn record_hours(db: &Db, date: &str, by: Scoring, recount: Recount) -> Result<()> {
+    let (language, engine) = (by.language.id(), by.engine());
+    let mut stmt = db.conn().prepare_cached(&format!(
+        "SELECT c.started_at, c.duration_ms, r.rating_sum, r.words, r.native_sum, MAX(r.native_words, 0),
+                CASE WHEN {} THEN '{SPOKEN}' WHEN t.model = '{}' THEN '{PRACTISED_READING}' ELSE '{PRACTISED_TALKING}' END
+           FROM clip_ratings r JOIN clips c ON c.id = r.clip_id LEFT JOIN transcripts t ON t.clip_id = c.id
+          WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND c.started_at >= ?4",
+        crate::db::SPEECH,
+        crate::session::READ,
+    ))?;
+    let clips = stmt.query_map(params![date, language, engine, said_since(db)?], |row| {
+        let rating = ClipRating { rating_sum: row.get(2)?, rated: row.get(3)?, native_sum: row.get(4)?, native_words: row.get(5)? };
+        Ok((row.get::<_, UnixMillis>(0)?, row.get::<_, i64>(1)?, rating, row.get::<_, String>(6)?))
+    })?;
+    let mut kinds: BTreeMap<String, BTreeMap<u32, (i64, ClipRating)>> = BTreeMap::new();
+    for clip in clips {
+        let (started_at, spoken_ms, rating, kind) = clip?;
+        let hour = kinds.entry(kind).or_default().entry(chrono::Timelike::hour(&crate::paths::local_time(started_at))).or_default();
+        hour.0 += spoken_ms;
+        hour.1 += rating;
+    }
+    for (kind, hours) in kinds {
+        let counted = hours.values().fold((0, 0), |(rated, native), (_, hour)| (rated + hour.rated, native + hour.native_words));
+        let kept: (u32, u32) = db.conn().query_row(
+            "SELECT COALESCE(SUM(rated), 0), COALESCE(SUM(native_words), 0) FROM hour_totals
+              WHERE date = ?1 AND language = ?2 AND engine = ?3 AND kind = ?4",
+            params![date, language, engine, kind],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        // First by the words that were rated, then by those an accent was told by.
+        if counted < kept || (counted == kept && recount == Recount::More) {
+            continue;
+        }
+        let tx = db.conn().unchecked_transaction()?;
+        tx.execute("DELETE FROM hour_totals WHERE date = ?1 AND language = ?2 AND engine = ?3 AND kind = ?4", params![date, language, engine, kind])?;
+        for (hour, (spoken_ms, rating)) in hours {
+            tx.execute(
+                "INSERT INTO hour_totals (date, hour, language, engine, kind, spoken_ms, rating_sum, rated, native_sum, native_words)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![date, hour, language, engine, kind, spoken_ms, rating.rating_sum, rating.rated, rating.native_sum, rating.native_words],
+            )?;
+        }
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+/// Keeps the hours of every day that has rated clips begun before `before`, where they are not
+/// kept yet: before those clips are deleted, and once for the days from before hours were kept.
+pub(crate) fn keep_hours(db: &Db, before: UnixMillis) -> Result<()> {
+    let mut stmt = db.conn().prepare(
+        "SELECT DISTINCT c.local_date, c.language, r.engine FROM clip_ratings r JOIN clips c ON c.id = r.clip_id WHERE c.started_at < ?1",
+    )?;
+    let days: std::collections::HashSet<(String, String, String)> =
+        stmt.query_map([before], |row| Ok((row.get(0)?, row.get::<_, Option<String>>(1)?.unwrap_or_default(), row.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    for by in Language::ALL.into_iter().flat_map(Scoring::all) {
+        for (date, ..) in days.iter().filter(|(_, language, engine)| language == by.language.id() && engine == by.engine()) {
+            record_hours(db, date, by, Recount::More)?;
+        }
+    }
     Ok(())
 }
 
@@ -737,27 +824,21 @@ pub struct HourPoint {
     pub score_words: u32,
 }
 
-/// A day's speech by the hour, from the clips of the day that are still kept: the hours
-/// go with the recordings, and only the day's own rating stays.
+/// A day's speech by the hour ([`record_hours`]).
 pub fn hours(db: &Db, by: Scoring, date: &str) -> Result<Vec<HourPoint>> {
-    let mut stmt = db.conn().prepare(&format!(
-        "SELECT c.started_at, r.rating_sum, r.words, COALESCE(a.native_sum, 0.0), MAX(COALESCE(a.native_words, 0), 0)
-           FROM clip_ratings r JOIN clips c ON c.id = r.clip_id
-           LEFT JOIN clip_ratings a ON a.clip_id = r.clip_id AND a.engine = ?4
-          WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND r.words > 0 AND {}",
-        crate::db::SPEECH
-    ))?;
-    let clips = stmt.query_map(params![date, by.language.id(), by.engine(), by.accent_by().engine()], |row| {
-        let rating = ClipRating { rating_sum: row.get(1)?, rated: row.get(2)?, native_sum: row.get(3)?, native_words: row.get(4)? };
-        Ok((row.get::<_, UnixMillis>(0)?, rating))
+    let mut stmt = db.conn().prepare(
+        "SELECT h.hour, h.rating_sum, h.rated, COALESCE(a.native_sum, 0.0), COALESCE(a.native_words, 0)
+           FROM hour_totals h
+           LEFT JOIN hour_totals a ON a.date = h.date AND a.hour = h.hour AND a.language = h.language AND a.kind = h.kind AND a.engine = ?4
+          WHERE h.date = ?1 AND h.language = ?2 AND h.engine = ?3 AND h.kind = ?5 AND h.rated > 0
+          ORDER BY h.hour",
+    )?;
+    let kept = stmt.query_map(params![date, by.language.id(), by.engine(), by.accent_by().engine(), SPOKEN], |row| {
+        Ok((row.get::<_, u32>(0)?, ClipRating { rating_sum: row.get(1)?, rated: row.get(2)?, native_sum: row.get(3)?, native_words: row.get(4)? }))
     })?;
+    let by_hour: Vec<(u32, ClipRating)> = kept.collect::<rusqlite::Result<_>>()?;
     let mut day = ClipRating::default();
-    let mut by_hour: BTreeMap<u32, ClipRating> = BTreeMap::new();
-    for clip in clips {
-        let (started_at, rating) = clip?;
-        *by_hour.entry(chrono::Timelike::hour(&crate::paths::local_time(started_at))).or_default() += rating;
-        day += rating;
-    }
+    by_hour.iter().for_each(|(_, rating)| day += *rating);
     // An hour of a few words has the accent of its day, and a day of them the usual one.
     let usual = match day.native() {
         Some(native) => Some(native),
@@ -806,6 +887,7 @@ pub fn catch_up(db: &mut Db, settings: &Settings) -> Result<usize> {
             take_in_kept_days(db, by, settings)?;
         }
     }
+    keep_hours(db, UnixMillis::MAX)?;
     Ok(taken)
 }
 
@@ -868,7 +950,7 @@ pub fn clear(db: &mut Db, now: UnixMillis, copied: bool) -> Result<usize> {
 }
 
 /// The tables of the history that are kept by the day.
-const KEPT_BY_DAY: [&str; 3] = ["word_days", "day_totals", "progress_stats"];
+const KEPT_BY_DAY: [&str; 4] = ["word_days", "day_totals", "hour_totals", "progress_stats"];
 
 /// Clears what the history has up to the instant `at`, by the days it is kept in, and keeps
 /// that it did: what was cleared would else come back from the recordings still kept
@@ -1578,10 +1660,11 @@ mod tests {
         assert!((standing.days[0].score().unwrap() - whole).abs() < 1e-9);
         assert_eq!(standing.days[0].spoken, None, "a rating alone is no count of words accepted");
 
-        // A clip goes with its week. What is left of the day does not become the day.
+        // A clip goes with its week. What is left of the day does not become the day, nor
+        // what is left of an hour the hour.
         db.conn().execute("DELETE FROM clips WHERE id = ?1", [morning]).unwrap();
-        assert_eq!(hours(&db, ENGINE, "2026-12-09").unwrap()[0].score_words, 100);
         record_rating(&db, "2026-12-09", ENGINE).unwrap();
+        assert_eq!(hours(&db, ENGINE, "2026-12-09").unwrap(), by_hour);
         let day = day_totals(&db, ENGINE).unwrap().remove(0);
         assert_eq!((day.rated, day.native_words), (400, 400));
         assert!((day.score(None).unwrap() - whole).abs() < 1e-9 && (day.native_sum + 580.0).abs() < 1e-9);
@@ -1601,9 +1684,48 @@ mod tests {
         let bare: Copy = serde_json::from_str(r#"{"format":2,"written_at":1,"languages":{"en":{"word_days":[]}}}"#).unwrap();
         assert!(bare.languages["en"].day_ratings.is_empty() && bare.languages["en"].bookmarks.is_empty());
 
-        // Clearing the history takes it.
+        // Clearing the history takes it, with its hours.
         clear(&mut db, 1, false).unwrap();
-        assert!(all_day_totals(&db).is_empty());
+        assert!(all_day_totals(&db).is_empty() && hours(&db, ENGINE, "2026-12-09").unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_hours_say_how_long_and_how_of_speech_and_of_practice_apart() {
+        let mut db = Db::open_in_memory().unwrap();
+        rated_clip(&mut db, 9, 15, 0.9, 100);
+        rated_clip(&mut db, 9, 40, 0.8, 50);
+        let (talked, read) = (rated_clip(&mut db, 9, 50, 0.7, 30), rated_clip(&mut db, 20, 0, 0.6, 20));
+        for (clip, model) in [(talked, "small"), (read, crate::session::READ)] {
+            db.conn().execute("UPDATE clips SET bundle_id = 'dev.eugene.schoolofvoice' WHERE id = ?1", [clip]).unwrap();
+            db.conn().execute("INSERT INTO transcripts (clip_id, text, segments, confidence, model, created_at) VALUES (?1, '', '[]', 1, ?2, 1)", params![clip, model]).unwrap();
+        }
+        let kept = |db: &Db| -> Vec<(String, u32, i64, u32)> {
+            let mut stmt = db.conn().prepare("SELECT kind, hour, spoken_ms, rated FROM hour_totals ORDER BY kind, hour").unwrap();
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap().map(|row| row.unwrap()).collect()
+        };
+        // The days from before hours were kept get theirs from what is there.
+        catch_up(&mut db, &Settings::default()).unwrap();
+        let of = |kind: &str, hour, ms, rated| (kind.to_owned(), hour, ms, rated);
+        let all = [of("read", 20, 3_000, 20), of("speech", 9, 6_000, 150), of("talk", 9, 3_000, 30)];
+        assert_eq!(kept(&db), all);
+        // The chart of speech has nothing of practice in it.
+        assert_eq!(hours(&db, ENGINE, "2026-12-09").unwrap().iter().map(|hour| hour.score_words).collect::<Vec<_>>(), [150]);
+
+        // Another hour of the day is counted in, and a day scored once more takes the place of itself.
+        rated_clip(&mut db, 11, 0, 0.9, 10);
+        record_rating(&db, "2026-12-09", ENGINE).unwrap();
+        assert_eq!(kept(&db).iter().filter(|(kind, ..)| kind == "speech").map(|(_, hour, ..)| *hour).collect::<Vec<_>>(), [9, 11]);
+        db.conn().execute("UPDATE clip_ratings SET rating_sum = words * 0.5", []).unwrap();
+        keep_hours(&db, UnixMillis::MAX).unwrap();
+        let rating = |db: &Db| db.conn().query_row("SELECT SUM(rating_sum) FROM hour_totals WHERE kind = 'speech'", [], |row| row.get::<_, f64>(0)).unwrap();
+        assert!((rating(&db) - 139.0).abs() < 1e-9, "looked through again, it is what it was");
+        record_rating(&db, "2026-12-09", ENGINE).unwrap();
+        assert!((rating(&db) - 80.0).abs() < 1e-9, "scored again, it is what it is now");
+
+        // What was said before the history was cleared does not come back into the hours.
+        clear(&mut db, crate::now_ms(), false).unwrap();
+        catch_up(&mut db, &Settings::default()).unwrap();
+        assert!(kept(&db).is_empty());
     }
 
     #[test]

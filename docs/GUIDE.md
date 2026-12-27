@@ -236,8 +236,7 @@ included. No recording and no sentence is part of it.
   where nothing later is scored. **Day** shows one day by the hour, to see whether the morning goes
   better than the evening. A click on a bar goes into it: a month of the year, the week up
   to a day of the month, a day of the week. The day's number is kept until you clear the history, so the
-  chart goes back as far as you have used the app; the hours of a day go with its
-  recordings.
+  chart goes back as far as you have used the app, and so are its hours.
 - **What Changed**, for the same stretch as the chart: the words that moved furthest since
   the stretch before, each with where it stands, each time you said it, and what it is up or down from. **Show More** goes on to every other word of your history that you
   said in the stretch, the one that came out right least often first. A word said fewer than
@@ -349,11 +348,12 @@ you sound.
 - **A week, unless you choose otherwise.** Clips, their transcripts and scores,
   and the recordings of your best practice tries, are deleted after 7 days. Settings can
   shorten that, or lengthen it to two or three weeks, and no further. A shorter time takes hold at once.
-- **What stays longer is numbers.** Averages by sound, and each day's counts and its one
-  rating, which name no word and no hour; and the history of words described under
+- **What stays longer is numbers.** Averages by sound, and for each day and each hour how long you spoke, how many words
+  and how they were rated, in your speech and in practice: when you spoke and how, and never what you said or in which app. These are
+  yours to look back on for years, and stay on this Mac until you clear your history. And the history of words described under
   [Progress](#progress): a word, a day, how often said and weak, and practice ratings. Only
-  words that gave trouble, that you practised or that you bookmarked are in it. No audio,
-  no sentence, no app, no time of day. You can turn it off and clear it.
+  words that gave trouble, that you practised or that you bookmarked are in it, with no audio,
+  no sentence, no app and no time of day. You can turn it off and clear it.
 - **No recording leaves the Mac.** The app itself goes online for two things: downloading
   the engines and their models, once each, when you ask; and asking GitHub whether a newer
   version is out, which carries nothing of you or the Mac and is turned off in Settings

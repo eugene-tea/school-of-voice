@@ -98,6 +98,7 @@ pub fn keep_read(db: &mut Db, paths: &DataPaths, by: Scoring, read: &crate::read
     let mut rating = ClipRating::default();
     rating.add(&read.scored, words.len() as u32);
     db.save_word_scores(clip, by, &words, rating)?;
+    crate::history::record_hours(db, &crate::paths::local_date(started_at), by, crate::history::Recount::AsMany)?;
     Ok(clip)
 }
 

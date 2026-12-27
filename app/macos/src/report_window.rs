@@ -1211,7 +1211,7 @@ fn speech_for(state: &State, standing: &Standing, span: Span, end: chrono::Naive
     let trend = trend::trend(span, end, today, &standing.days, &hours);
     let rated_ever = standing.days.iter().any(|day| day.score_words > 0);
     let words = trend::words(span, end, &[], &standing.days, trend::WordRank::Changed);
-    Some(report_model::speech(&trend, standing.scoring, &crate::dates::hour, state.settings.retention_days, rated_ever, Some(&words)))
+    Some(report_model::speech(&trend, standing.scoring, &crate::dates::hour, rated_ever, Some(&words)))
 }
 
 /// The words of the stretch the chart of speech is on. None while no history of words is

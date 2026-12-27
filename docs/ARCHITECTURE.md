@@ -598,11 +598,17 @@ stretches of rating times words and those words (`clip_ratings`), so that clips 
 an hour or a day with every word weighing the same. The day's rating is that sum over the
 day's clips, kept in `day_totals` (`history::record_rating`) and never replaced by one
 made of fewer words: a day's clips go a few at a time once they are a week old, and what is
-left of the day must not become the day. The same holds for its counts and its words, when what is left is scored again (`history::is_whole`). A clip's rating says when someone spoke, so it
-goes with its clip; the hours of a day (`history::hours`) exist only while its clips do. A
+left of the day must not become the day. The same holds for its counts and its words, when what is left is scored again (`history::is_whole`). A
 clip that has scores and no rating is scored once more at the next run, for its rating: so
 are, once, the clips the first engine rated before it was asked how native they sounded
 (schema 12), which keep the rating they have until then.
+
+**The hours of a day** (`hour_totals`, `history::record_hours`) are the same two numbers added up by the hour, with how long the recordings of the
+hour were. They were made of the clips each time a day was shown, and were gone with them; the retention is for recordings and for what was said, and they are
+neither. They are counted when a day is rated, once at a start for the days of before, and once more by the purge, before it deletes. A day's
+hours are replaced as a whole, and only by ones of as many words: what is left of a day is not the day, and a Mac that has travelled would count the same clips into other hours.
+What is said into the Practice page is kept apart, talk and reading each (`kind`), since they are held to different natives; no chart shows them over
+time yet. The copy in iCloud Drive has no hours.
 
 Beside the rating, and in the same way, is kept how native the speech sounded (`native_sum`,
 `native_words`): the first engine's probability that a native speaker said a stretch, in log
