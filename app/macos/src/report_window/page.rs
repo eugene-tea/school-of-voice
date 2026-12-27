@@ -515,7 +515,7 @@ fn word_actions(column: &Column, shown: &Shown) {
         line.push(Retained::into_super(Retained::into_super(record)));
     }
     if recording {
-        line.push(Retained::into_super(Retained::into_super(hearing(mtm))));
+        line.push(Retained::into_super(hearing(mtm)));
     } else if shown.awaited == Some(Spot::Word) {
         line.push(Retained::into_super(Retained::into_super(text(mtm, "Scoring…", 13.0, true))));
     } else {
@@ -972,10 +972,11 @@ fn say_line(column: &Column, shown: &Shown, index: usize, spoken: &str, body: &N
     line
 }
 
-/// What stands beside the button of a try while its microphone is open. A try is over in a
-/// second or two, and its result says when nothing was heard: there is no level to follow.
-fn hearing(mtm: MainThreadMarker) -> Retained<NSTextField> {
-    text(mtm, super::heard::LISTENING, 13.0, true)
+/// What stands beside the button of a try while its microphone is open: that it listens, and
+/// how well it hears, as on the Practice page.
+fn hearing(mtm: MainThreadMarker) -> Retained<NSStackView> {
+    let note = text(mtm, super::heard::LISTENING, 13.0, true);
+    row_of(mtm, &[&**note as &NSView, &super::heard::marks(mtm, &note)], 10.0, NSLayoutAttribute::CenterY)
 }
 
 /// The dot of how a try came out, before the words that say it: as a sentence that was read

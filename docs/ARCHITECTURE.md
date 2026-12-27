@@ -892,7 +892,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   whole on the page, under a button that opens it in place, with the button that puts it on the clipboard beside it (`page::request_plate`):
   the person sees which of their words they carry out, and what is copied is what was shown. A text of one's own is the window's and is gone with it.
 - **The Practice page is spoken into** (`session.rs` in the app and in the core). Its
-  microphone stays open until it is pressed again or the page is left. While it is open a
+  microphone stays open until it is pressed again or the page is left. While it is open
   five marks beside it light with the voice (`report_window/heard.rs` over `practice::heard_now`, looked at thirty times
   a second and only while they are on the page), so that a microphone that hears nothing, or little, is seen at once, and
   four seconds without a voice are said beside it. They are the Mac's own (System Settings, Sound: 7 by 15 points) in the
@@ -900,7 +900,8 @@ the one to work on marked, how that sound is made, and the sentences it was said
   to go well past the middle between two marks to change one, so that they follow the voice and
   not its syllables: they are beside a text being read, and a meter with an edge that ran to and fro, some 240
   points a second, took the eye off the words. Nothing moves; a mark fades where it stands, about once a second, and with
-  Reduce Motion is lit or not. A ring round the button that swelled with the voice was taken for the button's own edge. What comes in is
+  Reduce Motion is lit or not. A ring round the button that swelled with the voice was taken for the button's own edge. A try of a word or a sentence has the same marks: a word said alone is
+  long enough to light them. What comes in is
   cut into stretches: at a pause of 0.7 s, which is the end of a sentence read aloud and
   longer than a comma; at a shorter pause the longer a stretch gets, down to a breath
   after 20 s; and at 25 s wherever the person is, as the last resort, since a cut inside

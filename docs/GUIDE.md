@@ -72,7 +72,8 @@ often is first. A word weak a single time is as likely the engine's doubt as you
 A word's page says how often the word came out right, and under that has everything that can
 be done with it, by name: **Record** takes a try of the word, **Mac's Voice** says it, and
 **Your Voice** plays it as you said it (cut out of your own recording), to hear one against
-the other. **Best Try** is there once you have made one, while it is kept.
+the other. **Best Try** is there once you have made one, while it is kept. While a try is being recorded, five
+marks beside **Listening** show how well the microphone hears you.
 
 A try is judged on the spot: **Right**, **Almost** or **Not yet**, with
 the sound that was off (**Almost: the th was weak**). It has no number, because a word by itself is

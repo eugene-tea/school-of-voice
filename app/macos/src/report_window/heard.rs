@@ -248,6 +248,14 @@ mod tests {
     }
 
     #[test]
+    fn a_word_said_alone_is_seen_before_its_microphone_closes() {
+        // Half a second of a word, and the silence after it that ends a try.
+        let word = looks(Level::default(), &[vec![0.55; 15], vec![0.0; 24]].concat(), false);
+        assert!(word[14].lit >= 3, "{}", word[14].lit);
+        assert!(word[15..].iter().any(|level| level.ink[2] == 1.0) && word[38].lit > 0);
+    }
+
+    #[test]
     fn with_less_motion_a_mark_is_lit_or_it_is_not() {
         for level in looks(Level::default(), &speech(0.55, 3), true) {
             assert!(level.ink.iter().enumerate().all(|(mark, ink)| *ink == if mark < level.lit { 1.0 } else { 0.0 }));

@@ -353,7 +353,7 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       sound to work on has a mark that leads to its page when it is in the sidebar. No button of
       the page or of the sidebar's foot is glass.
 - [ ] A try at the word alone (**Record**, or ⌘R): the button turns to a red
-      Stop and the other microphones wait, "Listening" stands beside it, the try ends
+      Stop and the other microphones wait, "Listening" and the five marks stand beside it and light with the word, the try ends
       by itself after the word (or at Stop), "Scoring…" shows, and the result opens under
       the buttons: a dot and a word, with no number, the sounds that were off, and how
       each of those is made, for two sounds at
