@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
-use crate::db::{DailyReport, WordRow};
+use crate::db::WordRow;
 use crate::engine::{ScorerKind, Weakness};
 use crate::scale::Manner;
 use crate::{Db, Language, Result, Scoring, Settings, UnixMillis};
@@ -638,38 +638,17 @@ pub fn tally(rows: &[WordRow], date: &str, language: Language, settings: &Settin
     tally
 }
 
-/// Renews what is kept of a day after its clips were scored: the day's summary, which goes
-/// with the day, and what stays: its averages by sound and its two counts, which name no
-/// word, and, while a history is kept, the day of each word that gave trouble or is being
-/// practised (`history.rs`). All of it is `by`'s: one engine's, of one language.
-pub fn save_day(db: &mut Db, date: &str, by: Scoring, settings: &Settings, now: UnixMillis) -> Result<()> {
-    let rows = db.scored_words(by, &window_start(date), date)?;
-    let report = build(&rows, date, by, settings);
-
-    #[derive(Serialize)]
-    struct Word<'a> {
-        word: &'a str,
-        level: u8,
-        said: u32,
-        weak: u32,
-    }
-    let top: Vec<Word> = report
-        .top()
-        .iter()
-        .map(|word| Word { word: &word.word, level: word.level, said: word.said, weak: word.weak })
-        .collect();
-    db.save_daily_report(&DailyReport {
-        date: date.to_owned(),
-        scoring: by,
-        overall_score: report.overall(),
-        top_words: serde_json::to_string(&top)?,
-        problem_sounds: serde_json::to_string(&report.sounds)?,
-        clip_count: report.clips as i64,
-        created_at: now,
-    })?;
+/// Renews what stays of a day after its clips were scored: its averages by sound and its two
+/// counts, which name no word, and, while a history is kept, the day of each word that gave
+/// trouble or is being practised (`history.rs`). All of it is `by`'s: one engine's, of one
+/// language. What was said before the history was cleared is none of it.
+pub fn save_day(db: &mut Db, date: &str, by: Scoring, settings: &Settings) -> Result<()> {
+    let since = crate::history::said_since(db)?;
+    let mut rows = db.scored_words(by, date, date)?;
+    rows.retain(|row| row.clip_started_at >= since);
 
     let mut sounds: HashMap<&str, (f64, i64)> = HashMap::new();
-    for row in rows.iter().filter(|row| row.local_date == date && counts(row, by.language, settings)) {
+    for row in rows.iter().filter(|row| counts(row, by.language, settings)) {
         for phone in &row.phones {
             let entry = sounds.entry(phone.ipa.as_str()).or_default();
             entry.0 += phone.prob;
@@ -1131,14 +1110,11 @@ mod tests {
     }
 
     #[test]
-    fn a_days_summary_and_its_averages_by_sound_are_kept() {
+    fn a_days_counts_and_its_averages_by_sound_are_kept() {
         let (mut db, date, _) = scored([0.2, 0.4]);
 
-        save_day(&mut db, &date, FIRST, &Settings::default(), 5).unwrap();
+        save_day(&mut db, &date, FIRST, &Settings::default()).unwrap();
 
-        let kept = db.daily_report(&date, FIRST).unwrap().unwrap();
-        assert_eq!((kept.overall_score, kept.clip_count), (Some(0.0), 1));
-        assert!(kept.top_words.contains("\"think\""), "{}", kept.top_words);
         let (average, count): (f64, i64) = db
             .conn()
             .query_row("SELECT avg_score, count FROM progress_stats WHERE kind = 'sound' AND key = 'θ'", [], |r| {
@@ -1158,8 +1134,8 @@ mod tests {
         assert_eq!((days[0].word.as_str(), days[0].said, days[0].weak), ("think", 2, 2));
 
         // With no history kept, the counts are renewed and no word is added.
-        crate::history::clear(&mut db, "2026-01-01").unwrap();
-        save_day(&mut db, &date, FIRST, &Settings { keep_history: false, ..Settings::default() }, 6).unwrap();
+        crate::history::clear(&mut db, 1).unwrap();
+        save_day(&mut db, &date, FIRST, &Settings { keep_history: false, ..Settings::default() }).unwrap();
         assert_eq!(crate::history::day_totals(&db, FIRST).unwrap().len(), 1);
         assert!(crate::history::word_days(&db, FIRST).unwrap().is_empty());
     }
@@ -1225,8 +1201,8 @@ mod tests {
         assert_eq!((report.words, report.focus.len(), report.focus[0].word.as_str()), (1, 1, "sprechen"), "the article is grammar in German");
         assert_eq!(load(&db, &date, &Settings::default()).unwrap().words, 2);
 
-        save_day(&mut db, &date, GERMAN, &german, 5).unwrap();
-        save_day(&mut db, &date, FIRST, &Settings::default(), 5).unwrap();
+        save_day(&mut db, &date, GERMAN, &german).unwrap();
+        save_day(&mut db, &date, FIRST, &Settings::default()).unwrap();
         assert_eq!(crate::history::day_totals(&db, GERMAN).unwrap()[0].words, 1);
         assert_eq!(crate::history::day_totals(&db, FIRST).unwrap()[0].words, 2);
         assert_eq!(crate::history::word_days(&db, GERMAN).unwrap()[0].word, "sprechen");

@@ -1852,12 +1852,7 @@ fn toggle_bookmark(mtm: MainThreadMarker) {
     let done = with_state(|state| {
         let word = state.page.practice.clone()?;
         let marked = !state.marked.contains(&word);
-        // A connection of its own: the window's is for reading.
-        let kept = Db::open(&state.paths.db()).and_then(|db| history::set_bookmark(&db, state.settings.language, &word, marked, now_ms()));
-        if let Err(err) = kept {
-            tracing::warn!("a bookmark could not be kept: {err}");
-            return None;
-        }
+        keep_bookmark(state, word.clone(), marked);
         if marked {
             state.marked.insert(word);
         } else {
@@ -1883,6 +1878,26 @@ fn toggle_bookmark(mtm: MainThreadMarker) {
         let Some(selected) = with_state(|state| state.selected) else { return };
         reload_list(&views, Some(selected));
         show_page(mtm);
+    }
+}
+
+/// Writes a bookmark on a thread of its own, with a connection of its own: the window's is
+/// for reading, and a run that is writing makes everyone else wait. The page has it at
+/// once; where it could not be written, the page is read again as it is kept.
+fn keep_bookmark(state: &State, word: String, marked: bool) {
+    let (path, language) = (state.paths.db(), state.settings.language);
+    let spawned = std::thread::Builder::new().name("bookmark".into()).spawn(move || {
+        if let Err(err) = Db::open(&path).and_then(|db| history::set_bookmark(&db, language, &word, marked, now_ms())) {
+            tracing::warn!("a bookmark could not be kept: {err}");
+            DispatchQueue::main().exec_async(|| {
+                if let Some(mtm) = MainThreadMarker::new() {
+                    reload(mtm);
+                }
+            });
+        }
+    });
+    if let Err(err) = spawned {
+        tracing::warn!("the bookmark thread did not start: {err}");
     }
 }
 

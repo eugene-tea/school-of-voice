@@ -113,8 +113,8 @@ define_class!(
             if let Some(Some(capture)) = with_app(|app| app.capture.take()) {
                 capture.shutdown();
             }
-            // An engine in the middle of a clip is not left to finish it alone.
-            crate::engines::end_runs();
+            // An engine in the middle of a clip is not left to finish it alone, nor a download.
+            crate::engines::end_all();
             tracing::info!("quit");
             // Last: a quit made for a newer version starts the helper that puts it in.
             crate::updates::leaving();
@@ -382,6 +382,7 @@ impl App {
             tracing::info!(what = change.kind(), "a setting was changed");
             change.apply_to(&mut self.settings, self.sound.as_ref());
             self.settings = self.settings.clone().sanitized();
+            crate::history_copy::keep(self.settings.history_copy);
             match &change {
                 Change::NightlyAt(hour, minute) => schedule_nightly((*hour, *minute)),
                 // An open report is of the language and the engine that were chosen before,
@@ -462,7 +463,7 @@ impl App {
                 for problem in &report.problems {
                     tracing::warn!("purge: {problem}");
                 }
-                crate::log::purge(&log_dir(), now_ms());
+                crate::log::purge(&log_dir(), now_ms(), self.settings.retention_days);
             }
             Event::Output { output } => {
                 self.sound = output;
@@ -669,6 +670,10 @@ fn schedule_nightly(at: (u32, u32)) {
         tracing::warn!("the nightly run could not be scheduled");
     }
 }
+
+/// How long after the app's start a night that was missed is made up for: the Mac is as often
+/// starting up itself.
+const OWED_AFTER_NS: i64 = 120 * 1_000_000_000;
 
 /// The nightly run, on a thread of its own and at background priority. The log gets the
 /// counts and nothing of what was said.
@@ -903,6 +908,7 @@ pub fn run() -> ExitCode {
 
     let settings = Db::open(&paths.db()).and_then(|db| db.load_settings()).unwrap_or_default();
     state.in_dock = settings.show_in_dock;
+    crate::history_copy::keep(settings.history_copy);
     let mut this = App {
         mtm,
         status_item: StatusItem::new(mtm),
@@ -960,6 +966,16 @@ pub fn run() -> ExitCode {
         });
     }
     schedule_nightly(nightly_time());
+    // The night that was missed: a Mac that was off at the hour has it now, once it has
+    // settled. One that slept starts the run as it wakes, by the timer.
+    if !quiet {
+        let _ = DispatchQueue::main().after(dispatch2::DispatchTime::NOW.time(OWED_AFTER_NS), || {
+            if crate::engines::owed() {
+                tracing::info!("recordings of an earlier day wait: scoring them now");
+                run_nightly();
+            }
+        });
+    }
     // Once, at the start: the days scored before there was a history join it, then the
     // copy (when one is kept) and the history are brought to the same state.
     let started = std::thread::Builder::new().name("history".into()).spawn(|| {

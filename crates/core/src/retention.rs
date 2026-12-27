@@ -23,6 +23,9 @@ const DAY_MS: i64 = 86_400_000;
 /// A file no row points to is left alone this long: the capture thread writes a clip's file
 /// a moment before its row.
 const ORPHAN_GRACE_MS: i64 = 3_600_000;
+/// What is stamped more than this after now was stamped by a clock that ran ahead: how old it
+/// is cannot be told, and by its stamp it would stay for as long as the clock was off.
+const AHEAD_MS: i64 = DAY_MS;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PurgeReport {
@@ -31,7 +34,6 @@ pub struct PurgeReport {
     /// Files removed from the clips folder.
     pub files: u64,
     pub bytes: u64,
-    pub daily_reports: u64,
     pub practice_attempts: u64,
     /// Best tries whose recordings went.
     pub best_tries: u64,
@@ -39,6 +41,9 @@ pub struct PurgeReport {
     pub unrecorded_apps: u64,
     /// What could not be removed, and why. The purge goes on past each.
     pub problems: Vec<String>,
+    /// Not done: the database was being read, and its journal still has what was deleted. To
+    /// be run again before long.
+    pub again: bool,
 }
 
 /// The instant before which everything goes.
@@ -53,17 +58,16 @@ pub fn purge(db: &Db, paths: &DataPaths, now: UnixMillis, retention_days: u32) -
     // Rows first: were the run to stop halfway, a row without its file is the lesser evil
     // (the nightly run skips it), a file without its row would wait for the sweep below.
     let conn = db.conn();
+    // As old as it is now known to be: it goes a retention from here.
+    conn.execute("UPDATE clips SET started_at = ?1 WHERE started_at > ?2", params![now, now + AHEAD_MS])?;
     report.clips = conn.execute("DELETE FROM clips WHERE started_at < ?1", [cutoff])? as u64;
-    // A report holds the words of its whole day: it goes as soon as that day began longer
-    // ago than the retention.
-    report.daily_reports =
-        conn.execute("DELETE FROM daily_reports WHERE date <= ?1", [local_date(cutoff)])? as u64;
-    report.practice_attempts =
-        conn.execute("DELETE FROM practice_attempts WHERE attempted_at < ?1", [cutoff])? as u64;
-    report.best_tries = conn.execute("DELETE FROM best_tries WHERE made_at < ?1", [cutoff])? as u64;
+    let old = params![cutoff, now + AHEAD_MS];
+    report.practice_attempts = conn.execute("DELETE FROM practice_attempts WHERE attempted_at < ?1 OR attempted_at > ?2", old)? as u64;
+    report.best_tries = conn.execute("DELETE FROM best_tries WHERE made_at < ?1 OR made_at > ?2", old)? as u64;
     // Which app someone worked in on a day: it goes with that day's clips.
     report.unrecorded_apps = conn.execute("DELETE FROM unrecorded_apps WHERE date <= ?1", [local_date(cutoff)])? as u64;
 
+    crate::history::forget_taken_off(conn, now)?;
     crate::history::forget_sounds(conn)?;
 
     let known: HashSet<String> = {
@@ -90,30 +94,33 @@ pub fn purge(db: &Db, paths: &DataPaths, now: UnixMillis, retention_days: u32) -
         report.clips += conn.execute("DELETE FROM clips WHERE path = ?1", params![rel])? as u64;
     }
 
-    // The write-ahead log still holds the deleted rows until it is folded back into the file.
-    if let Err(err) = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())) {
-        report.problems.push(format!("checkpoint: {err}"));
+    // The write-ahead log still holds the deleted rows until it is folded back into the file,
+    // which it is not while another connection reads: SQLite says so and gives no error.
+    match conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, i64>(0)) {
+        Ok(busy) => report.again = busy != 0,
+        Err(err) => report.problems.push(format!("checkpoint: {err}")),
     }
     Ok(report)
 }
 
 /// Deletes, from a folder of folders of recordings (the clips by day, the best tries by
 /// engine), the files older than `cutoff`, the files no row points to, and the folders left
-/// empty. `known` are the files rows point to, relative to the data folder.
+/// empty. `known` are the files rows point to, relative to the data folder. A link is not
+/// followed, and what is not a recording is not the app's: neither is touched.
 fn sweep_folders(paths: &DataPaths, dir: &Path, known: &HashSet<String>, now: UnixMillis, cutoff: UnixMillis, report: &mut PurgeReport) {
     let Ok(days) = std::fs::read_dir(dir) else { return };
     for day in days.flatten() {
         let day_path = day.path();
-        if !day_path.is_dir() {
+        if !day.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
         let Ok(files) = std::fs::read_dir(&day_path) else { continue };
         for file in files.flatten() {
             let path = file.path();
-            let Ok(meta) = file.metadata() else { continue };
-            if !meta.is_file() {
+            if !is_ours(&file, &[".opus", ".opus.part"]) {
                 continue;
             }
+            let Ok(meta) = file.metadata() else { continue };
             let modified = modified_ms(&meta).unwrap_or(now);
             let rel = path
                 .strip_prefix(paths.root())
@@ -121,13 +128,15 @@ fn sweep_folders(paths: &DataPaths, dir: &Path, known: &HashSet<String>, now: Un
                 .and_then(Path::to_str)
                 .map(|rel| rel.replace(std::path::MAIN_SEPARATOR, "/"));
             let orphan = rel.as_deref().is_none_or(|rel| !known.contains(rel));
-            if modified < cutoff || (orphan && modified < now - ORPHAN_GRACE_MS) {
+            let left = modified < now - ORPHAN_GRACE_MS || modified > now + AHEAD_MS;
+            if modified < cutoff || (orphan && left) {
                 match std::fs::remove_file(&path) {
                     Ok(()) => {
                         report.files += 1;
                         report.bytes += meta.len();
                     }
-                    Err(err) => report.problems.push(format!("{}: {err}", path.display())),
+                    // The folder is named and not the file: a best try is called by its word.
+                    Err(err) => report.problems.push(format!("{}: {err}", day_path.display())),
                 }
             }
         }
@@ -136,16 +145,25 @@ fn sweep_folders(paths: &DataPaths, dir: &Path, known: &HashSet<String>, now: Un
     }
 }
 
+/// Whether `file` is one the app writes there: a file and no link to one, with one of the
+/// `endings`.
+fn is_ours(file: &std::fs::DirEntry, endings: &[&str]) -> bool {
+    file.file_type().is_ok_and(|kind| kind.is_file()) && file.file_name().to_str().is_some_and(|name| endings.iter().any(|ending| name.ends_with(ending)))
+}
+
 /// Deletes what a nightly run left unpacked for the engines. A run removes each recording
 /// as soon as the engine has read it, so anything an hour old was left by a run that died.
 fn sweep_work(paths: &DataPaths, now: UnixMillis, report: &mut PurgeReport) {
     let Ok(runs) = std::fs::read_dir(paths.work_dir()) else { return };
     for run in runs.flatten() {
         let run_path = run.path();
+        if !run.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
         let Ok(files) = std::fs::read_dir(&run_path) else { continue };
-        for file in files.flatten() {
+        for file in files.flatten().filter(|file| is_ours(file, &[".wav"])) {
             let Ok(meta) = file.metadata() else { continue };
-            if meta.is_file() && modified_ms(&meta).unwrap_or(now) < now - ORPHAN_GRACE_MS {
+            if modified_ms(&meta).unwrap_or(now) < now - ORPHAN_GRACE_MS {
                 match std::fs::remove_file(file.path()) {
                     Ok(()) => {
                         report.files += 1;
@@ -362,17 +380,11 @@ mod tests {
     }
 
     #[test]
-    fn reports_and_practice_go_and_progress_stays() {
+    fn practice_goes_and_progress_stays() {
         let fx = fixture();
         let conn = fx.db.conn();
         for age_days in [8, 3] {
             let at = NOW - age_days * DAY_MS;
-            conn.execute(
-                "INSERT INTO daily_reports (date, language, engine, overall_score, top_words, problem_sounds, clip_count, created_at)
-                 VALUES (?1, 'en', 'pronunciada', 0.8, '[]', '[]', 4, ?2)",
-                params![local_date(at), at],
-            )
-            .unwrap();
             conn.execute(
                 "INSERT INTO practice_attempts (date, word, language, engine, score, attempted_at)
                  VALUES (?1, 'thorough', 'en', 'pronunciada', 0.6, ?2)",
@@ -393,9 +405,8 @@ mod tests {
 
         let report = purge(&fx.db, &fx.paths, NOW, 7).unwrap();
 
-        assert_eq!((report.daily_reports, report.practice_attempts, report.unrecorded_apps), (1, 1, 1));
+        assert_eq!((report.practice_attempts, report.unrecorded_apps), (1, 1));
         assert_eq!(fx.db.unrecorded("2000-01-01", "2999-12-31").unwrap(), [("com.example.Editor".to_owned(), 2)], "the newer day's stays");
-        assert_eq!(fx.count("daily_reports"), 1);
         assert_eq!(fx.count("practice_attempts"), 1);
         assert_eq!(fx.count("progress_stats"), 2);
     }
@@ -440,7 +451,7 @@ mod tests {
         assert_eq!((fx.count("word_days"), fx.count("day_totals")), (3, 3), "kept until the person clears it");
 
         // Clearing is the person's, and takes all of it.
-        crate::history::clear(&mut fx.db, "2026-01-01").unwrap();
+        crate::history::clear(&mut fx.db, 1).unwrap();
         assert_eq!((fx.count("word_days"), fx.count("day_totals"), fx.count("progress_stats")), (0, 0, 0));
     }
 
@@ -470,8 +481,56 @@ mod tests {
         purge(&fx.db, &fx.paths, NOW, 7).unwrap();
         assert_eq!(kept(&fx), [true, true, false], "a bookmark that was taken off");
 
-        crate::history::clear(&mut fx.db, "2026-01-01").unwrap();
+        crate::history::clear(&mut fx.db, 1).unwrap();
         assert_eq!(kept(&fx), [false, true, false], "clearing takes it at once, and leaves the bookmarks");
+    }
+
+    #[test]
+    fn the_purge_goes_through_no_link_and_takes_nothing_but_recordings() {
+        let fx = fixture();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let aged = |path: &std::path::Path| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"mine").unwrap();
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(UNIX_EPOCH + Duration::from_millis((NOW - 90 * DAY_MS) as u64)).unwrap();
+        };
+        let (song, notes) = (elsewhere.path().join("song.opus"), fx.paths.resolve("clips/2026-11-20/notes.txt"));
+        aged(&song);
+        aged(&notes);
+        for folder in ["clips", "tries", "work"] {
+            std::fs::create_dir_all(fx.paths.resolve(folder)).unwrap();
+            std::os::unix::fs::symlink(elsewhere.path(), fx.paths.resolve(folder).join("linked")).unwrap();
+        }
+        std::os::unix::fs::symlink(&song, fx.paths.resolve("clips/2026-11-20/linked.opus")).unwrap();
+        purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+        assert!(song.exists() && notes.exists());
+    }
+
+    #[test]
+    fn what_a_clock_that_ran_ahead_stamped_goes_a_retention_from_when_it_was_set_right() {
+        let fx = fixture();
+        let (id, file) = fx.clip(-300.0);
+        purge(&fx.db, &fx.paths, NOW, 7).unwrap();
+        assert!(file.exists() && fx.db.clip(id).unwrap().unwrap().started_at == NOW);
+        let report = purge(&fx.db, &fx.paths, NOW + 8 * DAY_MS, 7).unwrap();
+        assert!(!file.exists() && fx.db.clip(id).unwrap().is_none(), "{report:?}");
+    }
+
+    #[test]
+    fn a_purge_the_database_did_not_finish_says_so() {
+        let mut fx = fixture();
+        let (id, _) = fx.clip(8.0);
+        fx.db
+            .save_transcript(&crate::db::StoredTranscript { clip_id: id, language: Language::English, text: "ONCE SAID".into(), segments: vec![], confidence: 1.0, model: "small".into() }, NOW)
+            .unwrap();
+        let reader = Db::open(&fx.paths.db()).unwrap();
+        reader.conn().execute_batch("BEGIN").unwrap();
+        assert!(reader.transcript(id).unwrap().is_some());
+        fx.db.conn().busy_timeout(Duration::from_millis(5)).unwrap();
+        let kept = || std::fs::read(fx.paths.db().with_extension("db-wal")).unwrap_or_default().windows(9).any(|bytes| bytes == b"ONCE SAID");
+        assert!(purge(&fx.db, &fx.paths, NOW, 7).unwrap().again && kept());
+        reader.conn().execute_batch("ROLLBACK").unwrap();
+        assert!(!purge(&fx.db, &fx.paths, NOW, 7).unwrap().again && !kept());
     }
 
     #[test]

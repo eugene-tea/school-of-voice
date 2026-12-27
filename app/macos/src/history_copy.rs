@@ -6,11 +6,25 @@
 //! when the app starts, and only while the person keeps one.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sov_core::{DataPaths, Db, Settings, history, now_ms};
 use sov_platform_macos::{data_dir, history_copy_dir};
 
 use crate::settings_window::Drive;
+
+/// One at a time: a copy that was read from the database before the history was cleared must
+/// not be written after it.
+static WRITING: Mutex<()> = Mutex::new(());
+/// Whether the person keeps a copy, as of now: work that was begun before they turned it off
+/// writes nothing.
+static KEPT: AtomicBool = AtomicBool::new(false);
+
+/// Says whether the person keeps a copy: at the start, and whenever that may have changed.
+pub fn keep(copy: bool) {
+    KEPT.store(copy, Ordering::SeqCst);
+}
 
 /// Whether there is a place for the copy on this Mac.
 pub fn drive() -> Drive {
@@ -41,6 +55,10 @@ fn open() -> Result<Db, String> {
 /// Brings the history and its copy to the same state, with a connection of the caller's
 /// thread. Gives how many rows came from the copy. The log gets the count, never a word.
 pub fn sync() -> Result<usize, String> {
+    let _writing = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !KEPT.load(Ordering::SeqCst) {
+        return Ok(0);
+    }
     let folder = folder()?;
     let mut db = open()?;
     let taken = history::sync(&mut db, &folder, now_ms()).map_err(|err| in_words(&err))?;
@@ -65,14 +83,15 @@ pub fn sync_later(settings: &Settings, done: impl FnOnce(Result<usize, String>) 
     }
 }
 
-/// Forgets the history on this Mac, and removes the copy when one is kept: with it there,
-/// the history would come back at the next start.
+/// Forgets the history on this Mac, and writes a copy without it when one is kept: with the
+/// one that was there it would come back at the next start. The copy says that it was
+/// cleared, and another Mac that keeps it clears its own.
 pub fn clear(settings: &Settings) -> Result<usize, String> {
+    let _writing = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut db = open()?;
-    let today = sov_core::paths::local_date(sov_core::now_ms());
-    let gone = history::clear(&mut db, &today).map_err(|err| err.to_string())?;
+    let gone = history::clear(&mut db, now_ms()).map_err(|err| err.to_string())?;
     if settings.history_copy {
-        history::remove_copy(&folder()?).map_err(|err| in_words(&err))?;
+        history::write_copy(&db, &folder()?, now_ms()).map_err(|err| in_words(&err))?;
     }
     tracing::info!(rows = gone, "history cleared");
     Ok(gone)

@@ -14,12 +14,15 @@ use sov_core::{UnixMillis, retention};
 
 use tracing_subscriber::EnvFilter;
 
-/// How many days a day's log is kept.
-pub const KEPT_DAYS: u32 = sov_core::DEFAULT_RETENTION_DAYS;
+/// How many days a day's log is kept where the recordings are kept `retention` days: as long
+/// as they are, and a week at the most. A log says when a person was recorded.
+pub fn kept_days(retention: u32) -> u32 {
+    retention.clamp(1, sov_core::DEFAULT_RETENTION_DAYS)
+}
 
 /// Removes the logs in `dir` that are older than that, and gives how many went.
-pub fn purge(dir: &Path, now: UnixMillis) -> u64 {
-    retention::purge_files_older_than(dir, retention::cutoff(now, KEPT_DAYS))
+pub fn purge(dir: &Path, now: UnixMillis, retention: u32) -> u64 {
+    retention::purge_files_older_than(dir, retention::cutoff(now, kept_days(retention)))
 }
 
 fn filter() -> EnvFilter {

@@ -408,7 +408,7 @@ fn import(args: &[String]) -> Outcome {
         settings.retention_days = days.parse().map_err(|_| format!("not a number of days: {days}"))?;
         db.save_settings(&settings.sanitized()).map_err(text)?;
     }
-    let rel = DataPaths::clip_rel_path(began);
+    let rel = paths.new_clip_path(began);
     let to = paths.resolve(&rel);
     if let Some(folder) = to.parent() {
         std::fs::create_dir_all(folder).map_err(text)?;
@@ -542,15 +542,14 @@ fn purge() -> Outcome {
     let days = db.load_settings().map_err(text)?.retention_days;
     let now = now_ms();
     let report = retention::purge(&db, &paths, now, days).map_err(text)?;
-    let logs = crate::log::purge(&log_dir(), now);
+    let logs = crate::log::purge(&log_dir(), now, days);
     println!(
-        "older than {days} days: {} clips, {} files ({} bytes), {} reports, {} practice attempts; {logs} logs older than {} days",
+        "older than {days} days: {} clips, {} files ({} bytes), {} practice attempts; {logs} logs older than {} days",
         report.clips,
         report.files,
         report.bytes,
-        report.daily_reports,
         report.practice_attempts,
-        crate::log::KEPT_DAYS
+        crate::log::kept_days(days)
     );
     for problem in &report.problems {
         eprintln!("  {problem}");

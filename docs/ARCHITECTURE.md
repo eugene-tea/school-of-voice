@@ -30,13 +30,17 @@
   connection for it. The one connection no click of the moment asked for is the check for
   a newer version (`updates.rs`): a request to GitHub that names the app and its version
   and nothing else, when the window is opened, at most once a day, unless turned off.
-- **Short retention.** Clips, transcripts, word scores, daily reports, practice attempts
+- **Short retention.** Clips, transcripts, word scores, practice attempts
   and the recordings of best tries are deleted after a week (`DEFAULT_RETENTION_DAYS`).
   A person can shorten that, or lengthen it to two or three weeks and no further
   (`MAX_RETENTION_DAYS`); whatever the stored value says, the purge keeps nothing longer.
   What stays is the history (below): numbers, kept until the person clears them. The files
   are the ground truth: a clip file older than the retention goes whether or not the
-  database knows it. The data folder is kept out of backups, and deleted rows are
+  database knows it. Only recordings the app wrote go, through no link: a folder of someone's
+  that is linked into the data folder is theirs. The purge runs at the start, every six hours, whether something is
+  being recorded or not, and at once when less is to be kept; one the database could not
+  finish, because another connection was reading, runs again in five minutes. A recording stamped by a clock
+  that ran ahead goes a retention from when that shows. The data folder is kept out of backups, and deleted rows are
   overwritten (`secure_delete`), not left in the database file's free pages.
 - **Other people are not recorded.** Call apps and browsers are blocked by default, by who
   holds the microphone and by what is in front. A person's own side of a meeting is
@@ -341,7 +345,9 @@ app words it (`engines.rs`: `Missing::Update`, `update_note`) on the setup page,
 foot of the sidebar and in Settings. It does not wait for a click: the person who put the
 new version in asked for what it comes with, so the app starts the install as it starts
 (`report_model::updates_engines_at_launch`), and the nightly run does the same first when
-it finds the update still not in (no network at the start). The install is the one a
+it finds the update still not in (no network at the start). An update that failed half
+way is still one: what the environment was before it is kept until the new one is in
+(`EnginePaths::unmark`), and nothing half in is ever used. The install is the one a
 first install runs, and uv fetches only what differs. Until it is in nothing is scored
 and the recordings wait: an engine of another version is never run under thresholds
 measured for this one. A first install, and an engine chosen in Settings and not
@@ -457,8 +463,8 @@ to `failed` to be tried again the next night. A run that is stopped loses nothin
    judge (too noisy, clipped) is left out. Each word is stored with where it is in the clip,
    the transcriber's confidence in it, and whether the engine knew the word or read it by
    spelling rules.
-3. **The day.** A summary of each day that got new scores, which goes with the day, and its
-   averages by sound, which stay.
+3. **The day.** Of each day that got new scores its counts, its rating and its averages by
+   sound, which stay.
 
 The engine answers two questions with a probability. The first: would a listener accept
 this word, this sound? The second, asked of every consonant: did it come out as itself and
@@ -467,7 +473,9 @@ not as the sound nearest to it? The first lets a near twin pass ("sink" for "thi
 the engine's authors measured that guess and found it right half the time.
 
 The run starts by itself at the hour in the settings (02:00). The timer follows the clock on
-the wall, so a Mac that slept through the hour starts the run when it wakes. Then the engine
+the wall, so a Mac that slept through the hour starts the run when it wakes. One that was off,
+or where the app was not running, has the run two minutes after the app's next start, when
+recordings of an earlier day wait (`engines::owed`). Then the engine
 process runs at the priority macOS gives work nobody waits for.
 
 - **One engine process at a time** (`engines::Turns`). The run transcribes every clip that
@@ -483,9 +491,15 @@ process runs at the priority macOS gives work nobody waits for.
   by the status, not by a timer. A blocked app that has the microphone does not hold the
   run: a browser tab can have it all day. **Score Now** tells a waiting run to
   go on.
-- **Quitting ends the engine processes of a run** (`engines::end_runs`): one in the middle
-  of a five-minute clip would otherwise work on for minutes with nobody to answer to. Its
-  clip is left as it was, for the next run.
+- **One recording does not stop the others** (`nightly::Ended`). An engine that goes down on a clip (a fault in
+  a library, memory, no answer in half an hour) is started again for the next one. If that one is
+  answered, it was the clip: it is set aside for the night and has its turn again the next. If the
+  engine goes down twice in a row it is the engine, and the run ends with every clip left as it was. Only
+  a missing model or package is the script's `setup`; what a library raises over one recording is
+  that recording's.
+- **Quitting ends every process the app started** (`engines::end_all`): an engine in the middle
+  of a five-minute clip would otherwise work on for minutes with nobody to answer to, and an
+  install would go on for a gigabyte with nothing to show for it. A clip is left as it was, for the next run.
 
 ## The report (`report.rs`)
 
@@ -600,8 +614,10 @@ point by it, the learners eight, and it is the speaker that is heard and not the
 (a microphone, the app's compression, noise and an echo move it by a twentieth of that range). It hears more
 of it in Americans' English than in Britons', who are at 95 in the middle.
 
-Days from before an accent was listened for have no recordings to ask. They got once, when the
-scale came (schema 13), what the days since have in the middle.
+Days from before an accent was listened for have no recordings to ask, and a day all said in
+short stretches is too little to tell by. Where they are read they have the person's usual
+accent, from every day that says (`history::usual`), and nothing of it is written into them: a
+measurement that comes later has nothing to stand against.
 
 `trend.rs` lays the days out as a UI shows them: a day by its hours, a week or a month by
 its days, a year by its months, each with the rating of the whole stretch, and whether
@@ -619,14 +635,18 @@ after the newest one is empty until it is scored.
 The nightly run writes a day's speech when it saves the day (`report::save_day`); doing a
 day again replaces its speech and leaves its practice. A practice try joins its day as it
 is made (`history::record_try`). The days scored before there was a history join it at the
-app's start (`history::catch_up`).
+app's start (`history::catch_up`), and so does a day with more scored than was counted: the app
+ended between the two.
 
-Clearing (`history::clear`) removes every row and keeps the day it was done on beside the
+Clearing (`history::clear`) removes every row and keeps the instant it was done beside the
 settings. The recordings of the week before are still there, and so may a copy be: without
-that day what was cleared would come back at the next start, from a copy, or with an
-engine scoring an old day again. So the days up to the clearing are left out of the catch
-up and of what is taken from a copy, and a day before it is not written again
-(`history::cleared_on`). What is said and practised afterwards is history as before.
+it what was cleared would come back at the next start, from a copy, or with an
+engine scoring an old day again. So what was said before that instant is counted into no day
+again, its own day's morning neither (`history::said_since`), and of a copy, which has no hours,
+nothing is taken up to that day. What is said and practised afterwards is history as before. The copy is
+written again without what was cleared and says when that was, and another Mac that reads it
+clears its own: it would else bring all of it back. A run that began before the history was turned
+off asks once more before it writes a word.
 
 Two measures are kept apart: **speech** (weak 2 of 5, by the engine's verdict) and
 **practice** (the engine's rating of a try). Each engine has a history of its own, and so
@@ -654,8 +674,8 @@ gives it `School of Voice` in iCloud Drive (`~/Library/Mobile Documents/com~appl
 an ordinary folder that macOS carries. That needs no entitlement, which a build signed with
 a local certificate could not have. The copy is brought up to date at the app's start,
 after a nightly run and when the report window closes, never on a timer, and only while
-the setting is on. Clearing the history removes the file too, or the history would come
-back at the next start.
+the setting is on. One at a time (`history_copy::WRITING`): a copy read before the history was
+cleared is not written after it.
 
 ## The report window (`report_window.rs`, `report_model.rs`)
 
@@ -1246,8 +1266,8 @@ over a wallpaper that makes the other items white (seen 12-08).
 file-access prompt): `coach.db`, `clips/YYYY-MM-DD/HHMMSS-mmm.opus`, `tries/<engine>-<language>/<word>.opus`
 (the best practice try of a word), `engines/` (the Python environment and the models) and
 `work/` (one recording at a time, while an engine reads it). Folders are 0700, files 0600.
-The log is `~/Library/Logs/School of Voice/YYYY-MM-DD.log`; a day's log goes after a week,
-whatever is chosen for the recordings, since it says nothing of what was said.
+The log is `~/Library/Logs/School of Voice/YYYY-MM-DD.log`. It says when a person was recorded and
+names no app and nothing that was said; a day's log goes with the recordings, and after a week at the most.
 
 | Table | Holds | Kept |
 | --- | --- | --- |
@@ -1256,10 +1276,9 @@ whatever is chosen for the recordings, since it says nothing of what was said.
 | word_scores | word, where it is in the clip, score, its sounds, engine | the retention |
 | clip_skips | a clip an engine would not judge, and its reason | with the clip |
 | clip_ratings | a clip's rating by an engine, as a sum over its words, and the words; how native it sounded, the same way | with the clip |
-| daily_reports | overall score, top words, problem sounds, engine | the retention |
 | practice_attempts | word, rating, the rating before, engine | the retention |
 | best_tries | word, engine, rating, the recording's file under `tries/` | the retention |
-| bookmarks | word, whether it is marked, when that changed | until taken off |
+| bookmarks | word, whether it is marked, the day that changed | until taken off; thirty days more where a copy has to tell another Mac |
 | progress_stats | date, sound, average score, count | until cleared |
 | day_totals | date, engine, words counted, words accepted, the day's rating as a sum and its words, how native the day sounded the same way | until cleared |
 | word_days | date, engine, word, said, weak, tries, sum of ratings, best, last | until cleared; written only while a history is kept |

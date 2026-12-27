@@ -1116,7 +1116,7 @@ fn confirm_clear(mtm: MainThreadMarker) {
 pub fn clear_spec(copy: bool) -> AlertSpec {
     let mut text = "Your words and scores over time are deleted from this Mac. Recordings and bookmarks stay. You can’t undo this.".to_owned();
     if copy {
-        text.push_str(" The copy in iCloud Drive goes too; a history kept on another Mac stays there, and does not come back to this one.");
+        text.push_str(" The copy in iCloud Drive goes too, and so does the history of any other Mac that keeps it.");
     }
     AlertSpec {
         key: "clear-history",

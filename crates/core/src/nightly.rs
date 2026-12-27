@@ -79,7 +79,7 @@ pub fn run(mut night: Night<'_>, stop: &dyn Fn() -> bool, progress: &mut dyn FnM
     let renewed = summary
         .dates
         .iter()
-        .try_for_each(|(by, date)| report::save_day(night.db, date, *by, night.settings, night.now));
+        .try_for_each(|(by, date)| report::save_day(night.db, date, *by, night.settings));
     ended.and(renewed).map(|()| summary)
 }
 
@@ -97,6 +97,7 @@ fn stages(
     db.retry_failed()?;
 
     let waiting = db.clips_with_status("captured")?;
+    let mut ended = Ended::default();
     for (index, clip) in waiting.iter().enumerate() {
         if stop() {
             summary.stopped = true;
@@ -104,14 +105,21 @@ fn stages(
         }
         progress(Progress { stage: Stage::Transcribing, done: index as u32, of: waiting.len() as u32 });
         match transcribe(db, paths, &work, *transcriber, clip, &settings.languages(), *now) {
-            Ok(None) => summary.transcribed += 1,
+            Ok(None) => {
+                ended.answered(db, summary)?;
+                summary.transcribed += 1;
+            }
             Ok(Some(reason)) => {
+                ended.answered(db, summary)?;
                 db.set_clip_status(clip.id, "dropped", Some(&reason))?;
                 summary.dropped += 1;
             }
-            Err(err) => fail(db, clip, err, summary)?,
+            Err(err) => ended.or_failed(db, clip, err, summary)?,
         }
     }
+    // The scorer is another process: what was written down is scored, however this ended.
+    let transcriber = ended.err;
+    let mut ended = Ended::default();
 
     // Each language practised is scored by the engine chosen, where it scores the language.
     let scorings: Vec<Scoring> =
@@ -129,6 +137,7 @@ fn stages(
         progress(Progress { stage: Stage::Scoring, done: index as u32, of: waiting.len() as u32 });
         match score(db, paths, &work, *scorer, clip, *by) {
             Ok(Ok(words)) => {
+                ended.answered(db, summary)?;
                 summary.scored += 1;
                 summary.words += words;
                 let day = (*by, clip.local_date.clone());
@@ -139,6 +148,7 @@ fn stages(
                 }
             }
             Ok(Err(reason)) => {
+                ended.answered(db, summary)?;
                 // What another engine made of the clip stays, with a note that this one
                 // has looked.
                 if clip.status == "scored" {
@@ -148,10 +158,57 @@ fn stages(
                 }
                 summary.dropped += 1;
             }
-            Err(err) => fail(db, clip, err, summary)?,
+            Err(err) => ended.or_failed(db, clip, err, summary)?,
         }
     }
-    Ok(())
+    match transcriber.or(ended.err) {
+        Some((_, err)) => Err(err),
+        None => Ok(()),
+    }
+}
+
+/// An engine that went down in a run, and the clip it was on.
+///
+/// One recording can take an engine down with it (a fault in a library, memory, no answer in
+/// half an hour), and so can an engine that is not there to begin with. Which of the two it is shows
+/// with the next clip: an engine started again that answers was not gone, and the clip is
+/// set aside for the night. Were the run to end there, the same clip would be the first of the
+/// next night, and the next, and nothing after it would be scored for as long as it is kept.
+#[derive(Default)]
+struct Ended {
+    err: Option<(i64, Error)>,
+}
+
+impl Ended {
+    /// The engine answered: one that ended before is not gone, and the clip it ended on is
+    /// what ended it.
+    fn answered(&mut self, db: &Db, summary: &mut Summary) -> Result<()> {
+        if let Some((clip, _)) = self.err.take() {
+            tracing::warn!(clip, "the engine ended on a clip, which is set aside for tonight");
+            db.set_clip_status(clip, "failed", Some("the engine ended on it"))?;
+            summary.failed += 1;
+        }
+        Ok(())
+    }
+
+    /// What came of a clip that was not done. An error is what ends the run: the engine went
+    /// down on two clips in a row, and both are left as they were.
+    fn or_failed(&mut self, db: &Db, clip: &Clip, err: Error, summary: &mut Summary) -> Result<()> {
+        match err {
+            err @ Error::EngineDown(_) if self.err.is_none() => {
+                self.err = Some((clip.id, err));
+                Ok(())
+            }
+            err @ (Error::EngineDown(_) | Error::Db(_)) => Err(err),
+            err => {
+                // Only what an engine said is an answer of the engine's.
+                if matches!(err, Error::Engine(_)) {
+                    self.answered(db, summary)?;
+                }
+                fail(db, clip, err, summary)
+            }
+        }
+    }
 }
 
 /// What came of a clip that was transcribed and scored at once ([`clip_now`]).
@@ -208,7 +265,10 @@ fn fail(db: &Db, clip: &Clip, err: Error, summary: &mut Summary) -> Result<()> {
     match err {
         Error::EngineDown(_) | Error::Db(_) => Err(err),
         err => {
-            tracing::warn!(clip = clip.id, %err, "clip failed");
+            // An engine that cannot read a text may name the word it could not: that is kept
+            // with the clip and goes with it, and the log says only that it was so.
+            let why = if matches!(err, Error::Engine(_)) { "the engine could not do it".to_owned() } else { err.to_string() };
+            tracing::warn!(clip = clip.id, why, "clip failed");
             db.set_clip_status(clip.id, "failed", Some(&err.to_string()))?;
             summary.failed += 1;
             Ok(())
@@ -852,20 +912,50 @@ mod tests {
     #[test]
     fn an_engine_that_is_gone_ends_the_run_and_the_clips_wait_for_the_next() {
         let mut home = home();
-        let first = clip(&home, NOON, 2.0);
-        let second = clip(&home, NOON + 60_000, 2.0);
-        let heard = vec![english(vec![segment(0.2, "I think so")]), Err(Error::EngineDown("ended".into()))];
+        let clips = [0, 1, 2, 3].map(|minute| clip(&home, NOON + minute * 60_000, 2.0));
+        let gone = || Err(Error::EngineDown("ended".into()));
+        let heard = vec![english(vec![segment(0.2, "I think so")]), gone(), gone(), english(vec![segment(0.2, "we think")])];
         let mut judge = Judge::default();
         assert!(matches!(night(&mut home, heard, &mut judge), Err(Error::EngineDown(_))));
-        assert_eq!(status(&home, first).0, "transcribed");
-        assert_eq!(status(&home, second).0, "captured");
+        // On two in a row it is the engine and neither of them: they are left as they were.
+        assert_eq!(clips.map(|id| status(&home, id).0), ["transcribed", "captured", "captured", "captured"]);
 
         // The next night: the first is scored from the transcript it already has.
-        let heard = vec![english(vec![segment(0.2, "we think")])];
+        let heard = (0..3).map(|_| english(vec![segment(0.2, "we think")])).collect();
         let summary = night(&mut home, heard, &mut judge).unwrap();
-        assert_eq!((summary.transcribed, summary.scored), (1, 2));
-        assert_eq!(status(&home, first).0, "scored");
-        assert_eq!(status(&home, second).0, "scored");
+        assert_eq!((summary.transcribed, summary.scored), (3, 4));
+        assert!(clips.iter().all(|id| status(&home, *id).0 == "scored"));
+    }
+
+    #[test]
+    fn one_recording_that_takes_the_engine_down_does_not_keep_the_others_from_being_scored() {
+        let mut home = home();
+        let clips = [0, 1, 2].map(|minute| clip(&home, NOON + minute * 60_000, 2.0));
+        let states = |home: &Home| clips.map(|id| status(home, id).0);
+        // The oldest takes the transcriber with it; the one after it is written down by the next process.
+        let heard = || vec![Err(Error::EngineDown("no answer in 1800 s".into())), english(vec![segment(0.2, "I think so")]), english(vec![segment(0.2, "we think")])];
+        let mut judge = Judge::default();
+        let summary = night(&mut home, heard(), &mut judge).unwrap();
+        assert_eq!((summary.transcribed, summary.scored, summary.failed), (2, 2, 1));
+        assert_eq!(states(&home), ["failed", "scored", "scored"]);
+        assert_eq!(status(&home, clips[0]).1.as_deref(), Some("the engine ended on it"));
+
+        // It has its turn again the next night, and what was said since is scored all the same.
+        let later = clip(&home, NOON + 86_400_000, 2.0);
+        let summary = night(&mut home, heard(), &mut judge).unwrap();
+        assert_eq!((summary.scored, summary.failed, status(&home, later).0.as_str()), (1, 1, "scored"));
+
+        // The same of the scorer. The last clip of a night has none after it to tell by: the
+        // run says that the engine ended, and the clip is left as it was.
+        let two = [clip(&home, NOON + 2 * 86_400_000, 2.0), clip(&home, NOON + 2 * 86_400_000 + 60_000, 2.0)];
+        home.db.conn().execute("DELETE FROM clips WHERE id = ?1", [clips[0]]).unwrap();
+        let mut judge = Judge { fails: Some(|call| (call == 0).then(|| Error::EngineDown("ended".into()))), ..Judge::default() };
+        let heard = (0..2).map(|_| english(vec![segment(0.2, "we think")])).collect();
+        assert_eq!(night(&mut home, heard, &mut judge).unwrap().failed, 1);
+        assert_eq!(two.map(|id| status(&home, id).0), ["failed", "scored"]);
+        let mut judge = Judge { fails: Some(|_| Some(Error::EngineDown("ended".into()))), ..Judge::default() };
+        assert!(matches!(night(&mut home, vec![], &mut judge), Err(Error::EngineDown(_))));
+        assert_eq!(status(&home, two[0]).0, "transcribed");
     }
 
     #[test]
@@ -882,7 +972,6 @@ mod tests {
         // The clip left over is of another day: no later run would come back to yesterday.
         assert_eq!(status(&home, left).0, "transcribed");
         let date = crate::paths::local_date(yesterday);
-        assert!(home.db.daily_report(&date, FIRST).unwrap().is_some());
         let days = crate::history::day_totals(&home.db, FIRST).unwrap();
         assert_eq!(days.iter().map(|day| (day.date.as_str(), day.rated)).collect::<Vec<_>>(), [(date.as_str(), 3)]);
     }
@@ -964,7 +1053,6 @@ mod tests {
         let words = home.db.scored_words(SECOND, &date, &date).unwrap();
         assert_eq!(words[1].phones[0].heard.as_deref(), Some("s"), "what it heard in place of a sound is kept");
         assert_eq!(home.db.scored_words(FIRST, &date, &date).unwrap().len(), 3, "the first engine's scores stay");
-        assert!(home.db.daily_report(&date, SECOND).unwrap().is_some());
         assert_eq!(status(&home, id).0, "scored");
 
         // Chosen again, each engine finds nothing left to do.
@@ -985,7 +1073,7 @@ mod tests {
         assert_eq!(day.native_words, 0, "three words are too few to tell an accent by");
         let hours = crate::history::hours(&home.db, FIRST, &date).unwrap();
         assert_eq!(hours.len(), 1, "the clip's hour");
-        assert_eq!((hours[0].score_words, hours[0].score_sum / 3.0), (3, day.score().unwrap()));
+        assert_eq!((hours[0].score_words, hours[0].score_sum / 3.0), (3, day.score(None).unwrap()));
 
         home.db.conn().execute("DELETE FROM clip_ratings", []).unwrap();
         let summary = night(&mut home, vec![], &mut Judge::default()).unwrap();

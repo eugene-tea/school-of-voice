@@ -6,8 +6,10 @@ and what was settled on the way is under [Decided](#decided).
 
 ## 1. Before 0.5.0
 
-- [ ] **The whole code read by fresh eyes.** The first version meant for people nobody here knows.
-      Every finding is checked before it is acted on.
+Three readings of the whole code by fresh eyes are done (2026-12-26), and what they found is mended.
+
+- [ ] **The mends on a second look,** and with a real call: a meeting put on the speakers in Zoom itself while the
+      Mac is on headphones, a call in an app no list names, a call that begins during practice.
 - [ ] **A few days of use** of the new score, and of a word's page without a number.
 - [ ] **A stranger's Mac.** The DMG on a Mac that never had the app: Gatekeeper, the microphone
       question, **Install** with nothing on the disk, the first rating.
@@ -31,8 +33,6 @@ desk the sound is on speakers.
       sound going out does not work: nearly nine of ten dictations begin with such a stream open, most
       often the very app that is dictated to (268 of them, 2026-12-19 to 26). Knowing the person's
       voice would answer this too.
-- [ ] Until then the log's line about it (`sound going out beside a recording`) has said what it
-      was there to say, and comes out.
 - [ ] **A day of meetings may not fit in the night.** Half an hour of speech took an hour and seven
       minutes at the priority the night runs at (2026-12-26), where the transcriber alone, at
       full speed, is 2.4 times faster than speech. Find where the time goes first. The library's Metal backend was twice as fast
@@ -79,8 +79,9 @@ desk the sound is on speakers.
       averaged. Take the loudest?
 - [ ] A Bluetooth loudspeaker is taken for a headset until Settings are told. Asking the system for its
       kind needs the Bluetooth permission.
-- [ ] A shorter retention takes effect at the next purge, up to six hours later.
-- [ ] The engines: a way to stop an install, its progress in bytes, and a way to remove them from the app
+- [ ] The hours of a day move with the Mac's time zone while the day stays where it was: the hour a
+      recording was made at is worked out when it is shown.
+- [ ] The engines: a way to stop an install without quitting, its progress in bytes, and a way to remove them from the app
       (today: delete the `engines` folder).
 - [ ] The engine's process kept off the network by the system and not by the libraries' own switches. Scoring
       ran unchanged under `sandbox-exec`, which Apple calls deprecated.

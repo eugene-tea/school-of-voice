@@ -64,6 +64,8 @@ fn at_a_pause(pcm: &[f32]) -> bool {
 /// happen.
 const HOLDER_POLL_MS: i64 = 500;
 const PURGE_EVERY_MS: i64 = 6 * 3_600_000;
+/// And this much after one that could not finish.
+const PURGE_AGAIN_MS: i64 = 5 * 60_000;
 /// Settings that could not be written (a disk that is full, a database that is busy) are
 /// tried again this much later: a pause that is lost with the app would be a recording.
 const SAVE_AGAIN_MS: i64 = 5_000;
@@ -237,6 +239,10 @@ impl Engine {
         change(&mut settings);
         let settings = settings.sanitized();
         if settings != self.settings {
+            // Whoever asks for less to be kept is not to wait for it.
+            if settings.retention_days < self.settings.retention_days {
+                self.next_purge = 0;
+            }
             self.settings = settings;
             self.save_at = Some(0);
         }
@@ -449,7 +455,7 @@ impl Engine {
         }
 
         let started_at = recording.started_at + samples_to_ms(trimmed.offset);
-        let rel = DataPaths::clip_rel_path(started_at);
+        let rel = self.paths.new_clip_path(started_at);
         let path = self.paths.resolve(&rel);
         if let Some(day) = path.parent() {
             std::fs::create_dir_all(day).at(day)?;
@@ -479,7 +485,12 @@ impl Engine {
     fn purge(&mut self, now: UnixMillis) {
         self.next_purge = now + PURGE_EVERY_MS;
         match retention::purge(&self.db, &self.paths, now, self.settings.retention_days) {
-            Ok(report) => (self.events)(Event::Purged { report }),
+            Ok(report) => {
+                if report.again {
+                    self.next_purge = now + PURGE_AGAIN_MS;
+                }
+                (self.events)(Event::Purged { report });
+            }
             Err(err) => self.problem(format!("Old clips could not be removed: {err}")),
         }
     }
@@ -1361,12 +1372,19 @@ mod tests {
         assert!(!old.exists());
         assert_eq!(purges(&rig), [0, 1]);
 
+        // Less is to be kept: at once, and not at the next purge.
+        plant(&old, 3, T0 + PURGE_EVERY_MS);
+        rig.engine.command(Command::UpdateSettings(Box::new(|s| s.retention_days = 2)), T0 + PURGE_EVERY_MS + 1_000);
+        rig.engine.tick(T0 + PURGE_EVERY_MS + 1_000);
+        assert!(!old.exists());
+        rig.engine.command(Command::UpdateSettings(Box::new(|s| s.retention_days = 7)), T0 + PURGE_EVERY_MS + 2_000);
+
         // An app that keeps the microphone for days does not keep what is due to go.
         plant(&old, 8, T0 + PURGE_EVERY_MS);
         rig.engine.set_holders(holder(VSCODE), T0 + PURGE_EVERY_MS);
-        rig.hear(&[(true, 1_000)], T0 + 2 * PURGE_EVERY_MS);
+        rig.hear(&[(true, 1_000)], T0 + 2 * PURGE_EVERY_MS + 1_000);
         assert!(rig.engine.is_recording() && !old.exists());
-        assert_eq!(purges(&rig), [0, 1, 1]);
+        assert_eq!(purges(&rig), [0, 1, 1, 1]);
     }
 
     #[test]

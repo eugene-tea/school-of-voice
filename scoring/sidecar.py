@@ -436,14 +436,15 @@ def main():
             if not isinstance(op, str) or op not in OPS:
                 raise ValueError("not a request this script answers")
             answer({"ok": True, **OPS[op](request)})
-        except (ValueError, OSError) as error:
-            # This request, this recording or this text cannot be read (the engines raise
-            # ValueError for the last two). The next request may be fine.
-            answer({"ok": False, "error": f"{type(error).__name__}: {error}"})
-        except Exception as error:
-            # Anything else is the setup: a missing model, or packages that do not fit
-            # together. Every request would fail the same way.
+        except (Setup, ImportError) as error:
+            # A missing model, or packages that do not fit together: every request would fail
+            # the same way.
             answer({"ok": False, "setup": True, "error": f"{type(error).__name__}: {error}"})
+        except Exception as error:
+            # This request, this recording or this text: the engines raise ValueError for one
+            # they cannot read, and a library may raise anything at all over one it did not
+            # expect. The next request may be fine.
+            answer({"ok": False, "error": f"{type(error).__name__}: {error}"})
 
 
 if __name__ == "__main__":

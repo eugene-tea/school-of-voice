@@ -340,7 +340,11 @@ pub fn judge_line(word: &str, line: &Line, pcm: Vec<f32>, paths: &DataPaths, by:
         return Outcome::NothingHeard;
     };
     if note && by.history && verdict != Verdict::Missed {
-        let noted = Db::open(&paths.db()).and_then(|db| sov_core::history::note_practice(&db, &local_date(now_ms()), by.scoring(), word));
+        // Asked again: the person may have turned the history off while the try was scored.
+        let noted = Db::open(&paths.db()).and_then(|db| match db.load_settings()?.keep_history {
+            true => sov_core::history::note_practice(&db, &local_date(now_ms()), by.scoring(), word),
+            false => Ok(()),
+        });
         if let Err(err) = noted {
             tracing::warn!("a practice try could not be noted: {err}");
         }
@@ -484,7 +488,7 @@ fn remember(word: &str, rating: f64, pcm: &[f32], by: &Judge, paths: &DataPaths)
             previous_score: previous,
             attempted_at: now,
         })?;
-        if by.history {
+        if by.history && db.load_settings()?.keep_history {
             sov_core::history::record_try(&db, &local_date(now), engine, word, rating)?;
         }
         sov_core::tries::keep_if_best(&db, paths, word, engine, rating, pcm, now)

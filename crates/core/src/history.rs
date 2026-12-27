@@ -44,6 +44,7 @@ use serde::{Deserialize, Serialize};
 use crate::db::WordRow;
 use crate::db::ClipRating;
 use crate::engine::Speller;
+use crate::paths::local_date;
 use crate::scale::Manner;
 use crate::{Db, IoContext, Language, Result, Scoring, Settings, UnixMillis, report};
 
@@ -96,11 +97,26 @@ pub struct DayTotal {
 }
 
 impl DayTotal {
-    /// The day's score ([`crate::scale`]): every stretch of speech weighed by its words.
-    pub fn score(&self) -> Option<f64> {
+    /// The day's score ([`crate::scale`]): every stretch of speech weighed by its words. A
+    /// day that says nothing of the accent has the person's `usual` one: it is from before
+    /// one was listened for, or was all said in stretches too short to tell, and without it
+    /// it would stand ten points above the days beside it.
+    pub fn score(&self, usual: Option<f64>) -> Option<f64> {
         let day = ClipRating { rating_sum: self.rating_sum, rated: self.rated, native_sum: self.native_sum, native_words: self.native_words };
-        day.score(self.scoring, None, Manner::Talking)
+        day.score(self.scoring, usual, Manner::Talking)
     }
+}
+
+/// How native the days of `totals` that say so sounded together, every word weighing the same.
+fn usual_accent(totals: &[DayTotal]) -> Option<f64> {
+    let (sum, words) = totals.iter().fold((0.0, 0), |(sum, words), day| (sum + day.native_sum, words + day.native_words));
+    ClipRating { native_sum: sum, native_words: words, ..ClipRating::default() }.native()
+}
+
+/// How native the person's speech usually sounds, in log odds, from every day kept: for what
+/// is too short to tell by itself.
+pub fn usual(db: &Db, by: Scoring) -> Result<Option<f64>> {
+    Ok(usual_accent(&day_totals(db, by)?))
 }
 
 /// What the history has of one word.
@@ -282,6 +298,7 @@ fn stand(days: Vec<WordDay>) -> WordStanding {
 /// it is a gap in a chart.
 fn day_points(rows: &[WordDay], totals: &[DayTotal], today: &str) -> Vec<DayPoint> {
     let spoken: BTreeMap<&str, &DayTotal> = totals.iter().map(|total| (total.date.as_str(), total)).collect();
+    let usual = usual_accent(totals);
     let first = rows.iter().map(|row| row.date.as_str()).chain(spoken.keys().copied()).min().and_then(day);
     let (Some(first), Some(last)) = (first, day(today)) else { return Vec::new() };
     first
@@ -292,7 +309,7 @@ fn day_points(rows: &[WordDay], totals: &[DayTotal], today: &str) -> Vec<DayPoin
             let said = spoken.get(date.as_str());
             DayPoint {
                 spoken: said.filter(|total| total.words > 0).map(|total| (total.words, total.accepted)),
-                score_sum: said.and_then(|total| Some(total.score()? * f64::from(total.rated))).unwrap_or(0.0),
+                score_sum: said.and_then(|total| Some(total.score(usual)? * f64::from(total.rated))).unwrap_or(0.0),
                 score_words: said.map_or(0, |total| total.rated),
                 date,
             }
@@ -415,13 +432,31 @@ pub(crate) fn forget_sounds(conn: &rusqlite::Connection) -> Result<()> {
     Ok(())
 }
 
-/// Puts a bookmark on a word of a language, or takes it off.
+/// How long it is remembered that a word was taken off the bookmarks, for the copy to tell
+/// another Mac, which has it still. After that the word is nowhere.
+const TAKEN_OFF_DAYS: i64 = 30;
+const DAY_MS: i64 = 86_400_000;
+
+/// Puts a bookmark on a word of a language, or takes it off. One that is taken off is gone,
+/// but for the word that it was where a copy has to be told ([`TAKEN_OFF_DAYS`]). It is kept
+/// by the day and not by the hour.
 pub fn set_bookmark(db: &Db, language: Language, word: &str, marked: bool, now: UnixMillis) -> Result<()> {
+    if !marked && !db.load_settings()?.history_copy {
+        db.conn().execute("DELETE FROM bookmarks WHERE language = ?1 AND word = ?2", params![language.id(), word])?;
+        return Ok(());
+    }
+    let now = now - now.rem_euclid(DAY_MS);
     db.conn().execute(
         "INSERT INTO bookmarks (language, word, marked, changed_at) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (language, word) DO UPDATE SET marked = excluded.marked, changed_at = excluded.changed_at",
         params![language.id(), word, marked, now],
     )?;
+    Ok(())
+}
+
+/// Forgets the words taken off the bookmarks long enough ago ([`TAKEN_OFF_DAYS`]).
+pub(crate) fn forget_taken_off(conn: &rusqlite::Connection, now: UnixMillis) -> Result<()> {
+    conn.execute("DELETE FROM bookmarks WHERE marked = 0 AND changed_at < ?1", [now - TAKEN_OFF_DAYS * DAY_MS])?;
     Ok(())
 }
 
@@ -525,36 +560,62 @@ pub fn record_day(db: &mut Db, date: &str, by: Scoring, settings: &Settings) -> 
 /// Keeps a day's speech from the words an engine scored, already read: those of `date`
 /// among `rows` are counted the way the report counts them.
 pub(crate) fn record_words(db: &mut Db, date: &str, by: Scoring, rows: &[WordRow], settings: &Settings) -> Result<()> {
-    // A day from before the history was cleared is not kept again, whoever scores it now.
-    if cleared_on(db)?.is_some_and(|cleared| date < cleared.as_str()) {
+    // What was said before the history was cleared is not kept again, whoever scores it now.
+    let since = said_since(db)?;
+    if !said_on(db, date, by, since)? {
         return Ok(());
     }
-    if is_whole(db, date, by)? {
-        let tally = report::tally(rows, date, by.language, settings);
-        record_speech(db, date, by, &tally.words, tally.counted, tally.accepted, settings.keep_history)?;
+    // A run may have begun before the person turned the history off.
+    let keeps = settings.keep_history && db.load_settings()?.keep_history;
+    let (kept, counted) = kept_and_counted(db, date, by, since)?;
+    if kept >= counted {
+        let tally = report::tally(&said_from(rows, since), date, by.language, settings);
+        record_speech(db, date, by, &tally.words, tally.counted, tally.accepted, keeps)?;
     }
     record_rating(db, date, by)?;
-    if settings.keep_history {
+    if keeps {
         take_in_kept_days(db, by, settings)?;
     }
     Ok(())
 }
 
-/// Whether as much of a day's speech is still kept as its counts were made of. A day's clips
-/// go a few at a time, and what is left of one that is scored again is not the day: its
-/// counts stay, as its rating does ([`record_rating`]).
-fn is_whole(db: &Db, date: &str, by: Scoring) -> Result<bool> {
-    let (kept, counted): (u32, u32) = db.conn().query_row(
+/// The words among `rows` said from `since` on.
+fn said_from(rows: &[WordRow], since: UnixMillis) -> std::borrow::Cow<'_, [WordRow]> {
+    match rows.iter().all(|row| row.clip_started_at >= since) {
+        true => rows.into(),
+        false => rows.iter().filter(|row| row.clip_started_at >= since).cloned().collect::<Vec<_>>().into(),
+    }
+}
+
+/// Whether anything `by` scored was said on `date`, and from `since` on.
+fn said_on(db: &Db, date: &str, by: Scoring, since: UnixMillis) -> Result<bool> {
+    Ok(db.conn().query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM clips c WHERE c.local_date = ?1 AND c.language = ?2 AND c.started_at >= ?4 AND {}
+                             AND (EXISTS (SELECT 1 FROM clip_ratings r WHERE r.clip_id = c.id AND r.engine = ?3)
+                               OR EXISTS (SELECT 1 FROM word_scores w WHERE w.clip_id = c.id AND w.engine = ?3)))",
+            crate::db::SPEECH
+        ),
+        params![date, by.language.id(), by.engine(), since],
+        |row| row.get(0),
+    )?)
+}
+
+/// How many words of a day's speech are still kept with a rating, and how many its rating in
+/// the history was made of. A day's clips go a few at a time, and what is left of one that is
+/// scored again is not the day: its counts stay, as its rating does ([`record_rating`]). And a
+/// day with more kept than counted was not finished: the app ended between the two.
+fn kept_and_counted(db: &Db, date: &str, by: Scoring, since: UnixMillis) -> Result<(u32, u32)> {
+    Ok(db.conn().query_row(
         &format!(
             "SELECT (SELECT COALESCE(SUM(r.words), 0) FROM clip_ratings r JOIN clips c ON c.id = r.clip_id
-                      WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND {}),
+                      WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND c.started_at >= ?4 AND {}),
                     COALESCE((SELECT rated FROM day_totals WHERE date = ?1 AND language = ?2 AND engine = ?3), 0)",
             crate::db::SPEECH
         ),
-        params![date, by.language.id(), by.engine()],
+        params![date, by.language.id(), by.engine(), since],
         |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    Ok(kept >= counted)
+    )?)
 }
 
 /// The words the history follows, in `by`'s language: those it has a day of from `by`'s
@@ -579,7 +640,7 @@ fn take_in_kept_days(db: &mut Db, by: Scoring, settings: &Settings) -> Result<()
     if words.is_empty() {
         return Ok(());
     }
-    let cleared = cleared_on(db)?;
+    let since = said_since(db)?;
     let mut days = Vec::new();
     for day in db.scored_dates(by)? {
         let known: Option<i64> = db
@@ -591,12 +652,13 @@ fn take_in_kept_days(db: &mut Db, by: Scoring, settings: &Settings) -> Result<()
             )
             .optional()?;
         // A day not taken in yet is taken whole when its turn comes, these words with it.
-        if known.is_some() && cleared.as_deref().is_none_or(|cleared| day.as_str() >= cleared) {
+        if known.is_some() && said_on(db, &day, by, since)? {
             days.push(day);
         }
     }
     let (Some(first), Some(last)) = (days.iter().min().cloned(), days.iter().max().cloned()) else { return Ok(()) };
     let rows = db.scored_words(by, &first, &last)?;
+    let rows = said_from(&rows, since);
     let tx = db.conn_mut().transaction()?;
     {
         let mut insert = tx.prepare(
@@ -616,7 +678,13 @@ fn take_in_kept_days(db: &mut Db, by: Scoring, settings: &Settings) -> Result<()
 }
 
 /// Keeps how native a day's speech sounded, unless what is kept of the day is of more words.
+/// Of as many it is a later measurement of the same.
 const KEEP_NATIVE: &str = "INSERT INTO day_totals (date, language, engine, words, accepted, native_sum, native_words)
+     VALUES (?1, ?2, ?3, 0, 0, ?4, ?5)
+     ON CONFLICT (date, language, engine) DO UPDATE SET native_sum = excluded.native_sum, native_words = excluded.native_words
+     WHERE excluded.native_words >= native_words";
+/// The same from a copy, where as many is what is here already.
+const TAKE_NATIVE: &str = "INSERT INTO day_totals (date, language, engine, words, accepted, native_sum, native_words)
      VALUES (?1, ?2, ?3, 0, 0, ?4, ?5)
      ON CONFLICT (date, language, engine) DO UPDATE SET native_sum = excluded.native_sum, native_words = excluded.native_words
      WHERE excluded.native_words > native_words";
@@ -630,10 +698,11 @@ pub fn record_rating(db: &Db, date: &str, by: Scoring) -> Result<()> {
         &format!(
             "SELECT COALESCE(SUM(r.rating_sum), 0.0), COALESCE(SUM(r.words), 0),
                     COALESCE(SUM(r.native_sum), 0.0), COALESCE(SUM(MAX(r.native_words, 0)), 0) FROM clip_ratings r
-               JOIN clips c ON c.id = r.clip_id WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND {}",
+               JOIN clips c ON c.id = r.clip_id
+              WHERE c.local_date = ?1 AND c.language = ?2 AND r.engine = ?3 AND c.started_at >= ?4 AND {}",
             crate::db::SPEECH
         ),
-        params![date, language, engine],
+        params![date, language, engine, said_since(db)?],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     if words > 0 {
@@ -680,8 +749,12 @@ pub fn hours(db: &Db, by: Scoring, date: &str) -> Result<Vec<HourPoint>> {
         *by_hour.entry(chrono::Timelike::hour(&crate::paths::local_time(started_at))).or_default() += rating;
         day += rating;
     }
-    // An hour of a few words has the accent of its day.
-    let score = |rating: &ClipRating| rating.score(by, day.native(), Manner::Talking);
+    // An hour of a few words has the accent of its day, and a day of them the usual one.
+    let usual = match day.native() {
+        Some(native) => Some(native),
+        None => self::usual(db, by)?,
+    };
+    let score = |rating: &ClipRating| rating.score(by, usual, Manner::Talking);
     Ok(by_hour
         .iter()
         .filter_map(|(hour, rating)| Some(HourPoint { hour: *hour, score_sum: score(rating)? * f64::from(rating.rated), score_words: rating.rated }))
@@ -690,19 +763,22 @@ pub fn hours(db: &Db, by: Scoring, date: &str) -> Result<Vec<HourPoint>> {
 
 /// Brings the history up to date with what is scored, for each engine in each language.
 /// Every scored day that has no totals yet is kept, the oldest first: the days scored
-/// before there was a history. Then each word the history follows gets the kept days it
+/// before there was a history. So is one that has more scored than its totals were made of:
+/// the app ended before it was renewed. Then each word the history follows gets the kept days it
 /// was said on, which a word practised, bookmarked or brought by a copy since the last
 /// scoring does not have yet. Gives how many days it took in.
 pub fn catch_up(db: &mut Db, settings: &Settings) -> Result<usize> {
     let mut taken = 0;
-    // What was scored up to the day the history was cleared is what was cleared: its
-    // recordings are still kept for their week, and it is not history again for that.
-    let cleared = cleared_on(db)?;
+    // What was said before the history was cleared is what was cleared: its recordings are
+    // still kept for their week, and it is not history again for that.
+    let since = said_since(db)?;
     for by in Language::ALL.into_iter().flat_map(Scoring::all) {
         let mut dates = db.scored_dates(by)?;
         dates.reverse();
-        dates.retain(|date| cleared.as_deref().is_none_or(|cleared| date.as_str() > cleared));
         for date in dates {
+            if !said_on(db, &date, by, since)? {
+                continue;
+            }
             let known: Option<i64> = db
                 .conn()
                 .query_row(
@@ -711,7 +787,8 @@ pub fn catch_up(db: &mut Db, settings: &Settings) -> Result<usize> {
                     |row| row.get(0),
                 )
                 .optional()?;
-            if known.is_none() {
+            let (kept, counted) = kept_and_counted(db, &date, by, since)?;
+            if known.is_none() || kept > counted {
                 record_day(db, &date, by, settings)?;
                 taken += 1;
             }
@@ -762,31 +839,69 @@ pub fn languages(db: &Db) -> Result<Vec<Language>> {
 
 /// Forgets the history: every word's days, the days' counts and the averages by sound.
 /// Gives how many rows went. The bookmarks stay: a person put each one there, and takes
-/// each one off.
-pub fn clear(db: &mut Db, today: &str) -> Result<usize> {
+/// each one off. The words they took off go.
+pub fn clear(db: &mut Db, now: UnixMillis) -> Result<usize> {
     let tx = db.conn_mut().transaction()?;
-    let mut gone = tx.execute("DELETE FROM word_days", [])?;
-    gone += tx.execute("DELETE FROM day_totals", [])?;
-    gone += tx.execute("DELETE FROM progress_stats", [])?;
+    let mut gone = clear_up_to(&tx, now)?;
+    // Whatever a clock that ran ahead left in days to come, too.
+    for table in KEPT_BY_DAY {
+        gone += tx.execute(&format!("DELETE FROM {table}"), [])?;
+    }
+    tx.execute("DELETE FROM bookmarks WHERE marked = 0", [])?;
     forget_sounds(&tx)?;
-    // Kept with the clearing: what was cleared would else come back from the recordings
-    // still kept ([`catch_up`]) and from a copy written before ([`merge`]).
-    tx.execute(
-        "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        params![CLEARED_KEY, today],
-    )?;
     tx.commit()?;
     Ok(gone)
 }
 
-/// Under this key, beside the settings, is the day the history was last cleared.
-const CLEARED_KEY: &str = "history_cleared";
+/// The tables of the history that are kept by the day.
+const KEPT_BY_DAY: [&str; 3] = ["word_days", "day_totals", "progress_stats"];
 
-/// The day the history was last cleared, if it ever was. Nothing of that day or of the
-/// days before it comes back into the history: not from the recordings still kept, and
-/// not from a copy.
-pub fn cleared_on(db: &Db) -> Result<Option<String>> {
-    Ok(db.conn().query_row("SELECT value FROM settings WHERE key = ?1", [CLEARED_KEY], |row| row.get(0)).optional()?)
+/// Clears what the history has up to the instant `at`, by the days it is kept in, and keeps
+/// that it did: what was cleared would else come back from the recordings still kept
+/// ([`catch_up`]) and from a copy written before ([`merge`]).
+fn clear_up_to(tx: &rusqlite::Transaction<'_>, at: UnixMillis) -> Result<usize> {
+    let day = local_date(at);
+    let mut gone = 0;
+    for table in KEPT_BY_DAY {
+        gone += tx.execute(&format!("DELETE FROM {table} WHERE date <= ?1"), [&day])?;
+    }
+    forget_sounds(tx)?;
+    for (key, value) in [(CLEARED_KEY, day), (CLEARED_AT_KEY, at.to_string())] {
+        tx.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params![key, value])?;
+    }
+    Ok(gone)
+}
+
+/// Under these keys, beside the settings, are the day and the instant the history was last
+/// cleared.
+const CLEARED_KEY: &str = "history_cleared";
+const CLEARED_AT_KEY: &str = "history_cleared_at";
+
+/// When the history was last cleared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cleared {
+    pub on: String,
+    pub at: UnixMillis,
+}
+
+/// When the history was last cleared, if it ever was. Nothing said before it comes back into
+/// the history from the recordings still kept, and nothing of that day or of the days
+/// before it from a copy, which has no hours.
+pub fn cleared(db: &Db) -> Result<Option<Cleared>> {
+    let kept = |key: &str| db.conn().query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get::<_, String>(0)).optional();
+    let Some(on) = kept(CLEARED_KEY)? else { return Ok(None) };
+    // An earlier version kept the day alone: all of it is what was cleared.
+    let end_of_day = || {
+        let next = day(&on)?.succ_opt()?.and_time(chrono::NaiveTime::MIN);
+        next.and_local_timezone(chrono::Local).earliest().map(|at| at.timestamp_millis())
+    };
+    let at = kept(CLEARED_AT_KEY)?.and_then(|at| at.parse().ok()).or_else(end_of_day).unwrap_or(UnixMillis::MAX);
+    Ok(Some(Cleared { on, at }))
+}
+
+/// The instant from which what is said is history: that of the last clearing.
+pub(crate) fn said_since(db: &Db) -> Result<UnixMillis> {
+    Ok(cleared(db)?.map_or(UnixMillis::MIN, |cleared| cleared.at))
 }
 
 /// A word's day as the copy writes it: `[date, engine, word, said, weak, tries, rating_sum,
@@ -799,6 +914,10 @@ pub type CopiedWordDay = (String, String, String, u32, u32, u32, f64, Option<f64
 pub struct Copy {
     pub format: u32,
     pub written_at: UnixMillis,
+    /// When the history was cleared, on whichever Mac: the others clear theirs up to it, or
+    /// they would bring it all back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleared_at: Option<UnixMillis>,
     /// By the language's code.
     #[serde(default)]
     pub languages: BTreeMap<String, CopiedLanguage>,
@@ -840,7 +959,7 @@ impl Copy {
 pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
     // Every row as it is kept, whatever its language or engine: a copy written by this
     // build must not lose what a newer one put into the database.
-    let mut copy = Copy { format: COPY_FORMAT, written_at: now, languages: BTreeMap::new() };
+    let mut copy = Copy { format: COPY_FORMAT, written_at: now, cleared_at: cleared(db)?.map(|cleared| cleared.at), languages: BTreeMap::new() };
     let conn = db.conn();
     {
         let mut stmt = conn.prepare(
@@ -897,7 +1016,8 @@ pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
 /// the same day, the row with more behind it stays (more times said and tried): two Macs
 /// that both heard a day cannot be added up, since neither knows what the other counted.
 /// A bookmark is as it was last changed, on whichever side. A language or an engine this
-/// build does not know is passed over. Gives how many rows were taken.
+/// build does not know is passed over. A history that was cleared on another Mac is cleared
+/// here too. Gives how many rows were taken.
 pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
     if copy.format > COPY_FORMAT {
         return Err(crate::Error::Invalid(format!(
@@ -907,8 +1027,12 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
     }
     // A copy written before the history was cleared, or by another Mac that still has
     // those days, does not bring them back to this one.
-    let cleared = cleared_on(db)?;
+    let mut cleared = cleared(db)?;
     let tx = db.conn_mut().transaction()?;
+    if let Some(at) = copy.cleared_at.filter(|at| *at <= crate::now_ms() + DAY_MS && cleared.as_ref().is_none_or(|cleared| cleared.at < *at)) {
+        clear_up_to(&tx, at)?;
+        cleared = Some(Cleared { on: local_date(at), at });
+    }
     let mut taken = 0;
     {
         let mut word = tx.prepare(
@@ -928,7 +1052,7 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
              ON CONFLICT (date, language, engine) DO UPDATE SET rating_sum = excluded.rating_sum, rated = excluded.rated
              WHERE excluded.rated > rated",
         )?;
-        let mut native = tx.prepare(KEEP_NATIVE)?;
+        let mut native = tx.prepare(TAKE_NATIVE)?;
         let mut sound = tx.prepare(
             "INSERT INTO progress_stats (date, kind, key, language, engine, avg_score, count) VALUES (?1, 'sound', ?4, ?2, ?3, ?5, ?6)
              ON CONFLICT (date, kind, key, language, engine) DO UPDATE SET avg_score = excluded.avg_score, count = excluded.count
@@ -944,7 +1068,7 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
                 continue;
             }
             let known = |date: &str, engine: &str| {
-                day(date).is_some() && Scoring::from_ids(language, engine).is_some() && cleared.as_deref().is_none_or(|cleared| date > cleared)
+                day(date).is_some() && Scoring::from_ids(language, engine).is_some() && cleared.as_ref().is_none_or(|cleared| date > cleared.on.as_str())
             };
             for (date, engine, name, said, weak, tries, rating_sum, best, last) in &rows.word_days {
                 // A row with nothing behind it, or with a date that is none, is not history.
@@ -1003,29 +1127,28 @@ pub fn write_copy(db: &Db, folder: &Path, now: UnixMillis) -> Result<()> {
     std::fs::create_dir_all(folder).at(folder)?;
     let path = copy_path(folder);
     let partial = folder.join(format!(".{COPY_FILE}.partial"));
-    std::fs::write(&partial, serde_json::to_vec(&export(db, now)?)?).at(&partial)?;
-    std::fs::rename(&partial, &path).at(&path)
+    let written = std::fs::write(&partial, serde_json::to_vec(&export(db, now)?)?).at(&partial).and_then(|()| std::fs::rename(&partial, &path).at(&path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
 }
 
 /// Brings the database and the copy in `folder` to the same state: takes in what the copy
 /// has, then writes the copy. Gives how many rows came from the copy.
 pub fn sync(db: &mut Db, folder: &Path, now: UnixMillis) -> Result<usize> {
+    let before = said_since(db)?;
     let taken = match read_copy(folder)? {
         Some(copy) => merge(db, &copy)?,
         None => 0,
     };
+    // Cleared by another Mac: what was said here since is still history.
+    if said_since(db)? != before {
+        let settings = db.load_settings()?;
+        catch_up(db, &settings)?;
+    }
     write_copy(db, folder, now)?;
     Ok(taken)
-}
-
-/// Removes the copy from `folder`: with it there, a cleared history would come back.
-pub fn remove_copy(folder: &Path) -> Result<()> {
-    let path = copy_path(folder);
-    match std::fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err).at(&path),
-    }
 }
 
 #[cfg(test)]
@@ -1242,7 +1365,7 @@ mod tests {
         assert_eq!(languages(&db).unwrap(), [Language::English, Language::German]);
 
         // Clearing takes every language's.
-        clear(&mut db, "2026-01-01").unwrap();
+        clear(&mut db, 1).unwrap();
         assert!(languages(&db).unwrap().is_empty());
         assert!(all_word_days(&db).is_empty() && all_day_totals(&db).is_empty());
     }
@@ -1262,7 +1385,7 @@ mod tests {
         assert_eq!(load(&db, &Settings::default(), "2026-12-10").unwrap().bookmarks, ["morning"]);
 
         // Clearing the history leaves the bookmarks where the person put them.
-        clear(&mut db, "2026-01-01").unwrap();
+        clear(&mut db, 1).unwrap();
         assert_eq!(bookmarks(&db, ENGLISH).unwrap(), ["morning"]);
     }
 
@@ -1270,19 +1393,36 @@ mod tests {
     fn a_bookmark_taken_off_is_not_brought_back_by_an_older_copy() {
         let folder = tempfile::tempdir().unwrap();
         let mut db = Db::open_in_memory().unwrap();
-        set_bookmark(&db, ENGLISH, "morning", true, 10).unwrap();
+        db.save_settings(&Settings { history_copy: true, ..Settings::default() }).unwrap();
+        set_bookmark(&db, ENGLISH, "morning", true, 10 * DAY_MS + 7).unwrap();
         sync(&mut db, folder.path(), 11).unwrap();
-        set_bookmark(&db, ENGLISH, "morning", false, 20).unwrap();
-        assert_eq!(sync(&mut db, folder.path(), 21).unwrap(), 0, "the copy says it is marked, as of earlier");
+        set_bookmark(&db, ENGLISH, "morning", false, 10 * DAY_MS + 9).unwrap();
+        assert_eq!(sync(&mut db, folder.path(), 21).unwrap(), 0, "the copy says it is marked, as of earlier that day");
         assert!(bookmarks(&db, ENGLISH).unwrap().is_empty());
 
         // And one put on elsewhere arrives.
         let mut other = Db::open_in_memory().unwrap();
-        set_bookmark(&other, ENGLISH, "morning", true, 30).unwrap();
-        set_bookmark(&other, ENGLISH, "thorough", true, 31).unwrap();
+        set_bookmark(&other, ENGLISH, "morning", true, 30 * DAY_MS).unwrap();
+        set_bookmark(&other, ENGLISH, "thorough", true, 31 * DAY_MS).unwrap();
         sync(&mut other, folder.path(), 32).unwrap();
         assert_eq!(sync(&mut db, folder.path(), 33).unwrap(), 2);
         assert_eq!(bookmarks(&db, ENGLISH).unwrap(), ["morning", "thorough"]);
+
+        // No hour is kept of any, and a word that was taken off is forgotten after a month.
+        let kept = |db: &Db| -> Vec<(String, i64)> {
+            let mut stmt = db.conn().prepare("SELECT word, changed_at FROM bookmarks ORDER BY word").unwrap();
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        set_bookmark(&db, ENGLISH, "morning", false, 40 * DAY_MS + 12_345).unwrap();
+        assert_eq!(kept(&db), [("morning".to_owned(), 40 * DAY_MS), ("thorough".to_owned(), 31 * DAY_MS)]);
+        forget_taken_off(db.conn(), 70 * DAY_MS).unwrap();
+        assert_eq!(kept(&db).len(), 2);
+        forget_taken_off(db.conn(), 71 * DAY_MS).unwrap();
+        assert_eq!(kept(&db), [("thorough".to_owned(), 31 * DAY_MS)]);
+        // With no copy to tell of it, it is gone at once.
+        db.save_settings(&Settings::default()).unwrap();
+        set_bookmark(&db, ENGLISH, "thorough", false, 72 * DAY_MS).unwrap();
+        assert!(kept(&db).is_empty());
     }
 
     #[test]
@@ -1310,7 +1450,7 @@ mod tests {
         let standing = standing(ENGINE, &days, &[], "2026-12-09");
         assert_eq!(standing.word("really").unwrap().practised_days, 1);
 
-        clear(&mut db, "2026-01-01").unwrap();
+        clear(&mut db, 1).unwrap();
         assert!(word_days(&db, ENGINE).unwrap().is_empty());
     }
 
@@ -1342,6 +1482,12 @@ mod tests {
         sync(&mut second, folder.path(), 6).unwrap();
         assert_eq!(all_word_days(&second), all_word_days(&first), "and both end the same");
         assert!(!folder.path().join(format!(".{COPY_FILE}.partial")).exists());
+    }
+
+    /// `hour`:`minute` on a day of December by the clock on the wall.
+    fn at(day: u32, hour: u32, minute: u32) -> UnixMillis {
+        use chrono::TimeZone;
+        chrono::Local.with_ymd_and_hms(2026, 12, day, hour, minute, 0).unwrap().timestamp_millis()
     }
 
     /// A clip of `words` words that began at `hour`:`minute` on 9 December by the clock on
@@ -1378,7 +1524,7 @@ mod tests {
         // The long evening counts for more, in the rating as in the accent (log odds
         // of -1.8, -1.6 and -1.2), and the score is made of both.
         let whole = ENGINE.score(0.725, Some(-1.45), Manner::Talking);
-        assert!((day.score().unwrap() - whole).abs() < 1e-9);
+        assert!((day.score(None).unwrap() - whole).abs() < 1e-9);
         let by_hour = hours(&db, ENGINE, "2026-12-09").unwrap();
         let read: Vec<(u32, u32)> = by_hour.iter().map(|hour| (hour.hour, hour.score_words)).collect();
         assert_eq!(read, [(9, 200), (21, 200)], "two clips of one hour are one hour");
@@ -1393,7 +1539,7 @@ mod tests {
         record_rating(&db, "2026-12-09", ENGINE).unwrap();
         let day = day_totals(&db, ENGINE).unwrap().remove(0);
         assert_eq!((day.rated, day.native_words), (400, 400));
-        assert!((day.score().unwrap() - whole).abs() < 1e-9 && (day.native_sum + 580.0).abs() < 1e-9);
+        assert!((day.score(None).unwrap() - whole).abs() < 1e-9 && (day.native_sum + 580.0).abs() < 1e-9);
 
         // It is in the copy, and the fuller of two ratings of a day stays.
         let copy = export(&db, 1).unwrap();
@@ -1411,7 +1557,7 @@ mod tests {
         assert!(bare.languages["en"].day_ratings.is_empty() && bare.languages["en"].bookmarks.is_empty());
 
         // Clearing the history takes it.
-        clear(&mut db, "2026-01-01").unwrap();
+        clear(&mut db, 1).unwrap();
         assert!(all_day_totals(&db).is_empty());
     }
 
@@ -1428,7 +1574,7 @@ mod tests {
         for by in [ENGINE, SECOND] {
             record_rating(&db, "2026-12-09", by).unwrap();
         }
-        let day = |by| day_totals(&db, by).unwrap()[0].score().unwrap();
+        let day = |by| day_totals(&db, by).unwrap()[0].score(None).unwrap();
         assert!((day(SECOND) - SECOND.score(0.7, Some(-1.5), Manner::Talking)).abs() < 1e-9);
         assert!((day(ENGINE) - ENGINE.score(0.75, Some(-1.5), Manner::Talking)).abs() < 1e-9);
         // Four words are too few to tell an accent by: the evening has its day's.
@@ -1478,6 +1624,7 @@ mod tests {
         let odd = Copy {
             format: COPY_FORMAT,
             written_at: 1,
+            cleared_at: None,
             languages: BTreeMap::from([
                 ("en".to_owned(), rows(vec![day("not a day", first(), 1), day("2026-12-09", "an engine of tomorrow".into(), 1), day("2026-12-09", first(), 0)])),
                 ("a language of tomorrow".to_owned(), rows(vec![day("2026-12-09", first(), 1)])),
@@ -1530,15 +1677,16 @@ mod tests {
             stress: None,
             phones: Vec::new(),
         };
-        db.save_word_scores(clip, ENGINE, &[weak], crate::db::ClipRating { rating_sum: 0.9, rated: 1, ..Default::default() }).unwrap();
+        db.save_word_scores(clip, ENGINE, std::slice::from_ref(&weak), crate::db::ClipRating { rating_sum: 0.9, rated: 1, ..Default::default() }).unwrap();
         assert_eq!(catch_up(&mut db, &settings).unwrap(), 1);
         assert!(!all_day_totals(&db).is_empty(), "the day is in the history");
         record_try(&db, "2026-12-09", ENGINE, "never", 0.74).unwrap();
         sync(&mut db, folder.path(), 1).unwrap();
         let before = read_copy(folder.path()).unwrap().unwrap();
 
-        clear(&mut db, "2026-12-09").unwrap();
-        assert_eq!(cleared_on(&db).unwrap().as_deref(), Some("2026-12-09"));
+        let noon = at(9, 12, 0);
+        clear(&mut db, noon).unwrap();
+        assert_eq!(cleared(&db).unwrap(), Some(Cleared { on: "2026-12-09".into(), at: noon }));
         // Not at the next start, from the recording.
         assert_eq!(catch_up(&mut db, &settings).unwrap(), 0);
         // Not from a copy written before, by this Mac or another.
@@ -1546,6 +1694,15 @@ mod tests {
         // Nor from an earlier day scored again, by another engine or the same.
         record_day(&mut db, "2026-12-08", ENGINE, &settings).unwrap();
         assert!(all_word_days(&db).is_empty() && all_day_totals(&db).is_empty());
+        // Nor with what is said later that same day: the day begins again at the clearing.
+        report::save_day(&mut db, "2026-12-09", ENGINE, &settings).unwrap();
+        assert!(all_day_totals(&db).is_empty());
+        let evening = rated_clip(&mut db, 21, 0, 0.9, 40);
+        db.save_word_scores(evening, ENGINE, &[crate::db::NewWordScore { word: "method".into(), phones: vec![crate::db::StoredPhone { ipa: "θ".into(), prob: 0.2, start_ms: 0, end_ms: 50, distinct: None, heard: None }], ..weak }], crate::db::ClipRating { rating_sum: 30.0, rated: 40, ..Default::default() }).unwrap();
+        report::save_day(&mut db, "2026-12-09", ENGINE, &settings).unwrap();
+        assert_eq!(all_word_days(&db).iter().map(|day| day.word.as_str()).collect::<Vec<_>>(), ["method"]);
+        assert_eq!(all_day_totals(&db).iter().map(|day| (day.words, day.rated)).collect::<Vec<_>>(), [(1, 40)]);
+        clear(&mut db, at(9, 23, 0)).unwrap();
 
         // What is said and practised from then on is history again, a copy's too.
         record_try(&db, "2026-12-10", ENGINE, "never", 0.80).unwrap();
@@ -1689,7 +1846,7 @@ mod tests {
         let mut db = Db::open_in_memory().unwrap();
         said(&mut db, 8, 10, "method", 0.95);
         record_day(&mut db, "2026-12-08", ENGINE, &settings).unwrap();
-        clear(&mut db, "2026-12-09").unwrap();
+        clear(&mut db, at(9, 7, 0)).unwrap();
         said(&mut db, 9, 10, "method", 0.2);
         record_day(&mut db, "2026-12-09", ENGINE, &settings).unwrap();
         assert_eq!(days_of(&db, "method"), [("2026-12-09".to_owned(), 1, 1)]);
@@ -1704,18 +1861,83 @@ mod tests {
     }
 
     #[test]
-    fn clearing_forgets_the_history_and_removing_the_copy_keeps_it_from_coming_back() {
+    fn a_history_cleared_on_one_mac_is_cleared_on_the_other_and_comes_back_from_neither() {
         let folder = tempfile::tempdir().unwrap();
-        let mut db = Db::open_in_memory().unwrap();
-        record_try(&db, "2026-12-09", ENGINE, "never", 0.74).unwrap();
-        record_speech(&mut db, "2026-12-09", ENGINE, &[], 50, 40, true).unwrap();
-        db.save_sound_progress("2026-12-09", ENGINE, &[("θ".to_owned(), 0.4, 12)]).unwrap();
-        sync(&mut db, folder.path(), 1).unwrap();
+        let (mut here, mut there) = (Db::open_in_memory().unwrap(), Db::open_in_memory().unwrap());
+        for db in [&mut here, &mut there] {
+            record_try(db, "2026-12-08", ENGINE, "never", 0.74).unwrap();
+            record_speech(db, "2026-12-09", ENGINE, &[], 50, 40, true).unwrap();
+            db.save_sound_progress("2026-12-09", ENGINE, &[("θ".to_owned(), 0.4, 12)]).unwrap();
+        }
+        // The other Mac heard something after the clearing too, and is asked later.
+        record_try(&there, "2026-12-10", ENGINE, "method", 0.8).unwrap();
+        sync(&mut here, folder.path(), 1).unwrap();
 
-        assert_eq!(clear(&mut db, "2026-01-01").unwrap(), 3);
-        remove_copy(folder.path()).unwrap();
-        remove_copy(folder.path()).unwrap();
-        assert_eq!(sync(&mut db, folder.path(), 2).unwrap(), 0);
-        assert!(all_word_days(&db).is_empty() && all_day_totals(&db).is_empty());
+        assert_eq!(clear(&mut here, at(9, 12, 0)).unwrap(), 3);
+        write_copy(&here, folder.path(), at(9, 12, 0)).unwrap();
+        assert!(!std::fs::read_to_string(folder.path().join(COPY_FILE)).unwrap().contains("never"));
+        assert_eq!(sync(&mut here, folder.path(), 2).unwrap(), 0);
+        assert!(all_word_days(&here).is_empty() && all_day_totals(&here).is_empty());
+
+        sync(&mut there, folder.path(), 3).unwrap();
+        let left = |db: &Db| all_word_days(db).into_iter().map(|day| day.word).collect::<Vec<_>>();
+        assert_eq!((left(&there), all_day_totals(&there).len()), (vec!["method".to_owned()], 0));
+        assert!(!std::fs::read_to_string(folder.path().join(COPY_FILE)).unwrap().contains("never"));
+        sync(&mut here, folder.path(), 4).unwrap();
+        assert_eq!(left(&here), ["method"], "and what came after it is both's");
+
+        // A clearing that a clock running ahead put into next year clears nothing.
+        let mut odd = export(&there, 5).unwrap();
+        odd.cleared_at = Some(crate::now_ms() + 300 * DAY_MS);
+        merge(&mut here, &odd).unwrap();
+        assert_eq!(left(&here), ["method"]);
+    }
+
+    #[test]
+    fn a_day_that_was_scored_and_not_counted_is_counted_at_the_next_start() {
+        // The app ended between the last recording's scores and the day's renewal.
+        let settings = Settings::default();
+        let mut db = Db::open_in_memory().unwrap();
+        let scored = |db: &mut Db, hour: u32, words: u32| {
+            let clip = rated_clip(db, hour, 0, 0.9, words);
+            db.conn().execute("INSERT INTO word_scores (clip_id, engine, word, position, score) VALUES (?1, 'pronunciada', 'method', 0, 0.9)", [clip]).unwrap();
+        };
+        scored(&mut db, 9, 40);
+        assert_eq!(catch_up(&mut db, &settings).unwrap(), 1);
+        scored(&mut db, 21, 60);
+        assert_eq!(all_day_totals(&db)[0].rated, 40);
+        assert_eq!((catch_up(&mut db, &settings).unwrap(), all_day_totals(&db)[0].rated), (1, 100));
+        assert_eq!(catch_up(&mut db, &settings).unwrap(), 0, "once");
+    }
+
+    #[test]
+    fn a_run_that_began_before_the_history_was_turned_off_adds_no_word_to_it() {
+        let mut db = Db::open_in_memory().unwrap();
+        let began_with = Settings::default();
+        let clip = rated_clip(&mut db, 9, 0, 0.9, 1);
+        let weak = crate::db::NewWordScore {
+            word: "never".into(), position: 0, segment: 0, score: 0.2, strict: None, start_ms: 0, end_ms: 300, omitted: false,
+            heard: Some(0.9), in_dictionary: true, stress: None,
+            phones: vec![crate::db::StoredPhone { ipa: "n".into(), prob: 0.2, start_ms: 0, end_ms: 50, distinct: None, heard: None }],
+        };
+        db.save_word_scores(clip, ENGINE, &[weak], crate::db::ClipRating { rating_sum: 0.9, rated: 1, ..Default::default() }).unwrap();
+        db.save_settings(&Settings { keep_history: false, ..Settings::default() }).unwrap();
+        report::save_day(&mut db, "2026-12-09", ENGINE, &began_with).unwrap();
+        assert_eq!((all_word_days(&db).len(), all_day_totals(&db).len()), (0, 1), "the day's counts name no word");
+    }
+
+    #[test]
+    fn a_day_of_short_stretches_has_the_persons_usual_accent() {
+        let day = |date: &str, native_sum, native_words| DayTotal { date: date.into(), scoring: ENGINE, words: 60, accepted: 50, rating_sum: 45.0, rated: 60, native_sum, native_words };
+        let totals = [day("2026-12-08", -90.0, 60), day("2026-12-09", 0.0, 0)];
+        let standing = standing(ENGINE, &[], &totals, "2026-12-09");
+        assert_eq!(standing.days[0].score(), standing.days[1].score(), "the same speech is worth the same");
+        // And a measurement is taken over one of as many words.
+        let mut db = Db::open_in_memory().unwrap();
+        let clip = rated_clip(&mut db, 9, 0, 0.75, 100);
+        record_rating(&db, "2026-12-09", ENGINE).unwrap();
+        db.conn().execute("UPDATE clip_ratings SET native_sum = -300 WHERE clip_id = ?1", [clip]).unwrap();
+        record_rating(&db, "2026-12-09", ENGINE).unwrap();
+        assert_eq!(all_day_totals(&db)[0].native_sum, -300.0);
     }
 }

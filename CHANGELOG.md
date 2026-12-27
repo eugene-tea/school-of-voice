@@ -27,6 +27,19 @@ What changed, for someone who uses the app. Newest first.
   practice** while it is open, where it could say that nothing was recorded, and a newer version waits for it. **Stop** closes it
   at once; it waited for the engine to answer.
 - **Pause** takes hold at once, however busy the disk is.
+- **A night that was missed is made up for.** With the Mac off at the hour of the scoring, or the app not running, nothing was
+  scored until you pressed **Score Now**. It is now done a few minutes after the next start.
+- **One recording no longer holds up all the others.** Where the engine gave up over one, everything after it waited, night after
+  night, until that one was a week old. It is set aside for the night, and the rest is scored.
+- An update of the engines that failed for want of a network is tried again by itself, as the guide says. It
+  had turned into a first install that waited for a click.
+- **Less is kept, and what you clear stays cleared.** Words could outlive their recordings by some days in a table
+  nothing showed; it is gone. Clearing the history on a day brought that day's morning back in the evening. Another Mac that keeps
+  the copy in iCloud Drive clears its history too. A bookmark you take off is gone. The
+  log names no app you spoke in and goes when your recordings do, and a shorter time to keep them takes hold at once.
+- Days made of short sentences, and days from before 0.4.0, no longer stand ten points above the others: they have your usual accent.
+- The app deletes nothing outside its folder, should you have linked a folder into it.
+- Quitting during an install ends the download with it.
 - macOS is never made to ask for the microphone in the middle of a dictation: nothing opens it before you pressed **Allow…**.
 - **Settings no longer ask which engine scores you.** Pronunciada does. OpenPronounce does not hear an accent, cannot
   score a text while you read it and knows English only, and which engine scores was a question nobody could

@@ -25,6 +25,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_12.sql"),
     include_str!("schema_13.sql"),
     include_str!("schema_14.sql"),
+    include_str!("schema_15.sql"),
 ];
 
 /// What an engine made of a clip as a whole. Sums over its words, so that the stretches of a
@@ -209,18 +210,6 @@ pub struct WordRow {
     pub phones: Vec<StoredPhone>,
 }
 
-/// A day's summary, as the nightly run leaves it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DailyReport {
-    pub date: String,
-    pub scoring: Scoring,
-    pub overall_score: Option<f64>,
-    pub top_words: String,
-    pub problem_sounds: String,
-    pub clip_count: i64,
-    pub created_at: UnixMillis,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct PracticeAttempt {
     pub date: String,
@@ -306,11 +295,22 @@ impl Db {
         &mut self.conn
     }
 
+    /// Keeps a clip, under a number no clip had before: a run may still be on one that was
+    /// purged under it, and what it has to say of that one must not be said of the next.
     pub fn insert_clip(&self, clip: &NewClip<'_>) -> Result<i64> {
-        self.conn.execute(
-            "INSERT INTO clips (path, started_at, local_date, duration_ms, bundle_id, frontmost_bundle_id, trigger)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        let tx = self.conn.unchecked_transaction()?;
+        let id: i64 = tx.query_row(
+            "SELECT 1 + MAX((SELECT COALESCE(MAX(id), 0) FROM clips),
+                            (SELECT COALESCE(MAX(CAST(value AS INTEGER)), 0) FROM settings WHERE key = 'last_clip'))",
+            [],
+            |row| row.get(0),
+        )?;
+        tx.execute("INSERT INTO settings (key, value) VALUES ('last_clip', ?1) ON CONFLICT (key) DO UPDATE SET value = excluded.value", [id.to_string()])?;
+        tx.execute(
+            "INSERT INTO clips (id, path, started_at, local_date, duration_ms, bundle_id, frontmost_bundle_id, trigger)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
+                id,
                 clip.path,
                 clip.started_at,
                 crate::paths::local_date(clip.started_at),
@@ -320,7 +320,8 @@ impl Db {
                 clip.trigger,
             ],
         )?;
-        Ok(self.conn.last_insert_rowid())
+        tx.commit()?;
+        Ok(id)
     }
 
     /// The newest clips first.
@@ -409,6 +410,16 @@ impl Db {
         )?)
     }
 
+    /// How many clips made before the local day `date` wait for their transcript or for `by`'s
+    /// scores: what a night should have done. One that failed was looked at.
+    pub fn count_clips_owed(&self, by: Scoring, date: &str) -> Result<i64> {
+        Ok(self.conn.query_row(
+            &format!("SELECT COUNT(*) FROM clips WHERE (status = 'captured' OR ({TO_SCORE})) AND local_date < ?3"),
+            [by.engine(), by.language.id(), date],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn count_clips_to_score(&self, by: Scoring) -> Result<i64> {
         Ok(self.conn.query_row(
             &format!("SELECT COUNT(*) FROM clips WHERE {TO_SCORE}"),
@@ -445,7 +456,6 @@ impl Db {
         tx.execute("DELETE FROM word_scores", [])?;
         tx.execute("DELETE FROM clip_ratings", [])?;
         tx.execute("DELETE FROM clip_skips", [])?;
-        tx.execute("DELETE FROM daily_reports", [])?;
         let clips = tx.execute(
             "UPDATE clips SET status = 'captured', drop_reason = NULL, language = NULL WHERE status != 'captured'",
             [],
@@ -648,49 +658,6 @@ impl Db {
         )?)
     }
 
-    pub fn save_daily_report(&self, report: &DailyReport) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO daily_reports (date, language, engine, overall_score, top_words, problem_sounds, clip_count, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT (date, language, engine) DO UPDATE SET overall_score = excluded.overall_score,
-                 top_words = excluded.top_words, problem_sounds = excluded.problem_sounds,
-                 clip_count = excluded.clip_count, created_at = excluded.created_at",
-            params![
-                report.date,
-                report.scoring.language.id(),
-                report.scoring.engine(),
-                report.overall_score,
-                report.top_words,
-                report.problem_sounds,
-                report.clip_count,
-                report.created_at
-            ],
-        )?;
-        Ok(())
-    }
-
-    pub fn daily_report(&self, date: &str, by: Scoring) -> Result<Option<DailyReport>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT date, overall_score, top_words, problem_sounds, clip_count, created_at
-                 FROM daily_reports WHERE date = ?1 AND language = ?2 AND engine = ?3",
-                params![date, by.language.id(), by.engine()],
-                |row| {
-                    Ok(DailyReport {
-                        date: row.get(0)?,
-                        scoring: by,
-                        overall_score: row.get(1)?,
-                        top_words: row.get(2)?,
-                        problem_sounds: row.get(3)?,
-                        clip_count: row.get(4)?,
-                        created_at: row.get(5)?,
-                    })
-                },
-            )
-            .optional()?)
-    }
-
     /// Replaces a day's averages by sound: what stays after the day's recordings are gone.
     pub fn save_sound_progress(&mut self, date: &str, by: Scoring, sounds: &[(String, f64, i64)]) -> Result<()> {
         let tx = self.conn.transaction()?;
@@ -851,7 +818,6 @@ mod tests {
                 "clip_ratings",
                 "clip_skips",
                 "clips",
-                "daily_reports",
                 "day_totals",
                 "practice_attempts",
                 "progress_stats",
@@ -946,9 +912,73 @@ mod tests {
             .unwrap();
         }
         let db = Db::open(&path).unwrap();
-        let native = |by| crate::history::day_totals(&db, by).unwrap().iter().map(|day| (day.native_words > 0).then(|| day.native_sum / f64::from(day.native_words))).collect::<Vec<_>>();
-        assert_eq!(native(FIRST), [Some(-1.75), Some(-1.0), Some(-2.0)], "the usual one, weighed by the words, and the others as they were");
-        assert_eq!(native(GERMAN), [None], "nothing is known of another language");
+        let score = |by: Scoring| -> Vec<f64> {
+            let settings = Settings { language: by.language, scorer: by.scorer, ..Settings::default() };
+            let standing = crate::history::load_by(&db, &settings, "2026-12-21", by).unwrap();
+            standing.days.iter().filter_map(|day| day.score()).collect()
+        };
+        let told = |by: Scoring, rating, native| by.score(rating, native, Manner::Talking);
+        let close = |a: Vec<f64>, b: Vec<f64>| assert!(a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 1e-9), "{a:?} {b:?}");
+        // The usual one, weighed by the words, and the others as they are.
+        close(score(FIRST), vec![told(FIRST, 0.7, Some(-1.75)), told(FIRST, 0.75, Some(-1.0)), told(FIRST, 0.75, Some(-2.0))]);
+        close(score(GERMAN), vec![told(GERMAN, 0.7, None)]);
+        // It is written into no day: one that is measured later has its own.
+        let kept: i64 = db.conn().query_row("SELECT native_words FROM day_totals WHERE date = '2026-12-07'", [], |row| row.get(0)).unwrap();
+        assert_eq!(kept, 0);
+    }
+
+    #[test]
+    fn what_a_night_owes_is_what_was_said_before_today_and_not_yet_looked_at() {
+        let db = Db::open_in_memory().unwrap();
+        let day = |date: &str, status: &str| {
+            let id = db.insert_clip(&NewClip { path: &format!("{date}-{status}"), started_at: 1, duration_ms: 1, bundle_id: None, frontmost_bundle_id: None, trigger: None }).unwrap();
+            db.conn().execute("UPDATE clips SET local_date = ?2, status = ?3, language = 'en' WHERE id = ?1", params![id, date, status]).unwrap();
+        };
+        assert_eq!(db.count_clips_owed(FIRST, "2026-12-09").unwrap(), 0);
+        day("2026-12-09", "captured");
+        assert_eq!(db.count_clips_owed(FIRST, "2026-12-09").unwrap(), 0, "today's have their night still to come");
+        for status in ["failed", "dropped", "captured", "transcribed"] {
+            day("2026-12-08", status);
+        }
+        assert_eq!(db.count_clips_owed(FIRST, "2026-12-09").unwrap(), 2);
+    }
+
+    #[test]
+    fn a_clip_never_has_the_number_of_one_that_is_gone() {
+        let mut db = Db::open_in_memory().unwrap();
+        let clip = |db: &Db, path: &str| db.insert_clip(&NewClip { path, started_at: 1, duration_ms: 1, bundle_id: None, frontmost_bundle_id: None, trigger: None }).unwrap();
+        let first = clip(&db, "a");
+        db.conn().execute("DELETE FROM clips", []).unwrap();
+        let second = clip(&db, "b");
+        assert!(second > first);
+        // What a run still had to say of the first is said of nothing.
+        let late = StoredTranscript { clip_id: first, language: Language::English, text: "late".into(), segments: vec![], confidence: 1.0, model: "small".into() };
+        assert!(db.save_transcript(&late, 2).is_err());
+        assert!(db.transcript(second).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_days_averages_and_practice_are_kept() {
+        let mut db = Db::open_in_memory().unwrap();
+        db.save_sound_progress("2026-12-07", FIRST, &[("θ".into(), 0.4, 12)]).unwrap();
+        db.save_sound_progress("2026-12-07", FIRST, &[("θ".into(), 0.5, 14)]).unwrap();
+        let (average, count): (f64, i64) = db
+            .conn()
+            .query_row("SELECT avg_score, count FROM progress_stats WHERE key = 'θ'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!((average, count), (0.5, 14));
+
+        let attempt = PracticeAttempt {
+            date: "2026-12-08".into(),
+            word: "think".into(),
+            scoring: FIRST,
+            score: 0.7,
+            previous_score: Some(0.2),
+            attempted_at: 9,
+        };
+        assert_eq!(db.last_practice_attempt("think", FIRST).unwrap(), None);
+        db.insert_practice_attempt(&attempt).unwrap();
+        assert_eq!(db.last_practice_attempt("think", FIRST).unwrap(), Some(attempt));
     }
 
     #[test]
@@ -1147,7 +1177,6 @@ mod tests {
         assert_eq!(crate::history::bookmarks(&db, Language::English).unwrap(), ["think"]);
         assert_eq!(crate::history::export(&db, 1).unwrap().languages["en"].sounds.len(), 1);
         assert_eq!(db.last_practice_attempt("think", FIRST).unwrap().unwrap().score, 0.7);
-        assert_eq!(db.daily_report("2026-12-07", FIRST).unwrap().unwrap().clip_count, 1);
         let best: (String, String) =
             db.conn().query_row("SELECT language, path FROM best_tries WHERE word = 'think'", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
         assert_eq!(best, ("en".to_owned(), "tries/pronunciada/think.opus".to_owned()), "the recording stays where it is");
@@ -1270,43 +1299,6 @@ mod tests {
         // A clip that is dropped the second time must not go on counting in its day's hours.
         let ratings: i64 = db.conn().query_row("SELECT COUNT(*) FROM clip_ratings", [], |row| row.get(0)).unwrap();
         assert_eq!(ratings, 0);
-    }
-
-    #[test]
-    fn a_days_report_progress_and_practice_are_kept() {
-        let mut db = Db::open_in_memory().unwrap();
-        let report = DailyReport {
-            date: "2026-12-07".into(),
-            scoring: FIRST,
-            overall_score: Some(0.9),
-            top_words: "[]".into(),
-            problem_sounds: "[]".into(),
-            clip_count: 3,
-            created_at: 7,
-        };
-        db.save_daily_report(&report).unwrap();
-        db.save_daily_report(&DailyReport { clip_count: 4, ..report.clone() }).unwrap();
-        assert_eq!(db.daily_report("2026-12-07", FIRST).unwrap().unwrap().clip_count, 4);
-
-        db.save_sound_progress("2026-12-07", FIRST, &[("θ".into(), 0.4, 12)]).unwrap();
-        db.save_sound_progress("2026-12-07", FIRST, &[("θ".into(), 0.5, 14)]).unwrap();
-        let (average, count): (f64, i64) = db
-            .conn()
-            .query_row("SELECT avg_score, count FROM progress_stats WHERE key = 'θ'", [], |r| Ok((r.get(0)?, r.get(1)?)))
-            .unwrap();
-        assert_eq!((average, count), (0.5, 14));
-
-        let attempt = PracticeAttempt {
-            date: "2026-12-08".into(),
-            word: "think".into(),
-            scoring: FIRST,
-            score: 0.7,
-            previous_score: Some(0.2),
-            attempted_at: 9,
-        };
-        assert_eq!(db.last_practice_attempt("think", FIRST).unwrap(), None);
-        db.insert_practice_attempt(&attempt).unwrap();
-        assert_eq!(db.last_practice_attempt("think", FIRST).unwrap(), Some(attempt));
     }
 
     #[test]

@@ -41,7 +41,7 @@ pub fn is_here(bundle_id: &str) -> bool {
 /// Keeps a stretch of a session (`pcm`, 16 kHz, begun at `started_at`) as a clip, and
 /// gives the clip.
 pub fn keep(db: &Db, paths: &DataPaths, pcm: &[f32], started_at: UnixMillis) -> Result<i64> {
-    let rel = DataPaths::clip_rel_path(started_at);
+    let rel = paths.new_clip_path(started_at);
     let path = paths.resolve(&rel);
     if let Some(day) = path.parent() {
         std::fs::create_dir_all(day).at(day)?;
@@ -269,6 +269,11 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
     for clip in clips.iter().filter(|clip| clip.language == Some(by.language)) {
         all += db.clip_rating(clip.id, by)?.unwrap_or_default();
     }
+    // And the first sentence of a person who practises, that of their speech.
+    let usual = match all.native() {
+        Some(native) => Some(native),
+        None => crate::history::usual(db, by)?,
+    };
     for clip in clips {
         let of_day = clip.started_at >= since.day;
         let of_session = clip.started_at >= since.session;
@@ -283,7 +288,7 @@ pub fn said(db: &Db, by: Scoring, since: Since, settings: &Settings) -> Result<S
         let Some(transcript) = db.transcript(clip.id)? else { continue };
         let rows = db.scored_words_in(by, clip.id)?;
         let manner = manner_of(&transcript);
-        let rating = db.clip_rating(clip.id, by)?.and_then(|rating| Some((rating.score(by, all.native(), manner)? * f64::from(rating.rated), rating.rated)));
+        let rating = db.clip_rating(clip.id, by)?.and_then(|rating| Some((rating.score(by, usual, manner)? * f64::from(rating.rated), rating.rated)));
         if let Some((sum, words)) = rating.filter(|_| of_day) {
             match said.minutes.last_mut() {
                 Some(minute) if clip.started_at < minute.at + MINUTE_MS => {

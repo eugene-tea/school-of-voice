@@ -44,7 +44,7 @@ the Summary is on, and each heading says what its numbers are (**Right this week
 each word and each sound is how often it came out right in those days, and under the pointer, whether you
 practised the word in them. While recordings wait to be scored, the foot of the sidebar counts
 them (**12 recordings**) beside **Score Now**, which scores them without waiting for
-the night.
+the night. If the Mac was off that night, they are scored a few minutes after you start it again.
 
 The window opens on the Summary, on what has come since you last looked: the day if that
 was today or yesterday, the week after up to a week away, then the month, then the year.
@@ -249,8 +249,9 @@ it, since a word said well for the microphone is not yet a word said well.
 
 Nothing reminds you of any of it. The count is there when you open the report.
 
-The history stays until you clear it (Settings, Storage, **Clear…**), and you can turn it off. What was cleared stays cleared: the days up to then do not come back from the
-recordings still kept or from a copy, and the history begins again with what you say next. **Keep a copy in iCloud Drive** writes it as one file, `School of Voice/history.json`,
+The history stays until you clear it (Settings, Storage, **Clear…**), and you can turn it off. What was cleared stays cleared: what you said until then does not come back from the
+recordings still kept or from a copy, and the history begins again with what you say next. Another Mac that keeps the copy
+clears its own. **Keep a copy in iCloud Drive** writes it as one file, `School of Voice/history.json`,
 so that it outlives the Mac and reaches another; it is off until you turn it on.
 
 ## The engines
@@ -341,9 +342,9 @@ you sound.
   calls (FaceTime, the phone, WhatsApp, Signal and the like) are never recorded, whatever
   is turned on: Settings lists those apps and has no switch for them.
 - **Silence is cut.** A recording with no speech in it is not kept at all.
-- **A week, unless you choose otherwise.** Clips, their transcripts, scores and reports,
+- **A week, unless you choose otherwise.** Clips, their transcripts and scores,
   and the recordings of your best practice tries, are deleted after 7 days. Settings can
-  shorten that, or lengthen it to two or three weeks, and no further.
+  shorten that, or lengthen it to two or three weeks, and no further. A shorter time takes hold at once.
 - **What stays longer is numbers.** Averages by sound, and each day's counts and its one
   rating, which name no word and no hour; and the history of words described under
   [Progress](#progress): a word, a day, how often said and weak, and practice ratings. Only
