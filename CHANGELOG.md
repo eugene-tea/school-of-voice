@@ -37,7 +37,7 @@ What changed, for someone who uses the app. Newest first.
 - **Practice** is second in the sidebar, after **Summary**, and **Bookmarks** third.
 - **Your statistics are for life.** The chart of a day by the hour was gone with its recordings, after a week or three. The hours stay now, as the days do, until you
   clear your history: when you spoke, for how long and how it was rated, and never what was said. What your practice came to by the hour is kept as well,
-  for charts to come. The hours of days whose recordings had gone before this version cannot be brought back.
+  for charts to come. If you keep a copy in iCloud Drive, all of it is in there, so that a new Mac has your statistics from the first day. The hours of days whose recordings had gone before this version cannot be brought back.
 - The words of **Get a Text from an AI Assistant** stand in the middle of their button.
 - **Nothing plays into an open microphone.** While you recorded a word or a sentence, **Mac's Voice** still played when it was pressed, and on speakers it
   could be scored as you. Whatever makes a sound waits until the microphone is closed.

@@ -350,7 +350,7 @@ you sound.
   shorten that, or lengthen it to two or three weeks, and no further. A shorter time takes hold at once.
 - **What stays longer is numbers.** Averages by sound, and for each day and each hour how long you spoke, how many words
   and how they were rated, in your speech and in practice: when you spoke and how, and never what you said or in which app. These are
-  yours to look back on for years, and stay on this Mac until you clear your history. And the history of words described under
+  yours to look back on for years, and stay until you clear your history: on this Mac, and in your iCloud Drive if you keep a copy there. And the history of words described under
   [Progress](#progress): a word, a day, how often said and weak, and practice ratings. Only
   words that gave trouble, that you practised or that you bookmarked are in it, with no audio,
   no sentence, no app and no time of day. You can turn it off and clear it.

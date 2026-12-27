@@ -151,7 +151,8 @@ desk the sound is on speakers.
   clears it.
 - **Statistics are for life.** For a while no hour outlived the recordings, because a year of hours shows when someone works. The retention is there for
   the recordings, which somebody could get at; a time and a score say nothing of what was said, and they are the part worth having years
-  later, as a solar panel's or a house's are. So the hours are kept, and so is what practice came to, before there is a chart for it (2026-12-27).
+  later, as a solar panel's or a house's are. So the hours are kept, and so is what practice came to, before there is a chart for it; and every
+  copy holds them, in iCloud Drive and wherever else one is ever kept (2026-12-27).
 - **A week by default, three at most.** The retention was seven days and no more. A person
   who wants to look further back can choose two or three weeks; the report's evidence stays
   the week up to the day, so the levels mean what they meant.

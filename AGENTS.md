@@ -67,7 +67,8 @@ Notes for anyone changing this code, people and coding agents alike.
   what was said, and are what is worth looking at over years. They are not lost to the retention: a day's and an hour's
   (`day_totals`, `hour_totals`) name no word and no app, and are kept whatever is set, until the person clears
   their history. A chart is never taken away because recordings were deleted: whatever it is made of is counted before
-  they go. A new number is collected from the day it can be, before there is a chart for it, because what was not collected
+  they go. The data folder is in no backup, because of the recordings, so the history's copy, and whatever other place a copy is ever kept in,
+  holds every statistic there is: a new one goes into it in the change that adds it. A new number is collected from the day it can be, before there is a chart for it, because what was not collected
   cannot be shown later.
 - **Other UIs will follow.** Where a person stands (the report, the history's `Standing`)
   is worked out in `crates/core` as plain data that can be written as JSON; a UI words it

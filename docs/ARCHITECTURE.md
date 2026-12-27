@@ -608,7 +608,7 @@ hour were. They were made of the clips each time a day was shown, and were gone 
 neither. They are counted when a day is rated, once at a start for the days of before, and once more by the purge, before it deletes. A day's
 hours are replaced as a whole, and only by ones of as many words: what is left of a day is not the day, and a Mac that has travelled would count the same clips into other hours.
 What is said into the Practice page is kept apart, talk and reading each (`kind`), since they are held to different natives; no chart shows them over
-time yet. The copy in iCloud Drive has no hours.
+time yet. The history's copy holds them all.
 
 Beside the rating, and in the same way, is kept how native the speech sounded (`native_sum`,
 `native_words`): the first engine's probability that a native speaker said a stretch, in log
@@ -663,7 +663,7 @@ Clearing (`history::clear`) removes every row and keeps the instant it was done 
 settings. The recordings of the week before are still there, and so may a copy be: without
 it what was cleared would come back at the next start, from a copy, or with an
 engine scoring an old day again. So what was said before that instant is counted into no day
-again, its own day's morning neither (`history::said_since`), and of a copy, which has no hours,
+again, its own day's morning neither (`history::said_since`), and of a copy, which is taken in by the day,
 nothing is taken up to that day. What is said and practised afterwards is history as before. The copy is
 written again without what was cleared and says when that was, and another Mac that reads it
 clears its own: it would else bring all of it back. A run that began before the history was turned
@@ -687,7 +687,8 @@ yet a word said well, and a count of tries rewards trying.
 **The copy.** `history::sync` reads `history.json` from a folder, takes in the rows the
 database does not have, and writes the file again, whole or not at all. Where both have the
 same word on the same day, the row with more behind it (times said plus tries) stays: two
-Macs that both heard a day cannot be added up, since neither knows what the other counted.
+Macs that both heard a day cannot be added up, since neither knows what the other counted. A day's hours are taken as a whole,
+from the one that heard more of the day. Every statistic that is kept is in the file, because the data folder is in no backup.
 The file has a part for each language; one written before there were languages has a
 single part and is read as English. A language or an engine the build does not know is
 passed over, and a file of a newer format is left alone. The core knows only a folder; on a Mac the app
@@ -705,7 +706,7 @@ and forward and a search at the trailing edge. The window's title is the page's 
 Dock's menu and VoiceOver, and is not drawn: the page has it in large letters.
 
 - **The sidebar** starts with three anchors, each with a symbol and in the system's face:
-  the summary, the bookmarks and practice. They stay in sight while
+  the summary, practice and the bookmarks. They stay in sight while
   the rest scrolls: the list is one (`rows`), shown in two tables, the anchors' and the
   one in the scroll view, with one selection between them and the arrow keys crossing
   from one to the other. The anchors' table is left to size itself, as the one in the

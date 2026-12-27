@@ -993,7 +993,7 @@ pub struct Cleared {
 
 /// When the history was last cleared, if it ever was. Nothing said before it comes back into
 /// the history from the recordings still kept, and nothing of that day or of the days
-/// before it from a copy, which has no hours.
+/// before it from a copy, which is taken in by the day.
 pub fn cleared(db: &Db) -> Result<Option<Cleared>> {
     let kept = |key: &str| db.conn().query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| row.get::<_, String>(0)).optional();
     let Some(on) = kept(CLEARED_KEY)? else { return Ok(None) };
@@ -1015,8 +1015,14 @@ pub(crate) fn said_since(db: &Db) -> Result<UnixMillis> {
 /// best, last]`.
 pub type CopiedWordDay = (String, String, String, u32, u32, u32, f64, Option<f64>, Option<f64>);
 
+/// An hour as the copy writes it: `[date, hour, engine, kind, spoken_ms, rating_sum, rated,
+/// native_sum, native_words]`.
+pub type CopiedHour = (String, u32, String, String, i64, f64, u32, f64, u32);
+
 /// The history as one value: what the copy holds, a part for each language. Rows are
-/// lists, in the order of the structs' fields, to keep a year of them small.
+/// lists, in the order of the structs' fields, to keep a year of them small. Every statistic
+/// that is kept is in it: the data folder is in no backup, because of the recordings, and what
+/// a copy does not hold is lost with the Mac.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Copy {
     pub format: u32,
@@ -1045,6 +1051,8 @@ pub struct CopiedLanguage {
     pub day_ratings: Vec<(String, String, f64, u32)>,
     /// `[date, engine, native_sum, native_words]`: how native it sounded.
     pub day_nativeness: Vec<(String, String, f64, u32)>,
+    /// The same by the hour, of speech and of practice.
+    pub hours: Vec<CopiedHour>,
 }
 
 impl Copy {
@@ -1095,6 +1103,17 @@ pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
                 language.day_nativeness.push((date.clone(), engine.clone(), row.get(7)?, native_words));
             }
             language.day_totals.push((date, engine, row.get(3)?, row.get(4)?));
+        }
+    }
+    {
+        let mut stmt = conn.prepare(
+            "SELECT language, date, hour, engine, kind, spoken_ms, rating_sum, rated, native_sum, native_words FROM hour_totals
+              ORDER BY language, engine, kind, date, hour",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let hour = (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?);
+            copy.languages.entry(row.get(0)?).or_default().hours.push(hour);
         }
     }
     {
@@ -1198,6 +1217,32 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
             for (date, engine, sum, words) in &rows.day_nativeness {
                 if sum.is_finite() && *words > 0 && known(date, engine) {
                     taken += native.execute(params![date, language, engine, sum, words])?;
+                }
+            }
+            // A day's hours are of one Mac, the one that heard more of the day: hours of two
+            // put beside each other would be a day neither of them had.
+            let mut days: BTreeMap<(&str, &str, &str), Vec<&CopiedHour>> = BTreeMap::new();
+            for row in &rows.hours {
+                let (date, hour, engine, kind, spoken_ms, sum, rated, native, _) = row;
+                let whole = *hour < 24 && *spoken_ms >= 0 && sum.is_finite() && *sum >= 0.0 && *sum <= f64::from(*rated) && native.is_finite();
+                if whole && [SPOKEN, PRACTISED_TALKING, PRACTISED_READING].contains(&kind.as_str()) && known(date, engine) {
+                    days.entry((date, engine, kind)).or_default().push(row);
+                }
+            }
+            for ((date, engine, kind), hours) in days {
+                let of_the_day = params![date, language, engine, kind];
+                let here: Option<u32> =
+                    tx.query_row("SELECT SUM(rated) FROM hour_totals WHERE date = ?1 AND language = ?2 AND engine = ?3 AND kind = ?4", of_the_day, |row| row.get(0))?;
+                if here.is_some_and(|here| here >= hours.iter().map(|hour| hour.6).sum()) {
+                    continue;
+                }
+                tx.execute("DELETE FROM hour_totals WHERE date = ?1 AND language = ?2 AND engine = ?3 AND kind = ?4", of_the_day)?;
+                for (_, hour, _, _, spoken_ms, sum, rated, native, native_words) in hours {
+                    taken += tx.execute(
+                        "INSERT OR REPLACE INTO hour_totals (date, hour, language, engine, kind, spoken_ms, rating_sum, rated, native_sum, native_words)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                        params![date, hour, language, engine, kind, spoken_ms, sum, rated, native, native_words],
+                    )?;
                 }
             }
             for (date, engine, key, average, count) in &rows.sounds {
@@ -1675,14 +1720,15 @@ mod tests {
         let mut other = Db::open_in_memory().unwrap();
         rated_clip(&mut other, 10, 0, 0.5, 50);
         record_rating(&other, "2026-12-09", ENGINE).unwrap();
-        assert_eq!(merge(&mut other, &copy).unwrap(), 2, "the rating, and how native it sounded");
+        assert_eq!(merge(&mut other, &copy).unwrap(), 4, "the rating, how native it sounded, and its two hours");
+        assert_eq!(hours(&other, ENGINE, "2026-12-09").unwrap(), by_hour, "and none of the hour it had itself");
         let whole = &day_totals(&other, ENGINE).unwrap()[0];
         assert_eq!((whole.rated, whole.native_words), (400, 400));
         assert!((whole.native_sum + 580.0).abs() < 1e-9);
         assert_eq!(merge(&mut db, &export(&other, 2).unwrap()).unwrap(), 0);
         // A copy with no ratings and no bookmarks in it reads as one that has none.
         let bare: Copy = serde_json::from_str(r#"{"format":2,"written_at":1,"languages":{"en":{"word_days":[]}}}"#).unwrap();
-        assert!(bare.languages["en"].day_ratings.is_empty() && bare.languages["en"].bookmarks.is_empty());
+        assert!(bare.languages["en"].day_ratings.is_empty() && bare.languages["en"].bookmarks.is_empty() && bare.languages["en"].hours.is_empty());
 
         // Clearing the history takes it, with its hours.
         clear(&mut db, 1, false).unwrap();
@@ -1708,6 +1754,14 @@ mod tests {
         let of = |kind: &str, hour, ms, rated| (kind.to_owned(), hour, ms, rated);
         let all = [of("read", 20, 3_000, 20), of("speech", 9, 6_000, 150), of("talk", 9, 3_000, 30)];
         assert_eq!(kept(&db), all);
+        // A new Mac has all of it from the copy, practice too; and hours that are none are not taken.
+        let mut copy = Copy::from_json(&serde_json::to_vec(&export(&db, 1).unwrap()).unwrap()).unwrap();
+        let hour = |hour, kind: &str, sum, rated| ("2026-12-10".to_owned(), hour, "pronunciada".to_owned(), kind.to_owned(), 1_000, sum, rated, 0.0, 0);
+        copy.languages.get_mut("en").unwrap().hours.extend([hour(24, "speech", 1.0, 2), hour(9, "speech", 3.0, 2), hour(9, "song", 1.0, 2), hour(9, "speech", f64::NAN, 2)]);
+        let mut new = Db::open_in_memory().unwrap();
+        merge(&mut new, &copy).unwrap();
+        assert_eq!(kept(&new), all);
+        assert_eq!(merge(&mut new, &copy).unwrap(), 0, "taken once");
         // The chart of speech has nothing of practice in it.
         assert_eq!(hours(&db, ENGINE, "2026-12-09").unwrap().iter().map(|hour| hour.score_words).collect::<Vec<_>>(), [150]);
 
