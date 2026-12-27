@@ -256,7 +256,7 @@ long is cut in the middle of a word.
   scorer listens to.
 - **Speech detection** sits behind a trait (`SpeechDetector`). The detector of this build is
   a level threshold set from the recording itself, which is enough to cut the silence around
-  push-to-talk dictation. A model-based one (Silero) replaces it later; see PLAN.
+  push-to-talk dictation. A model-based one could take its place there.
 - **Opus** is libopus transpiled to Rust (`unsafe-libopus`): the same bitstream, with no C
   toolchain in the build on any OS. 32 kb/s, 20 ms frames, in an Ogg container (RFC 7845).
 
