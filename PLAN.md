@@ -10,8 +10,7 @@ Three readings of the whole code by fresh eyes are done (2026-12-26), and what t
 
 - [ ] **The mends on a second look,** and with a real call: a meeting put on the speakers in Zoom itself while the
       Mac is on headphones, a call in an app no list names, a call that begins during practice. And
-      with a USB microphone that has a headphone socket: macOS may count it as an output of the
-      call, and a meeting on headphones would then be taken for one on speakers.
+      with a USB microphone that has a headphone socket, which macOS names among the outputs of a call.
 - [ ] **A few days of use** of the new score, and of a word's page without a number.
 - [ ] **A stranger's Mac.** The DMG on a Mac that never had the app: Gatekeeper, the microphone
       question, **Install** with nothing on the disk, the first rating.
@@ -73,6 +72,12 @@ desk the sound is on speakers.
       window shows it. With it, a way to drop a word from the history.
 - [ ] **Any word can be practised.** A word typed into the search that was never said has no page, and one
       practised three weeks ago and not said since is not found.
+- [ ] An app says of itself what it is (`LSApplicationCategoryType`), and every coding app on the first person's Mac
+      says that it is a developer's tool. One that no list names could be taken for one to dictate in by that.
+- [ ] A recording is made from the Mac's own microphone, or the one chosen in Settings, where the app that is dictated to
+      may use another. macOS says which one it has open, as it says where it plays.
+- [ ] A meeting app set to headphones on a cable, which the Mac's own sound does not go to, cannot be told that they are:
+      Settings asks of the Mac's output alone.
 - [ ] In a reading, a word the engine did not hear at all is set in full ink like the others when its sentence is
       over. Left grey, it would say so.
 - [ ] In a reading, a click on a sentence could make it the one to read: again, or from further on.
@@ -125,6 +130,10 @@ desk the sound is on speakers.
   all sounds, whatever natives it is taught with. The engine's author came to the same view:
   https://github.com/moglearn/pronunciada/issues/24. A model taught on graded sounds could do it; that is research, and
   nothing here waits for it.
+- **A night that was missed is not made up for in the morning.** With the Mac off or restarted at the hour, the recordings
+  wait for the next night or for **Score Now**. A run at the start of the app would take the Mac from its person just as they
+  begin their day. Asked and answered twice (2026-12-15 and 26). If anything ever does it, it is macOS's own scheduler,
+  while the Mac is idle and on power.
 - **A word by itself has no number.** Natives and learners get the same there, by both engines. A try says how it came out, and
   the word's sentences are read for a score (2026-12-26).
 - **Talk is not held to vowels and small words.** In meetings, natives blur the vowels of 6 words in a hundred and learners of 7, and

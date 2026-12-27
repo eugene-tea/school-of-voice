@@ -2028,6 +2028,7 @@ fn show_latest(mtm: MainThreadMarker) {
 /// Starts a practice try at `spot` of the page (its word alone, or one of its sentences),
 /// or stops the one going on.
 fn practise(mtm: MainThreadMarker, spot: Spot) {
+    let call = crate::app::on_a_call();
     // `Some(false)`: the try could not start. `None`: the page is no word's.
     let started = with_state(|state| {
         // Stop: the microphone closes, and what was said is scored.
@@ -2036,6 +2037,10 @@ fn practise(mtm: MainThreadMarker, spot: Spot) {
         }
         let asked = report_model::asked_at(&state.page, spot)?;
         state.player.stop();
+        if let Some(name) = call {
+            state.practice.refuse(asked, Outcome::Failed(format!("{name} has the microphone")));
+            return Some(false);
+        }
         if !engines::scorer_installed(state.settings.scorer, &state.settings) {
             let why = format!("{} is not installed", state.settings.scorer.name());
             state.practice.refuse(asked, Outcome::Failed(why));
@@ -2067,12 +2072,14 @@ fn practise(mtm: MainThreadMarker, spot: Spot) {
 /// Opens the Practice page's microphone, or closes it: what was said is then scored to
 /// its end.
 fn speak(mtm: MainThreadMarker) {
+    let call = crate::app::on_a_call();
     with_state(|state| {
         if state.spoken.open.take().is_some() {
             return;
         }
         state.player.stop();
         state.spoken.problem = match engines::missing(&state.settings) {
+            _ if call.is_some() => call.map(|name| format!("{name} has the microphone. Practice when the call is over.")),
             Some(engines::Missing::Engines) => Some("The engines are not installed yet.".to_owned()),
             Some(engines::Missing::Scorer(kind)) => Some(format!("{} is not installed.", kind.name())),
             Some(engines::Missing::Update(_)) if engines::going().is_some() => Some("The engines are being updated. Try again in a minute.".to_owned()),
@@ -2256,6 +2263,8 @@ fn spoke(number: u64, event: session::Event) {
                 return Some(false);
             }
             session::Event::Heard => return Some(false),
+            // The end follows.
+            session::Event::Quiet => state.spoken.closed = Some("The microphone was closed: nothing was said for five minutes.".to_owned()),
         }
         // What was said so far is read back for the words that came out weak and for the
         // rating, once a sentence is kept.

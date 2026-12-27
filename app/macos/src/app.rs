@@ -45,6 +45,8 @@ struct App {
     mtm: MainThreadMarker,
     status_item: StatusItem,
     state: MenuState,
+    /// The apps that may have the microphone for a call now, by bundle ID.
+    calls: Vec<String>,
     capture: Option<CaptureHandle>,
     paths: DataPaths,
     /// The settings as the Settings window shows them: read once at launch, and changed
@@ -436,6 +438,12 @@ impl App {
                 self.state.status = Some(status);
                 self.tell_speaking();
             }
+            Event::Calls { now, begun } => {
+                self.calls = now;
+                if let Some(by) = begun {
+                    crate::report_window::close_practice(taken_by(&app_name(&by)));
+                }
+            }
             Event::ClipSaved { clip } => {
                 tracing::info!(id = clip.id, ms = clip.duration_ms, "clip kept");
                 // A new app the person was just recorded in is remembered, so that Settings
@@ -650,7 +658,9 @@ fn nightly_time() -> (u32, u32) {
 
 /// Starts the nightly run the next time the clock shows `at`, and again every day after at
 /// the time the settings then have. The timer follows the clock on the wall: a Mac that
-/// slept through the hour starts the run when it wakes. Scheduling again (the hour was
+/// slept through the hour starts the run when it wakes. One that was off has no run for it: what
+/// waits is for the next night or for **Score Now**, since a Mac that has just started has enough to
+/// do for the person in front of it. Scheduling again (the hour was
 /// changed) puts every earlier scheduling out of force. Main thread.
 fn schedule_nightly(at: (u32, u32)) {
     let mine = NIGHTLY.get() + 1;
@@ -670,10 +680,6 @@ fn schedule_nightly(at: (u32, u32)) {
         tracing::warn!("the nightly run could not be scheduled");
     }
 }
-
-/// How long after the app's start a night that was missed is made up for: the Mac is as often
-/// starting up itself.
-const OWED_AFTER_NS: i64 = 120 * 1_000_000_000;
 
 /// The nightly run, on a thread of its own and at background priority. The log gets the
 /// counts and nothing of what was said.
@@ -785,13 +791,23 @@ fn status_kind(status: &capture::Status) -> &'static str {
     }
 }
 
+fn taken_by(name: &str) -> String {
+    format!("The microphone was closed: {name} took it.")
+}
+
+/// The app that is on a call now, by its name, where one is that has the microphone for nothing
+/// else: a microphone opened to practise would hear the call too.
+pub fn on_a_call() -> Option<String> {
+    with_app(|app| app.calls.iter().find(|id| sov_core::policy::is_call_app(id)).map(|id| app_name(id))).flatten()
+}
+
 /// Why the microphone of the practice is closed as `status` begins, in words for its page.
 /// `None`: it stays open.
 fn practice_ends(status: &capture::Status, name_of: impl Fn(&str) -> String) -> Option<String> {
     match status {
         capture::Status::Paused { .. } => Some("The microphone was closed: School of Voice is paused.".to_owned()),
         capture::Status::Blocked { by } | capture::Status::Speakers { by } | capture::Status::Meeting { app: by } => {
-            Some(format!("The microphone was closed: {} took it.", name_of(by)))
+            Some(taken_by(&name_of(by)))
         }
         capture::Status::Idle | capture::Status::Recording { .. } => None,
     }
@@ -913,6 +929,7 @@ pub fn run() -> ExitCode {
         mtm,
         status_item: StatusItem::new(mtm),
         state,
+        calls: Vec::new(),
         capture,
         settings,
         sound: None,
@@ -966,16 +983,6 @@ pub fn run() -> ExitCode {
         });
     }
     schedule_nightly(nightly_time());
-    // The night that was missed: a Mac that was off at the hour has it now, once it has
-    // settled. One that slept starts the run as it wakes, by the timer.
-    if !quiet {
-        let _ = DispatchQueue::main().after(dispatch2::DispatchTime::NOW.time(OWED_AFTER_NS), || {
-            if crate::engines::owed() {
-                tracing::info!("recordings of an earlier day wait: scoring them now");
-                run_nightly();
-            }
-        });
-    }
     // Once, at the start: the days scored before there was a history join it, then the
     // copy (when one is kept) and the history are brought to the same state.
     let started = std::thread::Builder::new().name("history".into()).spawn(|| {

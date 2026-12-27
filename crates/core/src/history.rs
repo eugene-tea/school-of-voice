@@ -437,9 +437,18 @@ pub(crate) fn forget_sounds(conn: &rusqlite::Connection) -> Result<()> {
 const TAKEN_OFF_DAYS: i64 = 30;
 const DAY_MS: i64 = 86_400_000;
 
+/// When a bookmark changed, as a copy has it, by the day: a build from before schema 16 wrote
+/// the time of day into the copy, and it would come back from there. What this one adds to a
+/// day is a count of that day's changes, which never comes near a second's worth.
+fn by_the_day(changed_at: UnixMillis) -> UnixMillis {
+    let past = changed_at.rem_euclid(DAY_MS);
+    if past < 1_000 { changed_at } else { changed_at - past }
+}
+
 /// Puts a bookmark on a word of a language, or takes it off. One that is taken off is gone,
-/// but for the word that it was where a copy has to be told ([`TAKEN_OFF_DAYS`]). It is kept
-/// by the day and not by the hour.
+/// but for the word that it was where a copy has to be told ([`TAKEN_OFF_DAYS`]). When it
+/// changed is kept by the day and not by the hour, and a second change of the day comes after
+/// the first by one: a copy has to be told which of the two was the last.
 pub fn set_bookmark(db: &Db, language: Language, word: &str, marked: bool, now: UnixMillis) -> Result<()> {
     if !marked && !db.load_settings()?.history_copy {
         db.conn().execute("DELETE FROM bookmarks WHERE language = ?1 AND word = ?2", params![language.id(), word])?;
@@ -448,7 +457,7 @@ pub fn set_bookmark(db: &Db, language: Language, word: &str, marked: bool, now: 
     let now = now - now.rem_euclid(DAY_MS);
     db.conn().execute(
         "INSERT INTO bookmarks (language, word, marked, changed_at) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (language, word) DO UPDATE SET marked = excluded.marked, changed_at = excluded.changed_at",
+         ON CONFLICT (language, word) DO UPDATE SET marked = excluded.marked, changed_at = MAX(excluded.changed_at, changed_at + 1)",
         params![language.id(), word, marked, now],
     )?;
     Ok(())
@@ -839,8 +848,10 @@ pub fn languages(db: &Db) -> Result<Vec<Language>> {
 
 /// Forgets the history: every word's days, the days' counts and the averages by sound.
 /// Gives how many rows went. The bookmarks stay: a person put each one there, and takes
-/// each one off. The words they took off go.
-pub fn clear(db: &mut Db, now: UnixMillis) -> Result<usize> {
+/// each one off. The words they took off go. `copied`: the person keeps a copy, and was
+/// asked with that in mind: it tells their other Macs to clear theirs. A clearing from when there was
+/// none is this Mac's alone, however late a copy is turned on.
+pub fn clear(db: &mut Db, now: UnixMillis, copied: bool) -> Result<usize> {
     let tx = db.conn_mut().transaction()?;
     let mut gone = clear_up_to(&tx, now)?;
     // Whatever a clock that ran ahead left in days to come, too.
@@ -849,6 +860,9 @@ pub fn clear(db: &mut Db, now: UnixMillis) -> Result<usize> {
     }
     tx.execute("DELETE FROM bookmarks WHERE marked = 0", [])?;
     forget_sounds(&tx)?;
+    if copied {
+        tell_cleared(&tx, now)?;
+    }
     tx.commit()?;
     Ok(gone)
 }
@@ -873,9 +887,20 @@ fn clear_up_to(tx: &rusqlite::Transaction<'_>, at: UnixMillis) -> Result<usize> 
 }
 
 /// Under these keys, beside the settings, are the day and the instant the history was last
-/// cleared.
+/// cleared, and the instant of the last clearing that the other Macs are to be told of.
 const CLEARED_KEY: &str = "history_cleared";
 const CLEARED_AT_KEY: &str = "history_cleared_at";
+const CLEARED_TOLD_KEY: &str = "history_cleared_told";
+
+fn tell_cleared(tx: &rusqlite::Transaction<'_>, at: UnixMillis) -> Result<()> {
+    tx.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params![CLEARED_TOLD_KEY, at.to_string()])?;
+    Ok(())
+}
+
+fn cleared_told(db: &Db) -> Result<Option<UnixMillis>> {
+    let kept: Option<String> = db.conn().query_row("SELECT value FROM settings WHERE key = ?1", [CLEARED_TOLD_KEY], |row| row.get(0)).optional()?;
+    Ok(kept.and_then(|at| at.parse().ok()))
+}
 
 /// When the history was last cleared.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -959,7 +984,7 @@ impl Copy {
 pub fn export(db: &Db, now: UnixMillis) -> Result<Copy> {
     // Every row as it is kept, whatever its language or engine: a copy written by this
     // build must not lose what a newer one put into the database.
-    let mut copy = Copy { format: COPY_FORMAT, written_at: now, cleared_at: cleared(db)?.map(|cleared| cleared.at), languages: BTreeMap::new() };
+    let mut copy = Copy { format: COPY_FORMAT, written_at: now, cleared_at: cleared_told(db)?, languages: BTreeMap::new() };
     let conn = db.conn();
     {
         let mut stmt = conn.prepare(
@@ -1031,6 +1056,7 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
     let tx = db.conn_mut().transaction()?;
     if let Some(at) = copy.cleared_at.filter(|at| *at <= crate::now_ms() + DAY_MS && cleared.as_ref().is_none_or(|cleared| cleared.at < *at)) {
         clear_up_to(&tx, at)?;
+        tell_cleared(&tx, at)?;
         cleared = Some(Cleared { on: local_date(at), at });
     }
     let mut taken = 0;
@@ -1061,7 +1087,7 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
         let mut bookmark = tx.prepare(
             "INSERT INTO bookmarks (language, word, marked, changed_at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (language, word) DO UPDATE SET marked = excluded.marked, changed_at = excluded.changed_at
-             WHERE excluded.changed_at > changed_at",
+             WHERE excluded.changed_at > changed_at OR (excluded.changed_at = changed_at AND excluded.marked < marked)",
         )?;
         for (language, rows) in &copy.languages {
             if Language::from_id(language).is_none() {
@@ -1099,7 +1125,7 @@ pub fn merge(db: &mut Db, copy: &Copy) -> Result<usize> {
             }
             for (name, marked, changed_at) in &rows.bookmarks {
                 if !name.is_empty() {
-                    taken += bookmark.execute(params![language, name, marked, changed_at])?;
+                    taken += bookmark.execute(params![language, name, marked, by_the_day(*changed_at)])?;
                 }
             }
         }
@@ -1365,7 +1391,7 @@ mod tests {
         assert_eq!(languages(&db).unwrap(), [Language::English, Language::German]);
 
         // Clearing takes every language's.
-        clear(&mut db, 1).unwrap();
+        clear(&mut db, 1, false).unwrap();
         assert!(languages(&db).unwrap().is_empty());
         assert!(all_word_days(&db).is_empty() && all_day_totals(&db).is_empty());
     }
@@ -1385,7 +1411,7 @@ mod tests {
         assert_eq!(load(&db, &Settings::default(), "2026-12-10").unwrap().bookmarks, ["morning"]);
 
         // Clearing the history leaves the bookmarks where the person put them.
-        clear(&mut db, 1).unwrap();
+        clear(&mut db, 1, false).unwrap();
         assert_eq!(bookmarks(&db, ENGLISH).unwrap(), ["morning"]);
     }
 
@@ -1415,9 +1441,28 @@ mod tests {
         };
         set_bookmark(&db, ENGLISH, "morning", false, 40 * DAY_MS + 12_345).unwrap();
         assert_eq!(kept(&db), [("morning".to_owned(), 40 * DAY_MS), ("thorough".to_owned(), 31 * DAY_MS)]);
-        forget_taken_off(db.conn(), 70 * DAY_MS).unwrap();
+        // On and off again on one day are told apart, and the last of them holds against the copy.
+        set_bookmark(&db, ENGLISH, "morning", true, 40 * DAY_MS + 20_000).unwrap();
+        sync(&mut db, folder.path(), 41).unwrap();
+        set_bookmark(&db, ENGLISH, "morning", false, 40 * DAY_MS + 30_000).unwrap();
+        assert_eq!((sync(&mut db, folder.path(), 42).unwrap(), &kept(&db)[0]), (0, &("morning".to_owned(), 40 * DAY_MS + 2)));
+        // An older build on the other Mac still writes the time of day into the copy. It says which
+        // day, and no more.
+        let mut copy = read_copy(folder.path()).unwrap().unwrap();
+        for (_, _, changed_at) in &mut copy.languages.get_mut("en").unwrap().bookmarks {
+            *changed_at += 35_425_801;
+        }
+        std::fs::write(copy_path(folder.path()), serde_json::to_vec(&copy).unwrap()).unwrap();
+        assert_eq!(sync(&mut db, folder.path(), 43).unwrap(), 0);
+        copy.languages.get_mut("en").unwrap().bookmarks[0].2 = 41 * DAY_MS + 35_425_801;
+        std::fs::write(copy_path(folder.path()), serde_json::to_vec(&copy).unwrap()).unwrap();
+        let mut newer = Db::open_in_memory().unwrap();
+        sync(&mut newer, folder.path(), 44).unwrap();
+        assert_eq!(kept(&newer)[0], ("morning".to_owned(), 41 * DAY_MS));
+
+        forget_taken_off(db.conn(), 70 * DAY_MS + 2).unwrap();
         assert_eq!(kept(&db).len(), 2);
-        forget_taken_off(db.conn(), 71 * DAY_MS).unwrap();
+        forget_taken_off(db.conn(), 70 * DAY_MS + 3).unwrap();
         assert_eq!(kept(&db), [("thorough".to_owned(), 31 * DAY_MS)]);
         // With no copy to tell of it, it is gone at once.
         db.save_settings(&Settings::default()).unwrap();
@@ -1450,7 +1495,7 @@ mod tests {
         let standing = standing(ENGINE, &days, &[], "2026-12-09");
         assert_eq!(standing.word("really").unwrap().practised_days, 1);
 
-        clear(&mut db, 1).unwrap();
+        clear(&mut db, 1, false).unwrap();
         assert!(word_days(&db, ENGINE).unwrap().is_empty());
     }
 
@@ -1557,7 +1602,7 @@ mod tests {
         assert!(bare.languages["en"].day_ratings.is_empty() && bare.languages["en"].bookmarks.is_empty());
 
         // Clearing the history takes it.
-        clear(&mut db, 1).unwrap();
+        clear(&mut db, 1, false).unwrap();
         assert!(all_day_totals(&db).is_empty());
     }
 
@@ -1685,7 +1730,7 @@ mod tests {
         let before = read_copy(folder.path()).unwrap().unwrap();
 
         let noon = at(9, 12, 0);
-        clear(&mut db, noon).unwrap();
+        clear(&mut db, noon, false).unwrap();
         assert_eq!(cleared(&db).unwrap(), Some(Cleared { on: "2026-12-09".into(), at: noon }));
         // Not at the next start, from the recording.
         assert_eq!(catch_up(&mut db, &settings).unwrap(), 0);
@@ -1702,7 +1747,7 @@ mod tests {
         report::save_day(&mut db, "2026-12-09", ENGINE, &settings).unwrap();
         assert_eq!(all_word_days(&db).iter().map(|day| day.word.as_str()).collect::<Vec<_>>(), ["method"]);
         assert_eq!(all_day_totals(&db).iter().map(|day| (day.words, day.rated)).collect::<Vec<_>>(), [(1, 40)]);
-        clear(&mut db, at(9, 23, 0)).unwrap();
+        clear(&mut db, at(9, 23, 0), false).unwrap();
 
         // What is said and practised from then on is history again, a copy's too.
         record_try(&db, "2026-12-10", ENGINE, "never", 0.80).unwrap();
@@ -1846,7 +1891,7 @@ mod tests {
         let mut db = Db::open_in_memory().unwrap();
         said(&mut db, 8, 10, "method", 0.95);
         record_day(&mut db, "2026-12-08", ENGINE, &settings).unwrap();
-        clear(&mut db, at(9, 7, 0)).unwrap();
+        clear(&mut db, at(9, 7, 0), false).unwrap();
         said(&mut db, 9, 10, "method", 0.2);
         record_day(&mut db, "2026-12-09", ENGINE, &settings).unwrap();
         assert_eq!(days_of(&db, "method"), [("2026-12-09".to_owned(), 1, 1)]);
@@ -1873,7 +1918,7 @@ mod tests {
         record_try(&there, "2026-12-10", ENGINE, "method", 0.8).unwrap();
         sync(&mut here, folder.path(), 1).unwrap();
 
-        assert_eq!(clear(&mut here, at(9, 12, 0)).unwrap(), 3);
+        assert_eq!(clear(&mut here, at(9, 12, 0), true).unwrap(), 3);
         write_copy(&here, folder.path(), at(9, 12, 0)).unwrap();
         assert!(!std::fs::read_to_string(folder.path().join(COPY_FILE)).unwrap().contains("never"));
         assert_eq!(sync(&mut here, folder.path(), 2).unwrap(), 0);
@@ -1885,6 +1930,17 @@ mod tests {
         assert!(!std::fs::read_to_string(folder.path().join(COPY_FILE)).unwrap().contains("never"));
         sync(&mut here, folder.path(), 4).unwrap();
         assert_eq!(left(&here), ["method"], "and what came after it is both's");
+
+        // One made with no copy kept was this Mac's alone: turned on later, the copy takes
+        // nothing from the other.
+        let (mut laptop, mut desk) = (Db::open_in_memory().unwrap(), Db::open_in_memory().unwrap());
+        record_try(&laptop, "2026-12-05", ENGINE, "never", 0.7).unwrap();
+        clear(&mut laptop, at(9, 12, 0), false).unwrap();
+        record_try(&desk, "2026-12-01", ENGINE, "third", 0.7).unwrap();
+        let shared = tempfile::tempdir().unwrap();
+        sync(&mut laptop, shared.path(), 1).unwrap();
+        sync(&mut desk, shared.path(), 2).unwrap();
+        assert_eq!((left(&desk), left(&laptop)), (vec!["third".to_owned()], vec![]));
 
         // A clearing that a clock running ahead put into next year clears nothing.
         let mut odd = export(&there, 5).unwrap();

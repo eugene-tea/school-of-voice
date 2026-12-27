@@ -31,7 +31,7 @@ use objc2_core_audio::{
     kAudioDeviceTransportTypeAutoAggregate, kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
     kAudioDeviceTransportTypeBuiltIn, kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice,
     kAudioProcessPropertyDevices, kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyElementMain, kAudioObjectPropertyName,
-    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
     kAudioProcessPropertyBundleID, kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput,
     kAudioProcessPropertyPID,
 };
@@ -193,21 +193,50 @@ pub fn sound_output() -> Option<SoundOutput> {
     described(read::<AudioObjectID>(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice).filter(|&id| id != 0)?)
 }
 
-/// The outputs a process plays on. Of a device put together of others (macOS makes one for a
-/// call, of the microphone and the output, to take the echo out) they are its parts that
-/// play. A device that cannot be read is left out.
+/// The outputs a process plays on ([`played_on`]). Of a device put together of others they are
+/// its parts that play. One that cannot be read may be anything, and counts as speakers.
 fn outputs_of(process: AudioObjectID) -> Vec<SoundOutput> {
     let together = |device: AudioObjectID| {
         let transport = read::<u32>(device, kAudioDevicePropertyTransportType);
         transport == Some(kAudioDeviceTransportTypeAggregate) || transport == Some(kAudioDeviceTransportTypeAutoAggregate)
     };
     let plays = |device: &AudioObjectID| !read_list_in(*device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput).is_empty();
-    read_list_in(process, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput)
+    let used: Vec<Used> = read_list_in(process, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput)
         .into_iter()
         .flat_map(|device| if together(device) { read_list(device, kAudioAggregateDevicePropertyActiveSubDeviceList) } else { vec![device] })
         .filter(plays)
-        .filter_map(described)
+        .map(|device| Used { device, records: !read_list_in(device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput).is_empty() })
+        .collect();
+    let system = |selector| read::<AudioObjectID>(SYSTEM, selector).filter(|&id| id != 0);
+    let unknown = || SoundOutput { id: "unknown".into(), name: "an output that cannot be read".into(), headphones: false, own_speakers: false };
+    played_on(&used, system(kAudioHardwarePropertyDefaultInputDevice), system(kAudioHardwarePropertyDefaultOutputDevice))
+        .into_iter()
+        .map(|device| described(device).unwrap_or_else(unknown))
         .collect()
+}
+
+/// A device a process has in use that can play, and whether it can record as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Used {
+    device: AudioObjectID,
+    records: bool,
+}
+
+/// Which of the devices a process has in use it plays on. Core Audio names them all and does not
+/// say what each is used for: the microphone of a call is among them when it has a socket
+/// for headphones, as many on a USB cable do (seen with a loopback device, 2026-12-26; an app
+/// that only listens to such a one is not said to play at all, and is not asked). So
+/// of several, one that only plays is what is played on, and one that records too is the
+/// microphone. Where all of them do both, it is the Mac's own microphone that is left out,
+/// unless the Mac plays on it too. What still cannot be told apart is all played on.
+fn played_on(used: &[Used], input: Option<AudioObjectID>, output: Option<AudioObjectID>) -> Vec<AudioObjectID> {
+    let only_play: Vec<AudioObjectID> = used.iter().filter(|used| !used.records).map(|used| used.device).collect();
+    if !only_play.is_empty() {
+        return only_play;
+    }
+    let all: Vec<AudioObjectID> = used.iter().map(|used| used.device).collect();
+    let rest: Vec<AudioObjectID> = all.iter().copied().filter(|device| Some(*device) != input || Some(*device) == output).collect();
+    if rest.is_empty() { all } else { rest }
 }
 
 /// Gives each holder the outputs its app plays on. An app's sound may come from another
@@ -507,6 +536,25 @@ mod tests {
         assert!(!is_own(&holder(Some("sox")), Some("school-of-voice")));
         assert!(!is_own(&holder(None), Some("school-of-voice")));
         assert!(!is_own(&holder(None), None), "an unnamed holder is never taken for ours");
+    }
+
+    #[test]
+    fn a_call_plays_on_what_only_plays_and_not_on_the_socket_of_its_microphone() {
+        const AIRPODS: Used = Used { device: 1, records: true };
+        const DISPLAY: Used = Used { device: 2, records: false };
+        const MIC_WITH_SOCKET: Used = Used { device: 3, records: true };
+        let on = |used: &[Used], input, output| played_on(used, input, output);
+        // The call case: into the headset's microphone and out of the display's loudspeakers.
+        assert_eq!(on(&[AIRPODS, DISPLAY], Some(1), Some(1)), [2]);
+        // Into a USB microphone and out of the headset, both of which do both.
+        assert_eq!(on(&[AIRPODS, MIC_WITH_SOCKET], Some(3), Some(1)), [1]);
+        // One device for both, a headset or a speakerphone, is what is played on.
+        for output in [Some(1), Some(2), None] {
+            assert_eq!(on(&[AIRPODS], Some(1), output), [1]);
+        }
+        // Not to be told apart: all of them are asked, and one that is on speakers is enough.
+        assert_eq!(on(&[AIRPODS, MIC_WITH_SOCKET], Some(9), Some(1)), [1, 3]);
+        assert!(on(&[], Some(1), Some(1)).is_empty());
     }
 
     #[test]

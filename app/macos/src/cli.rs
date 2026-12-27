@@ -311,6 +311,8 @@ fn describe(event: &Event) -> String {
         Event::ClipDiscarded { reason, recorded_ms } => {
             format!("recording of {:.1} s not kept: {reason:?}", *recorded_ms as f64 / 1000.0)
         }
+        Event::Calls { begun: Some(by), .. } => format!("{by} may be on a call"),
+        Event::Calls { begun: None, .. } => "a call may be over".into(),
         Event::Purged { report } => format!("purged {} clips, {} files", report.clips, report.files),
         Event::Output { output: Some(output) } => format!("the sound goes to {}", output.name),
         Event::Output { output: None } => "the sound goes nowhere".into(),

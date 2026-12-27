@@ -34,13 +34,15 @@ if pgrep -qf "School of Voice.app/Contents/MacOS/school-of-voice"; then
   echo "error: School of Voice is running; quit it first (it would record this test through the real microphone)." >&2
   exit 1
 fi
-DEVICE_ID="$("$BIN" devices | awk -v d="$DEVICE" '{ line = substr($0, 3); n = index(line, "  ["); if (substr(line, 1, n - 1) == d) { id = substr(line, n + 3); sub(/\]$/, "", id); print id } }')"
-[ -n "$DEVICE_ID" ] || { echo "error: no input device \"$DEVICE\" (brew install blackhole-2ch, or set LOOPBACK)" >&2; exit 1; }
-
+# Before anything of the build is run: whatever command it is, it opens the data folder, and brings
+# the database there up to its own schema. In a person's own folder that would lock out the app they have.
 WORK="$(mktemp -d)"
 CAP=""
 trap '[ -n "$CAP" ] && kill "$CAP" 2>/dev/null; rm -rf "$WORK"' EXIT
 export SCHOOL_OF_VOICE_HOME="$WORK"
+
+DEVICE_ID="$("$BIN" devices | awk -v d="$DEVICE" '{ line = substr($0, 3); n = index(line, "  ["); if (substr(line, 1, n - 1) == d) { id = substr(line, n + 3); sub(/\]$/, "", id); print id } }')"
+[ -n "$DEVICE_ID" ] || { echo "error: no input device \"$DEVICE\" (brew install blackhole-2ch, or set LOOPBACK)" >&2; exit 1; }
 
 # Ends the capture service the way Ctrl-C does, so it keeps what it has.
 stop_capture() { kill -INT "$CAP" 2>/dev/null || true; wait "$CAP" 2>/dev/null || true; CAP=""; }

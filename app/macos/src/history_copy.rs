@@ -89,7 +89,7 @@ pub fn sync_later(settings: &Settings, done: impl FnOnce(Result<usize, String>) 
 pub fn clear(settings: &Settings) -> Result<usize, String> {
     let _writing = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut db = open()?;
-    let gone = history::clear(&mut db, now_ms()).map_err(|err| err.to_string())?;
+    let gone = history::clear(&mut db, now_ms(), settings.history_copy).map_err(|err| err.to_string())?;
     if settings.history_copy {
         history::write_copy(&db, &folder()?, now_ms()).map_err(|err| in_words(&err))?;
     }

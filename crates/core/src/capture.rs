@@ -109,6 +109,10 @@ pub enum Event {
     Purged { report: PurgeReport },
     /// The sound goes somewhere else now, or nowhere.
     Output { output: Option<SoundOutput> },
+    /// The apps that may have the microphone for a call have changed, whatever is recorded or
+    /// not: `now` are all of them, and `begun` the one that took it, if one did. For what else
+    /// a person records with, which must not go on through a call.
+    Calls { now: Vec<String>, begun: Option<String> },
     /// Something a person should know, in words for them.
     Problem { message: String },
 }
@@ -159,6 +163,7 @@ pub struct Engine {
     may_open: Box<dyn Fn() -> bool>,
     /// When the settings are to be written: they were changed and are not on the disk yet.
     save_at: Option<UnixMillis>,
+    save_fails: u32,
 }
 
 impl Engine {
@@ -185,6 +190,7 @@ impl Engine {
             next_purge: 0,
             may_open: Box::new(|| true),
             save_at: None,
+            save_fails: 0,
         })
     }
 
@@ -209,11 +215,25 @@ impl Engine {
     /// The microphone's holders changed, or where the sound goes.
     pub fn set_holders(&mut self, holders: MicSnapshot, now: UnixMillis) {
         let moved = holders.output != self.holders.output;
+        self.tell_calls(&holders);
         self.holders = holders;
         if moved {
             (self.events)(Event::Output { output: self.holders.output.clone() });
         }
         self.reconcile(now);
+    }
+
+    /// Says which apps may be on a call when that has changed: while paused too, when no
+    /// verdict is taken, and beside another that has had the microphone all day.
+    fn tell_calls(&self, holders: &MicSnapshot) {
+        let calls = |snapshot: &MicSnapshot| -> Vec<(i32, String)> {
+            snapshot.holders.iter().filter(|holder| self.settings.rules.may_be_call(holder)).map(|holder| (holder.pid, holder.label())).collect()
+        };
+        let (before, now) = (calls(&self.holders), calls(holders));
+        if before != now {
+            let begun = now.iter().find(|call| !before.contains(call)).map(|(_, name)| name.clone());
+            (self.events)(Event::Calls { now: now.into_iter().map(|(_, name)| name).collect(), begun });
+        }
     }
 
     pub fn command(&mut self, command: Command, now: UnixMillis) {
@@ -254,10 +274,18 @@ impl Engine {
             return;
         }
         self.save_at = match self.db.save_settings(&self.settings) {
-            Ok(()) => None,
+            Ok(()) => {
+                self.save_fails = 0;
+                None
+            }
             Err(err) => {
-                self.problem(format!("The settings could not be saved, and are tried again: {err}"));
-                Some(now + SAVE_AGAIN_MS)
+                // Said once, and tried less and less often: a disk that is full stays so.
+                if self.save_fails == 0 {
+                    self.problem(format!("The settings could not be saved, and are tried again: {err}"));
+                }
+                let again = now + (SAVE_AGAIN_MS << self.save_fails.min(7));
+                self.save_fails += 1;
+                Some(again)
             }
         };
     }
@@ -371,7 +399,7 @@ impl Engine {
     /// be told and can choose. A system daemon has no app to name and is passed over.
     fn note_unrecorded(&mut self, verdict: Option<&Verdict>, now: UnixMillis) {
         let mut unknown: Vec<String> = Vec::new();
-        if verdict == Some(&Verdict::NotAllowed) && self.recording.is_none() {
+        if matches!(verdict, Some(Verdict::NotAllowed | Verdict::Speakers { .. })) && self.recording.is_none() {
             for id in self.holders.holders.iter().filter_map(|holder| holder.app_bundle_id.as_deref()) {
                 if self.settings.rules.role(id).is_none() && !unknown.iter().any(|known| known == id) {
                     unknown.push(id.to_owned());
@@ -484,7 +512,18 @@ impl Engine {
 
     fn purge(&mut self, now: UnixMillis) {
         self.next_purge = now + PURGE_EVERY_MS;
-        match retention::purge(&self.db, &self.paths, now, self.settings.retention_days) {
+        // While something is recorded this thread has the microphone to look after: it does not
+        // wait for a database that is busy, and purges a little later.
+        let recording = self.recording.is_some();
+        if recording {
+            let _ = self.db.conn().busy_timeout(Duration::from_millis(20));
+        }
+        let purged = retention::purge(&self.db, &self.paths, now, self.settings.retention_days);
+        if recording {
+            let _ = self.db.conn().busy_timeout(crate::db::BUSY_TIMEOUT);
+        }
+        match purged {
+            Err(_) if recording => self.next_purge = now + PURGE_AGAIN_MS,
             Ok(report) => {
                 if report.again {
                     self.next_purge = now + PURGE_AGAIN_MS;
@@ -1044,6 +1083,12 @@ mod tests {
         rig.hear(&[(true, 1_500)], T0 + 16_500);
         assert_eq!((rig.saved().len(), rig.statuses().last()), (1, Some(&Status::Idle)));
         assert_eq!(unrecorded(&rig), [("com.example.NewEditor".to_owned(), 2), ("com.example.NewCalls".to_owned(), 1)]);
+        let mut playing = on(holder("com.example.NewCalls"), false);
+        playing.holders[0].outputs = playing.output.clone().into_iter().collect();
+        rig.engine.set_holders(nobody(), T0 + 16_600);
+        rig.engine.set_holders(playing, T0 + 16_700);
+        assert_eq!(rig.statuses().last(), Some(&Status::Speakers { by: "com.example.NewCalls".into() }), "the menu says why");
+        assert_eq!(unrecorded(&rig)[0..2].iter().map(|(_, times)| *times).collect::<Vec<_>>(), [2, 2]);
         rig.engine.set_holders(nobody(), T0 + 17_000);
 
         // On headphones nobody but the person is heard, whatever the app is: it is recorded
@@ -1230,6 +1275,75 @@ mod tests {
         assert_eq!(other.load_settings().unwrap().pause, Pause::Off);
         rig.engine.tick(T0 + 100 + SAVE_AGAIN_MS);
         assert_eq!(other.load_settings().unwrap().pause, Pause::Indefinite);
+    }
+
+    #[test]
+    fn settings_that_cannot_be_saved_are_cried_over_once_and_tried_less_and_less() {
+        let mut rig = rig();
+        rig.engine.db.conn().busy_timeout(Duration::from_millis(1)).unwrap();
+        let other = Db::open(&rig.paths.db()).unwrap();
+        other.conn().execute_batch("BEGIN IMMEDIATE").unwrap();
+        rig.engine.command(Command::Pause(Pause::Indefinite), T0);
+        let mut now = T0;
+        let mut waits = Vec::new();
+        for _ in 0..3 {
+            let wait = rig.engine.sleep(now).as_millis() as i64;
+            waits.push(wait);
+            now += wait;
+            rig.engine.tick(now);
+        }
+        assert_eq!((waits, rig.problems()), (vec![SAVE_AGAIN_MS, 2 * SAVE_AGAIN_MS, 4 * SAVE_AGAIN_MS], 1));
+    }
+
+    #[test]
+    fn a_call_is_told_of_whatever_the_service_does() {
+        let mut rig = rig();
+        let calls = |rig: &Rig| -> Vec<(Vec<String>, Option<String>)> {
+            let events = rig.events.lock().unwrap();
+            events.iter().filter_map(|event| if let Event::Calls { now, begun } = event { Some((now.clone(), begun.clone())) } else { None }).collect()
+        };
+        // Paused: no verdict is taken, and the status stays as it was.
+        rig.engine.command(Command::Pause(Pause::Indefinite), T0);
+        rig.engine.set_holders(holder("com.apple.FaceTime"), T0 + 1_000);
+        assert_eq!(calls(&rig), [(vec!["com.apple.FaceTime".to_owned()], Some("com.apple.FaceTime".to_owned()))]);
+        rig.engine.set_holders(nobody(), T0 + 2_000);
+        assert_eq!(calls(&rig).last(), Some(&(vec![], None)));
+        rig.engine.command(Command::Resume, T0 + 3_000);
+
+        // An app no list names, on speakers; and a second one beside a tab that has had the
+        // microphone all day.
+        rig.engine.set_holders(on(holder("com.example.Calls"), false), T0 + 4_000);
+        assert_eq!(calls(&rig).last().and_then(|(_, begun)| begun.as_deref()), Some("com.example.Calls"));
+        let tab = on(holder(SAFARI), false);
+        rig.engine.set_holders(tab.clone(), T0 + 5_000);
+        let mut both = tab;
+        both.holders.push(MicHolder { pid: 43, ..holder("us.zoom.xos").holders[0].clone() });
+        rig.engine.set_holders(both, T0 + 6_000);
+        assert_eq!(calls(&rig).last(), Some(&(vec![SAFARI.to_owned(), "us.zoom.xos".to_owned()], Some("us.zoom.xos".to_owned()))));
+
+        // Dictation is no call.
+        let told = calls(&rig).len();
+        rig.engine.set_holders(nobody(), T0 + 7_000);
+        rig.engine.set_holders(holder(VSCODE), T0 + 8_000);
+        assert_eq!(calls(&rig).len(), told + 1, "only that they are over");
+    }
+
+    #[test]
+    fn a_purge_does_not_keep_the_microphone_waiting_for_a_database_that_is_busy() {
+        let mut rig = rig();
+        rig.engine.set_holders(holder(VSCODE), T0);
+        let other = Db::open(&rig.paths.db()).unwrap();
+        other.conn().execute_batch("BEGIN IMMEDIATE").unwrap();
+        let began = std::time::Instant::now();
+        rig.hear(&[(true, 1_000)], T0 + PURGE_EVERY_MS);
+        assert!(began.elapsed() < Duration::from_secs(1), "{:?}", began.elapsed());
+        assert!(rig.engine.is_recording() && rig.problems() == 0);
+        other.conn().execute_batch("ROLLBACK").unwrap();
+        // It is made up for a little later.
+        let purges = |rig: &Rig| rig.events.lock().unwrap().iter().filter(|event| matches!(event, Event::Purged { .. })).count();
+        let before = purges(&rig);
+        rig.hear(&[(true, 1_000)], T0 + PURGE_EVERY_MS + PURGE_AGAIN_MS);
+        assert_eq!(purges(&rig), before + 1);
     }
 
     #[test]

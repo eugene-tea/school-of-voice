@@ -28,6 +28,25 @@ use crate::practice::{Listening, SharedEngine};
 
 const POLL: Duration = Duration::from_millis(40);
 
+/// A microphone somebody left open closes by itself after this long with nothing said into it:
+/// it hears the room, and what waits for it to close (the night, a newer version) would wait on.
+const QUIET_ENDS_MS: i64 = 5 * 60_000;
+
+/// How long nothing has been said, from what comes in.
+#[derive(Default)]
+struct Quiet(i64);
+
+impl Quiet {
+    /// Counts `block` in, which `listening` has heard. Whether it has been quiet for too long.
+    fn feed(&mut self, block: &[f32], listening: &Listening) -> bool {
+        self.0 += samples_to_ms(block.len());
+        if listening.quiet_after_speech_ms().is_some_and(|quiet| quiet < 1_000) {
+            self.0 = 0;
+        }
+        self.0 >= QUIET_ENDS_MS
+    }
+}
+
 /// A sentence read aloud ends in a pause of about this long; the pause at a comma is
 /// shorter. A stretch is cut here, so what was said is read back a sentence at a time.
 const PAUSE_MS: u32 = 700;
@@ -54,6 +73,8 @@ pub enum Event {
     /// A stretch has its transcript and its scores, or was left out: what is kept of the
     /// session has changed.
     Heard,
+    /// Nothing was said for [`QUIET_ENDS_MS`], and the microphone closes by itself.
+    Quiet,
     /// The microphone is closed and every stretch is done. With a reason: it ended by
     /// itself, and this is why.
     Over(Option<String>),
@@ -139,9 +160,10 @@ pub fn start(
             }
             problem
         });
-        let recorded = record(device.as_deref(), &stopped, |pcm, started_at| {
+        let hand_on = |pcm, started_at| {
             let _ = stretches.send((pcm, started_at));
-        });
+        };
+        let recorded = record(device.as_deref(), &stopped, hand_on, || tell(Event::Quiet));
         drop(stretches);
         let scored = match scoring {
             Ok(scoring) => scoring.join().unwrap_or_else(|_| Some("the scoring stopped".into())),
@@ -179,8 +201,13 @@ pub fn start_reading(
     let spawned = std::thread::Builder::new().name("reading".into()).spawn(move || {
         let mut read = Reader::new(&paths, &engines, &settings, &shared, text.sentences, text.from);
         let mut listening = Listening::new(CLIP_RATE, 0);
+        let mut quiet = Quiet::default();
         let recorded = listen(device.as_deref(), &stopped, |block, last| {
             listening.feed(block);
+            if quiet.feed(block, &listening) {
+                tell(Event::Quiet);
+                return Ok(true);
+            }
             read.hear(block, last, &mut listening, now_ms(), &|event| tell(event))
         });
         tell(Event::Over(recorded.err()));
@@ -427,18 +454,25 @@ impl Stretches {
 }
 
 /// Records until `stop`, and hands on each stretch that has speech in it: 16 kHz, its
-/// silence cut, with when it began.
-fn record(device: Option<&str>, stop: &AtomicBool, mut hand_on: impl FnMut(Vec<f32>, UnixMillis)) -> Result<(), String> {
+/// silence cut, with when it began. After [`QUIET_ENDS_MS`] with nothing said it ends by itself, and
+/// says so with `left`.
+fn record(device: Option<&str>, stop: &AtomicBool, mut hand_on: impl FnMut(Vec<f32>, UnixMillis), left: impl Fn()) -> Result<(), String> {
     let mut stretches = Stretches::new();
+    let mut quiet = Quiet::default();
     listen(device, stop, |heard, last| {
         let ended = stretches.feed(heard).or_else(|| last.then(|| stretches.take()));
         if let Some(stretch) = ended {
             let began = now_ms() - samples_to_ms(stretch.len());
             if let Some((speech, offset)) = speech_of(&stretch) {
                 hand_on(speech, began + samples_to_ms(offset));
+                quiet.0 = 0;
             }
         }
-        Ok(false)
+        let over = quiet.feed(heard, &stretches.listening);
+        if over {
+            left();
+        }
+        Ok(over)
     })
 }
 
@@ -594,6 +628,19 @@ mod tests {
         assert_eq!(ended, Ok(()));
         // What came in until then is heard, once, and with word that it is the last.
         assert!(heard >= 320 && lasts == 1, "{heard} {lasts}");
+    }
+
+    #[test]
+    fn a_microphone_that_was_left_open_is_told_from_one_that_is_spoken_into() {
+        // A minute at a time: the room, then a voice, then the room again.
+        let (room, voice): (Vec<f32>, Vec<f32>) = (vec![0.0005; CLIP_RATE as usize * 60], (0..CLIP_RATE as usize * 60).map(|i| (i as f32 * 0.07).sin() * 0.2).collect());
+        let mut listening = Listening::new(CLIP_RATE, PAUSE_MS);
+        let mut quiet = Quiet::default();
+        let mut hear = |minute: &[f32]| {
+            listening.feed(minute);
+            quiet.feed(minute, &listening)
+        };
+        assert_eq!([&room, &room, &room, &room, &voice, &room, &room, &room, &room, &room].map(|minute| hear(minute)), [false, false, false, false, false, false, false, false, false, true]);
     }
 
     #[test]

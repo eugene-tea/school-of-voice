@@ -157,6 +157,11 @@ a holder is where its app plays (`kAudioProcessPropertyDevices` of each of the a
 going out, `MicHolder::outputs`): every one of them has to be headphones. Of an app that plays
 nothing the default output says it. macOS puts a microphone and an output together into one
 device for a call that takes the echo out, and of that one the parts that play are asked.
+The list has every device the app has open and does not say what for, so a microphone with a
+socket for headphones is in it as an output (`mic::played_on`): of several, the ones that only play are
+what is played on; where all of them record too, the Mac's own microphone is left out unless the
+Mac plays on it. What cannot be told apart, or cannot be read, counts as played on, and one that is
+not headphones is enough.
 While someone has the microphone the processes are listened to for a change of it, and
 with nobody on it they are not, or every sound of the Mac would wake the watch.
 
@@ -183,8 +188,10 @@ Four lists of bundle IDs (a pattern ending in `*` matches by prefix):
    it may be the one on a call (audio in a daemon no list names). A chat opened beside a
    meeting does not end the meeting's recording; a call in that chat does, since the chat
    app then has the microphone itself. Wins over the next two.
-2. **allow** (editors, terminals, Claude): an allowed holder starts a recording, and the
-   words are for its app.
+2. **allow** (editors, terminals, coding agents): an allowed holder starts a recording, and the
+   words are for its app, wherever the sound goes: a person talks to these, and nobody else does.
+   The one that has calls of its own (Zed, `CALLS_INSIDE`) is recorded on headphones alone while it
+   has the microphone itself.
 3. **dictation** (the system's dictation, and tools that type into any app): a dictation
    holder starts a recording, and the words are for the app in front.
 4. **meetings** (the meeting apps and the browsers, all of them blocked): the places where
@@ -196,7 +203,8 @@ the sound is on headphones. It may be one a person talks to, as an editor is, an
 app the lists do not know: nobody can list them all. On headphones nobody but the person is
 heard either way. On speakers nothing is recorded, and the app is noted, so that the report
 and Settings can ask what it is used for: speech that is lost with a word about it is the
-lesser wrong. Behind the others it is not recorded: an app that keeps the microphone open there
+lesser wrong. One that plays on speakers while it has the microphone stops dictation beside it too:
+that is what a call looks like, and a level meter, which plays nothing, stops nothing. Behind the others it is not recorded: an app that keeps the microphone open there
 (a noise canceller, a meter) would have the room recorded all day. A call app the lists
 know has stopped everything before that.
 
@@ -261,7 +269,11 @@ going on when they answer is recorded from there.
 **The microphone of the practice** is opened by a person and by no verdict, so none ends it
 either: it hears the room, and a call that comes in with it. What the capture service says of
 the moment closes it (`app::practice_ends`): an app that is never recorded taking the
-microphone, a meeting, and a pause. While it is open the menu says so, over whatever the
+microphone, a meeting, and a pause. The service also names every app that may be on a call and
+says when one begins (`Event::Calls`, `AppRules::may_be_call`), whatever it does itself: while it is
+paused it takes no verdict, and beside a tab that has the microphone all day the status does not change.
+It is not opened while an app that is for calls and nothing else has the microphone. With nothing said for
+five minutes it closes by itself (`session::Quiet`): somebody left it open. While it is open the menu says so, over whatever the
 service does, and a newer version waits.
 
 ### From a recording to a clip (`capture.rs`, `audio/`)
@@ -474,8 +486,9 @@ the engine's authors measured that guess and found it right half the time.
 
 The run starts by itself at the hour in the settings (02:00). The timer follows the clock on
 the wall, so a Mac that slept through the hour starts the run when it wakes. One that was off,
-or where the app was not running, has the run two minutes after the app's next start, when
-recordings of an earlier day wait (`engines::owed`). Then the engine
+or where the app was not running, has no run for that night: nothing is scored because something
+has just started, which is when its person wants the Mac for themselves. The recordings wait for the
+next night or for **Score Now**. Then the engine
 process runs at the priority macOS gives work nobody waits for.
 
 - **One engine process at a time** (`engines::Turns`). The run transcribes every clip that
@@ -494,7 +507,9 @@ process runs at the priority macOS gives work nobody waits for.
 - **One recording does not stop the others** (`nightly::Ended`). An engine that goes down on a clip (a fault in
   a library, memory, no answer in half an hour) is started again for the next one. If that one is
   answered, it was the clip: it is set aside for the night and has its turn again the next. If the
-  engine goes down twice in a row it is the engine, and the run ends with every clip left as it was. Only
+  engine goes down twice in a row it is the engine, and the run ends with every clip left to be done. Two such
+  recordings in a row look the same, once: a clip an engine ended on is noted (`Db::note_engine_ended`),
+  has its turn after all the others from then on, and is set aside by itself when it does it again. Only
   a missing model or package is the script's `setup`; what a library raises over one recording is
   that recording's.
 - **Quitting ends every process the app started** (`engines::end_all`): an engine in the middle

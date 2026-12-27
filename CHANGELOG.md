@@ -20,15 +20,14 @@ What changed, for someone who uses the app. Newest first.
 - **An app School of Voice does not know is recorded only on headphones until you say what it is for.** It was recorded
   whenever it was in front with the microphone, a call in it included: Telegram's own app from its website, Viber, WeChat and
   LINE were not known. They are now, with some twenty more, and are never recorded; for any other, Settings asks under **New Apps**.
+  Coding apps are recorded as before, and many more of them are known: ChatGPT with Codex in it, Kiro, Grok Bot, Android Studio, Emacs, cmux.
 - **A meeting is judged by where it plays.** With the Mac's sound on headphones and the meeting put on the
   speakers in Zoom itself, the others were in the recording. And a browser or a meeting app you
   set up for dictation is recorded on headphones only, since you may be called in it.
-- **The microphone you open to practise closes when a call begins, and when you pause.** The menu says **Recording your
+- **The microphone you open to practise closes when a call begins, when you pause, and after five minutes with nothing said.** The menu says **Recording your
   practice** while it is open, where it could say that nothing was recorded, and a newer version waits for it. **Stop** closes it
   at once; it waited for the engine to answer.
 - **Pause** takes hold at once, however busy the disk is.
-- **A night that was missed is made up for.** With the Mac off at the hour of the scoring, or the app not running, nothing was
-  scored until you pressed **Score Now**. It is now done a few minutes after the next start.
 - **One recording no longer holds up all the others.** Where the engine gave up over one, everything after it waited, night after
   night, until that one was a week old. It is set aside for the night, and the rest is scored.
 - An update of the engines that failed for want of a network is tried again by itself, as the guide says. It

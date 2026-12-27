@@ -580,19 +580,6 @@ pub fn end_all() {
     }
 }
 
-/// Whether recordings of a day before today wait for a run: the Mac was off at its hour, or
-/// the app was not running.
-pub fn owed() -> bool {
-    let paths = DataPaths::new(data_dir());
-    let today = sov_core::paths::local_date(now_ms());
-    let owed = Db::open(&paths.db()).and_then(|db| {
-        let settings = db.load_settings()?;
-        let by = settings.scoring();
-        Ok(missing(&settings).is_none() && db.count_clips_owed(by, &today)?.max(db.count_clips_owed(by.accent_by(), &today)?) > 0)
-    });
-    owed.unwrap_or(false)
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::{Local, TimeZone};

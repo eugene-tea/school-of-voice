@@ -761,7 +761,7 @@ fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarg
     let mut foot = Form::under(mtm, WIDTH);
     let add = form::button(mtm, "Add App…", target, tag::ADD_APP);
     add.setEnabled(values.running);
-    foot.group(vec![Row::new("Any other app", Some(view(&add))).detail("Recorded only while it is in front.")]);
+    foot.group(vec![Row::new("Any other app", Some(view(&add))).detail("Recorded only in front and on headphones.")]);
     (form, foot, switches)
 }
 

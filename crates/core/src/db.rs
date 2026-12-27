@@ -26,6 +26,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema_13.sql"),
     include_str!("schema_14.sql"),
     include_str!("schema_15.sql"),
+    include_str!("schema_16.sql"),
 ];
 
 /// What an engine made of a clip as a whole. Sums over its words, so that the stretches of a
@@ -240,6 +241,12 @@ const TO_SCORE: &str = "language = ?2 AND (status = 'transcribed' OR (status = '
 /// speaks. For a query that names the clips `c`.
 pub(crate) const SPEECH: &str = "c.bundle_id IS NOT 'dev.eugene.schoolofvoice'";
 
+/// How long a statement waits for another connection that writes.
+pub(crate) const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What is noted with a clip an engine ended on.
+pub(crate) const ENGINE_ENDED: &str = "the engine ended on it";
+
 const CLIP_COLUMNS: &str =
     "id, path, started_at, local_date, duration_ms, bundle_id, frontmost_bundle_id, trigger, status, language";
 
@@ -268,7 +275,7 @@ impl Db {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "secure_delete", "ON")?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
 
         let version = conn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? as usize;
         if version > MIGRATIONS.len() {
@@ -298,7 +305,9 @@ impl Db {
     /// Keeps a clip, under a number no clip had before: a run may still be on one that was
     /// purged under it, and what it has to say of that one must not be said of the next.
     pub fn insert_clip(&self, clip: &NewClip<'_>) -> Result<i64> {
-        let tx = self.conn.unchecked_transaction()?;
+        // Begun as a writer: one that begins as a reader is refused at once where another
+        // connection wrote meanwhile, and the recording would be lost for want of its row.
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, rusqlite::TransactionBehavior::Immediate)?;
         let id: i64 = tx.query_row(
             "SELECT 1 + MAX((SELECT COALESCE(MAX(id), 0) FROM clips),
                             (SELECT COALESCE(MAX(CAST(value AS INTEGER)), 0) FROM settings WHERE key = 'last_clip'))",
@@ -410,16 +419,6 @@ impl Db {
         )?)
     }
 
-    /// How many clips made before the local day `date` wait for their transcript or for `by`'s
-    /// scores: what a night should have done. One that failed was looked at.
-    pub fn count_clips_owed(&self, by: Scoring, date: &str) -> Result<i64> {
-        Ok(self.conn.query_row(
-            &format!("SELECT COUNT(*) FROM clips WHERE (status = 'captured' OR ({TO_SCORE})) AND local_date < ?3"),
-            [by.engine(), by.language.id(), date],
-            |row| row.get(0),
-        )?)
-    }
-
     pub fn count_clips_to_score(&self, by: Scoring) -> Result<i64> {
         Ok(self.conn.query_row(
             &format!("SELECT COUNT(*) FROM clips WHERE {TO_SCORE}"),
@@ -440,12 +439,27 @@ impl Db {
     /// transcript, or before its scores.
     pub fn retry_failed(&self) -> Result<usize> {
         Ok(self.conn.execute(
-            "UPDATE clips SET drop_reason = NULL, status = CASE
+            "UPDATE clips SET drop_reason = CASE WHEN drop_reason = ?1 THEN drop_reason END, status = CASE
                  WHEN EXISTS (SELECT 1 FROM transcripts t WHERE t.clip_id = clips.id) THEN 'transcribed'
                  ELSE 'captured' END
              WHERE status = 'failed'",
-            [],
+            [ENGINE_ENDED],
         )?)
+    }
+
+    /// Notes that an engine ended on a clip, for the clip to have its turn after the others from
+    /// here on: whether it was the clip's doing is not always known, and it is not to stand in
+    /// the way of the rest twice. The note goes once the clip is done.
+    pub fn note_engine_ended(&self, id: i64) -> Result<()> {
+        self.conn.execute("UPDATE clips SET drop_reason = ?2 WHERE id = ?1", params![id, ENGINE_ENDED])?;
+        Ok(())
+    }
+
+    /// The clips an engine ended on ([`Db::note_engine_ended`]).
+    pub fn clips_an_engine_ended_on(&self) -> Result<std::collections::HashSet<i64>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM clips WHERE drop_reason = ?1")?;
+        let rows = stmt.query_map([ENGINE_ENDED], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Forgets every transcript and score, so that the next run does all the clips again:
@@ -928,19 +942,22 @@ mod tests {
     }
 
     #[test]
-    fn what_a_night_owes_is_what_was_said_before_today_and_not_yet_looked_at() {
-        let db = Db::open_in_memory().unwrap();
-        let day = |date: &str, status: &str| {
-            let id = db.insert_clip(&NewClip { path: &format!("{date}-{status}"), started_at: 1, duration_ms: 1, bundle_id: None, frontmost_bundle_id: None, trigger: None }).unwrap();
-            db.conn().execute("UPDATE clips SET local_date = ?2, status = ?3, language = 'en' WHERE id = ?1", params![id, date, status]).unwrap();
-        };
-        assert_eq!(db.count_clips_owed(FIRST, "2026-12-09").unwrap(), 0);
-        day("2026-12-09", "captured");
-        assert_eq!(db.count_clips_owed(FIRST, "2026-12-09").unwrap(), 0, "today's have their night still to come");
-        for status in ["failed", "dropped", "captured", "transcribed"] {
-            day("2026-12-08", status);
-        }
-        assert_eq!(db.count_clips_owed(FIRST, "2026-12-09").unwrap(), 2);
+    fn a_clip_that_ends_while_a_run_writes_waits_for_it_and_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("coach.db");
+        let (db, mut run) = (Db::open(&path).unwrap(), Db::open(&path).unwrap());
+        let clip = |db: &Db, path: &str| db.insert_clip(&NewClip { path, started_at: 1, duration_ms: 1, bundle_id: None, frontmost_bundle_id: None, trigger: None });
+        clip(&db, "a").unwrap();
+        std::thread::scope(|scope| {
+            let writing = run.conn_mut().transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).unwrap();
+            writing.execute("INSERT INTO settings (key, value) VALUES ('x', '1')", []).unwrap();
+            let path = &path;
+            let kept = scope.spawn(move || clip(&Db::open(path).unwrap(), "b"));
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            writing.commit().unwrap();
+            assert!(kept.join().unwrap().is_ok());
+        });
+        assert_eq!(db.count_clips_with_status("captured").unwrap(), 2);
     }
 
     #[test]

@@ -44,7 +44,8 @@ the Summary is on, and each heading says what its numbers are (**Right this week
 each word and each sound is how often it came out right in those days, and under the pointer, whether you
 practised the word in them. While recordings wait to be scored, the foot of the sidebar counts
 them (**12 recordings**) beside **Score Now**, which scores them without waiting for
-the night. If the Mac was off that night, they are scored a few minutes after you start it again.
+the night. If the Mac was off at that hour they wait for the next night: nothing is scored while you are
+starting your day, unless you ask.
 
 The window opens on the Summary, on what has come since you last looked: the day if that
 was today or yesterday, the week after up to a week away, then the month, then the year.
@@ -318,8 +319,8 @@ you sound.
   microphone by itself. It records alongside a dictation tool and stops when the tool does.
   The exceptions are the microphones you press: the one that takes a practice try, and
   the one of the Practice page, which stays open until you press it again or leave the page.
-  A call that begins closes it too, and so does a pause. While it is open the menu says **Recording your practice**.
-- **For apps on its list:** code editors, terminals, Claude and ChatGPT, and dictation that types
+  A call that begins closes it too, and so do a pause and five minutes with nothing said. While it is open the menu says **Recording your practice**.
+- **For apps on its list:** code editors, terminals, coding agents (Claude, ChatGPT, Codex and others), and dictation that types
   into any app (the system's, and tools like it). **An app it does not know** may be one you
   dictate in or one you are called in. Until you say which, it is recorded only while it is in
   front and your sound is on headphones, where nobody but you is heard. On speakers it is not recorded,

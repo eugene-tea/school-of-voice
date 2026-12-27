@@ -90,6 +90,12 @@ pub fn is_private_call(id: &str) -> bool {
     CALL_APPS.iter().any(|pattern| matches(pattern, id))
 }
 
+/// Whether `id` is an app that has the microphone for calls and for nothing else: one for
+/// private calls, or for meetings. A browser has it for much besides.
+pub fn is_call_app(id: &str) -> bool {
+    is_private_call(id) || MEETING_APPS.iter().any(|pattern| matches(pattern, id))
+}
+
 /// The role the lists the app comes with give `id`, an app's bundle ID or one of the lists'
 /// own patterns. Where other people speak comes first.
 fn built_in(id: &str) -> Option<Role> {
@@ -107,7 +113,8 @@ fn built_in(id: &str) -> Option<Role> {
     }
 }
 
-/// Code editors, terminals and assistants.
+/// Code editors, terminals and coding agents: what a person talks to, and nobody else does. Their IDs
+/// are as their installers have them (Homebrew's casks, 2026-12-26).
 const DEFAULT_ALLOW: &[&str] = &[
     // Editors
     "com.microsoft.VSCode",
@@ -121,6 +128,22 @@ const DEFAULT_ALLOW: &[&str] = &[
     "com.apple.dt.Xcode",
     "com.sublimetext.*",
     "com.panic.Nova",
+    "dev.kiro.desktop",
+    "com.trae.app",
+    "com.voideditor.Void",
+    "co.posit.positron",
+    "com.rstudio.desktop",
+    "com.google.android.studio",
+    "com.macromates.TextMate",
+    "com.barebones.bbedit",
+    "org.gnu.Emacs",
+    "com.neovide.neovide",
+    "com.qoder.app",
+    "com.tencent.codebuddy",
+    "dev.zcode.app",
+    "io.lapce",
+    "dev.pulsar-edit.pulsar",
+    "com.coteditor.CotEditor",
     // Terminals
     "com.apple.Terminal",
     "com.googlecode.iterm2",
@@ -130,14 +153,29 @@ const DEFAULT_ALLOW: &[&str] = &[
     "org.alacritty",
     "com.github.wez.wezterm",
     "co.zeit.hyper",
-    // Assistants a person talks to
-    "com.anthropic.*",
-    "com.openai.chat",
+    "org.tabby",
+    "com.raphaelamorim.rio",
+    "com.cmuxterm.app",
+    // Coding agents
     "com.openai.codex",
+    "com.anysphere.sand",
+    "com.conductor.app",
+    "com.electron.factory",
+    "ai.factory.desktop",
+    "ai.opencode.desktop",
+    "com.electron.goose",
+    "com.t3tools.t3code",
+    "com.nimbalyst.electron",
+    "com.anthropic.*",
 ];
 
+/// The one of those that has the microphone for calls, with the people who write the same
+/// code: it is recorded on headphones alone while it has the microphone itself. A dictation tool
+/// that types into it is not its own.
+const CALLS_INSIDE: &[&str] = &["dev.zed.Zed*"];
+
 /// The system's dictation (the processes that open the microphone for it) and the dictation
-/// tools that type into any app. A tool that is as much a recorder of rooms and meetings
+/// tools that type into any app. One that is as much a recorder of rooms and meetings
 /// (MacWhisper) is not among them: a person says what they use it for. Which process macOS uses differs between versions:
 /// `school-of-voice mic` shows the one on this Mac.
 const DEFAULT_DICTATION: &[&str] = &[
@@ -232,6 +270,22 @@ const NAMES: &[(&str, &str)] = &[
     ("com.apple.dt.Xcode", "Xcode"),
     ("com.sublimetext.*", "Sublime Text"),
     ("com.panic.Nova", "Nova"),
+    ("dev.kiro.desktop", "Kiro"),
+    ("com.trae.app", "Trae"),
+    ("com.voideditor.Void", "Void"),
+    ("co.posit.positron", "Positron"),
+    ("com.rstudio.desktop", "RStudio"),
+    ("com.google.android.studio", "Android Studio"),
+    ("com.macromates.TextMate", "TextMate"),
+    ("com.barebones.bbedit", "BBEdit"),
+    ("org.gnu.Emacs", "Emacs"),
+    ("com.neovide.neovide", "Neovide"),
+    ("com.qoder.app", "Qoder"),
+    ("com.tencent.codebuddy", "CodeBuddy"),
+    ("dev.zcode.app", "ZCode"),
+    ("io.lapce", "Lapce"),
+    ("dev.pulsar-edit.pulsar", "Pulsar"),
+    ("com.coteditor.CotEditor", "CotEditor"),
     ("com.apple.Terminal", "Terminal"),
     ("com.googlecode.iterm2", "iTerm"),
     ("com.mitchellh.ghostty", "Ghostty"),
@@ -240,9 +294,19 @@ const NAMES: &[(&str, &str)] = &[
     ("org.alacritty", "Alacritty"),
     ("com.github.wez.wezterm", "WezTerm"),
     ("co.zeit.hyper", "Hyper"),
-    ("com.anthropic.*", "Claude"),
-    ("com.openai.chat", "ChatGPT"),
+    ("org.tabby", "Tabby"),
+    ("com.raphaelamorim.rio", "Rio"),
+    ("com.cmuxterm.app", "cmux"),
     ("com.openai.codex", "ChatGPT"),
+    ("com.anysphere.sand", "Grok Bot"),
+    ("com.conductor.app", "Conductor"),
+    ("com.electron.factory", "Factory"),
+    ("ai.factory.desktop", "Factory"),
+    ("ai.opencode.desktop", "OpenCode"),
+    ("com.electron.goose", "Goose"),
+    ("com.t3tools.t3code", "T3 Code"),
+    ("com.nimbalyst.electron", "Nimbalyst"),
+    ("com.anthropic.*", "Claude"),
     ("com.apple.SpeechRecognitionCore.speechrecognitiond", "macOS Dictation"),
     ("com.apple.inputmethod.ironwood", "macOS Dictation"),
     ("com.superduper.superwhisper", "Superwhisper"),
@@ -448,7 +512,14 @@ impl AppRules {
     /// Whether other people speak in `id` by the app's own lists, whatever a person uses it
     /// for: a browser they dictate into has their calls as well.
     fn has_calls(&self, id: &str) -> bool {
-        built_in(id) == Some(Role::Meeting)
+        built_in(id) == Some(Role::Meeting) || CALLS_INSIDE.iter().any(|pattern| matches(pattern, id))
+    }
+
+    /// Whether `holder` may have the microphone for a call: any app but the ones a person
+    /// dictates in. A process with no app to it is the system's, and listens for its own ends.
+    pub fn may_be_call(&self, holder: &MicHolder) -> bool {
+        let dictation = |id: &str| matches!(self.role(id), Some(Role::Dictation | Role::Tool)) && !self.has_calls(id);
+        holder.ids().any(|id| self.blocks(id)) || (holder.app_bundle_id.is_some() && !holder.ids().any(dictation))
     }
 
     /// The verdict on one moment: `holders` have the microphone open, `frontmost` is the app
@@ -465,7 +536,9 @@ impl AppRules {
     ///    meeting's recording. A meeting place stops nothing while a meeting may be
     ///    recorded; with the sound on speakers it stops everything like any call, and the
     ///    verdict says that this is why. So does a place for meetings that a person said
-    ///    they dictate in: which of the two it is doing cannot be told.
+    ///    they dictate in: which of the two it is doing cannot be told. And so does an app no
+    ///    list names that has the microphone and plays something on speakers, which is what a
+    ///    call looks like and a level meter does not.
     /// 2. Otherwise an allowed holder starts a recording, and the words are for its app.
     /// 3. So does a dictation holder, and the words are for the app in front.
     /// 4. So does a meeting place, while a meeting may be recorded.
@@ -494,8 +567,13 @@ impl AppRules {
             Some(Role::Dictation | Role::Tool) if holder.is_some() && self.has_calls(id) && !alone(holder) => Some(Verdict::Speakers { by: id.to_owned() }),
             _ => None,
         };
+        let unknown_call = |holder: &MicHolder| {
+            let id = holder.app_bundle_id.as_deref().filter(|_| holder.ids().all(|id| self.role(id).is_none()))?;
+            (!holder.outputs.is_empty() && !alone(Some(holder))).then(|| Verdict::Speakers { by: id.to_owned() })
+        };
         let mut stops = holders.iter().flat_map(|holder| holder.ids().filter_map(|id| stopped(id, Some(holder))).collect::<Vec<_>>()).collect::<Vec<_>>();
         stops.extend(front.and_then(|front| stopped(front, None)));
+        stops.extend(holders.iter().filter_map(unknown_call));
         // A call anywhere comes first: a meeting beside it is not recorded either. And a private
         // one before any other, so that one that begins beside a tab that has had the
         // microphone all day is news.
@@ -699,6 +777,51 @@ mod tests {
             // A dictation tool that types into it hears the person alone, and is what the choice is for.
             let tool = daemon(50, "com.apple.SpeechRecognitionCore.speechrecognitiond");
             assert!(matches!(rules.at(&[tool], Some(id), Meetings::Speakers), Verdict::Record { .. }));
+        }
+    }
+
+    #[test]
+    fn a_coding_app_is_recorded_wherever_the_sound_goes_but_for_the_one_with_calls_of_its_own() {
+        let rules = AppRules::default();
+        let tool = daemon(50, "com.apple.SpeechRecognitionCore.speechrecognitiond");
+        for id in ["dev.zed.Zed", "dev.zed.Zed-Preview"] {
+            assert_eq!(rules.at(&[app(1, id)], Some(id), Meetings::Speakers), Verdict::Speakers { by: id.into() });
+            assert_eq!(rules.at(&[app(1, id)], Some(id), Meetings::Headphones), Verdict::Record { app: Some(id.into()), trigger: id.into() });
+            assert!(matches!(rules.at(std::slice::from_ref(&tool), Some(id), Meetings::Speakers), Verdict::Record { .. }), "dictation typed into it is the person's");
+        }
+        // Every other coding app is talked to by one person, wherever the sound goes.
+        for id in ["com.jetbrains.pycharm", "com.openai.codex", "com.anysphere.sand", "dev.kiro.desktop", "com.google.android.studio", "com.cmuxterm.app", "com.anthropic.claudefordesktop"] {
+            assert_eq!(rules.at(&[app(1, id)], Some(id), Meetings::Speakers), Verdict::Record { app: Some(id.into()), trigger: id.into() });
+            assert!(!rules.may_be_call(&app(1, id)), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_call_in_an_app_no_list_names_stops_a_dictation_beside_it_and_a_level_meter_does_not() {
+        let rules = AppRules::default();
+        let output = sov_platform::SoundOutput { id: "out".into(), name: "Out".into(), headphones: false, own_speakers: true };
+        let (meter, editor) = (app(70, "com.example.Calls"), helper(10, VSCODE, "com.microsoft.VSCode.helper"));
+        let call = MicHolder { outputs: vec![output], ..meter.clone() };
+        for front in [VSCODE, "com.example.Calls"] {
+            assert_eq!(rules.at(&[editor.clone(), call.clone()], Some(front), Meetings::Speakers), Verdict::Speakers { by: "com.example.Calls".into() });
+            assert!(matches!(rules.at(&[editor.clone(), call.clone()], Some(front), Meetings::Headphones), Verdict::Record { .. }));
+            assert!(matches!(rules.at(&[editor.clone(), meter.clone()], Some(front), Meetings::Speakers), Verdict::Record { .. }));
+        }
+        // What a person said it is for holds.
+        let mut said = AppRules::default();
+        said.choose("com.example.Calls", Role::Dictation);
+        assert!(matches!(said.at(&[call], Some("com.example.Calls"), Meetings::Speakers), Verdict::Record { .. }));
+    }
+
+    #[test]
+    fn any_app_but_one_that_is_dictated_in_may_have_the_microphone_for_a_call() {
+        let rules = AppRules::default();
+        for id in [FACETIME, ZOOM, SAFARI, TELEGRAM, "com.example.Calls", "dev.zed.Zed"] {
+            assert!(rules.may_be_call(&app(1, id)), "{id}");
+        }
+        assert!(rules.may_be_call(&tab()) && rules.may_be_call(&daemon(1, "com.apple.avconferenced")));
+        for dictation in [app(1, VSCODE), app(1, "com.superduper.superwhisper"), daemon(1, "com.apple.SpeechRecognitionCore.speechrecognitiond"), daemon(1, "com.apple.corespeechd"), unknown(1)] {
+            assert!(!rules.may_be_call(&dictation), "{dictation:?}");
         }
     }
 
@@ -984,7 +1107,7 @@ mod tests {
         let all = [&places.dictation, &places.tools, &places.meetings, &places.never];
         assert!(all.iter().all(|names| names.iter().all(|name| !name.contains('.') && !name.contains('*'))), "{places:?}");
         assert_eq!(places.dictation.iter().filter(|name| *name == "Visual Studio Code").count(), 1, "an app is named once");
-        assert_eq!((places.dictation[0].as_str(), places.dictation.last().unwrap().as_str()), ("Visual Studio Code", "ChatGPT"));
+        assert_eq!((places.dictation[0].as_str(), places.dictation.last().unwrap().as_str()), ("Visual Studio Code", "Claude"));
         assert_eq!(places.tools[0], "macOS Dictation");
 
         // The call case: where other people speak is never recorded, and is said to be so;

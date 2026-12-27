@@ -35,7 +35,9 @@ Notes for anyone changing this code, people and coding agents alike.
 ## Rules
 
 - **Zero interference.** Nothing new may show, play or ask anything during the day, and
-  nothing may run while no dictation is going on. No polling while idle. A newer version
+  nothing may run while no dictation is going on. No polling while idle. Nothing is scored
+  because the app or the Mac has just started: a night that was missed waits for the next one or for
+  **Score Now**. A newer version
   is said in a sheet on the window a person opened, never over anything else, and never
   goes in while they are being recorded. What the app says in answer to something done
   in a window is a sheet on that window (`alert.rs`).
