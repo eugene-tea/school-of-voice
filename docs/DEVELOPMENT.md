@@ -286,7 +286,7 @@ export SCHOOL_OF_VOICE_HOME="$PWD/target/demo-home"
 export SCHOOL_OF_VOICE_ENGINES="$HOME/Library/Application Support/School of Voice/engines"
 scripts/picture.sh docs/assets/summary.png window 0 --press Week --light --height 788
 scripts/picture.sh docs/assets/word.png window 20 --light --height 788
-scripts/picture.sh docs/assets/practice.png window 2 read:1:4:5 --light --height 788
+scripts/picture.sh docs/assets/practice.png window 1 read:1:4:5 --light --height 788
 ```
 
 For the Practice page as it is for a text of one's own, the search argument is `own`,
@@ -298,7 +298,7 @@ of that sentence said well, and the sentences before it as they were last read i
 folder (`school-of-voice read` reads them into it):
 
 ```sh
-school-of-voice window reading.png 2 read:0:3:4 --light
+school-of-voice window reading.png 1 read:0:3:4 --light
 ```
 
 For a word's page with the result of a try, it takes `tried:FILE`, a recording (16 kHz mono
@@ -317,7 +317,7 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 
 - [ ] **Open School of Voice** in the menu shows the Summary, on the stretch that has come
       since the window was last opened (the day the same day or the day after, the week up
-      to a week later). The sidebar is Summary, Bookmarks and Practice (each with a symbol), then
+      to a week later). The sidebar is Summary, Practice and Bookmarks (each with a symbol), then
       **Words to work on**, twenty at most, the one that comes out right least often first,
       each with its percentage, and
       **Sounds**, each with its percentage, and can be dragged wider. Opening the app again from the Finder shows the

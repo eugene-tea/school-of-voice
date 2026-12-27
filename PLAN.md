@@ -122,6 +122,11 @@ desk the sound is on speakers.
 - [ ] The history's copy in an iCloud container of the app's own, and two Macs on one day added up.
 - [ ] The engine's C++ core in place of Python, once it turns text into sounds as well (in 1.6.0 it does not).
 - [ ] The advice for each sound (`sounds.rs`) read by a teacher.
+- [ ] **Words to leave out.** One that keeps coming into **Words to work on** and is of no interest (a product's
+      name) could be ignored on its page, and found again under the bookmarks, where a person's own marks
+      are: a word is bookmarked or ignored, not both. The core can do it (`Settings::ignore_words`: out of
+      the lists, the counts and the underlines, and still found by a search), and no screen offers it. To
+      settle: that the day's score does not move by it, and how another Mac hears of it.
 
 ## Decided
 

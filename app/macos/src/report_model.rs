@@ -147,8 +147,9 @@ pub struct Lists {
 pub fn rows(report: Option<&Report>, lists: &Lists) -> Vec<Row> {
     // The places are there from the first day, each saying what it will hold: a list with
     // nothing in it reads as a window that failed to load. They stay while a search is on,
-    // which has them as its way out.
-    let mut rows = vec![Row::Summary, Row::Bookmarks, Row::Practice];
+    // which has them as its way out. First where one stands and where one practises, the two a
+    // person goes to; the bookmarks are a list of words, and stand over the other one.
+    let mut rows = vec![Row::Summary, Row::Practice, Row::Bookmarks];
     if let Some(found) = &lists.found {
         if !found.words.is_empty() {
             rows.push(Row::FoundWordsHeading);
@@ -3105,7 +3106,7 @@ mod tests {
         );
         use Row::*;
         let (day, none) = (Some(&report), Lists::default());
-        assert_eq!(rows(day, &none), [Summary, Bookmarks, Practice, WordsHeading, Word(0), Word(1), Word(2), SoundsHeading, Sound(0)]);
+        assert_eq!(rows(day, &none), [Summary, Practice, Bookmarks, WordsHeading, Word(0), Word(1), Word(2), SoundsHeading, Sound(0)]);
         assert_eq!(first_choice(&rows(day, &none), false), 0, "the Summary, not the first word");
 
         let title = |row| row_title(day, &none, row);
@@ -3114,7 +3115,7 @@ mod tests {
         assert_eq!(title(Sound(0)), "th as in think");
 
         let quiet = self::report(vec![], vec![]);
-        assert_eq!(rows(Some(&quiet), &none), [Summary, Bookmarks, Practice]);
+        assert_eq!(rows(Some(&quiet), &none), [Summary, Practice, Bookmarks]);
         assert_eq!(anchors(&rows(day, &none)), 3, "the places stay in sight over the words");
         assert_eq!((title(Practice), Practice.symbol()), ("Practice".to_owned(), Some("mic")));
         assert_eq!(first_choice(&rows(Some(&quiet), &none), false), 0);
@@ -3212,7 +3213,7 @@ mod tests {
         let lists = lists(&["method", "thorough"]);
         let rows = rows(Some(&day), &lists);
         use Row::*;
-        assert_eq!(rows, [Summary, Bookmarks, Practice, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
+        assert_eq!(rows, [Summary, Practice, Bookmarks, WordsHeading, Word(0), Word(1), SoundsHeading, Sound(0)]);
         let target = |row| target_of(Some(&day), &lists, row);
         assert_eq!(target(Word(1)), Some(Target::Word("method".into())));
         assert_eq!(target(Bookmarks), Some(Target::Bookmarks));
@@ -3220,9 +3221,9 @@ mod tests {
         assert_eq!(target(Sound(0)), Some(Target::Sound("θ".into())));
         assert_eq!(target(WordsHeading), None);
         let find = |target: Target| row_of(Some(&day), &lists, &rows, &target);
-        assert_eq!(find(Target::Bookmarks), Some(1));
-        assert_eq!(find(Target::Marked("method".into())), Some(1), "a word opened from the bookmarks is under them, though the day lists it too");
-        assert_eq!(find(Target::Practice), Some(2));
+        assert_eq!(find(Target::Bookmarks), Some(2));
+        assert_eq!(find(Target::Marked("method".into())), Some(2), "a word opened from the bookmarks is under them, though the day lists it too");
+        assert_eq!(find(Target::Practice), Some(1));
         assert_eq!(find(Target::FoundWord("method".into())), Some(5), "a word a search found, when the search is over: in the week's list");
         assert_eq!(find(Target::OfSound("θ".into(), "method".into())), Some(7), "a word opened from a sound's page is under the sound");
         assert_eq!(find(Target::Summary), Some(0));
@@ -3250,7 +3251,7 @@ mod tests {
         let day = report(vec![focus("think", 1, th())], vec![habit()]);
         use Row::*;
         let rows = rows(Some(&day), &lists);
-        assert_eq!(rows, [Summary, Bookmarks, Practice, FoundWordsHeading, FoundWord(0), FoundSentencesHeading, FoundSentence(0)]);
+        assert_eq!(rows, [Summary, Practice, Bookmarks, FoundWordsHeading, FoundWord(0), FoundSentencesHeading, FoundSentence(0)]);
         assert_eq!(first_choice(&rows, true), 4, "the first thing found, and not a place");
         assert_eq!(row_title(Some(&day), &lists, FoundSentence(0)), "I think the method works.");
         assert_eq!(target_of(Some(&day), &lists, FoundSentence(0)), Some(Target::FoundSentence(7, 1)));
@@ -3261,7 +3262,7 @@ mod tests {
 
         let nothing = Lists { found: Some(Found::default()), ..Lists::default() };
         let rows = self::rows(Some(&day), &nothing);
-        assert_eq!(rows, [Summary, Bookmarks, Practice]);
+        assert_eq!(rows, [Summary, Practice, Bookmarks]);
         assert_eq!(first_choice(&rows, true), 3, "past the last row: the page says that nothing was found");
         let said = nothing_found_page("xyz", &kept_for(7)).empty.unwrap();
         assert_eq!((said.symbol, said.title.as_str()), ("magnifyingglass", "No Results for “xyz”"));
@@ -3372,11 +3373,11 @@ mod tests {
         use Row::*;
         // With nothing at all the list is not empty: an empty one reads as a window that failed.
         let rows = rows(None, &Lists::default());
-        assert_eq!(rows, [Summary, Bookmarks, Practice]);
+        assert_eq!(rows, [Summary, Practice, Bookmarks]);
         assert_eq!(first_choice(&rows, false), 0, "the Summary");
         let day = report(vec![focus("thorough", 1, th())], vec![habit()]);
         let rows = self::rows(Some(&day), &Lists::default());
-        assert_eq!(rows, [Summary, Bookmarks, Practice, WordsHeading, Word(0), SoundsHeading, Sound(0)]);
+        assert_eq!(rows, [Summary, Practice, Bookmarks, WordsHeading, Word(0), SoundsHeading, Sound(0)]);
         let title = |row| row_title(Some(&day), &Lists::default(), row);
         assert_eq!((title(Summary), title(Bookmarks)), ("Summary".to_owned(), "Bookmarks".to_owned()));
     }

@@ -38,7 +38,7 @@ of the Dictionary app: a sidebar of words, and a word's page beside it set like 
 
 The sidebar starts with three rows that stay in sight while the list under them scrolls:
 **Summary** (where you stand, by the day, the week, the month or the year),
-**Bookmarks** and **Practice**. Under them are the **words to work on**, twenty at most, and the **sounds**
+**Practice** and **Bookmarks**. Under them are the **words to work on**, twenty at most, and the **sounds**
 that are habits. Both are of the seven days up to the newest day scored, whatever stretch
 the Summary is on, and each heading says what its numbers are (**Right this week**). Beside
 each word and each sound is how often it came out right in those days, and under the pointer, whether you
