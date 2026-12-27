@@ -120,6 +120,8 @@ pub const BOOKMARKED: &str = "Bookmarked Words";
 const SENTENCE_WORDS: std::ops::RangeInclusive<usize> = 4..=15;
 /// How many sentences it has at the most: a few minutes.
 const MOST_BOOKMARKED: usize = 12;
+/// And how many the reading of one word has ([`of_word`]): a minute.
+const MOST_OF_WORD: usize = 6;
 
 /// A reading of the person's own sentences, one for each bookmarked word they said it in,
 /// the words that come out right least often first: what they really say, with the words
@@ -140,20 +142,38 @@ pub fn of_bookmarks(db: &Db, settings: &Settings, today: &str) -> Result<Vec<Str
         if sentences.iter().any(|sentence| has(sentence)) {
             continue;
         }
-        let Some(word) = report::find_word(db, &marked.word, settings)? else { continue };
-        let mut said: Vec<&report::Occurrence> = word.occurrences.iter().filter(|said| !said.bundle_id.as_deref().is_some_and(session::is_here)).collect();
-        said.sort_by_key(|said| (!said.weak, std::cmp::Reverse((said.clip_started_at, said.position))));
-        for said in said {
-            let Some(transcript) = db.transcript(said.clip_id)? else { continue };
-            let Some(segment) = usize::try_from(said.segment).ok().and_then(|at| transcript.segments.get(at)) else { continue };
-            let found = crate::reading::sentences(&segment.text)
-                .into_iter()
-                .find(|sentence| SENTENCE_WORDS.contains(&sentence.split_whitespace().count()) && has(sentence));
-            if let Some(sentence) = found {
-                sentences.push(sentence);
-                break;
-            }
+        sentences.extend(sentences_with(db, &marked.word, settings, 1)?);
+    }
+    Ok(sentences)
+}
+
+/// A reading of the person's own sentences with `word` in them, for a score a word by itself
+/// cannot have ([`crate::scale::ACCENT_WORDS`]): the ones it was weak in first, then the
+/// newest. Empty where what is kept has too few words of such sentences to be scored by.
+pub fn of_word(db: &Db, word: &str, settings: &Settings) -> Result<Vec<String>> {
+    let sentences = sentences_with(db, word, settings, MOST_OF_WORD)?;
+    let words: usize = sentences.iter().map(|sentence| sentence.split_whitespace().count()).sum();
+    Ok(if words < crate::scale::ACCENT_WORDS as usize { Vec::new() } else { sentences })
+}
+
+/// What the person said with `word` in it that can be read as a sentence, `most` of them and
+/// each once: the ones the word was weak in first, and of those the newest. What was said for
+/// practice is none of it.
+fn sentences_with(db: &Db, word: &str, settings: &Settings, most: usize) -> Result<Vec<String>> {
+    let mut sentences: Vec<String> = Vec::new();
+    let Some(found) = report::find_word(db, word, settings)? else { return Ok(sentences) };
+    let mut said: Vec<&report::Occurrence> = found.occurrences.iter().filter(|said| !said.bundle_id.as_deref().is_some_and(session::is_here)).collect();
+    said.sort_by_key(|said| (!said.weak, std::cmp::Reverse((said.clip_started_at, said.position))));
+    for said in said {
+        if sentences.len() == most {
+            break;
         }
+        let Some(transcript) = db.transcript(said.clip_id)? else { continue };
+        let Some(segment) = usize::try_from(said.segment).ok().and_then(|at| transcript.segments.get(at)) else { continue };
+        let read = crate::reading::sentences(&segment.text).into_iter().find(|sentence| {
+            SENTENCE_WORDS.contains(&sentence.split_whitespace().count()) && session::written(sentence).iter().any(|(_, written)| written == word)
+        });
+        sentences.extend(read.filter(|read| !sentences.contains(read)));
     }
     Ok(sentences)
 }

@@ -106,7 +106,9 @@ the first four real clips. None of it has been heard by a person yet.
       3 pass and the second 1. With version 1.6.0 of the first engine, of 14 wrong words
       by that voice 4 passed as clean ("directly" for "directory", "bet" for "bat", "zis"
       for "this", "wedder" for "weather"), where 1.3.0 let 2 pass ("wedder", and "ship"
-      for "sheep"). A week of tries will say where the bars belong.
+      for "sheep"). A week of tries will say where the bars belong. A try shows no number since
+      2026-12-26 (one word's tells natives from learners hardly better than chance, by either
+      engine), and the bar still decides between Right and Almost.
 - [ ] **Neither engine measures an accent word by word.** Both learned from raters of
       learners, who accept an accent they can follow. The first engine gives a whole
       recording a probability that the speaker sounds native (0.07 to 0.38 on the first

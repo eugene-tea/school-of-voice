@@ -55,8 +55,8 @@ pub(super) struct Shown {
     pub(super) awaited: Option<Spot>,
     /// The last try of the page's word that has its result, and where it was made.
     pub(super) attempt: Option<(Spot, Outcome)>,
-    /// The best try kept of the page's word: its rating, and when it was made.
-    pub(super) best: Option<(f64, UnixMillis)>,
+    /// When the best try kept of the page's word was made.
+    pub(super) best: Option<UnixMillis>,
     /// How much larger than it comes the page's text is set.
     pub(super) scale: f64,
 }
@@ -532,8 +532,8 @@ fn word_actions(column: &Column, shown: &Shown) {
         if page.hear_word && !page.sentences.is_empty() {
             hear("Your Voice", Round::Mine, sel!(hearMine:), -1, "The word as you said it in your speech");
         }
-        if let Some((rating, made_at)) = shown.best {
-            let which = format!("Your best try of the word alone: {:.0}, on {}", rating * 100.0, dates::day(local_time(made_at).date_naive(), Form::Short));
+        if let Some(made_at) = shown.best {
+            let which = format!("Your best try of the word alone, on {}", dates::day(local_time(made_at).date_naive(), Form::Short));
             hear("Best Try", Round::Mine, sel!(hearBest:), -1, &which);
         }
     }
@@ -863,6 +863,13 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
 fn say_part(column: &Column, shown: &Shown) {
     let (mtm, controller, page) = (column.mtm, column.controller, &shown.page);
     column.part("Sentences");
+    if page.reads {
+        // Named by what a try of the word alone has not got.
+        let what = "Opens Practice with your own sentences that have this word";
+        let read = button(mtm, controller, "Read Them for a Score", None, sel!(readWord:), what);
+        read.setToolTip(Some(&ns(what)));
+        column.add(&read, 12.0);
+    }
     for (index, sentence) in page.sentences.iter().enumerate() {
         let words = NSStackView::new(mtm);
         words.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
@@ -989,7 +996,7 @@ fn verdict_mark(mtm: MainThreadMarker, verdict: report_model::Verdicts, size: f6
 }
 
 /// A try's result on a plate of its own, under what it was a try of, in one line: how it
-/// came out, its rating with what to hold that against, and the button that plays it back.
+/// came out, and the button that plays it back.
 /// Under it only what the page does not have already.
 fn try_plate(mtm: MainThreadMarker, controller: &Controller, outcome: &Outcome, page: &Page) -> Retained<Plate> {
     let scale = SCALE.get();
@@ -1003,29 +1010,19 @@ fn try_plate(mtm: MainThreadMarker, controller: &Controller, outcome: &Outcome, 
     let words = text(mtm, &came_to.words, 14.0, false);
     // SAFETY: a constant of AppKit.
     words.setFont(Some(&NSFont::systemFontOfSize_weight(14.0 * scale, unsafe { NSFontWeightSemibold })));
-    // VoiceOver has the whole of it here: the number, what it means, and what to work on.
+    // VoiceOver has the whole of it here: how it came out, and what to work on.
     words.setAccessibilityLabel(Some(&ns(&report_model::outcome_text(outcome))));
     words.setContentHuggingPriority_forOrientation(200.0, across);
     head.push(Retained::into_super(Retained::into_super(words)));
     let filler = NSView::new(mtm);
     filler.setContentHuggingPriority_forOrientation(1.0, across);
     head.push(filler);
-    let mut aside = |words: &str, size: f64, heavy: bool| {
-        let label = NSTextField::labelWithString(&ns(words), mtm);
-        // SAFETY: a constant of AppKit.
-        let weight = if heavy { unsafe { NSFontWeightSemibold } } else { 0.0 };
-        label.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(size * scale, weight)));
-        if !heavy {
-            label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        }
-        hide_from_voiceover(&label);
-        head.push(Retained::into_super(Retained::into_super(label)));
-    };
-    if let Some(rated) = &came_to.rated {
-        aside(rated, 14.0, true);
-    }
     if !came_to.aside.is_empty() {
-        aside(&came_to.aside, 12.0, false);
+        let aside = NSTextField::labelWithString(&ns(came_to.aside), mtm);
+        aside.setFont(Some(&NSFont::systemFontOfSize(12.0 * scale)));
+        aside.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        hide_from_voiceover(&aside);
+        head.push(Retained::into_super(Retained::into_super(aside)));
     }
     if matches!(outcome, Outcome::Scored(_) | Outcome::Said(_)) {
         // Named as the page's other voices are: Your Voice is how the word was in speech.

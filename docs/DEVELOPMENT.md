@@ -355,10 +355,10 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 - [ ] A try at the word alone (**Record**, or ⌘R): the button turns to a red
       Stop and the other microphones wait, "Listening" stands beside it, the try ends
       by itself after the word (or at Stop), "Scoring…" shows, and the result opens under
-      the buttons: a number, a dot and a word, the last try and the best at the line's end, the word's sounds with the weak ones marked, and how
+      the buttons: a dot and a word, with no number, the sounds that were off, and how
       each of those is made, for two sounds at
       most. The speaking figure at the left of the result plays the try back. Nothing is
-      recorded as a clip meanwhile. A try that beats the best says "new best", and **Best Try** plays it.
+      recorded as a clip meanwhile. **Best Try** plays the best one.
 - [ ] A try at a sentence: it ends after a second and a half of silence or at Stop, a
       pause inside the sentence does not end it, and the result opens under the sentence:
       a tick or a cross with two or three words, and the line again with

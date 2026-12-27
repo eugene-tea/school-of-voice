@@ -55,6 +55,7 @@ const ACCENT_FROM: f64 = 1.0;
 const ACCENT_WIDTH: f64 = 4.0;
 /// An accent is told from this many words up. By a word alone natives and learners are told
 /// apart hardly better than by chance (0.65, where chance is 0.5), by six in a row 0.92.
+/// So nothing shorter that stands by itself is given a number.
 pub const ACCENT_WORDS: u32 = 6;
 
 /// Where a score stands between poor and good, for its colour: under a quarter it is poor,

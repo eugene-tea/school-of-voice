@@ -177,8 +177,11 @@ struct State {
 struct Text {
     /// Which of the three ways to practise is chosen.
     mode: Mode,
-    /// The reading last chosen, by its place among the language's.
+    /// The reading last chosen, by its place among the language's; the bookmarks' comes after
+    /// those, and `word`'s after that.
     reading: usize,
+    /// The word whose sentences were asked for on its page, with the reading made of them.
+    word: Option<(String, Vec<String>)>,
     /// The request for an assistant, while the page shows it: as it was when it was opened,
     /// so that what is read is what is copied.
     request: Option<String>,
@@ -203,16 +206,22 @@ struct Text {
 
 impl Text {
     /// Makes `mode` the way to practise, with its text read from its first sentence: the
-    /// reading last chosen, or what was pasted. `bookmarked` is the reading that comes after
-    /// the app's own ones.
+    /// reading last chosen, or what was pasted. `bookmarked` is the reading made of the
+    /// bookmarks.
     fn choose(&mut self, mode: Mode, language: Language, bookmarked: &[String]) {
         let readings = sov_core::readings::of(language);
-        if self.reading >= readings.len() && bookmarked.is_empty() {
+        let made: &[String] = match self.reading.checked_sub(readings.len()) {
+            Some(0) => bookmarked,
+            Some(1) => self.word.as_ref().map_or(&[], |(_, sentences)| sentences),
+            _ => &[],
+        };
+        let made = made.to_vec();
+        if self.reading >= readings.len() && made.is_empty() {
             self.reading = 0;
         }
         self.sentences = match mode {
             Mode::Free => Vec::new(),
-            Mode::Readings => readings.get(self.reading).map_or_else(|| bookmarked.to_vec(), |reading| sov_core::reading::sentences(reading.text)),
+            Mode::Readings => readings.get(self.reading).map_or(made, |reading| sov_core::reading::sentences(reading.text)),
             Mode::Own => self.pasted.as_deref().map(sov_core::reading::sentences).unwrap_or_default(),
         };
         // A text longer than one reading is read from its beginning.
@@ -241,6 +250,15 @@ fn bookmarked(state: &State) -> &[String] {
         let Some(db) = &state.db else { return Vec::new() };
         sov_core::readings::of_bookmarks(db, &state.settings, &local_date(now_ms())).unwrap_or_default()
     })
+}
+
+/// The person's own sentences with `word`, to read aloud. None by an engine that does not
+/// follow a reading.
+fn sentences_of(state: &State, word: &str) -> Vec<String> {
+    match &state.db {
+        Some(db) if state.settings.scorer.follows() => sov_core::readings::of_word(db, word, &state.settings).unwrap_or_default(),
+        _ => Vec::new(),
+    }
 }
 
 /// When today began, by the Mac's clock.
@@ -875,6 +893,22 @@ define_class!(
             open_practice(self.mtm(), reading);
         }
 
+        /// The page's word is to be practised in the sentences it was said in.
+        #[unsafe(method(readWord:))]
+        fn read_word(&self, _sender: Option<&AnyObject>) {
+            after_the_click(|mtm| {
+                let reading = with_state(|state| {
+                    let word = state.page.practice.clone()?;
+                    let sentences = sentences_of(state, &word);
+                    state.text.word = Some((word, sentences));
+                    Some(sov_core::readings::of(state.settings.language).len() + 1)
+                });
+                if let Some(Some(reading)) = reading {
+                    open_practice(mtm, Some(reading));
+                }
+            });
+        }
+
         /// The request for an assistant is to be shown, or to be closed.
         #[unsafe(method(turnRequest:))]
         fn turn_request(&self, _sender: Option<&AnyObject>) {
@@ -926,11 +960,17 @@ fn turned_on(sender: Option<&AnyObject>) -> bool {
 }
 
 /// Keeps the way to practise and the reading last chosen, for the next time the window is
-/// opened: a choice, and nothing of what was said.
+/// opened: a choice, and nothing of what was said. The sentences of one word are gone with the
+/// window, and the reading chosen before them is the one kept: a word of the person's has no
+/// place in the settings, which nothing clears.
 fn keep_way(state: &mut State) {
     let way = state.text.mode;
-    let title = sov_core::readings::of(state.settings.language).get(state.text.reading).map_or(sov_core::readings::BOOKMARKED, |reading| reading.title);
-    let reading = Some(title.to_owned());
+    let readings = sov_core::readings::of(state.settings.language);
+    let reading = match readings.get(state.text.reading) {
+        Some(reading) => Some(reading.title.to_owned()),
+        None if state.text.reading == readings.len() => Some(sov_core::readings::BOOKMARKED.to_owned()),
+        None => state.settings.practice_reading.clone(),
+    };
     state.settings.practice_way = way;
     state.settings.practice_reading = reading.clone();
     (state.save)(Box::new(move |settings| {
@@ -1238,7 +1278,8 @@ fn page_of_word(state: &State, word: &str) -> Page {
         }
     };
     let page = report_model::word_with_history(word, said, history, Engines { chosen, day: day_engine(state) }, &today, &kept);
-    Page { sounds: page.sounds.or_else(|| looked_up(state, word)), ..page }
+    let reads = !page.sentences.is_empty() && !sentences_of(state, word).is_empty();
+    Page { sounds: page.sounds.or_else(|| looked_up(state, word)), reads, ..page }
 }
 
 /// Fills the page on the right from the state.
@@ -1309,6 +1350,7 @@ fn page_now(state: &State) -> Page {
                 texts: follows.then(|| report_model::Texts {
                     readings: sov_core::readings::of(by.language),
                     bookmarked: !bookmarked(state).is_empty(),
+                    word: state.text.word.as_ref().filter(|(_, sentences)| !sentences.is_empty()).map(|(word, _)| word.as_str()),
                     mode: state.text.mode,
                     reading: state.text.reading,
                     own: state.text.pasted.as_deref().unwrap_or_default(),
@@ -1499,7 +1541,7 @@ fn page_shown(state: &mut State) -> Shown {
             .last_asked()
             .and_then(|asked| report_model::spot_of(&state.page, asked))
             .zip(state.practice.last().cloned()),
-        best: state.best.as_ref().map(|best| (best.score(), best.made_at)),
+        best: state.best.as_ref().map(|best| best.made_at),
         scale: report_model::text_scale(state.settings.text_size),
     }
 }
@@ -1626,6 +1668,11 @@ fn load(mtm: MainThreadMarker) {
         state.marked = standing.map(|standing| standing.bookmarks.iter().cloned().collect()).unwrap_or_default();
         state.bookmarked = std::cell::OnceCell::new();
         state.lists.bookmarks = standing.map(|standing| standing.bookmarks.clone()).unwrap_or_default();
+        // A sentence is gone from a reading when its recording goes.
+        state.text.word = state.text.word.take().map(|(word, _)| {
+            let sentences = sentences_of(state, &word);
+            (word, sentences)
+        });
         find(state);
         rebuild_rows(state);
         state.selected = was
@@ -2507,8 +2554,9 @@ pub fn press(window: &NSWindow, name: &str) -> Result<(), String> {
     fn within(view: &NSView, found: &mut dyn FnMut(&NSView) -> bool) -> bool {
         !view.isHidden() && (found(view) || view.subviews().iter().any(|inner| within(&inner, found)))
     }
-    let goes: [Sel; 14] = [
+    let goes: [Sel; 15] = [
         sel!(openWord:),
+        sel!(readWord:),
         sel!(openSound:),
         sel!(openReading:),
         sel!(editText:),

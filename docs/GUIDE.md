@@ -73,9 +73,9 @@ be done with it, by name: **Record** takes a try of the word, **Mac's Voice** sa
 **Your Voice** plays it as you said it (cut out of your own recording), to hear one against
 the other. **Best Try** is there once you have made one, while it is kept.
 
-A try is rated on the spot: **Right**, **Almost** or **Not yet**, with
-the sound that was off (**Almost: the th was weak**), and at the line's end a number out of 100, your
-last try and your best. **This Try** plays it back. The sound that was off need not be the one your
+A try is judged on the spot: **Right**, **Almost** or **Not yet**, with
+the sound that was off (**Almost: the th was weak**). It has no number, because a word by itself is
+too short for one ([What a score means](#what-a-score-means)). **This Try** plays it back. The sound that was off need not be the one your
 speech went wrong in: then how to make it is under the line.
 
 Then come **The Sound to Work On**, with how it is made and, when that sound is a habit of
@@ -87,6 +87,11 @@ the sentence around the word is asked for, fifteen words at the most; the rest s
 beside it in grey. After the sentence are the loudspeaker, where the Mac's voice says it,
 and the speaking figure, which plays it as you said it. The same two symbols stand wherever
 there is something to hear, and while either sounds the button is a stop.
+
+**Read Them for a Score**, over the sentences, goes to Practice with up to six of them to read
+aloud: the ones the word was weak in first, each of four to fifteen words. There you get a score out of 100, since
+sentences are long enough to hear how you speak. The button is there while what is kept has
+enough of them.
 
 Tries are practice. A word said on purpose is easier than the same word in the middle of a
 conversation, so none counts in your speech: a day you practised on gets a dot
@@ -299,7 +304,8 @@ and 95. In the other languages it was set with the Mac's own voices, and is less
 
 Under it are two things the engine says of a recording: how accurately the words were said, and
 how much it sounds like a native speaker's. The second takes up to fifteen points off the
-first. It is told from six words up: a try at a single word is scored by its sounds alone.
+first. It is told from six words up, so a try at a single word has no score: without the accent, native
+speakers and learners get the same there (98 and 97, in a test with 190 people).
 
 What the lists count is something else, **a verdict** on each word: would a listener have taken it? An
 accent that listeners follow passes it. A word is right or weak by its verdict, and the score is of how

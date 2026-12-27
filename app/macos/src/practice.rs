@@ -116,9 +116,14 @@ pub type SharedEngine = Arc<Mutex<Option<Sidecar>>>;
 /// take this word, this sound? They sit near 1 for anything a listener would take, an
 /// accent included, so they say "not yet" and little else. Its rating is the grade: how
 /// accurately the recording was said, on the scale of the people the engine learned from.
-/// The app's score is made of it ([`sov_core::scale`]) and is the number shown, and a try is
-/// clean from where a score is good ([`scale::GOOD`]) with every sound in place. A word by
-/// itself is too short to tell an accent by, so none is in the score of a try.
+/// The app's score is made of it ([`sov_core::scale`]), and a try is clean from where a
+/// score is good ([`scale::GOOD`]) with every sound in place.
+///
+/// The number itself is not shown. A word alone is too short to tell an accent by, and what is
+/// left tells nobody apart: of 4657 words of the Speech Accent Archive, each by itself, the
+/// middle one of 110 natives is at 98 and of 80 Russians at 97, and the second engine does no
+/// better (97 and 95; 2026-12-26). What can be said of one word is whether it was the word,
+/// and which sound was off. A number is for a sentence ([`sov_core::readings::of_word`]).
 ///
 /// Measured on 2026-12-09 with a voice of the Mac saying 17 words right and 18 near misses
 /// of them ("sink" for "think", "directly" for "directory"): the first engine called 15 of
@@ -150,18 +155,14 @@ pub struct Attempt {
     /// The engine that judged it, and the language it judged it in.
     pub scorer: ScorerKind,
     pub language: Language,
-    /// The engine's rating of the try, 0 to 1: the number shown.
-    pub score: f64,
+    /// The engine's own rating of the try, 0 to 1: for a terminal, where engines are compared,
+    /// and not for a person ([`Grade`]).
+    pub rating: f64,
     pub grade: Grade,
     /// Why the engine doubts its own answer about this recording, when it does.
     pub doubt: Option<String>,
     /// The word's sounds, in order.
     pub sounds: Vec<TriedSound>,
-    /// The score of the try before this one, on any day still remembered.
-    pub previous: Option<f64>,
-    /// The best try of the word before this one, in the history. `None`: there was none,
-    /// or no history is kept.
-    pub best_before: Option<f64>,
     /// What was said, 16 kHz, silence cut: to hear it back.
     pub pcm: Vec<f32>,
 }
@@ -316,15 +317,14 @@ pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &
         Ok(scored) => scored,
         Err(why) => return Outcome::Failed(why),
     };
-    let Some((score, grade, sounds)) = grade(&scored, by.scoring()) else {
+    let Some((rating, grade, sounds)) = grade(&scored, by.scoring()) else {
         return Outcome::NothingHeard;
     };
     let doubt = doubt_of(&scored);
-    let (previous, best_before) = if note { remember(word, score, &pcm, by, paths) } else { (None, None) };
-    // What is kept is what the engine said; what is shown is the app's score of it.
-    let shown = |rating: f64| by.scoring().score(rating, None, Manner::Aloud);
-    let (score, previous, best_before) = (shown(score), previous.map(shown), best_before.map(shown));
-    Outcome::Scored(Attempt { scorer: by.scorer, language: by.language, score, grade, doubt, sounds, previous, best_before, pcm })
+    if note {
+        remember(word, rating, &pcm, by, paths);
+    }
+    Outcome::Scored(Attempt { scorer: by.scorer, language: by.language, rating, grade, doubt, sounds, pcm })
 }
 
 /// Has `pcm` (16 kHz) scored as `line` said again, for how `word` came out in it. The day
@@ -468,11 +468,10 @@ pub fn grade(scored: &Scored, by: Scoring) -> Option<(f64, Grade, Vec<TriedSound
 }
 
 /// Notes the try (the word and its rating, never the sound), with a connection of this
-/// thread's own, and gives the rating of the try before it and the best one before it, by
-/// the same engine: the two engines' ratings are on different scales. The try joins the
-/// word's day in the history when one is kept, and its recording is kept when it is the
-/// best try of the word so far (`sov_core::tries`), to be heard again.
-fn remember(word: &str, score: f64, pcm: &[f32], by: &Judge, paths: &DataPaths) -> (Option<f64>, Option<f64>) {
+/// thread's own. The try joins the word's day in the history when one is kept, and its
+/// recording is kept when it is the best try of the word so far (`sov_core::tries`), to be
+/// heard again.
+fn remember(word: &str, rating: f64, pcm: &[f32], by: &Judge, paths: &DataPaths) {
     let now = now_ms();
     let engine = by.scoring();
     let noted = Db::open(&paths.db()).and_then(|db| {
@@ -481,21 +480,18 @@ fn remember(word: &str, score: f64, pcm: &[f32], by: &Judge, paths: &DataPaths) 
             date: local_date(now),
             word: word.to_owned(),
             scoring: engine,
-            score,
+            score: rating,
             previous_score: previous,
             attempted_at: now,
         })?;
-        let best = match by.history {
-            true => sov_core::history::record_try(&db, &local_date(now), engine, word, score)?,
-            false => None,
-        };
-        sov_core::tries::keep_if_best(&db, paths, word, engine, score, pcm, now)?;
-        Ok((previous, best))
+        if by.history {
+            sov_core::history::record_try(&db, &local_date(now), engine, word, rating)?;
+        }
+        sov_core::tries::keep_if_best(&db, paths, word, engine, rating, pcm, now)
     });
-    noted.unwrap_or_else(|err| {
+    if let Err(err) = noted {
         tracing::warn!("a practice try could not be noted: {err}");
-        (None, None)
-    })
+    }
 }
 
 /// How loud the last of what the open microphone heard was, for the page to show that it
@@ -616,7 +612,7 @@ mod tests {
         // as "tirectory".
         let right = tried(0.89, 0.94, &[("d", 0.62, Some(0.95)), ("ɜ˞", 0.97, None), ("k", 0.98, Some(1.0))]);
         let (score, grade_of, sounds) = grade(&right, Scoring::new(Language::English, Pronunciada)).unwrap();
-        assert_eq!((score, grade_of), (0.89, Grade::Clean), "the number shown is the rating");
+        assert_eq!((score, grade_of), (0.89, Grade::Clean), "with the engine's own rating");
         assert!(weak(&sounds).is_empty());
 
         let off = tried(0.84, 0.61, &[("d", 0.26, Some(0.82)), ("ɜ˞", 0.37, None), ("k", 0.94, Some(1.0))]);

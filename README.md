@@ -29,7 +29,7 @@ how each word and each sound came out. In the morning it lists the words worth p
 - **A page for each word**, set like a dictionary entry: its sounds, how to make the one
   that came out weak, and the sentences you said it in.
 - **Hear and say.** Your own recording beside a model voice, and a microphone button that
-  rates a try at once.
+  says at once how a try came out.
 - **A page to read aloud from.** Choose a reading or paste a text of your own: each word
   lights up a moment after you have said it well, and the ones that did not come out are
   underlined when the sentence is over. Or just talk, and what you say is written down and

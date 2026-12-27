@@ -903,24 +903,25 @@ the one to work on marked, how that sound is made, and the sentences it was said
   speech. With a history kept, the day becomes one the word was practised on
   (`history::note_practice`), which is the dot under it; no rating is kept of it, since
   the engine's rating is of the line, and nothing of the line is written anywhere.
-- **A try shows the app's score of it, and has three grades.** The night asks whether a
-  listener would take a word at all (a verdict of 0.5), which keeps the morning's list
-  short; a verdict is near 1 for any word that passes, so it is no number to practise
-  against. A try is *not yet* when the engine would not accept the word, *clean* when its score is good (95, near where the lowest tenth of a fluent
+- **A try at a word has three grades and no number.** A score has the accent in it, which is
+  told from six words up; what is left of it for one word tells nobody apart. Of 4657 words
+  of the Speech Accent Archive, each by itself, the middle one of 110 natives was at 98 and
+  of 80 Russians at 97; the second engine, on 400 of them, gave 97 and 95 (2026-12-26). For a
+  number the page has **Read Them for a Score**: Practice, with a reading of the person's own sentences with
+  the word (`readings::of_word`), made when it is asked for, gone with the window, and never named in the settings. A try is *not yet* when the engine would not accept the word, *clean* when its score is good (95, near where the lowest tenth of a fluent
   voice's words began) with every sound accepted and every consonant come out as itself, and
   *close* otherwise; a person reads Not yet, Right and Almost, with a cross, a tick and a half-filled circle. A try that is not clean names the sounds the engine would not accept,
   with what the second engine heard in their place, or the lowest sound when it accepted all of them. When the engine doubts the recording
-  itself, the try says so. The grade is against the bar; the rating of the try before, by
-  the same engine, is shown next to it and decides nothing, because the same recording can
-  score differently through two microphones.
+  itself, the try says so. The engine's rating of a try is kept (the history's row of the day, the
+  best try) and printed in a terminal, where engines are compared.
 - **Under a try, how to make the sounds it came out weak in**
   (`report_model::attempt_advice`): for two sounds at most, each by its name with what an
   engine that names it heard there, unless the page explains the sound already. A try goes wrong in another sound than the day's speech did as often
   as in the same one, and the name of a sound alone is no direction.
 - **A result opens under its line**, on a plate of its own, and the lines under it move
   down for it: it belongs to the line, and a place kept empty for it under every line
-  would be most of the page. It is to be taken in at a glance (`report_model::verdicted`): on one line what was off, after a dot in the colour of the rating,
-  and at its end for a word the rating with the last try and the best; of a sentence two or three words. The line as said is under it only where another word of it came out weak. The
+  would be most of the page. It is to be taken in at a glance (`report_model::verdicted`): on one line what was off, after a dot in its colour;
+  of a sentence two or three words. The line as said is under it only where another word of it came out weak. The
   whole of it as sentences (`outcome_text`) is VoiceOver's. **This Try** at the line's end plays the try back, named as **Your Voice** is. The last try stays there,
   dimmed, while the next one is
   said, with "Listening" and then "Scoring…" over it.

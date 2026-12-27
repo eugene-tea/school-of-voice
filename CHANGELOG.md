@@ -13,6 +13,10 @@ What changed, for someone who uses the app. Newest first.
   you just talked, and a try at a word was not. Now reading a text and trying a word or a sentence are held to the strict rule, and
   talking, in your day or with **Speak Freely**, to the everyday one: native speakers who talk blur vowels and
   swallow "the" and "of" as often as learners do.
+- **A single word has no number any more.** Almost any try at one got close to 100, a careless one too, because
+  an accent cannot be told from one word: native speakers and learners get the same there. A try says
+  what can be said of a word, **Right**, **Almost** or **Not yet** and which sound was off. For a score,
+  **Read Them for a Score** on the word's page opens Practice with your own sentences that have it.
 - **Settings no longer ask which engine scores you.** Pronunciada does. OpenPronounce does not hear an accent, cannot
   score a text while you read it and knows English only, and which engine scores was a question nobody could
   answer. It is still there for who wants it, by a command (`school-of-voice engines use openpronounce`), and then Settings have the choice as before.

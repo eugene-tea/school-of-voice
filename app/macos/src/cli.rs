@@ -874,6 +874,7 @@ fn names_known() -> String {
 
 fn print_try(attempt: &crate::practice::Attempt) {
     println!("{}", crate::report_model::attempt_text(attempt));
+    println!("The engine's own rating: {:.3}", attempt.rating);
     println!("{}", crate::report_model::attempt_sounds(attempt).0);
 }
 

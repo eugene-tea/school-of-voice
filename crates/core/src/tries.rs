@@ -23,13 +23,6 @@ pub struct BestTry {
     pub made_at: UnixMillis,
 }
 
-impl BestTry {
-    /// The app's score of it ([`crate::scale`]).
-    pub fn score(&self) -> f64 {
-        self.scoring.score(self.rating, None, crate::scale::Manner::Aloud)
-    }
-}
-
 /// Where the best try of `word` by `by` is kept, relative to the data folder. A word that
 /// is not plain letters is named by its bytes, so that no word can name a path.
 pub fn rel_path(word: &str, by: Scoring) -> String {
