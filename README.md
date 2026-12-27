@@ -66,7 +66,8 @@ A text read aloud on the Practice page, scored while it is read:
 - Only while another app is using the microphone: the app never opens it by itself, except
   for practice you start.
 - Never the other side of a call. A meeting is recorded from your microphone alone, and
-  only while the sound is on headphones. Private calls are never recorded.
+  only while the sound is on headphones. Private calls are never recorded, and an app it does
+  not know is recorded on headphones only until you say what you use it for.
 - Recordings are deleted after a week (three at most, if you choose). What stays longer is
   numbers: a word, a day, how often it was said and how often it came out weak.
 - Everything is scored on the Mac. No recording, transcript or sentence leaves it.
@@ -94,8 +95,8 @@ it (2.3 GB).
 
 ## First launch
 
-macOS asks once for the **microphone**. The window then shows what is left to set up, and
-after that a start shows the menu bar item only.
+The window opens with what is to be set up. macOS asks for the **microphone** when you press
+**Allow…** there, and not before. After that a start shows the menu bar item only.
 
 ## Building it
 

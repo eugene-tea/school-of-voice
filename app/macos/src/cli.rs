@@ -232,7 +232,6 @@ fn mic() -> Outcome {
     let settings = settings();
     let show = move |snapshot: MicSnapshot| {
         let now = clock(now_ms());
-        let meetings = settings.meetings(snapshot.output.as_ref());
         let sound = match &snapshot.output {
             Some(output) if settings.is_headphones(output) => format!("{} (headphones)", output.name),
             Some(output) => format!("{} (speakers, or not known to be headphones)", output.name),
@@ -251,10 +250,13 @@ fn mic() -> Outcome {
                 holder.executable.as_deref().unwrap_or("?"),
                 holder.pid,
             );
+            for output in &holder.outputs {
+                println!("          plays on {}{}", output.name, if settings.is_headphones(output) { " (headphones)" } else { "" });
+            }
         }
         println!("          in front: {}", front.as_deref().unwrap_or("nothing"));
         println!("          sound: {sound}");
-        let verdict = match settings.rules.evaluate(&snapshot.holders, front.as_deref(), meetings) {
+        let verdict = match settings.verdict(&snapshot, front.as_deref()) {
             Verdict::Idle => return,
             Verdict::Record { app, trigger } => {
                 format!("would record, for {} (because of {trigger})", app.as_deref().unwrap_or("no app"))
@@ -267,7 +269,7 @@ fn mic() -> Outcome {
             Verdict::Speakers { by } => {
                 format!("would not record the meeting in {by}: the sound is not on headphones")
             }
-            Verdict::NotAllowed => "would not record: nobody here is on the allow or dictation list".into(),
+            Verdict::NotAllowed => "would not record: nobody here is on the allow or dictation list (an app no list names is recorded in front, on headphones)".into(),
         };
         println!("          {verdict}");
     };
@@ -318,6 +320,9 @@ fn describe(event: &Event) -> String {
 
 fn capture() -> Outcome {
     let paths = DataPaths::new(data_dir());
+    paths.ensure().map_err(text)?;
+    // Two that record would keep everything twice, and the menu's pause would hold for one.
+    let _lock = crate::app::lock(&paths).ok_or("School of Voice is running and records already: quit it first")?;
     println!("Capturing into {} (Ctrl-C ends, keeping what is being said).", paths.root().display());
     let handle = capture::spawn(Deps {
         paths,
@@ -325,6 +330,8 @@ fn capture() -> Outcome {
         frontmost: Arc::new(MacFrontmost),
         audio: Box::new(|| Box::new(CpalCapture::new())),
         events: Box::new(|event| println!("{}  {}", clock(now_ms()), describe(&event))),
+        // Under the terminal's own permission: whoever runs it is looking.
+        may_open: Box::new(|| true),
     })
     .map_err(text)?;
 

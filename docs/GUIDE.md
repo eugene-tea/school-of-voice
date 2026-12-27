@@ -317,20 +317,23 @@ you sound.
   microphone by itself. It records alongside a dictation tool and stops when the tool does.
   The exceptions are the microphones you press: the one that takes a practice try, and
   the one of the Practice page, which stays open until you press it again or leave the page.
-- **For apps on its list:** code editors, terminals, Claude, and dictation that types
-  into any app (the system's, and tools like it). **An app it does not know** is recorded
-  while it is in front and has the microphone, since that is you talking to it; it then
-  appears in Settings turned on, and can be turned off there. An app that holds the
+  A call that begins closes it too, and so does a pause. While it is open the menu says **Recording your practice**.
+- **For apps on its list:** code editors, terminals, Claude and ChatGPT, and dictation that types
+  into any app (the system's, and tools like it). **An app it does not know** may be one you
+  dictate in or one you are called in. Until you say which, it is recorded only while it is in
+  front and your sound is on headphones, where nobody but you is heard. On speakers it is not recorded,
+  and it is listed under **New Apps** in Settings and on the Summary's **Day**, to be set up. An app that holds the
   microphone in the background is not recorded.
 - **Never the other side of a call.** While FaceTime, Zoom, Teams, Slack, Discord or
-  another call app it knows has the microphone, nothing is recorded. Nor is dictation typed into
+  another call app it knows has the microphone (Telegram, WhatsApp, Signal, Viber, WeChat, LINE among them), nothing is recorded. Nor is dictation typed into
   one of them, or anything while one is in front and the microphone is held by a process
   the app cannot name. Browsers count as call apps, since a meeting in a browser looks
   like any other tab.
 - **Your own side of meetings.** Meetings are where most people speak most, so **Record
   my side of meetings** is on from the first day, the window says so before the first
   report, and Settings turns it off. A meeting in a browser, Zoom, Teams, Webex or Slack
-  is recorded from your microphone, and only while the sound is on headphones. On speakers
+  is recorded from your microphone, and only while the sound is on headphones: the meeting's own
+  sound, where you have chosen another output in it than the Mac's. On speakers
   the microphone would hear the others, so nothing is recorded and the menu says why. A
   Bluetooth output is taken for a headset, and the Mac's own speakers for speakers; for
   anything else (a USB headset, headphones on a cable) the output's row in Settings has a
@@ -395,8 +398,9 @@ five panes.
 - **Apps:** the apps on your Mac by how you are recorded in them: dictation, meetings, and
   the private calls that never are. Each but the last has a switch. **Add App…** puts one
   on the list, and asks what you use it for. An app that used the microphone and that nobody has
-  decided about comes first, under **New Apps**: it is recorded only while it is in front, and you
-  can make it one for dictation or for meetings, or never record it.
+  decided about comes first, under **New Apps**: it is recorded **Only on Headphones** and in front, and you
+  can make it one for dictation or for meetings, or never record it. A browser or a meeting app is recorded
+  on headphones only, whatever you choose: you may be called in it.
 - **Scoring:** the language you practise, and when the day's speech is
   scored. When the engine is not on the Mac, a row under it says so and has
   **Install**; while an engine is being updated for a new version of the app, the row

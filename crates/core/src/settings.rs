@@ -1,10 +1,10 @@
 //! What a person can change. Stored as one JSON value in `coach.db`.
 
 use serde::{Deserialize, Serialize};
-use sov_platform::SoundOutput;
+use sov_platform::{MicHolder, MicSnapshot, SoundOutput};
 
 use crate::engine::ScorerKind;
-use crate::policy::{AppRules, Meetings};
+use crate::policy::{AppRules, Meetings, Verdict};
 use crate::{DEFAULT_RETENTION_DAYS, Language, MAX_RETENTION_DAYS, Scoring, UnixMillis};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,9 +56,9 @@ pub struct Settings {
     pub speakers: Vec<String>,
     /// Whether the app is in the Dock as well as in the menu bar (where there is a Dock).
     pub show_in_dock: bool,
-    /// The apps no list names that a person was recorded in while they were in front
-    /// (`policy.rs`), by bundle ID, so that Settings goes on listing each one, turned on,
-    /// to be turned off. Like the choices it is how the app is set up, and says nothing of
+    /// The apps no list names that a person was recorded in, in front and on headphones
+    /// (`policy.rs`), by bundle ID, so that Settings goes on listing each one for them to say
+    /// what they use it for. Like the choices it is how the app is set up, and says nothing of
     /// when or what was said: it does not go with the recordings.
     pub met_apps: Vec<String>,
     /// Whether the app asks, when its window is opened, if a newer version is out: the one
@@ -202,6 +202,22 @@ impl Settings {
         }
     }
 
+    /// The verdict on what the system says right now, with `front` the app in front.
+    pub fn verdict(&self, now: &MicSnapshot, front: Option<&str>) -> Verdict {
+        self.rules.evaluate(&now.holders, front, self.record_meetings, |holder| self.alone(holder, now.output.as_ref()))
+    }
+
+    /// Whether the microphone hears the person alone while `holder` has it: all of the sound
+    /// its app plays is on headphones. An app chooses where it plays, and may play on the
+    /// speakers of a Mac whose own sound is on headphones. Of one that plays nothing, and with
+    /// no holder, it is the system's `output` that says so.
+    fn alone(&self, holder: Option<&MicHolder>, output: Option<&SoundOutput>) -> bool {
+        match holder.map(|holder| holder.outputs.as_slice()) {
+            Some([_, ..]) => holder.is_some_and(|holder| holder.outputs.iter().all(|output| self.is_headphones(output))),
+            _ => output.is_some_and(|output| self.is_headphones(output)),
+        }
+    }
+
     /// Whether a meeting may be recorded while the sound goes to `output`. With no output
     /// known it may not: the rule is that the others are not heard, not that they probably
     /// are not.
@@ -309,6 +325,26 @@ mod tests {
         let off = Settings { record_meetings: false, ..Settings::default() };
         assert_eq!(off.meetings(Some(&airpods)), Meetings::Off);
         assert!(!serde_json::from_str::<Settings>(&serde_json::to_string(&off).unwrap()).unwrap().record_meetings, "off stays off");
+    }
+
+    #[test]
+    fn a_meeting_is_judged_by_where_it_plays_and_not_by_where_the_mac_does() {
+        const ZOOM: &str = "us.zoom.xos";
+        let (airpods, display) = (output("airpods", true), output("display", false));
+        let settings = Settings::default();
+        let verdict = |system: &SoundOutput, plays: &[&SoundOutput]| {
+            let outputs = plays.iter().map(|output| (*output).clone()).collect();
+            let holder = MicHolder { pid: 1, app_bundle_id: Some(ZOOM.into()), process_bundle_id: None, executable: None, outputs };
+            settings.verdict(&MicSnapshot { holders: vec![holder], output: Some(system.clone()) }, Some(ZOOM))
+        };
+        let (recorded, speakers) = (Verdict::Meeting { app: ZOOM.into(), trigger: ZOOM.into() }, Verdict::Speakers { by: ZOOM.into() });
+        // The call case: the Mac's sound is on headphones, and the call was put on the display.
+        assert_eq!(verdict(&airpods, &[&display]), speakers);
+        assert_eq!(verdict(&airpods, &[&airpods, &display]), speakers, "a part of it is heard");
+        // The other way round the others are in the person's ears, and music may be in the room.
+        assert_eq!(verdict(&display, &[&airpods]), recorded);
+        // One that plays nothing yet is taken to play where the Mac does.
+        assert_eq!((verdict(&airpods, &[]), verdict(&display, &[])), (recorded, speakers));
     }
 
     #[test]

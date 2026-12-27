@@ -64,6 +64,9 @@ fn at_a_pause(pcm: &[f32]) -> bool {
 /// happen.
 const HOLDER_POLL_MS: i64 = 500;
 const PURGE_EVERY_MS: i64 = 6 * 3_600_000;
+/// Settings that could not be written (a disk that is full, a database that is busy) are
+/// tried again this much later: a pause that is lost with the app would be a recording.
+const SAVE_AGAIN_MS: i64 = 5_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -150,6 +153,10 @@ pub struct Engine {
     /// noted once, when it took it.
     unrecorded: Vec<String>,
     next_purge: UnixMillis,
+    /// Whether the microphone can be opened without the system asking the person first.
+    may_open: Box<dyn Fn() -> bool>,
+    /// When the settings are to be written: they were changed and are not on the disk yet.
+    save_at: Option<UnixMillis>,
 }
 
 impl Engine {
@@ -174,7 +181,15 @@ impl Engine {
             status: None,
             unrecorded: Vec::new(),
             next_purge: 0,
+            may_open: Box::new(|| true),
+            save_at: None,
         })
+    }
+
+    /// Records nothing for as long as `may_open` says no ([`Deps::may_open`]).
+    pub fn opens_when(mut self, may_open: impl Fn() -> bool + 'static) -> Self {
+        self.may_open = Box::new(may_open);
+        self
     }
 
     pub fn is_recording(&self) -> bool {
@@ -207,10 +222,14 @@ impl Engine {
             Command::Shutdown => {
                 // Told apart from a pause: what was said so far is kept.
                 self.finish();
+                self.save_settings(now);
                 return;
             }
         }
+        // The microphone first, and the disk after it: whoever pauses is not to be heard for
+        // as long as the database is busy.
         self.reconcile(now);
+        self.save_settings(now);
     }
 
     fn update_settings(&mut self, change: impl FnOnce(&mut Settings)) {
@@ -218,11 +237,23 @@ impl Engine {
         change(&mut settings);
         let settings = settings.sanitized();
         if settings != self.settings {
-            if let Err(err) = self.db.save_settings(&settings) {
-                self.problem(format!("The settings could not be saved: {err}"));
-            }
             self.settings = settings;
+            self.save_at = Some(0);
         }
+    }
+
+    /// Writes the settings when they are to be written, and says so when they cannot be.
+    fn save_settings(&mut self, now: UnixMillis) {
+        if self.save_at.is_none_or(|at| now < at) {
+            return;
+        }
+        self.save_at = match self.db.save_settings(&self.settings) {
+            Ok(()) => None,
+            Err(err) => {
+                self.problem(format!("The settings could not be saved, and are tried again: {err}"));
+                Some(now + SAVE_AGAIN_MS)
+            }
+        };
     }
 
     /// Time passed. Moves audio along, ends a pause that ran out, purges when due.
@@ -238,7 +269,10 @@ impl Engine {
             }
         }
         self.reconcile(now);
-        if self.recording.is_none() && now >= self.next_purge {
+        self.save_settings(now);
+        // While recording too: an app can keep the microphone for days, and what is being
+        // recorded is not among what is kept yet.
+        if now >= self.next_purge {
             self.purge(now);
         }
     }
@@ -249,7 +283,7 @@ impl Engine {
         if self.recording.is_some() {
             return TICK;
         }
-        let mut wake = self.next_purge;
+        let mut wake = self.next_purge.min(self.save_at.unwrap_or(UnixMillis::MAX));
         if let Pause::Until { at } = self.settings.pause {
             wake = wake.min(at);
         }
@@ -270,13 +304,14 @@ impl Engine {
         } else {
             self.frontmost.frontmost().and_then(|app| app.bundle_id)
         };
-        let meetings = self.settings.meetings(self.holders.output.as_ref());
-        let verdict =
-            (!paused).then(|| self.settings.rules.evaluate(&self.holders.holders, front.as_deref(), meetings));
+        let verdict = (!paused).then(|| self.settings.verdict(&self.holders, front.as_deref()));
 
         self.note_unrecorded(verdict.as_ref(), now);
 
         match (&verdict, self.recording.as_ref().map(|recording| recording.meeting)) {
+            // Opening the microphone would have the system ask for it here, in the middle of
+            // what the person is doing.
+            (Some(Verdict::Record { .. } | Verdict::Meeting { .. }), None) if !(self.may_open)() => {}
             (Some(Verdict::Record { app, trigger }), None) => {
                 self.start(app.clone(), trigger.clone(), front, false, now);
             }
@@ -481,6 +516,9 @@ pub struct Deps {
     /// Called on the service's thread: an audio stream stays on the thread that opened it.
     pub audio: Box<dyn FnOnce() -> Box<dyn AudioCapture> + Send>,
     pub events: EventSink,
+    /// Whether the person was asked for the microphone: until then opening it is what asks,
+    /// over whatever they are doing. Asked each time a recording would begin.
+    pub may_open: Box<dyn Fn() -> bool + Send>,
 }
 
 /// The running service. Dropping it shuts the service down and waits for it.
@@ -524,7 +562,7 @@ impl Drop for CaptureHandle {
 
 /// Opens the database, subscribes to the microphone and starts the service's thread.
 pub fn spawn(deps: Deps) -> Result<CaptureHandle> {
-    let Deps { paths, mic, frontmost, audio, events } = deps;
+    let Deps { paths, mic, frontmost, audio, events, may_open } = deps;
     paths.ensure()?;
     let db = Db::open(&paths.db())?;
 
@@ -541,7 +579,7 @@ pub fn spawn(deps: Deps) -> Result<CaptureHandle> {
             // Ends the subscription when the thread does.
             let _subscription = subscription;
             let mut engine = match Engine::new(paths, db, frontmost.clone(), audio(), events) {
-                Ok(engine) => engine,
+                Ok(engine) => engine.opens_when(may_open),
                 Err(err) => {
                     tracing::error!("the capture service could not start: {err}");
                     return;
@@ -702,6 +740,7 @@ mod tests {
                 app_bundle_id: Some(app.into()),
                 process_bundle_id: Some(format!("{app}.helper")),
                 executable: None,
+                outputs: Vec::new(),
             }],
             output: None,
         }
@@ -955,7 +994,7 @@ mod tests {
     }
 
     #[test]
-    fn an_app_no_list_names_is_recorded_in_front_and_behind_the_others_is_noted_by_name_once_each_time() {
+    fn an_app_no_list_names_is_recorded_in_front_on_headphones_and_else_noted_by_name_once_each_time() {
         let mut rig = rig();
         let day = crate::paths::local_date(T0);
         let unrecorded = |rig: &Rig| Db::open(&rig.paths.db()).unwrap().unrecorded(&day, &day).unwrap();
@@ -987,15 +1026,24 @@ mod tests {
         assert_eq!(rig.saved().len(), 1);
         assert_eq!(unrecorded(&rig), [("com.example.NewEditor".to_owned(), 2)]);
 
-        // Another new app, in front with the microphone: it is being talked to, so it is
-        // recorded with no choice made, and there is nothing to note.
+        // The call case: another new app, in front with the microphone and the sound on
+        // speakers. It may be a call app no list knows: nothing is heard, and it is noted.
+        *rig.front.0.lock().unwrap() = Some("com.example.NewCalls".into());
+        rig.engine.set_holders(on(holder("com.example.NewCalls"), false), T0 + 15_000);
+        rig.hear(&[(true, 1_500)], T0 + 16_500);
+        assert_eq!((rig.saved().len(), rig.statuses().last()), (1, Some(&Status::Idle)));
+        assert_eq!(unrecorded(&rig), [("com.example.NewEditor".to_owned(), 2), ("com.example.NewCalls".to_owned(), 1)]);
+        rig.engine.set_holders(nobody(), T0 + 17_000);
+
+        // On headphones nobody but the person is heard, whatever the app is: it is recorded
+        // with no choice made, and there is nothing to note.
         *rig.front.0.lock().unwrap() = Some("com.example.NewChat".into());
-        rig.engine.set_holders(holder("com.example.NewChat"), T0 + 20_000);
+        rig.engine.set_holders(on(holder("com.example.NewChat"), true), T0 + 20_000);
         assert_eq!(rig.statuses().last(), Some(&Status::Recording { app: Some("com.example.NewChat".into()) }));
         rig.hear(&[(false, 300), (true, 1_500), (false, 300)], T0 + 22_100);
         rig.engine.set_holders(nobody(), T0 + 22_100);
         assert_eq!(rig.saved().len(), 2);
-        assert_eq!(unrecorded(&rig).len(), 1, "the new app in front is not among the ones passed over");
+        assert_eq!(unrecorded(&rig).len(), 2, "the new app in front is not among the ones passed over");
         // Its clip names it, which is how the app comes to remember it for Settings.
         assert_eq!(rig.saved().last().and_then(|clip| clip.bundle_id.clone()).as_deref(), Some("com.example.NewChat"));
     }
@@ -1154,6 +1202,43 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_closes_the_microphone_before_it_is_written_and_is_written_again_until_it_is() {
+        let mut rig = rig();
+        rig.engine.set_holders(holder(VSCODE), T0);
+        rig.engine.db.conn().busy_timeout(Duration::from_millis(1)).unwrap();
+        let other = Db::open(&rig.paths.db()).unwrap();
+        other.conn().execute_batch("BEGIN IMMEDIATE").unwrap();
+        // The database is busy: nothing more is heard all the same, and the person is told
+        // that the pause would not outlive the app.
+        rig.engine.command(Command::Pause(Pause::Indefinite), T0 + 100);
+        assert!(!rig.mic.open.load(Ordering::SeqCst));
+        assert_eq!(rig.statuses().last(), Some(&Status::Paused { until: None }));
+        assert_eq!(rig.problems(), 1);
+        assert_eq!(rig.engine.sleep(T0 + 100), Duration::from_millis(SAVE_AGAIN_MS as u64));
+        other.conn().execute_batch("ROLLBACK").unwrap();
+        assert_eq!(other.load_settings().unwrap().pause, Pause::Off);
+        rig.engine.tick(T0 + 100 + SAVE_AGAIN_MS);
+        assert_eq!(other.load_settings().unwrap().pause, Pause::Indefinite);
+    }
+
+    #[test]
+    fn nothing_is_opened_before_the_person_was_asked_for_the_microphone() {
+        // On the first day, with the setup not done: opening the microphone is what asks.
+        let mut rig = rig();
+        let asked = std::rc::Rc::new(std::cell::Cell::new(false));
+        let answer = asked.clone();
+        rig.engine = rig.engine.opens_when(move || answer.get());
+        rig.engine.set_holders(holder(VSCODE), T0);
+        rig.engine.tick(T0 + 1_000);
+        assert_eq!((rig.mic.opened.load(Ordering::SeqCst), rig.problems()), (0, 0));
+        assert_eq!(rig.statuses(), [Status::Idle]);
+        // Answered while the dictation goes on: it is recorded from here.
+        asked.set(true);
+        rig.engine.tick(T0 + 2_000);
+        assert!(rig.mic.open.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn a_pause_until_ends_by_itself_and_is_remembered_until_then() {
         let mut rig = rig();
         rig.engine.command(Command::Pause(Pause::Until { at: T0 + 60_000 }), T0);
@@ -1275,6 +1360,13 @@ mod tests {
         rig.engine.tick(T0 + PURGE_EVERY_MS);
         assert!(!old.exists());
         assert_eq!(purges(&rig), [0, 1]);
+
+        // An app that keeps the microphone for days does not keep what is due to go.
+        plant(&old, 8, T0 + PURGE_EVERY_MS);
+        rig.engine.set_holders(holder(VSCODE), T0 + PURGE_EVERY_MS);
+        rig.hear(&[(true, 1_000)], T0 + 2 * PURGE_EVERY_MS);
+        assert!(rig.engine.is_recording() && !old.exists());
+        assert_eq!(purges(&rig), [0, 1, 1]);
     }
 
     #[test]
@@ -1299,6 +1391,7 @@ mod tests {
             events: Box::new(move |event| {
                 let _ = tx.send(event);
             }),
+            may_open: Box::new(|| true),
         })
         .unwrap();
 

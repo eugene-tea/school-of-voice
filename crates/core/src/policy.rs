@@ -107,7 +107,7 @@ fn built_in(id: &str) -> Option<Role> {
     }
 }
 
-/// Code editors, terminals and Claude.
+/// Code editors, terminals and assistants.
 const DEFAULT_ALLOW: &[&str] = &[
     // Editors
     "com.microsoft.VSCode",
@@ -130,19 +130,21 @@ const DEFAULT_ALLOW: &[&str] = &[
     "org.alacritty",
     "com.github.wez.wezterm",
     "co.zeit.hyper",
-    // Claude
+    // Assistants a person talks to
     "com.anthropic.*",
+    "com.openai.chat",
+    "com.openai.codex",
 ];
 
 /// The system's dictation (the processes that open the microphone for it) and the dictation
-/// tools that type into any app. Which process macOS uses differs between versions:
+/// tools that type into any app. A tool that is as much a recorder of rooms and meetings
+/// (MacWhisper) is not among them: a person says what they use it for. Which process macOS uses differs between versions:
 /// `school-of-voice mic` shows the one on this Mac.
 const DEFAULT_DICTATION: &[&str] = &[
     "com.apple.SpeechRecognitionCore.speechrecognitiond",
     "com.apple.inputmethod.ironwood",
     "com.superduper.superwhisper",
     "com.electron.wispr-flow",
-    "com.goodsnooze.MacWhisper",
     "com.prakashjoshipax.VoiceInk",
 ];
 
@@ -155,7 +157,21 @@ const CALL_APPS: &[&str] = &[
     "com.skype.skype",
     "net.whatsapp.WhatsApp",
     "ru.keepcoder.Telegram",
+    "com.tdesktop.Telegram",
+    "org.telegram.desktop",
     "org.whispersystems.signal-desktop",
+    "com.viber.osx",
+    "com.tencent.xinWeChat",
+    "com.tencent.qq",
+    "jp.naver.line.mac",
+    "com.kakao.KakaoTalkMac",
+    "com.vng.zalo",
+    "com.facebook.archon*",
+    "com.sindresorhus.caprine",
+    "im.riot.app",
+    "com.wearezeta.zclient.mac",
+    "com.loki-project.messenger-desktop",
+    "chat.simplex.app",
     "com.loom.desktop",
 ];
 
@@ -166,6 +182,22 @@ const MEETING_APPS: &[&str] = &[
     "com.tinyspeck.slackmacgap",
     "com.cisco.webexmeetingsapp",
     "Cisco-Systems.Spark",
+    "com.google.chat",
+    "org.jitsi.jitsi-meet",
+    "com.ringcentral.glip",
+    "com.electron.lark",
+    "com.larksuite.larkApp",
+    "com.alibaba.DingTalkMac",
+    "com.tencent.meeting",
+    "com.tencent.tencentmeeting",
+    "com.amazon.Amazon-Chime",
+    "com.logmein.*",
+    "Mattermost.Desktop",
+    "chat.rocket",
+    "com.gather.Gather",
+    "app.tuple.app",
+    "com.electron.8x8---virtual-office",
+    "com.electron.dialpad",
 ];
 
 /// A call in a browser looks like any other tab. Blocked, and a meeting place: a meeting in
@@ -209,11 +241,12 @@ const NAMES: &[(&str, &str)] = &[
     ("com.github.wez.wezterm", "WezTerm"),
     ("co.zeit.hyper", "Hyper"),
     ("com.anthropic.*", "Claude"),
+    ("com.openai.chat", "ChatGPT"),
+    ("com.openai.codex", "ChatGPT"),
     ("com.apple.SpeechRecognitionCore.speechrecognitiond", "macOS Dictation"),
     ("com.apple.inputmethod.ironwood", "macOS Dictation"),
     ("com.superduper.superwhisper", "Superwhisper"),
     ("com.electron.wispr-flow", "Wispr Flow"),
-    ("com.goodsnooze.MacWhisper", "MacWhisper"),
     ("com.prakashjoshipax.VoiceInk", "VoiceInk"),
     ("com.apple.FaceTime", "FaceTime"),
     ("com.apple.avconferenced", "FaceTime"),
@@ -222,6 +255,36 @@ const NAMES: &[(&str, &str)] = &[
     ("com.skype.skype", "Skype"),
     ("net.whatsapp.WhatsApp", "WhatsApp"),
     ("ru.keepcoder.Telegram", "Telegram"),
+    ("com.tdesktop.Telegram", "Telegram"),
+    ("org.telegram.desktop", "Telegram"),
+    ("com.viber.osx", "Viber"),
+    ("com.tencent.xinWeChat", "WeChat"),
+    ("com.tencent.qq", "QQ"),
+    ("jp.naver.line.mac", "LINE"),
+    ("com.kakao.KakaoTalkMac", "KakaoTalk"),
+    ("com.vng.zalo", "Zalo"),
+    ("com.facebook.archon*", "Messenger"),
+    ("com.sindresorhus.caprine", "Caprine"),
+    ("im.riot.app", "Element"),
+    ("com.wearezeta.zclient.mac", "Wire"),
+    ("com.loki-project.messenger-desktop", "Session"),
+    ("chat.simplex.app", "SimpleX"),
+    ("com.google.chat", "Google Chat"),
+    ("org.jitsi.jitsi-meet", "Jitsi Meet"),
+    ("com.ringcentral.glip", "RingCentral"),
+    ("com.electron.lark", "Lark"),
+    ("com.larksuite.larkApp", "Lark"),
+    ("com.alibaba.DingTalkMac", "DingTalk"),
+    ("com.tencent.meeting", "Tencent Meeting"),
+    ("com.tencent.tencentmeeting", "VooV Meeting"),
+    ("com.amazon.Amazon-Chime", "Amazon Chime"),
+    ("com.logmein.*", "GoTo"),
+    ("Mattermost.Desktop", "Mattermost"),
+    ("chat.rocket", "Rocket"),
+    ("com.gather.Gather", "Gather"),
+    ("app.tuple.app", "Tuple"),
+    ("com.electron.8x8---virtual-office", "8x8 Work"),
+    ("com.electron.dialpad", "Dialpad"),
     ("org.whispersystems.signal-desktop", "Signal"),
     ("com.loom.desktop", "Loom"),
     ("us.zoom.xos", "Zoom"),
@@ -332,7 +395,7 @@ pub fn matches(pattern: &str, id: &str) -> bool {
     }
 }
 
-/// Whether a person's own side of a meeting may be recorded at a moment.
+/// Whether a person's own side of a meeting may be recorded at a moment, for a window to say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Meetings {
     /// Not asked for: a meeting is a call like any other.
@@ -382,8 +445,16 @@ impl AppRules {
         holder.app_bundle_id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(front)) && holder.ids().all(|id| self.role(id).is_none())
     }
 
+    /// Whether other people speak in `id` by the app's own lists, whatever a person uses it
+    /// for: a browser they dictate into has their calls as well.
+    fn has_calls(&self, id: &str) -> bool {
+        built_in(id) == Some(Role::Meeting)
+    }
+
     /// The verdict on one moment: `holders` have the microphone open, `frontmost` is the app
-    /// in front, `meetings` says whether a meeting may be recorded now.
+    /// in front, `meetings` says whether a person asked for their own side of them, and
+    /// `alone` whether the microphone hears nobody but the person while a holder has it: the
+    /// sound is on headphones. Asked with no holder, it is of the system's sound.
     ///
     /// 1. A blocked holder stops everything. So does a blocked app in front, unless every
     ///    holder is an app of the allowlist or of the blocklist: the app in front has a say
@@ -393,19 +464,21 @@ impl AppRules {
     ///    the person looks meanwhile: a chat opened beside a meeting does not end the
     ///    meeting's recording. A meeting place stops nothing while a meeting may be
     ///    recorded; with the sound on speakers it stops everything like any call, and the
-    ///    verdict says that this is why.
+    ///    verdict says that this is why. So does a place for meetings that a person said
+    ///    they dictate in: which of the two it is doing cannot be told.
     /// 2. Otherwise an allowed holder starts a recording, and the words are for its app.
     /// 3. So does a dictation holder, and the words are for the app in front.
     /// 4. So does a meeting place, while a meeting may be recorded.
     /// 5. A holder nothing could be found out about counts as the app in front.
-    /// 6. An app no list names that is in front and has the microphone itself is being
-    ///    talked to, and is recorded as an editor is: a person is not to find out days
-    ///    later that a new app was passed over. Only in front: an app that keeps the
-    ///    microphone open behind the others (a noise canceller, a meter) would have the
-    ///    room recorded all day. A call app the lists know has stopped everything by then.
+    /// 6. An app no list names that is in front and has the microphone itself may be one a
+    ///    person talks to, as an editor is, and may be a call app the lists do not know. On
+    ///    headphones it is recorded, since nobody else is heard either way. On speakers it
+    ///    is not, and is noted, so that the person can say what they use it for. Only in
+    ///    front: an app that keeps the microphone open behind the others (a noise canceller,
+    ///    a meter) would have the room recorded all day.
     /// 7. Every other holder neither starts nor stops anything: a level meter or a voice
     ///    assistant listening for its name must not keep dictation from being recorded.
-    pub fn evaluate(&self, holders: &[MicHolder], frontmost: Option<&str>, meetings: Meetings) -> Verdict {
+    pub fn evaluate(&self, holders: &[MicHolder], frontmost: Option<&str>, meetings: bool, alone: impl Fn(Option<&MicHolder>) -> bool) -> Verdict {
         if holders.is_empty() {
             return Verdict::Idle;
         }
@@ -413,17 +486,19 @@ impl AppRules {
         // app in front. A call app among them is refused as a holder below.
         let its_own = |holder: &MicHolder| holder.ids().any(|id| self.allows(id) || self.blocks(id));
         let front = frontmost.filter(|_| !holders.iter().all(its_own));
-        let blocked: Vec<&str> =
-            holders.iter().flat_map(MicHolder::ids).chain(front).filter(|id| self.blocks(id)).collect();
-        let own_side = |id: &str| meetings != Meetings::Off && self.is_meeting_place(id);
+        // What a holder stops everything with, or the app in front (no holder).
+        let stopped = |id: &str, holder: Option<&MicHolder>| match self.role(id) {
+            Some(Role::Never) => Some(Verdict::Blocked { by: id.to_owned() }),
+            Some(Role::Meeting) if !meetings => Some(Verdict::Blocked { by: id.to_owned() }),
+            Some(Role::Meeting) if !alone(holder) => Some(Verdict::Speakers { by: id.to_owned() }),
+            Some(Role::Dictation | Role::Tool) if holder.is_some() && self.has_calls(id) && !alone(holder) => Some(Verdict::Speakers { by: id.to_owned() }),
+            _ => None,
+        };
+        let mut stops = holders.iter().flat_map(|holder| holder.ids().filter_map(|id| stopped(id, Some(holder))).collect::<Vec<_>>()).collect::<Vec<_>>();
+        stops.extend(front.and_then(|front| stopped(front, None)));
         // A call anywhere comes first: a meeting beside it is not recorded either.
-        if let Some(by) = blocked.iter().find(|id| !own_side(id)) {
-            return Verdict::Blocked { by: by.to_string() };
-        }
-        if meetings == Meetings::Speakers
-            && let Some(by) = blocked.first()
-        {
-            return Verdict::Speakers { by: by.to_string() };
+        if let Some(call) = stops.iter().find(|stop| matches!(stop, Verdict::Blocked { .. })).or(stops.first()) {
+            return call.clone();
         }
         for holder in holders {
             if holder.ids().any(|id| self.allows(id)) {
@@ -438,11 +513,10 @@ impl AppRules {
                 return Verdict::Record { app: frontmost.map(str::to_string), trigger: holder.label() };
             }
         }
-        if meetings == Meetings::Headphones {
-            for holder in holders {
-                if let Some(id) = holder.ids().find(|id| self.is_meeting_place(id)) {
-                    return Verdict::Meeting { app: id.to_string(), trigger: holder.label() };
-                }
+        for holder in holders {
+            // One that is here still may be recorded: it would have stopped everything above.
+            if let Some(id) = holder.ids().find(|id| self.is_meeting_place(id)) {
+                return Verdict::Meeting { app: id.to_string(), trigger: holder.label() };
             }
         }
         if let Some(front) = frontmost
@@ -456,6 +530,7 @@ impl AppRules {
         }
         if let Some(front) = frontmost
             && let Some(holder) = holders.iter().find(|holder| self.is_new_in_front(holder, front))
+            && alone(Some(holder))
         {
             return Verdict::Record { app: Some(front.to_string()), trigger: holder.label() };
         }
@@ -467,12 +542,21 @@ impl AppRules {
 mod tests {
     use super::*;
 
+    impl AppRules {
+        /// The verdict with meetings and the system's sound as `meetings` has them, and
+        /// every app playing where the system does.
+        fn at(&self, holders: &[MicHolder], frontmost: Option<&str>, meetings: Meetings) -> Verdict {
+            self.evaluate(holders, frontmost, meetings != Meetings::Off, |_| meetings == Meetings::Headphones)
+        }
+    }
+
     fn app(pid: i32, bundle: &str) -> MicHolder {
         MicHolder {
             pid,
             app_bundle_id: Some(bundle.into()),
             process_bundle_id: Some(bundle.into()),
             executable: None,
+            outputs: Vec::new(),
         }
     }
 
@@ -482,6 +566,7 @@ mod tests {
             app_bundle_id: Some(app.into()),
             process_bundle_id: Some(process.into()),
             executable: None,
+            outputs: Vec::new(),
         }
     }
 
@@ -491,11 +576,12 @@ mod tests {
             app_bundle_id: None,
             process_bundle_id: Some(process.into()),
             executable: None,
+            outputs: Vec::new(),
         }
     }
 
     fn unknown(pid: i32) -> MicHolder {
-        MicHolder { pid, app_bundle_id: None, process_bundle_id: None, executable: Some("rec".into()) }
+        MicHolder { pid, app_bundle_id: None, process_bundle_id: None, executable: Some("rec".into()), outputs: Vec::new() }
     }
 
     const VSCODE: &str = "com.microsoft.VSCode";
@@ -513,14 +599,14 @@ mod tests {
 
     #[test]
     fn nobody_on_the_microphone_is_idle() {
-        assert_eq!(AppRules::default().evaluate(&[], Some(VSCODE), Meetings::Off), Verdict::Idle);
+        assert_eq!(AppRules::default().at(&[], Some(VSCODE), Meetings::Off), Verdict::Idle);
     }
 
     #[test]
     fn dictation_in_an_allowed_app_is_recorded_for_that_app() {
         let holders = [helper(10, VSCODE, "com.microsoft.VSCode.helper")];
         assert_eq!(
-            AppRules::default().evaluate(&holders, Some(VSCODE), Meetings::Off),
+            AppRules::default().at(&holders, Some(VSCODE), Meetings::Off),
             Verdict::Record { app: Some(VSCODE.into()), trigger: VSCODE.into() }
         );
     }
@@ -530,55 +616,110 @@ mod tests {
         const ANTIGRAVITY: &str = "com.google.antigravity";
         let rules = AppRules::default();
         assert_eq!(
-            rules.evaluate(&[app(10, ANTIGRAVITY)], Some(ANTIGRAVITY), Meetings::Off),
+            rules.at(&[app(10, ANTIGRAVITY)], Some(ANTIGRAVITY), Meetings::Off),
             Verdict::Record { app: Some(ANTIGRAVITY.into()), trigger: ANTIGRAVITY.into() }
         );
-        assert_eq!(rules.evaluate(&[app(10, ANTIGRAVITY), app(20, ZOOM)], Some(ANTIGRAVITY), Meetings::Off), Verdict::Blocked { by: ZOOM.into() });
+        assert_eq!(rules.at(&[app(10, ANTIGRAVITY), app(20, ZOOM)], Some(ANTIGRAVITY), Meetings::Off), Verdict::Blocked { by: ZOOM.into() });
         assert_eq!(name_of(ANTIGRAVITY), Some("Antigravity"));
     }
 
     #[test]
-    fn a_new_app_is_recorded_in_front_and_never_behind_the_others_or_beside_a_call() {
+    fn a_new_app_is_recorded_on_headphones_and_in_front_and_never_on_speakers_or_beside_a_call() {
         const NEW: &str = "com.example.NewEditor";
         let rules = AppRules::default();
         let recorded = Verdict::Record { app: Some(NEW.into()), trigger: NEW.into() };
-        // In front with the microphone, by itself or through a helper of its own.
-        assert_eq!(rules.evaluate(&[app(1, NEW)], Some(NEW), Meetings::Off), recorded);
-        let through_helper = rules.evaluate(&[helper(1, NEW, "com.example.NewEditor.helper")], Some(NEW), Meetings::Off);
-        assert!(matches!(through_helper, Verdict::Record { app: Some(ref app), .. } if app == NEW), "{through_helper:?}");
+        // In front with the microphone, by itself or through a helper of its own, whether
+        // meetings are asked for or not.
+        for meetings in [true, false] {
+            assert_eq!(rules.evaluate(&[app(1, NEW)], Some(NEW), meetings, |_| true), recorded);
+            let through_helper = rules.evaluate(&[helper(1, NEW, "com.example.NewEditor.helper")], Some(NEW), meetings, |_| true);
+            assert!(matches!(through_helper, Verdict::Record { app: Some(ref app), .. } if app == NEW), "{through_helper:?}");
+            // The call case: it may be a call app no list knows, and on speakers the
+            // microphone hears the others.
+            assert_eq!(rules.evaluate(&[app(1, NEW)], Some(NEW), meetings, |_| false), Verdict::NotAllowed);
+        }
         // Behind another app, or with nothing in front, it is the one that listens all day.
-        assert_eq!(rules.evaluate(&[app(1, NEW)], Some("com.apple.Notes"), Meetings::Off), Verdict::NotAllowed);
-        assert_eq!(rules.evaluate(&[app(1, NEW)], None, Meetings::Off), Verdict::NotAllowed);
-        // The call case: a call app with the microphone stops it, as it stops an editor.
-        assert_eq!(rules.evaluate(&[app(1, NEW), app(20, ZOOM)], Some(NEW), Meetings::Off), Verdict::Blocked { by: ZOOM.into() });
+        assert_eq!(rules.at(&[app(1, NEW)], Some("com.apple.Notes"), Meetings::Headphones), Verdict::NotAllowed);
+        assert_eq!(rules.at(&[app(1, NEW)], None, Meetings::Headphones), Verdict::NotAllowed);
+        // A call app with the microphone stops it, as it stops an editor.
+        assert_eq!(rules.at(&[app(1, NEW), app(20, ZOOM)], Some(NEW), Meetings::Off), Verdict::Blocked { by: ZOOM.into() });
         assert_eq!(
-            rules.evaluate(&[app(1, NEW), app(21, "com.apple.FaceTime")], Some(NEW), Meetings::Headphones),
+            rules.at(&[app(1, NEW), app(21, "com.apple.FaceTime")], Some(NEW), Meetings::Headphones),
             Verdict::Blocked { by: "com.apple.FaceTime".into() }
         );
-        // A person who turned it off is not recorded in it, and one who said they talk with
-        // others in it is recorded on headphones alone.
+        // A person who said they dictate in it is recorded on speakers too, one who turned it
+        // off is not recorded in it, and one who said they talk with others in it is recorded
+        // on headphones alone.
+        let mut dictates = AppRules::default();
+        dictates.choose(NEW, Role::Dictation);
+        assert_eq!(dictates.at(&[app(1, NEW)], Some(NEW), Meetings::Speakers), recorded);
         let mut off = AppRules::default();
         off.choose(NEW, Role::Never);
-        assert_eq!(off.evaluate(&[app(1, NEW)], Some(NEW), Meetings::Off), Verdict::Blocked { by: NEW.into() });
+        assert_eq!(off.at(&[app(1, NEW)], Some(NEW), Meetings::Off), Verdict::Blocked { by: NEW.into() });
         let mut talks = AppRules::default();
         talks.choose(NEW, Role::Meeting);
-        assert_eq!(talks.evaluate(&[app(1, NEW)], Some(NEW), Meetings::Speakers), Verdict::Speakers { by: NEW.into() });
+        assert_eq!(talks.at(&[app(1, NEW)], Some(NEW), Meetings::Speakers), Verdict::Speakers { by: NEW.into() });
+    }
+
+    #[test]
+    fn a_call_in_a_messenger_is_never_recorded_whichever_build_of_it_it_is() {
+        let rules = AppRules::default();
+        for id in ["ru.keepcoder.Telegram", "com.tdesktop.Telegram", "org.telegram.desktop", "com.viber.osx", "com.tencent.xinWeChat", "jp.naver.line.mac", "im.riot.app"] {
+            for meetings in [Meetings::Off, Meetings::Speakers, Meetings::Headphones] {
+                assert_eq!(rules.at(&[app(1, id)], Some(id), meetings), Verdict::Blocked { by: id.into() }, "{id} {meetings:?}");
+            }
+        }
+        // A recorder of rooms and meetings is no dictation tool until a person says so.
+        let recorder = app(2, "com.goodsnooze.MacWhisper");
+        assert_eq!(rules.at(std::slice::from_ref(&recorder), Some("com.apple.Notes"), Meetings::Off), Verdict::NotAllowed);
+        assert_eq!(rules.at(&[recorder], Some("com.goodsnooze.MacWhisper"), Meetings::Speakers), Verdict::NotAllowed);
+    }
+
+    #[test]
+    fn a_browser_a_person_dictates_in_is_still_never_recorded_on_speakers() {
+        // Which of the two it is, a dictation or a call, cannot be told: on speakers neither
+        // is recorded, and on headphones both may be.
+        for id in [SAFARI, "com.google.Chrome", ZOOM] {
+            let mut rules = AppRules::default();
+            rules.choose(id, Role::Dictation);
+            for meetings in [true, false] {
+                assert_eq!(rules.evaluate(&[app(1, id)], Some(id), meetings, |_| false), Verdict::Speakers { by: id.into() });
+                assert_eq!(rules.evaluate(&[app(1, id)], Some(id), meetings, |_| true), Verdict::Record { app: Some(id.into()), trigger: id.into() });
+            }
+            // Beside an editor it stops the editor's too: the call is in the room.
+            let editor = helper(10, VSCODE, "com.microsoft.VSCode.helper");
+            assert_eq!(rules.at(&[editor, app(1, id)], Some(VSCODE), Meetings::Speakers), Verdict::Speakers { by: id.into() });
+            // A dictation tool that types into it hears the person alone, and is what the choice is for.
+            let tool = daemon(50, "com.apple.SpeechRecognitionCore.speechrecognitiond");
+            assert!(matches!(rules.at(&[tool], Some(id), Meetings::Speakers), Verdict::Record { .. }));
+        }
+    }
+
+    #[test]
+    fn it_is_the_meetings_own_sound_that_has_to_be_on_headphones() {
+        let rules = AppRules::default();
+        let (meeting, other) = (app(20, ZOOM), app(70, "com.example.LevelMeter"));
+        // The meeting plays on speakers, whatever the system's own output is.
+        let on_speakers = |holder: Option<&MicHolder>| holder.is_none_or(|holder| holder.pid != 20);
+        assert_eq!(rules.evaluate(&[other.clone(), meeting.clone()], Some(ZOOM), true, on_speakers), Verdict::Speakers { by: ZOOM.into() });
+        let on_headphones = |holder: Option<&MicHolder>| holder.is_some_and(|holder| holder.pid == 20);
+        assert_eq!(rules.evaluate(&[other, meeting], Some(VSCODE), true, on_headphones), Verdict::Meeting { app: ZOOM.into(), trigger: ZOOM.into() });
     }
 
     #[test]
     fn a_call_is_never_recorded_even_with_an_editor_in_front() {
         let rules = AppRules::default();
         assert_eq!(
-            rules.evaluate(&[app(20, ZOOM)], Some(VSCODE), Meetings::Off),
+            rules.at(&[app(20, ZOOM)], Some(VSCODE), Meetings::Off),
             Verdict::Blocked { by: ZOOM.into() }
         );
         // The editor starts dictation while the call goes on: still nothing.
         assert_eq!(
-            rules.evaluate(&[helper(10, VSCODE, "com.microsoft.VSCode.helper"), app(20, ZOOM)], Some(VSCODE), Meetings::Off),
+            rules.at(&[helper(10, VSCODE, "com.microsoft.VSCode.helper"), app(20, ZOOM)], Some(VSCODE), Meetings::Off),
             Verdict::Blocked { by: ZOOM.into() }
         );
         assert_eq!(
-            rules.evaluate(&[app(21, "com.apple.FaceTime")], Some("com.apple.FaceTime"), Meetings::Off),
+            rules.at(&[app(21, "com.apple.FaceTime")], Some("com.apple.FaceTime"), Meetings::Off),
             Verdict::Blocked { by: "com.apple.FaceTime".into() }
         );
     }
@@ -587,18 +728,18 @@ mod tests {
     fn a_call_whose_audio_runs_in_a_daemon_is_blocked_by_the_app_in_front() {
         let holders = [daemon(30, "com.apple.some-new-call-daemon")];
         assert_eq!(
-            AppRules::default().evaluate(&holders, Some("com.apple.FaceTime"), Meetings::Off),
+            AppRules::default().at(&holders, Some("com.apple.FaceTime"), Meetings::Off),
             Verdict::Blocked { by: "com.apple.FaceTime".into() }
         );
         // And with something else in front it starts nothing either.
-        assert_eq!(AppRules::default().evaluate(&holders, Some(VSCODE), Meetings::Off), Verdict::NotAllowed);
+        assert_eq!(AppRules::default().at(&holders, Some(VSCODE), Meetings::Off), Verdict::NotAllowed);
     }
 
     #[test]
     fn system_dictation_is_recorded_for_the_app_in_front() {
         let holders = [daemon(50, "com.apple.SpeechRecognitionCore.speechrecognitiond")];
         assert_eq!(
-            AppRules::default().evaluate(&holders, Some("com.apple.Notes"), Meetings::Off),
+            AppRules::default().at(&holders, Some("com.apple.Notes"), Meetings::Off),
             Verdict::Record {
                 app: Some("com.apple.Notes".into()),
                 trigger: "com.apple.SpeechRecognitionCore.speechrecognitiond".into()
@@ -606,7 +747,7 @@ mod tests {
         );
         // Not into a browser or a chat app, though.
         assert!(matches!(
-            AppRules::default().evaluate(&holders, Some("com.tinyspeck.slackmacgap"), Meetings::Off),
+            AppRules::default().at(&holders, Some("com.tinyspeck.slackmacgap"), Meetings::Off),
             Verdict::Blocked { .. }
         ));
     }
@@ -615,7 +756,7 @@ mod tests {
     fn a_dictation_tool_with_an_app_of_its_own_still_writes_for_the_app_in_front() {
         let holders = [app(51, "com.superduper.superwhisper")];
         assert_eq!(
-            AppRules::default().evaluate(&holders, Some("com.apple.mail"), Meetings::Off),
+            AppRules::default().at(&holders, Some("com.apple.mail"), Meetings::Off),
             Verdict::Record { app: Some("com.apple.mail".into()), trigger: "com.superduper.superwhisper".into() }
         );
     }
@@ -624,20 +765,20 @@ mod tests {
     fn a_tool_nothing_is_known_about_counts_as_the_app_in_front() {
         let rules = AppRules::default();
         assert_eq!(
-            rules.evaluate(&[unknown(60)], Some("com.apple.Terminal"), Meetings::Off),
+            rules.at(&[unknown(60)], Some("com.apple.Terminal"), Meetings::Off),
             Verdict::Record { app: Some("com.apple.Terminal".into()), trigger: "rec".into() }
         );
-        assert_eq!(rules.evaluate(&[unknown(60)], Some("com.apple.Notes"), Meetings::Off), Verdict::NotAllowed);
-        assert_eq!(rules.evaluate(&[unknown(60)], None, Meetings::Off), Verdict::NotAllowed);
+        assert_eq!(rules.at(&[unknown(60)], Some("com.apple.Notes"), Meetings::Off), Verdict::NotAllowed);
+        assert_eq!(rules.at(&[unknown(60)], None, Meetings::Off), Verdict::NotAllowed);
     }
 
     #[test]
     fn an_app_on_neither_list_starts_nothing_and_stops_nothing() {
         let rules = AppRules::default();
         let meter = app(70, "com.example.LevelMeter");
-        assert_eq!(rules.evaluate(std::slice::from_ref(&meter), Some(VSCODE), Meetings::Off), Verdict::NotAllowed);
+        assert_eq!(rules.at(std::slice::from_ref(&meter), Some(VSCODE), Meetings::Off), Verdict::NotAllowed);
         assert!(matches!(
-            rules.evaluate(&[meter, helper(10, VSCODE, "com.microsoft.VSCode.helper")], Some(VSCODE), Meetings::Off),
+            rules.at(&[meter, helper(10, VSCODE, "com.microsoft.VSCode.helper")], Some(VSCODE), Meetings::Off),
             Verdict::Record { .. }
         ));
     }
@@ -647,8 +788,8 @@ mod tests {
         let mut rules = AppRules::default();
         rules.choose("com.example.*", Role::Dictation);
         rules.choose("com.example.Calls", Role::Never);
-        assert!(matches!(rules.evaluate(&[app(1, "com.example.Calls")], None, Meetings::Off), Verdict::Blocked { .. }));
-        assert!(matches!(rules.evaluate(&[app(1, "com.example.Editor")], None, Meetings::Off), Verdict::Record { .. }));
+        assert!(matches!(rules.at(&[app(1, "com.example.Calls")], None, Meetings::Off), Verdict::Blocked { .. }));
+        assert!(matches!(rules.at(&[app(1, "com.example.Editor")], None, Meetings::Off), Verdict::Record { .. }));
     }
 
     const SAFARI: &str = "com.apple.Safari";
@@ -666,19 +807,19 @@ mod tests {
         let rules = AppRules::default();
         // Reading a chat beside a meeting: the meeting is still the browser's.
         assert_eq!(
-            rules.evaluate(&[tab()], Some(TELEGRAM), Meetings::Headphones),
+            rules.at(&[tab()], Some(TELEGRAM), Meetings::Headphones),
             Verdict::Meeting { app: SAFARI.into(), trigger: SAFARI.into() }
         );
         // And an editor's own dictation is the editor's.
         let editor = helper(10, VSCODE, "com.microsoft.VSCode.helper");
         assert_eq!(
-            rules.evaluate(std::slice::from_ref(&editor), Some(TELEGRAM), Meetings::Off),
+            rules.at(std::slice::from_ref(&editor), Some(TELEGRAM), Meetings::Off),
             Verdict::Record { app: Some(VSCODE.into()), trigger: VSCODE.into() }
         );
         let dictation = daemon(50, "com.apple.SpeechRecognitionCore.speechrecognitiond");
         let call_daemon = daemon(30, "com.example.some-call-daemon");
         for meetings in [Meetings::Off, Meetings::Speakers, Meetings::Headphones] {
-            let stopped = |holders: &[MicHolder], front: &str| matches!(rules.evaluate(holders, Some(front), meetings), Verdict::Blocked { .. });
+            let stopped = |holders: &[MicHolder], front: &str| matches!(rules.at(holders, Some(front), meetings), Verdict::Blocked { .. });
             // A call in the chat app: it has the microphone itself, and nothing is recorded,
             // the meeting beside it neither.
             assert!(stopped(&[tab(), app(22, TELEGRAM)], SAFARI));
@@ -694,7 +835,7 @@ mod tests {
         // On headphones, where the meeting alone would be recorded, it is the chat app that stops it.
         for beside in [app(22, TELEGRAM), call_daemon, dictation] {
             assert_eq!(
-                rules.evaluate(&[tab(), beside], Some(TELEGRAM), Meetings::Headphones),
+                rules.at(&[tab(), beside], Some(TELEGRAM), Meetings::Headphones),
                 Verdict::Blocked { by: TELEGRAM.into() }
             );
         }
@@ -708,20 +849,20 @@ mod tests {
             let holders = [holder];
             // Not asked for: a call like any other, in front or behind an editor.
             for front in [place, VSCODE] {
-                assert_eq!(rules.evaluate(&holders, Some(front), Meetings::Off), Verdict::Blocked { by: place.into() });
+                assert_eq!(rules.at(&holders, Some(front), Meetings::Off), Verdict::Blocked { by: place.into() });
             }
             assert_eq!(
-                rules.evaluate(&holders, Some(place), Meetings::Speakers),
+                rules.at(&holders, Some(place), Meetings::Speakers),
                 Verdict::Speakers { by: place.into() },
                 "the microphone would hear the others"
             );
             assert_eq!(
-                rules.evaluate(&holders, Some(place), Meetings::Headphones),
+                rules.at(&holders, Some(place), Meetings::Headphones),
                 Verdict::Meeting { app: place.into(), trigger: place.into() }
             );
             // With an editor in front the meeting goes on, and so does its recording.
             assert_eq!(
-                rules.evaluate(&holders, Some(VSCODE), Meetings::Headphones),
+                rules.at(&holders, Some(VSCODE), Meetings::Headphones),
                 Verdict::Meeting { app: place.into(), trigger: place.into() }
             );
         }
@@ -732,22 +873,22 @@ mod tests {
         let rules = AppRules::default();
         for meetings in [Meetings::Off, Meetings::Speakers, Meetings::Headphones] {
             assert_eq!(
-                rules.evaluate(&[app(21, FACETIME)], Some(FACETIME), meetings),
+                rules.at(&[app(21, FACETIME)], Some(FACETIME), meetings),
                 Verdict::Blocked { by: FACETIME.into() }
             );
             // Its audio in a daemon the list does not name, the app in front.
             assert_eq!(
-                rules.evaluate(&[daemon(30, "com.apple.some-new-call-daemon")], Some(FACETIME), meetings),
+                rules.at(&[daemon(30, "com.apple.some-new-call-daemon")], Some(FACETIME), meetings),
                 Verdict::Blocked { by: FACETIME.into() }
             );
             // A call beside a meeting: neither is recorded, whichever came first.
             assert!(matches!(
-                rules.evaluate(&[tab(), app(21, FACETIME)], Some(SAFARI), meetings),
+                rules.at(&[tab(), app(21, FACETIME)], Some(SAFARI), meetings),
                 Verdict::Blocked { .. }
             ));
             // Nor dictation while the call is on.
             assert_eq!(
-                rules.evaluate(&[helper(10, VSCODE, "com.microsoft.VSCode.helper"), app(21, FACETIME)], Some(VSCODE), meetings),
+                rules.at(&[helper(10, VSCODE, "com.microsoft.VSCode.helper"), app(21, FACETIME)], Some(VSCODE), meetings),
                 Verdict::Blocked { by: FACETIME.into() }
             );
         }
@@ -777,22 +918,22 @@ mod tests {
         rules.choose("com.example.NewEditor", Role::Dictation);
         rules.choose("com.example.Rooms", Role::Meeting);
         let editor = [app(1, "com.example.NewEditor")];
-        assert!(matches!(rules.evaluate(&editor, None, Meetings::Off), Verdict::Record { .. }));
+        assert!(matches!(rules.at(&editor, None, Meetings::Off), Verdict::Record { .. }));
         let rooms = [app(1, "com.example.Rooms")];
-        assert!(matches!(rules.evaluate(&rooms, None, Meetings::Headphones), Verdict::Meeting { .. }));
-        assert!(matches!(rules.evaluate(&rooms, None, Meetings::Speakers), Verdict::Speakers { .. }));
-        assert!(matches!(rules.evaluate(&rooms, None, Meetings::Off), Verdict::Blocked { .. }));
+        assert!(matches!(rules.at(&rooms, None, Meetings::Headphones), Verdict::Meeting { .. }));
+        assert!(matches!(rules.at(&rooms, None, Meetings::Speakers), Verdict::Speakers { .. }));
+        assert!(matches!(rules.at(&rooms, None, Meetings::Off), Verdict::Blocked { .. }));
 
         // An app of the lists, turned off: nothing is recorded while it has the microphone.
         rules.choose("com.microsoft.VSCode", Role::Never);
-        assert!(matches!(rules.evaluate(&[app(1, "com.microsoft.VSCode")], None, Meetings::Off), Verdict::Blocked { .. }));
+        assert!(matches!(rules.at(&[app(1, "com.microsoft.VSCode")], None, Meetings::Off), Verdict::Blocked { .. }));
         // A private call cannot be chosen into being recorded, by its name or by a pattern
         // it falls under.
         for (id, role) in [("com.apple.FaceTime", Role::Meeting), ("com.apple.*", Role::Dictation)] {
             let mut rules = rules.clone();
             rules.choose(id, role);
             for meetings in [Meetings::Off, Meetings::Speakers, Meetings::Headphones] {
-                let verdict = rules.evaluate(&[app(1, "com.apple.FaceTime")], Some("com.apple.FaceTime"), meetings);
+                let verdict = rules.at(&[app(1, "com.apple.FaceTime")], Some("com.apple.FaceTime"), meetings);
                 assert_eq!(verdict, Verdict::Blocked { by: "com.apple.FaceTime".into() }, "{id} {meetings:?}");
             }
         }
@@ -834,7 +975,7 @@ mod tests {
         let all = [&places.dictation, &places.tools, &places.meetings, &places.never];
         assert!(all.iter().all(|names| names.iter().all(|name| !name.contains('.') && !name.contains('*'))), "{places:?}");
         assert_eq!(places.dictation.iter().filter(|name| *name == "Visual Studio Code").count(), 1, "an app is named once");
-        assert_eq!((places.dictation[0].as_str(), places.dictation.last().unwrap().as_str()), ("Visual Studio Code", "Claude"));
+        assert_eq!((places.dictation[0].as_str(), places.dictation.last().unwrap().as_str()), ("Visual Studio Code", "ChatGPT"));
         assert_eq!(places.tools[0], "macOS Dictation");
 
         // The call case: where other people speak is never recorded, and is said to be so;
@@ -851,9 +992,9 @@ mod tests {
         // What Settings says of them holds: a dictation tool is recorded in an app no list
         // names, and an app no list names that opens the microphone itself is not.
         let rules = AppRules::default();
-        let dictated = rules.evaluate(&[app(1, "com.superduper.superwhisper")], Some("com.apple.Notes"), Meetings::Off);
+        let dictated = rules.at(&[app(1, "com.superduper.superwhisper")], Some("com.apple.Notes"), Meetings::Off);
         assert!(matches!(dictated, Verdict::Record { app: Some(ref front), .. } if front == "com.apple.Notes"), "{dictated:?}");
-        let unknown = rules.evaluate(&[app(1, "com.example.NewEditor")], Some("com.apple.Notes"), Meetings::Headphones);
+        let unknown = rules.at(&[app(1, "com.example.NewEditor")], Some("com.apple.Notes"), Meetings::Headphones);
         assert_eq!(unknown, Verdict::NotAllowed);
 
         // What a person put into the rules by hand is shown as they wrote it.
@@ -868,18 +1009,18 @@ mod tests {
         let holders = [helper(10, VSCODE, "com.microsoft.VSCode.helper"), tab()];
         // On headphones the tab stops nothing, and the words are for the editor.
         assert_eq!(
-            rules.evaluate(&holders, Some(VSCODE), Meetings::Headphones),
+            rules.at(&holders, Some(VSCODE), Meetings::Headphones),
             Verdict::Record { app: Some(VSCODE.into()), trigger: VSCODE.into() }
         );
         assert_eq!(
-            rules.evaluate(&holders, Some(VSCODE), Meetings::Speakers),
+            rules.at(&holders, Some(VSCODE), Meetings::Speakers),
             Verdict::Speakers { by: SAFARI.into() }
         );
         // Dictation into a page: a browser in front does not hide it while a meeting may be
         // recorded.
         let dictation = [daemon(50, "com.apple.SpeechRecognitionCore.speechrecognitiond")];
         assert_eq!(
-            rules.evaluate(&dictation, Some(SAFARI), Meetings::Headphones),
+            rules.at(&dictation, Some(SAFARI), Meetings::Headphones),
             Verdict::Record {
                 app: Some(SAFARI.into()),
                 trigger: "com.apple.SpeechRecognitionCore.speechrecognitiond".into()

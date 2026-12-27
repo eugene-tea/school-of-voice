@@ -312,40 +312,84 @@ pub fn reading_of_recording(
 /// Records from the microphone `device` until `stop`, or until `heard` says that it has
 /// all it wants, and hands it what comes in (16 kHz) as it comes; with `true` for what
 /// comes last, after `stop`.
-fn listen(device: Option<&str>, stop: &AtomicBool, mut heard: impl FnMut(&[f32], bool) -> Result<bool, String>) -> Result<(), String> {
-    let mut capture = CpalCapture::new();
+///
+/// The microphone has a thread to itself. `heard` waits for the engines, for as long as one
+/// takes to start, and a person who presses Stop meanwhile, or who is called, is not heard
+/// until it is done.
+fn listen(device: Option<&str>, stop: &AtomicBool, heard: impl FnMut(&[f32], bool) -> Result<bool, String>) -> Result<(), String> {
+    listen_with(CpalCapture::new, device, stop, heard)
+}
+
+/// [`listen`], through the microphone `open` makes on the thread it belongs to.
+fn listen_with<C: AudioCapture>(
+    open: impl FnOnce() -> C + Send,
+    device: Option<&str>,
+    stop: &AtomicBool,
+    mut heard: impl FnMut(&[f32], bool) -> Result<bool, String>,
+) -> Result<(), String> {
+    let enough = AtomicBool::new(false);
+    let (blocks, waiting) = mpsc::channel::<(Vec<f32>, bool)>();
+    std::thread::scope(|scope| {
+        let enough = &enough;
+        let recording = std::thread::Builder::new()
+            .name("practice-microphone".into())
+            .spawn_scoped(scope, move || record_blocks(open(), device, &|| stop.load(Ordering::SeqCst), &|| enough.load(Ordering::SeqCst), &blocks))
+            .map_err(|err| format!("the recording did not start: {err}"))?;
+        let mut ended = Ok(());
+        while let Ok((mut block, mut last)) = waiting.recv() {
+            // What came in while the last was being heard is heard with it.
+            while let Ok((more, ends)) = waiting.try_recv() {
+                block.extend(more);
+                last |= ends;
+            }
+            match heard(&block, last) {
+                Ok(false) => {}
+                Ok(true) => enough.store(true, Ordering::SeqCst),
+                Err(why) => {
+                    ended = Err(why);
+                    enough.store(true, Ordering::SeqCst);
+                }
+            }
+            if last || enough.load(Ordering::SeqCst) {
+                break;
+            }
+        }
+        let recorded = recording.join().unwrap_or_else(|_| Err("the recording stopped".into()));
+        ended.and(recorded)
+    })
+}
+
+/// The microphone's side of [`listen`]: opens it, hands on what comes in, and closes it as
+/// soon as `stopped` (what came before that is handed on as the last) or `enough` says so.
+fn record_blocks(mut capture: impl AudioCapture, device: Option<&str>, stopped: &dyn Fn() -> bool, enough: &dyn Fn() -> bool, blocks: &mpsc::Sender<(Vec<f32>, bool)>) -> Result<(), String> {
     let format = capture.start(device).map_err(|err| err.to_string())?;
     let mut resampler = Resampler::new(format.sample_rate, CLIP_RATE);
-    let (mut raw, mut block) = (Vec::new(), Vec::new());
+    let mut raw = Vec::new();
     loop {
-        let last = stop.load(Ordering::SeqCst);
+        let last = stopped();
         if last {
             capture.stop();
         } else {
             std::thread::sleep(POLL);
         }
+        if enough() {
+            capture.stop();
+            return Ok(());
+        }
+        let mut block = Vec::new();
         raw.clear();
-        block.clear();
         capture.drain(&mut raw);
         resampler.process(&raw, &mut block);
         if last {
             resampler.finish(&mut block);
         }
-        let enough = heard(&block, last);
-        if let Some(problem) = capture.take_error() {
+        let problem = capture.take_error();
+        if blocks.send((block, last || problem.is_some())).is_err() || last {
+            return problem.map_or(Ok(()), Err);
+        }
+        if let Some(problem) = problem {
             capture.stop();
             return Err(problem);
-        }
-        match enough {
-            Ok(enough) if last || enough => {
-                capture.stop();
-                return Ok(());
-            }
-            Ok(_) => {}
-            Err(why) => {
-                capture.stop();
-                return Err(why);
-            }
         }
     }
 }
@@ -503,6 +547,64 @@ mod tests {
             }
         }
         (ended, !stretches.pcm.is_empty())
+    }
+
+    /// A microphone that hears a constant, and says when it is open.
+    struct Constant(Arc<AtomicBool>);
+
+    impl AudioCapture for Constant {
+        fn start(&mut self, _device: Option<&str>) -> sov_platform::Result<sov_platform::CaptureFormat> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(sov_platform::CaptureFormat { sample_rate: CLIP_RATE })
+        }
+        fn drain(&mut self, out: &mut Vec<f32>) {
+            out.extend([0.1; 160]);
+        }
+        fn stop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+        fn take_error(&mut self) -> Option<String> {
+            None
+        }
+        fn dropped_samples(&self) -> u64 {
+            0
+        }
+    }
+
+    #[test]
+    fn stop_closes_the_microphone_while_what_was_said_is_still_being_heard() {
+        let (open, stop) = (Arc::new(AtomicBool::new(false)), AtomicBool::new(false));
+        let (mut heard, mut lasts) = (0, 0);
+        let microphone = open.clone();
+        let ended = listen_with(|| Constant(microphone), None, &stop, |block, last| {
+            heard += block.len();
+            lasts += u32::from(last);
+            if !last {
+                // An engine that takes its time, and a person who presses Stop meanwhile.
+                assert!(open.load(Ordering::SeqCst));
+                stop.store(true, Ordering::SeqCst);
+                let began = std::time::Instant::now();
+                while open.load(Ordering::SeqCst) {
+                    assert!(began.elapsed() < Duration::from_secs(5), "the microphone waits for the engine");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            Ok(false)
+        });
+        assert_eq!(ended, Ok(()));
+        // What came in until then is heard, once, and with word that it is the last.
+        assert!(heard >= 320 && lasts == 1, "{heard} {lasts}");
+    }
+
+    #[test]
+    fn a_microphone_closes_when_enough_was_heard_and_when_it_cannot_be() {
+        for answer in [Ok(true), Err("no engine".to_owned())] {
+            let open = Arc::new(AtomicBool::new(false));
+            let microphone = open.clone();
+            let ended = listen_with(|| Constant(microphone), None, &AtomicBool::new(false), |_, _| answer.clone());
+            assert_eq!(ended, answer.map(|_| ()));
+            assert!(!open.load(Ordering::SeqCst));
+        }
     }
 
     #[test]

@@ -17,6 +17,17 @@ What changed, for someone who uses the app. Newest first.
   an accent cannot be told from one word: native speakers and learners get the same there. A try says
   what can be said of a word, **Right**, **Almost** or **Not yet** and which sound was off. For a score,
   **Read Them for a Score** on the word's page opens Practice with your own sentences that have it.
+- **An app School of Voice does not know is recorded only on headphones until you say what it is for.** It was recorded
+  whenever it was in front with the microphone, a call in it included: Telegram's own app from its website, Viber, WeChat and
+  LINE were not known. They are now, with some twenty more, and are never recorded; for any other, Settings asks under **New Apps**.
+- **A meeting is judged by where it plays.** With the Mac's sound on headphones and the meeting put on the
+  speakers in Zoom itself, the others were in the recording. And a browser or a meeting app you
+  set up for dictation is recorded on headphones only, since you may be called in it.
+- **The microphone you open to practise closes when a call begins, and when you pause.** The menu says **Recording your
+  practice** while it is open, where it could say that nothing was recorded, and a newer version waits for it. **Stop** closes it
+  at once; it waited for the engine to answer.
+- **Pause** takes hold at once, however busy the disk is.
+- macOS is never made to ask for the microphone in the middle of a dictation: nothing opens it before you pressed **Allow…**.
 - **Settings no longer ask which engine scores you.** Pronunciada does. OpenPronounce does not hear an accent, cannot
   score a text while you read it and knows English only, and which engine scores was a question nobody could
   answer. It is still there for who wants it, by a command (`school-of-voice engines use openpronounce`), and then Settings have the choice as before.

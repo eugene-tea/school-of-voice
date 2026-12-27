@@ -148,7 +148,15 @@ another app comes forward, and takes the verdict again. With nobody on the micro
 nothing is watched, and a person goes from app to app unseen.
 
 The same watch says where the sound goes: the default output device, and whether it is
-worn on the ears. One kind is taken for that by itself: sound over Bluetooth, which is
+worn on the ears. A call app can have an output of its own chosen in it, so what counts for
+a holder is where its app plays (`kAudioProcessPropertyDevices` of each of the app's processes with sound
+going out, `MicHolder::outputs`): every one of them has to be headphones. Of an app that plays
+nothing the default output says it. macOS puts a microphone and an output together into one
+device for a call that takes the echo out, and of that one the parts that play are asked.
+While someone has the microphone the processes are listened to for a change of it, and
+with nobody on it they are not, or every sound of the Mac would wake the watch.
+
+One kind is taken for that by itself: sound over Bluetooth, which is
 nearly always a headset. A USB headset looks like a display's loudspeakers, and the Mac's
 own jack has loudspeakers on it as often as headphones, so everything else counts as
 speakers until a person says otherwise: an output wrongly taken for headphones would let a
@@ -179,13 +187,19 @@ Four lists of bundle IDs (a pattern ending in `*` matches by prefix):
    the block can give way to a person's own side of a meeting.
 
 A holder nothing could be found out about counts as the app in front. An app no list names
-and no choice was made for is recorded while it is in front and has the microphone itself:
-it is being talked to, as an editor is, and passing it over would lose a person's speech
-without a word. Behind the others it is not: an app that keeps the microphone open there
+and no choice was made for is recorded while it is in front, has the microphone itself and
+the sound is on headphones. It may be one a person talks to, as an editor is, and it may be a call
+app the lists do not know: nobody can list them all. On headphones nobody but the person is
+heard either way. On speakers nothing is recorded, and the app is noted, so that the report
+and Settings can ask what it is used for: speech that is lost with a word about it is the
+lesser wrong. Behind the others it is not recorded: an app that keeps the microphone open there
 (a noise canceller, a meter) would have the room recorded all day. A call app the lists
-know has stopped everything before that. What this leaves open is a call app the lists do
-not know, used in front with the sound on speakers; the lists are the guard against it,
-and its switch in Settings. Every other holder neither starts nor stops anything: a level
+know has stopped everything before that.
+
+A browser or a meeting app that a person said they dictate in is still where they are
+called: while it has the microphone itself it is recorded on headphones alone, as a new app is,
+and on speakers it stops everything. What the choice changes is dictation typed into it by a
+tool, which hears the person alone. Every other holder neither starts nor stops anything: a level
 meter, or a voice assistant listening for its name, must not keep dictation from being
 recorded.
 
@@ -200,11 +214,11 @@ recorded on speakers. An app for private calls has the one role no choice change
 turned on.
 
 A new app a person was recorded in this way is remembered in the settings
-(`Settings::met_apps`, its bundle ID and nothing else), so that Settings lists it, turned
-on, for as long as it is set up so: it is how the app is set up, like a choice, and does
+(`Settings::met_apps`, its bundle ID and nothing else), so that Settings lists it under New Apps
+until the person has chosen: it is how the app is set up, like a choice, and does
 not go with the recordings.
 
-An app no list names that has the microphone behind the others, with nothing recorded, is noted
+An app no list names that has the microphone and is not recorded is noted
 (`unrecorded_apps`: its bundle ID, the day, how many times; nothing it heard and no time
 of day), so that the report can say that it was not recorded and offer the choice. A
 system daemon has no app to name and is not noted. The notes go with the retention.
@@ -235,6 +249,16 @@ app for private calls is on no meetings list: it stops everything in all three s
 meeting beside it included. Dictation that ends while a meeting goes on ends its clip
 there, and the meeting is recorded as a clip of its own; dictation that begins in a meeting
 joins the recording there is.
+
+The microphone is opened only once macOS has asked the person for it (`Deps::may_open`):
+opening it is what asks, and it would ask over a dictation or a meeting. A dictation that is
+going on when they answer is recorded from there.
+
+**The microphone of the practice** is opened by a person and by no verdict, so none ends it
+either: it hears the room, and a call that comes in with it. What the capture service says of
+the moment closes it (`app::practice_ends`): an app that is never recorded taking the
+microphone, a meeting, and a pause. While it is open the menu says so, over whatever the
+service does, and a newer version waits.
 
 ### From a recording to a clip (`capture.rs`, `audio/`)
 
@@ -1197,6 +1221,9 @@ over a wallpaper that makes the other items white (seen 12-08).
   `nightly.lock` so that two runs never overlap.
 - **install**: an install asked for in the Settings window (one asked for in the report
   window runs on **report-work**). One at a time, whoever asks.
+- **practice-microphone**: one while a session on the Practice page has the microphone open.
+  Takes what comes in and hands it to the session's thread, which waits for the engines: Stop
+  closes the microphone at once, however long an engine takes to answer.
 - **practice**: one per try. Opens the microphone, records a word, has it scored. The
   window takes a result only from the try its page waits for; one left behind is still
   scored and counted.

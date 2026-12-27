@@ -1,8 +1,9 @@
 //! Microphone access: whether macOS has given it to this app, and asking for it.
 //!
-//! The app asks once, at its first launch, while the person is looking at it. Left to the
-//! first recording, the question would come up in the middle of someone's dictation, and
-//! that clip would be silence.
+//! The app asks once: on the click of **Allow…** where its setup is still to be done, else at
+//! its start, while the person is looking at it. Until then nothing opens the microphone
+//! (`capture::Deps::may_open`): the first recording would bring the question up in the
+//! middle of someone's dictation, and that clip would be silence.
 
 use block2::RcBlock;
 use objc2::runtime::Bool;

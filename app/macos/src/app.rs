@@ -209,6 +209,18 @@ impl AppDelegate {
 }
 
 impl App {
+    /// Tells what must wait while the person is being recorded whether they are: by the
+    /// capture service, or by the microphone they opened to practise. Not while a blocked
+    /// app has the microphone: a browser tab can hold it all day, and a run would never be
+    /// done.
+    fn tell_speaking(&self) {
+        let recorded = matches!(self.state.status, Some(capture::Status::Recording { .. } | capture::Status::Meeting { .. }));
+        let speaking = recorded || self.state.practising;
+        crate::engines::set_speaking(speaking);
+        // A newer version that waited for the recording to end goes in now.
+        crate::updates::recording(speaking);
+    }
+
     fn refresh(&mut self) {
         self.status_item.update(self.mtm, &self.state, now_ms(), app_name, crate::dates::time);
     }
@@ -412,31 +424,19 @@ impl App {
     fn on_event(&mut self, event: Event) {
         match event {
             Event::Status { status } => {
-                tracing::info!(?status, "status");
-                // A run that started by itself waits while the person is being recorded.
-                // Not while a blocked app has the microphone: a browser tab can hold it
-                // all day, and the run would never be done.
-                let speaking = matches!(status, capture::Status::Recording { .. } | capture::Status::Meeting { .. });
-                // Which apps have sound going out as a recording starts and as it ends, and
-                // whether it goes to speakers: what a rule that leaves out speech heard
-                // over the speakers would rest on, so the log is to show how often a
-                // recording meets an open stream (PLAN.md). One look each time, no watch.
-                let was_speaking = matches!(self.state.status, Some(capture::Status::Recording { .. } | capture::Status::Meeting { .. }));
-                if speaking != was_speaking {
-                    let (playing, running) = sov_platform_macos::playing();
-                    let mut apps: Vec<String> = playing.iter().filter_map(|each| each.app_bundle_id.clone().or_else(|| each.process_bundle_id.clone())).collect();
-                    apps.sort();
-                    apps.dedup();
-                    let speakers = sov_platform_macos::sound_output().is_some_and(|output| !self.settings.is_headphones(&output));
-                    tracing::info!(at = if speaking { "start" } else { "end" }, ?apps, running, speakers, "sound going out beside a recording");
+                // The log says what is going on and names no app: which ones a person spoke or
+                // called in, and when, is not kept longer than the recordings are.
+                tracing::info!(status = status_kind(&status), "status");
+                // The microphone a person opened to practise hears the room: a call that
+                // begins, and a pause asked for, close it as they end what is recorded.
+                if let Some(why) = practice_ends(&status, app_name) {
+                    crate::report_window::close_practice(why);
                 }
-                crate::engines::set_speaking(speaking);
                 self.state.status = Some(status);
-                // A newer version that waited for the recording to end goes in now.
-                crate::updates::recording(speaking);
+                self.tell_speaking();
             }
             Event::ClipSaved { clip } => {
-                tracing::info!(id = clip.id, ms = clip.duration_ms, app = ?clip.bundle_id, "clip kept");
+                tracing::info!(id = clip.id, ms = clip.duration_ms, "clip kept");
                 // A new app the person was just recorded in is remembered, so that Settings
                 // lists it from now on.
                 if let Some(id) = clip.bundle_id.clone()
@@ -749,9 +749,47 @@ pub fn open_at_login(on: bool) {
 pub fn microphone_answered() {
     on_main(|app| {
         app.state.mic_access = mic_access::status();
+        // What is being said right now is recorded from here: the service looks again.
+        app.change_settings(|_| {});
         app.refresh();
         crate::report_window::reload(app.mtm);
     });
+}
+
+/// Whether the microphone a person opened to practise is open, for the menu to say so and for
+/// what must wait.
+pub fn practising(now: bool) {
+    on_main(move |app| {
+        if app.state.practising != now {
+            app.state.practising = now;
+            app.tell_speaking();
+            app.refresh();
+        }
+    });
+}
+
+/// The capture's state by its kind alone, for the log.
+fn status_kind(status: &capture::Status) -> &'static str {
+    match status {
+        capture::Status::Idle => "idle",
+        capture::Status::Recording { .. } => "recording",
+        capture::Status::Paused { .. } => "paused",
+        capture::Status::Meeting { .. } => "a meeting",
+        capture::Status::Blocked { .. } => "blocked",
+        capture::Status::Speakers { .. } => "a meeting on speakers",
+    }
+}
+
+/// Why the microphone of the practice is closed as `status` begins, in words for its page.
+/// `None`: it stays open.
+fn practice_ends(status: &capture::Status, name_of: impl Fn(&str) -> String) -> Option<String> {
+    match status {
+        capture::Status::Paused { .. } => Some("The microphone was closed: School of Voice is paused.".to_owned()),
+        capture::Status::Blocked { by } | capture::Status::Speakers { by } | capture::Status::Meeting { app: by } => {
+            Some(format!("The microphone was closed: {} took it.", name_of(by)))
+        }
+        capture::Status::Idle | capture::Status::Recording { .. } => None,
+    }
 }
 
 /// Has SIGTERM and SIGINT quit the app the way the menu does, so that what is being said is
@@ -785,8 +823,19 @@ fn quit_on_signals() {
     }
 }
 
+/// Removes what is older than the retention, once, where no capture service will.
+fn purge_once(paths: &DataPaths) {
+    let purged = Db::open(&paths.db()).and_then(|db| {
+        let days = db.load_settings()?.retention_days;
+        sov_core::retention::purge(&db, paths, now_ms(), days)
+    });
+    if let Err(err) = purged {
+        tracing::warn!("old clips could not be removed: {err}");
+    }
+}
+
 /// The lock that keeps a second copy from recording the same dictation twice.
-fn lock(paths: &DataPaths) -> Option<File> {
+pub fn lock(paths: &DataPaths) -> Option<File> {
     let file = File::options()
         .create(true)
         .truncate(false)
@@ -838,6 +887,7 @@ pub fn run() -> ExitCode {
             frontmost: Arc::new(MacFrontmost),
             audio: Box::new(|| Box::new(CpalCapture::new())),
             events: Box::new(|event| on_main(move |app| app.on_event(event))),
+            may_open: Box::new(|| mic_access::status() != MicAccess::NotAsked),
         })
     });
     let capture = match capture {
@@ -845,6 +895,8 @@ pub fn run() -> ExitCode {
         Err(err) => {
             tracing::error!("the capture service did not start: {err}");
             state.problem = Some(format!("School of Voice cannot watch the microphone: {err}"));
+            // The service is what purges: what is due to go goes all the same.
+            purge_once(&paths);
             None
         }
     };
@@ -922,4 +974,29 @@ pub fn run() -> ExitCode {
     // Kept to here: the main menu's Settings entry calls it.
     drop(main_menu_target);
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_and_a_pause_close_the_microphone_of_the_practice_and_dictation_does_not() {
+        let why = |status: capture::Status| practice_ends(&status, |id| format!("<{id}>"));
+        // The call case: what a person opened to practise hears the room too.
+        let call = "The microphone was closed: <x> took it.";
+        assert_eq!(why(capture::Status::Blocked { by: "x".into() }).as_deref(), Some(call));
+        assert_eq!(why(capture::Status::Speakers { by: "x".into() }).as_deref(), Some(call));
+        assert_eq!(why(capture::Status::Meeting { app: "x".into() }).as_deref(), Some(call));
+        assert!(why(capture::Status::Paused { until: None }).is_some_and(|why| why.ends_with("paused.")));
+        assert_eq!((why(capture::Status::Idle), why(capture::Status::Recording { app: Some("x".into()) })), (None, None));
+    }
+
+    #[test]
+    fn the_log_names_no_app_a_person_was_in() {
+        let app = || "com.example.Calls".to_owned();
+        for status in [capture::Status::Recording { app: Some(app()) }, capture::Status::Meeting { app: app() }, capture::Status::Blocked { by: app() }, capture::Status::Speakers { by: app() }] {
+            assert!(!status_kind(&status).contains("example"));
+        }
+    }
 }

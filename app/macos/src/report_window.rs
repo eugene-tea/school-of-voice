@@ -283,6 +283,8 @@ struct Spoken {
     scoring: bool,
     /// Why the session could not go on.
     problem: Option<String>,
+    /// Why its microphone was closed, where the person did not close it.
+    closed: Option<String>,
     /// The transcriber's process, once a session has started it.
     transcriber: SharedEngine,
     /// How many of the sittings kept the page lists.
@@ -298,7 +300,7 @@ impl Spoken {
     }
 
     fn new() -> Self {
-        Self { number: 0, since: now_ms(), day: midnight(), open: None, scoring: false, problem: None, transcriber: SharedEngine::default(), shown: report_model::LOG_STEP, turned: HashSet::new() }
+        Self { number: 0, since: now_ms(), day: midnight(), open: None, scoring: false, problem: None, closed: None, transcriber: SharedEngine::default(), shown: report_model::LOG_STEP, turned: HashSet::new() }
     }
 
     fn speaking(&self) -> Speaking {
@@ -324,6 +326,8 @@ thread_local! {
     /// How many practice tries were started, in every window there was: a try's number
     /// is its own, so that its result is not taken for another's.
     static TRIES: Cell<u64> = const { Cell::new(0) };
+    /// Whether the app was last told that a microphone of the practice is open.
+    static PRACTISING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Runs `f` with the window's state. `None` when no window is open, or when the state is in
@@ -519,6 +523,7 @@ define_class!(
                 (state.settings.clone(), std::mem::take(&mut state.engine), std::mem::take(&mut state.spoken.transcriber))
             });
             let Some((settings, engine, transcriber)) = closed else { return };
+            tell_practising();
             retire(engine);
             retire(transcriber);
             // What was practised is in the history: its copy follows, when one is kept.
@@ -1289,6 +1294,7 @@ fn show_page(mtm: MainThreadMarker) {
     let title = shown.page.empty.as_ref().map_or(&shown.page.title, |empty| &empty.title);
     views.window.setTitle(&ns(if title.is_empty() { "School of Voice" } else { title }));
     lay_out(mtm, &views.page, &controller, &shown);
+    tell_practising();
     // The foot of the list says less beside a page that says it all.
     show_foot();
 }
@@ -2093,6 +2099,7 @@ fn speak(mtm: MainThreadMarker) {
                 open: Some(session),
                 scoring: false,
                 problem: None,
+                closed: None,
                 transcriber: state.spoken.transcriber.clone(),
                 shown: report_model::LOG_STEP,
                 turned: HashSet::new(),
@@ -2114,12 +2121,38 @@ fn speak(mtm: MainThreadMarker) {
             open: Some(session),
             scoring: true,
             problem: None,
+            closed: None,
             transcriber: state.spoken.transcriber.clone(),
             shown: report_model::LOG_STEP,
             turned: HashSet::new(),
         };
     });
     show_page(mtm);
+}
+
+/// Closes the microphone of the practice, a session's or a try's, and says `why` on the page
+/// of the one it was open on: what was said until then is scored as after Stop.
+pub fn close_practice(why: String) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let closed = with_state(|state| {
+        let session = state.spoken.open.take().is_some();
+        if session {
+            state.spoken.closed = Some(why);
+        }
+        session | state.practice.stop()
+    });
+    if closed == Some(true) {
+        show_page(mtm);
+    }
+}
+
+/// Tells the app whether a microphone of the practice is open, when that has changed: the
+/// menu says so, and a newer version does not go in under it.
+fn tell_practising() {
+    let now = with_state(|state| state.spoken.open.is_some() || state.practice.is_recording()).unwrap_or_default();
+    if PRACTISING.replace(now) != now {
+        crate::app::practising(now);
+    }
 }
 
 /// The text of one's own was typed in or pasted into: it is the text to read from here on,
@@ -2171,7 +2204,7 @@ fn spoke(number: u64, event: session::Event) {
             session::Event::Over(problem) => {
                 state.spoken.open = None;
                 state.spoken.scoring = false;
-                state.spoken.problem = problem.map(|why| format!("That could not be recorded and scored: {why}"));
+                state.spoken.problem = problem.map(|why| format!("That could not be recorded and scored: {why}")).or(state.spoken.closed.take());
                 state.text.said.clear();
                 return Some(true);
             }
@@ -2419,6 +2452,7 @@ pub fn set_scoring(mtm: MainThreadMarker, by: Scoring) {
 pub fn settings_changed(mtm: MainThreadMarker, settings: &Settings) {
     with_state(|state| {
         state.settings.rules = settings.rules.clone();
+        state.settings.record_meetings = settings.record_meetings;
         state.settings.keep_history = settings.keep_history;
         state.settings.history_copy = settings.history_copy;
         state.settings.retention_days = settings.retention_days;

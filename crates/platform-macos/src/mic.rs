@@ -10,8 +10,10 @@
 //! device starts or changes. The listener only wakes a thread, which reads the new state.
 //! Reading these properties needs no microphone permission.
 //!
-//! The same watch says where the sound goes ([`sound_output`]): with it on speakers a
-//! microphone hears the other side of a call, with it on headphones it does not.
+//! The same watch says where the sound goes: with it on speakers a microphone hears the
+//! other side of a call, with it on headphones it does not. The system's own output says so
+//! for most ([`sound_output`]). A call app may have an output of its own chosen in it, so
+//! each holder is asked for the ones its app plays on ([`with_outputs`]).
 
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -25,9 +27,10 @@ use objc2_core_audio::{
     AudioObjectHasProperty, AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyScope,
     AudioObjectPropertySelector, AudioObjectRemovePropertyListener, kAudioDevicePropertyDataSource,
     kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioDevicePropertyDeviceUID, kAudioDevicePropertyTransportType,
-    kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE, kAudioDeviceTransportTypeBuiltIn,
-    kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice,
-    kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyElementMain, kAudioObjectPropertyName,
+    kAudioAggregateDevicePropertyActiveSubDeviceList, kAudioDevicePropertyStreams, kAudioDeviceTransportTypeAggregate,
+    kAudioDeviceTransportTypeAutoAggregate, kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
+    kAudioDeviceTransportTypeBuiltIn, kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioProcessPropertyDevices, kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyElementMain, kAudioObjectPropertyName,
     kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
     kAudioProcessPropertyBundleID, kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput,
     kAudioProcessPropertyPID,
@@ -88,7 +91,12 @@ fn read_in<T: Copy>(
 
 /// A property whose value is a list of object IDs.
 fn read_list(object: AudioObjectID, selector: AudioObjectPropertySelector) -> Vec<AudioObjectID> {
-    let address = address(selector);
+    read_list_in(object, selector, kAudioObjectPropertyScopeGlobal)
+}
+
+/// The same, for a property that belongs to one side of a device or a process.
+fn read_list_in(object: AudioObjectID, selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope) -> Vec<AudioObjectID> {
+    let address = address_in(selector, scope);
     let mut size = 0u32;
     // SAFETY: the address and `size` outlive the call.
     let status = unsafe {
@@ -182,7 +190,59 @@ fn own_speakers(transport: Option<u32>, source: Option<u32>) -> bool {
 
 /// Where the system's sound goes right now.
 pub fn sound_output() -> Option<SoundOutput> {
-    let device = read::<AudioObjectID>(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice).filter(|&id| id != 0)?;
+    described(read::<AudioObjectID>(SYSTEM, kAudioHardwarePropertyDefaultOutputDevice).filter(|&id| id != 0)?)
+}
+
+/// The outputs a process plays on. Of a device put together of others (macOS makes one for a
+/// call, of the microphone and the output, to take the echo out) they are its parts that
+/// play. A device that cannot be read is left out.
+fn outputs_of(process: AudioObjectID) -> Vec<SoundOutput> {
+    let together = |device: AudioObjectID| {
+        let transport = read::<u32>(device, kAudioDevicePropertyTransportType);
+        transport == Some(kAudioDeviceTransportTypeAggregate) || transport == Some(kAudioDeviceTransportTypeAutoAggregate)
+    };
+    let plays = |device: &AudioObjectID| !read_list_in(*device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput).is_empty();
+    read_list_in(process, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput)
+        .into_iter()
+        .flat_map(|device| if together(device) { read_list(device, kAudioAggregateDevicePropertyActiveSubDeviceList) } else { vec![device] })
+        .filter(plays)
+        .filter_map(described)
+        .collect()
+}
+
+/// Gives each holder the outputs its app plays on. An app's sound may come from another
+/// process than the one that has the microphone, so every process that plays is asked whose
+/// it is.
+fn with_outputs(mut holders: Vec<MicHolder>) -> Vec<MicHolder> {
+    if holders.is_empty() {
+        return holders;
+    }
+    for object in read_list(SYSTEM, kAudioHardwarePropertyProcessObjectList) {
+        if read::<u32>(object, kAudioProcessPropertyIsRunningOutput).is_none_or(|on| on == 0) {
+            continue;
+        }
+        let Some(pid) = read::<i32>(object, kAudioProcessPropertyPID) else { continue };
+        let playing = process::describe(pid, read_string(object, kAudioProcessPropertyBundleID));
+        let same = |holder: &MicHolder| holder.pid == pid || (playing.app_bundle_id.is_some() && holder.app_bundle_id == playing.app_bundle_id);
+        if !holders.iter().any(same) {
+            continue;
+        }
+        let outputs = outputs_of(object);
+        for holder in holders.iter_mut().filter(|holder| same(holder)) {
+            for output in &outputs {
+                if !holder.outputs.contains(output) {
+                    holder.outputs.push(output.clone());
+                }
+            }
+        }
+    }
+    // The system lists processes in no order that holds, and a list in another order is no change.
+    holders.iter_mut().for_each(|holder| holder.outputs.sort_by(|a, b| a.id.cmp(&b.id)));
+    holders
+}
+
+/// An output as the rest of the app knows it.
+fn described(device: AudioObjectID) -> Option<SoundOutput> {
     let uid = read_string(device, kAudioDevicePropertyDeviceUID)?;
     let transport = read(device, kAudioDevicePropertyTransportType);
     let source = read_in(device, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput);
@@ -218,7 +278,7 @@ pub fn playing() -> (Vec<MicHolder>, bool) {
 }
 
 fn snapshot() -> MicSnapshot {
-    MicSnapshot { holders: holders(), output: sound_output() }
+    MicSnapshot { holders: with_outputs(holders()), output: sound_output() }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -300,9 +360,32 @@ struct Listeners {
     /// For what is plugged into it: on a Mac whose jack shares a device with its speakers,
     /// headphones going in or out changes the device's source and not the device.
     output: Option<AudioObjectID>,
+    /// While someone has the microphone: the processes asked to say when they begin to play,
+    /// stop, or play somewhere else. A call taken off headphones inside the call app moves
+    /// nothing else.
+    playing: HashSet<AudioObjectID>,
 }
 
+/// What a process says of its sound, each with the side of it that is asked.
+const PLAYING: [(AudioObjectPropertySelector, AudioObjectPropertyScope); 2] =
+    [(kAudioProcessPropertyIsRunningOutput, kAudioObjectPropertyScopeGlobal), (kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput)];
+
 impl Listeners {
+    /// Listens to what the processes play on while someone has the microphone, and to none of
+    /// them else: every sound the Mac makes would wake the watch through the day.
+    fn sync_playing(&mut self, client: Client, held: bool) {
+        let now: HashSet<AudioObjectID> = if held { read_list(SYSTEM, kAudioHardwarePropertyProcessObjectList).into_iter().collect() } else { HashSet::new() };
+        for object in self.playing.difference(&now) {
+            PLAYING.iter().for_each(|(selector, scope)| client.unlisten_in(*object, *selector, *scope));
+        }
+        for object in now.difference(&self.playing) {
+            PLAYING.iter().for_each(|(selector, scope)| {
+                client.listen_in(*object, *selector, *scope);
+            });
+        }
+        self.playing = now;
+    }
+
     /// Brings the listeners in line with the processes and the input device there are now.
     fn sync(&mut self, client: Client) {
         let now: HashSet<AudioObjectID> =
@@ -335,6 +418,7 @@ impl Listeners {
     }
 
     fn clear(&mut self, client: Client) {
+        self.sync_playing(client, false);
         for object in self.processes.drain() {
             client.unlisten(object, kAudioProcessPropertyIsRunningInput);
         }
@@ -371,6 +455,7 @@ impl MicActivity for MacMicActivity {
                 let mut listeners = Listeners::default();
                 listeners.sync(client);
                 let mut last = snapshot();
+                listeners.sync_playing(client, !last.holders.is_empty());
                 let mut settled = true;
                 loop {
                     let wake = if settled {
@@ -385,6 +470,7 @@ impl MicActivity for MacMicActivity {
                     }
                     listeners.sync(client);
                     let now = snapshot();
+                    listeners.sync_playing(client, !now.holders.is_empty());
                     if now != last {
                         last = now.clone();
                         sink(now);
@@ -415,6 +501,7 @@ mod tests {
             app_bundle_id: Some("com.apple.Terminal".into()),
             process_bundle_id: None,
             executable: executable.map(str::to_owned),
+            outputs: Vec::new(),
         };
         assert!(is_own(&holder(Some("school-of-voice")), Some("school-of-voice")));
         assert!(!is_own(&holder(Some("sox")), Some("school-of-voice")));
