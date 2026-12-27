@@ -347,24 +347,23 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       mark, and the word is on the **Bookmarks** page with the same number as in the sidebar; a click on it
       there opens its page. Taken off, the mark goes and the word leaves that page.
 - [ ] A word's page: the sound to work on is heavier and underlined in the word's sounds;
-      under them **Record**, **Mac's Voice** and **Your Voice**, and **Best Try** after a
+      under them **Record**, **Mac's Voice** and **In Your Speech**, and **Best Try** after a
       first try. Each that sounds shows a stop from the
       moment it is pressed until its sound ends, the Mac's voice at its first use too. The
       sound to work on has a mark that leads to its page when it is in the sidebar. No button of
       the page or of the sidebar's foot is glass.
 - [ ] A try at the word alone (**Record**, or ⌘R): the button turns to a red
-      Stop and the other microphones wait, "Listening" and the five marks stand beside it and light with the word, the try ends
+      Stop, the other microphones and all that plays are off, "Listening" and the five marks stand beside it and light with the word, the try ends
       by itself after the word (or at Stop), "Scoring…" shows, and the result opens under
       the buttons: a dot and a word, with no number, the sounds that were off, and how
       each of those is made, for two sounds at
-      most. The speaking figure at the left of the result plays the try back. Nothing is
+      most. **This Try** beside the result plays the try back. Nothing is
       recorded as a clip meanwhile. **Best Try** plays the best one.
 - [ ] A try at a sentence: it ends after a second and a half of silence or at Stop, a
-      pause inside the sentence does not end it, and the result opens under the sentence:
-      a tick or a cross with two or three words, and the line again with
-      the word heavier and the other weak words underlined. Of a stretch of several
+      pause inside the sentence does not end it, and the result opens under the sentence in one line:
+      how the word came out, and the other weak words by name and underlined ("Right this time, but wait was weak"). Of a stretch of several
       sentences only the one around the word is asked for, and the rest is dimmed. The day gets its
-      microphone in the chart; the word's rating and best try do not change.
+      mark in the chart; the word's rating and best try do not change.
       `score-line FILE WORD LINE` does the same on a recording.
 - [ ] (After `engines use openpronounce`, for this one and the next.) With an engine chosen that is not installed, Settings shows a row under it with
       Install; pressed, the row names the steps beside a spinner and goes away when the
@@ -391,8 +390,10 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 - [ ] A word that was said or practised in the last 30 days ends with a chart of them:
       for each day it was said a stack of blocks, one for each time, green for the ones that came out right and
       outlined in red for the others, and a
-      dot under each day it was practised, in a row called **Practiced**, today's appearing with the first
-      try.
+      outline of a microphone under each day it was practised, in a row called **Practiced**, today's appearing with the first
+      try, or with the first sentence read after **Practice These Sentences**.
+- [ ] A word with more than four sentences has three and **Show 2 More**; **Practice These Sentences** opens Practice with
+      all of them, in the page's order.
 - [ ] **Practice**: the way and the reading are the ones last chosen, after a quit too. The
       microphone opened and closed moves no line of the text; while it is open the marks beside it
       light with the voice, three or four of the five, and do not flicker with its syllables, and after four seconds of silence

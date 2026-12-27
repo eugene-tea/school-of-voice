@@ -490,31 +490,6 @@ mod tests {
             "one for each word there is a sentence of, and one that has two of them once"
         );
         assert!(read(&Settings { language: Language::German, ..Settings::default() }).is_empty(), "the bookmarks of another language");
-
-        // One word has a reading of its own, bookmarked or not: all of its sentences.
-        let of_word = |word: &str, settings: &Settings| crate::readings::of_word(&home.db, word, settings).unwrap();
-        assert_eq!(
-            of_word("think", &Settings::default()),
-            ["Then I THINK we should wait a while.", "We THINK about the third plan every day.", "Now I think it is all fine."],
-            "the ones it was weak in first, the newest of them before the others"
-        );
-        assert!(of_word("method", &Settings::default()).is_empty(), "what was said for practice is not read again");
-        assert!(of_word("never", &Settings::default()).is_empty() && of_word("think", &Settings { language: Language::German, ..Settings::default() }).is_empty());
-    }
-
-    #[test]
-    fn a_reading_of_a_word_is_long_enough_to_be_scored() {
-        let mut home = home();
-        spoken(&mut home, NOON, Some("notes"), Language::English, &["Not this MONTH then."]);
-        let read = |home: &Home| crate::readings::of_word(&home.db, "month", &Settings::default()).unwrap();
-        assert!(read(&home).is_empty(), "four words have a score no accent is in");
-        // The same words said twice are read once.
-        spoken(&mut home, NOON + 60_000, Some("notes"), Language::English, &["Not this MONTH then."]);
-        assert!(read(&home).is_empty());
-        for day in 0..9 {
-            spoken(&mut home, NOON + 120_000 + day, Some("notes"), Language::English, &[&format!("One MONTH is day {day}.")]);
-        }
-        assert_eq!(read(&home).len(), 6, "and no more of them than a minute");
     }
 
     #[test]

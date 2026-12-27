@@ -812,9 +812,11 @@ the one to work on marked, how that sound is made, and the sentences it was said
 - **What can be done with a word is under its name, by name** (`page::word_actions`):
   **Record**, which has the accent, **Mac's Voice** (`AVSpeechSynthesizer` in the language
   practised: the best voice of its variety, American English, Brazilian Portuguese, the
-  person has downloaded, else the system's), **Your Voice**, which plays the word cut out of
+  person has downloaded, else the system's), **In Your Speech**, which plays the word cut out of
   the clip with 150 ms around it (a single
   sound is 20 to 40 ms and cannot be recognised alone), and **Best Try** while one is kept.
+- **Nothing sounds while a microphone of the page is open** (`report_window::hears`): on loudspeakers it would be heard, and the
+  Mac's voice judged as the person's. Every button that plays is off then, and what the keyboard asks for is refused as well.
 - **Everything of the person's own is played at the level of the Mac's voice**
   (`audio/level.rs`): the speech in it is brought to -16 dBFS, where the system's voice was
   measured, by 26 dB at most, and peaks
@@ -967,14 +969,15 @@ the one to work on marked, how that sound is made, and the sentences it was said
 - **A try at a sentence is practice and nothing else.** Reading one's own words back is
   easier than saying them in the middle of something, so the try counts for nothing in
   speech. With a history kept, the day becomes one the word was practised on
-  (`history::note_practice`), which is the dot under it; no rating is kept of it, since
+  (`history::note_practice`), which is the mark under it, and so does a sentence read of the word's own reading
+  (`report_window::note_practised`); no rating is kept of it, since
   the engine's rating is of the line, and nothing of the line is written anywhere.
 - **A try at a word has three grades and no number.** A score has the accent in it, which is
   told from six words up; what is left of it for one word tells nobody apart. Of 4657 words
   of the Speech Accent Archive, each by itself, the middle one of 110 natives was at 96 and
   of 80 Russians at 95; the second engine, on 400 of them, gave 97 and 95 (2026-12-26). For a
-  number the page has **Read Them for a Score**: Practice, with a reading of the person's own sentences with
-  the word (`readings::of_word`), made when it is asked for, gone with the window, and never named in the settings. A try is *not yet* when the engine would not accept the word, *clean* when its score is good (95, near where the lowest tenth of a fluent
+  number the page has **Practice These Sentences**: Practice, with a reading made of the sentences the page has, in its order, of each the part a
+  try of it asks for (`report_model::to_read`), so that what opens is what was seen. It is gone with the window, and never named in the settings. A try is *not yet* when the engine would not accept the word, *clean* when its score is good (95, near where the lowest tenth of a fluent
   voice's words began) with every sound accepted and every consonant come out as itself, and
   *close* otherwise; a person reads Not yet, Right and Almost, with a cross, a tick and a half-filled circle. A try that is not clean names the sounds the engine would not accept,
   with what the second engine heard in their place, or the lowest sound when it accepted all of them. When the engine doubts the recording
@@ -986,9 +989,10 @@ the one to work on marked, how that sound is made, and the sentences it was said
   as in the same one, and the name of a sound alone is no direction.
 - **A result opens under its line**, on a plate of its own, and the lines under it move
   down for it: it belongs to the line, and a place kept empty for it under every line
-  would be most of the page. It is to be taken in at a glance (`report_model::verdicted`): on one line what was off, after a dot in its colour;
-  of a sentence two or three words. The line as said is under it only where another word of it came out weak. The
-  whole of it as sentences (`outcome_text`) is VoiceOver's. **This Try** at the line's end plays the try back, named as **Your Voice** is. The last try stays there,
+  would be most of the page. It is to be taken in at a glance (`report_model::verdicted`): on one line what was off, after a dot in its colour,
+  in the serif face and larger than what is under it. Of a sentence the line has the page's word and the others that came out weak, by name and underlined ("Right this time, but
+  wait was weak"): the sentence printed again under "Right this time", with another word underlined in it, read as one taking back the other. The
+  whole of it as sentences (`outcome_text`) is VoiceOver's. **This Try** beside it plays the try back. The last try stays there,
   dimmed, while the next one is
   said, with "Listening" and then "Scoring…" over it.
 - **One symbol for each thing done, wherever it stands** (`parts::Round`): the
@@ -997,7 +1001,8 @@ the one to work on marked, how that sound is made, and the sentences it was said
   try. At the end of every line stand the speaker and then the
   figure; a line's speaker says what a try of the line is asked to say
   (`report_model::model_says`). In a line they are symbols without a frame
-  (`parts::quiet_button`), since framed they would weigh more than the lines; under a word's name each is a button with its name on it. The microphones
+  (`parts::quiet_button`), since framed they would weigh more than the lines, and all of one grey, the microphone too: the accent says where to begin, once on a page. The stop of
+  an open one is a white square on red wherever it stands; under a word's name each is a button with its name on it. The microphones
   have the accent colour, and red while they are open, and what there is to hear is grey. A button that started a sound shows a stop until the sound ends
   and stops it (`report_window::playing_from`); the Mac's voice counts as sounding from
   the moment it is asked, since its synthesizer says it is not speaking until it has
@@ -1040,8 +1045,9 @@ the one to work on marked, how that sound is made, and the sentences it was said
   sentences, and last its history (`Page::history`): a chart of
   its last 30 days with a slot for every day up to today, and in it where the word was said
   a stack of blocks, one for each time it was said, full where it came out right and an outline
-  where it did not (`chart::Bars::Said`), and a dot under
-  each day it was practised on. (A bar as tall as the share that came out right had no bar at all on
+  where it did not (`chart::Bars::Said`), and under
+  each day it was practised on the sign Practice has in the sidebar, the outline of a microphone. (It was a full microphone at first, which is the button that records;
+  then a dot, which is how something came out.) (A bar as tall as the share that came out right had no bar at all on
   a day the word went wrong its one time.) The sound to work on leads to its page where it
   is a habit and has one. A word of the history with nothing kept of its
   speech has its name, when it was last said, and the chart. Its sentences are in the
@@ -1057,7 +1063,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   writes one fixed way, so that no test depends on the Mac it runs on; the system's way
   is tested for regions named in the tests.
 - **A chart** (`chart.rs`) is a view that draws plain data: a bar for each day that has a
-  value, and a dot under each day that is marked, in a row with its name at the end. It reads without colour: the scale's two
+  value, and a mark under each day that is marked, in a row with its name at the end. It reads without colour: the scale's two
   ends and the level to reach (dashed) are written as numbers, and VoiceOver gets the
   chart as a sentence. A chart of shares has a percent sign on its scale (`Chart::share`):
   a rating is a number on a scale nobody reaches the top of, a share of 100% is seven

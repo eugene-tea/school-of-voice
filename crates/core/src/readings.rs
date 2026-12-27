@@ -120,8 +120,6 @@ pub const BOOKMARKED: &str = "Bookmarked Words";
 const SENTENCE_WORDS: std::ops::RangeInclusive<usize> = 4..=15;
 /// How many sentences it has at the most: a few minutes.
 const MOST_BOOKMARKED: usize = 12;
-/// And how many the reading of one word has ([`of_word`]): a minute.
-const MOST_OF_WORD: usize = 6;
 
 /// A reading of the person's own sentences, one for each bookmarked word they said it in,
 /// the words that come out right least often first: what they really say, with the words
@@ -145,15 +143,6 @@ pub fn of_bookmarks(db: &Db, settings: &Settings, today: &str) -> Result<Vec<Str
         sentences.extend(sentences_with(db, &marked.word, settings, 1)?);
     }
     Ok(sentences)
-}
-
-/// A reading of the person's own sentences with `word` in them, for a score a word by itself
-/// cannot have ([`crate::scale::ACCENT_WORDS`]): the ones it was weak in first, then the
-/// newest. Empty where what is kept has too few words of such sentences to be scored by.
-pub fn of_word(db: &Db, word: &str, settings: &Settings) -> Result<Vec<String>> {
-    let sentences = sentences_with(db, word, settings, MOST_OF_WORD)?;
-    let words: usize = sentences.iter().map(|sentence| sentence.split_whitespace().count()).sum();
-    Ok(if words < crate::scale::ACCENT_WORDS as usize { Vec::new() } else { sentences })
 }
 
 /// What the person said with `word` in it that can be read as a sentence, `most` of them and

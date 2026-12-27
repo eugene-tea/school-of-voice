@@ -29,7 +29,7 @@ use super::Controller;
 use super::row::{OpenRow, Plate};
 use super::parts::{
     cut_at_the_end, QUIET, Round, SCALE, accented, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, prose, quiet_button, read_line,
-    recording_ink, round_button, row_of, rule, said_line, sentence_line, serif, set_read, sounds_line, target, text,
+    recording_ink, round_button, row_of, rule, sentence_line, serif, set_rated, set_read, sounds_line, target, text, verdict_line,
 };
 
 /// The room kept between the page's column and the edges of the page.
@@ -57,6 +57,8 @@ pub(super) struct Shown {
     pub(super) attempt: Option<(Spot, Outcome)>,
     /// When the best try kept of the page's word was made.
     pub(super) best: Option<UnixMillis>,
+    /// Whether all of the word's sentences were asked for.
+    pub(super) whole: bool,
     /// How much larger than it comes the page's text is set.
     pub(super) scale: f64,
 }
@@ -108,8 +110,22 @@ impl Column<'_> {
 
     /// A part of the page: its label, a line under it, then what it holds.
     fn part(&self, title: &str) {
+        self.part_with(title, None);
+    }
+
+    /// The same, with `way` at the end of the label's line: where what the part holds can be
+    /// practised.
+    fn part_with(&self, title: &str, way: Option<&NSView>) {
         self.space(40.0);
-        self.add(&heading(self.mtm, title), 5.0);
+        let title = heading(self.mtm, title);
+        match way {
+            None => self.add(&title, 5.0),
+            Some(way) => {
+                let filler = NSView::new(self.mtm);
+                filler.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
+                self.add_wide(&row_of(self.mtm, &[&**title as &NSView, &filler, way], 8.0, NSLayoutAttribute::LastBaseline), 3.0);
+            }
+        }
         self.add_wide(&rule(self.mtm), 12.0);
     }
 }
@@ -506,12 +522,12 @@ fn word_actions(column: &Column, shown: &Shown) {
             stop
         } else {
             let record = button(mtm, controller, "Record", Some(Round::Say.symbol()), sel!(practice:), "Record yourself saying the word: practice, which is not counted in your speech");
-            accented(&record);
+            // One microphone at a time. In the accent a button that cannot be pressed is a
+            // paler one, and its name is not to be read on it.
+            if shown.recording.is_none() { accented(&record) } else { record.setEnabled(false) }
             record
         };
         record.setTag(-1);
-        // One microphone at a time.
-        record.setEnabled(shown.recording.is_none_or(|open| open == Spot::Word));
         line.push(Retained::into_super(Retained::into_super(record)));
     }
     if recording {
@@ -523,6 +539,7 @@ fn word_actions(column: &Column, shown: &Shown) {
             let hear = button(mtm, controller, title, Some(what.symbol()), action, spoken);
             hear.setToolTip(Some(&ns(spoken)));
             hear.setTag(tag);
+            hear.setEnabled(shown.recording.is_none());
             line.push(Retained::into_super(Retained::into_super(hear)));
         };
         if let Some(say) = &page.say {
@@ -530,7 +547,7 @@ fn word_actions(column: &Column, shown: &Shown) {
             hear(&title, Round::Model, sel!(hearIt:), -1, &format!("“{say}”, said by the Mac"));
         }
         if page.hear_word && !page.sentences.is_empty() {
-            hear("Your Voice", Round::Mine, sel!(hearMine:), -1, "The word as you said it in your speech");
+            hear("In Your Speech", Round::Mine, sel!(hearMine:), -1, "The word as you said it in your speech");
         }
         if let Some(made_at) = shown.best {
             let which = format!("Your best try of the word alone, on {}", dates::day(local_time(made_at).date_naive(), Form::Short));
@@ -540,7 +557,7 @@ fn word_actions(column: &Column, shown: &Shown) {
     let parts: Vec<&NSView> = line.iter().map(|view| &**view).collect();
     column.add(&row_of(mtm, &parts, 8.0, NSLayoutAttribute::CenterY), 12.0);
     if let Some((_, outcome)) = shown.attempt.as_ref().filter(|(at, _)| *at == Spot::Word) {
-        let result = try_plate(mtm, controller, outcome, page);
+        let result = try_plate(mtm, controller, outcome, page, shown.recording.is_none());
         // The last try stands back until the next one, said or being said, has its result.
         result.setAlphaValue(if shown.awaited == Some(Spot::Word) { 0.5 } else { 1.0 });
         column.add_wide(&result, 8.0);
@@ -600,8 +617,10 @@ fn speech_part(column: &Column, speech: &Speech) {
     column.add(&rating.row, 6.0);
     // A bar is the way into the stretch it stands for: a month of the year, the week of a
     // day of the month, a day of the week.
-    let opens: Vec<bool> = speech.opens.iter().map(Option::is_some).collect();
-    column.add_wide(&chart_view(mtm, &speech.chart, opens), 8.0);
+    if speech.charted {
+        let opens: Vec<bool> = speech.opens.iter().map(Option::is_some).collect();
+        column.add_wide(&chart_view(mtm, &speech.chart, opens), 8.0);
+    }
     if !speech.note.is_empty() {
         column.add(&text(mtm, &speech.note, 12.0, true), 10.0);
     }
@@ -862,15 +881,17 @@ fn word_row(mtm: MainThreadMarker, controller: &Controller, row: &WordRow, at: u
 /// at the top of the page, and is the one with the accent.
 fn say_part(column: &Column, shown: &Shown) {
     let (mtm, controller, page) = (column.mtm, column.controller, &shown.page);
-    column.part("Sentences");
-    if page.reads {
-        // Named by what a try of the word alone has not got.
-        let what = "Opens Practice with your own sentences that have this word";
-        let read = button(mtm, controller, "Read Them for a Score", None, sel!(readWord:), what);
-        read.setToolTip(Some(&ns(what)));
-        column.add(&read, 12.0);
-    }
-    for (index, sentence) in page.sentences.iter().enumerate() {
+    let all = page.sentences.len();
+    let way = page.reads.then(|| {
+        let title = if all == 1 { "Practice This Sentence" } else { "Practice These Sentences" };
+        way_to(mtm, controller, title, sel!(readWord:), "Opens Practice with them, to read for a score", 0)
+    });
+    column.part_with("Sentences", way.as_deref());
+    // A try of one of the last ones keeps its place, whatever was asked for.
+    let tried = [shown.recording, shown.awaited, shown.attempt.as_ref().map(|(at, _)| *at)];
+    let after_the_first = |spot: &Option<Spot>| matches!(spot, Some(Spot::Sentence(index)) if *index >= report_model::SENTENCES_FIRST);
+    let first = report_model::sentences_shown(all, shown.whole || tried.iter().any(after_the_first));
+    for (index, sentence) in page.sentences.iter().enumerate().take(first) {
         let words = NSStackView::new(mtm);
         words.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
         words.setAlignment(NSLayoutAttribute::Leading);
@@ -893,15 +914,46 @@ fn say_part(column: &Column, shown: &Shown) {
             Some(line) => format!("Record yourself saying: {}", report_model::part_of(&sentence.text, line)),
             None => String::new(),
         };
-        let heard = sentence_heard(mtm, controller, page, index);
+        let heard = sentence_heard(mtm, controller, page, index, shown.recording.is_none());
         column.add_wide(&say_line(column, shown, index, &spoken, &words, &heard), 12.0);
+    }
+    if first < all {
+        let title = format!("Show {} More", all - first);
+        let more = button(mtm, controller, &title, None, sel!(moreSentences:), &title);
+        more.setAccessibilityHelp(Some(&ns("The other sentences you said the word in")));
+        column.add(&more, 4.0);
     }
     column.space(4.0);
 }
 
+/// The way to where what a part of the page holds is practised, at the end of its label's line:
+/// words and the mark of what leads to another page, with no frame. In one, before the
+/// sentences, it was taken for one more thing to play. `what` is said under the pointer.
+fn way_to(mtm: MainThreadMarker, controller: &Controller, title: &str, action: objc2::runtime::Sel, what: &str, tag: isize) -> Retained<NSView> {
+    let way = button(mtm, controller, title, Some("chevron.right"), action, what);
+    way.setBordered(false);
+    way.setImagePosition(NSCellImagePosition::ImageTrailing);
+    // SAFETY: a constant of AppKit.
+    way.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(10.0, unsafe { NSFontWeightSemibold })));
+    way.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    let words = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&format!("{title} ")));
+    let whole = NSRange::new(0, words.length());
+    // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
+    unsafe {
+        words.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(13.0 * SCALE.get()), whole);
+        words.addAttribute_value_range(objc2_app_kit::NSForegroundColorAttributeName, &NSColor::labelColor(), whole);
+    }
+    way.setAttributedTitle(&words);
+    way.setAccessibilityLabel(Some(&ns(title)));
+    way.setToolTip(Some(&ns(what)));
+    way.setTag(tag);
+    Retained::into_super(Retained::into_super(way))
+}
+
 /// What there is to hear of a sentence, for its line's end: the Mac's voice saying what
-/// the line asks for, and the sentence as the person said it.
-fn sentence_heard(mtm: MainThreadMarker, controller: &Controller, page: &Page, index: usize) -> Vec<Retained<NSView>> {
+/// the line asks for, and the sentence as the person said it. Neither while a microphone of the
+/// page is open (`on`): it would hear them.
+fn sentence_heard(mtm: MainThreadMarker, controller: &Controller, page: &Page, index: usize, on: bool) -> Vec<Retained<NSView>> {
     let sentence = &page.sentences[index];
     // Among several of each, VoiceOver says which sentence a button is of.
     let said = report_model::model_says(page, Some(index)).unwrap_or_default();
@@ -911,6 +963,8 @@ fn sentence_heard(mtm: MainThreadMarker, controller: &Controller, page: &Page, i
     let mine = quiet_button(mtm, controller, Round::Mine, sel!(hearMine:), "Hear it as you said it");
     mine.setTag(index as NSInteger);
     mine.setAccessibilityLabel(Some(&ns(&format!("Hear yourself say: {}", sentence.text))));
+    model.setEnabled(on);
+    mine.setEnabled(on);
     vec![Retained::into_super(Retained::into_super(model)), Retained::into_super(Retained::into_super(mine))]
 }
 
@@ -956,7 +1010,7 @@ fn say_line(column: &Column, shown: &Shown, index: usize, spoken: &str, body: &N
         under.addArrangedSubview(&text(mtm, "Scoring…", 12.0, true));
     }
     if let Some((_, outcome)) = shown.attempt.as_ref().filter(|(at, _)| *at == spot) {
-        let result = try_plate(mtm, controller, outcome, &shown.page);
+        let result = try_plate(mtm, controller, outcome, &shown.page, shown.recording.is_none());
         // The last try stands back until the next one, said or being said, has its result.
         result.setAlphaValue(if shown.awaited == Some(spot) { 0.5 } else { 1.0 });
         under.addArrangedSubview(&result);
@@ -997,24 +1051,36 @@ fn verdict_mark(mtm: MainThreadMarker, verdict: report_model::Verdicts, size: f6
 }
 
 /// A try's result on a plate of its own, under what it was a try of, in one line: how it
-/// came out, and the button that plays it back.
+/// came out, in the face of what is read and larger than what is under it, because it is what
+/// the page was opened for; and beside it the button that plays the try back, unless a microphone is open (`on`).
 /// Under it only what the page does not have already.
-fn try_plate(mtm: MainThreadMarker, controller: &Controller, outcome: &Outcome, page: &Page) -> Retained<Plate> {
+fn try_plate(mtm: MainThreadMarker, controller: &Controller, outcome: &Outcome, page: &Page, on: bool) -> Retained<Plate> {
     let scale = SCALE.get();
     let came_to = report_model::verdicted(outcome);
     let across = objc2_app_kit::NSLayoutConstraintOrientation::Horizontal;
     let mut head: Vec<Retained<NSView>> = Vec::new();
-    if let Some(mark) = came_to.mark.and_then(|mark| verdict_mark(mtm, mark, 9.0)) {
+    if let Some(mark) = came_to.mark.and_then(|mark| verdict_mark(mtm, mark, 11.0)) {
         head.push(Retained::into_super(Retained::into_super(mark)));
     }
-    // The words wrap where they are a sentence: what went wrong with a try that has no verdict.
-    let words = text(mtm, &came_to.words, 14.0, false);
-    // SAFETY: a constant of AppKit.
-    words.setFont(Some(&NSFont::systemFontOfSize_weight(14.0 * scale, unsafe { NSFontWeightSemibold })));
+    let size = match (came_to.mark, outcome) {
+        // The words are a sentence, and wrap: what went wrong with a try that has no verdict.
+        (None, _) => 15.0,
+        (_, Outcome::Said(_)) => 17.0,
+        _ => 20.0,
+    };
+    let words = verdict_line(mtm, &came_to.words, &came_to.weak, size);
     // VoiceOver has the whole of it here: how it came out, and what to work on.
     words.setAccessibilityLabel(Some(&ns(&report_model::outcome_text(outcome))));
     words.setContentHuggingPriority_forOrientation(200.0, across);
+    words.setContentCompressionResistancePriority_forOrientation(250.0, across);
     head.push(Retained::into_super(Retained::into_super(words)));
+    if matches!(outcome, Outcome::Scored(_) | Outcome::Said(_)) {
+        // Beside what it is the sound of, and named as the page's other voices are.
+        let hear = button(mtm, controller, "This Try", Some(Round::Mine.symbol()), sel!(hearTry:), "Hear the try you just made");
+        hear.setToolTip(Some(&ns("Hear the try you just made")));
+        hear.setEnabled(on);
+        head.push(Retained::into_super(Retained::into_super(hear)));
+    }
     let filler = NSView::new(mtm);
     filler.setContentHuggingPriority_forOrientation(1.0, across);
     head.push(filler);
@@ -1025,24 +1091,13 @@ fn try_plate(mtm: MainThreadMarker, controller: &Controller, outcome: &Outcome, 
         hide_from_voiceover(&aside);
         head.push(Retained::into_super(Retained::into_super(aside)));
     }
-    if matches!(outcome, Outcome::Scored(_) | Outcome::Said(_)) {
-        // Named as the page's other voices are: Your Voice is how the word was in speech.
-        let hear = button(mtm, controller, "This Try", Some(Round::Mine.symbol()), sel!(hearTry:), "Hear the try you just made");
-        hear.setToolTip(Some(&ns("Hear the try you just made")));
-        head.push(Retained::into_super(Retained::into_super(hear)));
-    }
     let views: Vec<&NSView> = head.iter().map(|view| &**view).collect();
     let head = row_of(mtm, &views, 8.0, NSLayoutAttribute::CenterY);
+    if let Some(words) = views.get(usize::from(came_to.mark.is_some())) {
+        head.setCustomSpacing_afterView(14.0, words);
+    }
 
     let mut under: Vec<(Retained<NSTextField>, f64)> = Vec::new();
-    if let Outcome::Said(said) = outcome {
-        // The line as it was said this time, where another word of it came out weak: that is
-        // underlined, as on the rest of the page.
-        let weak: Vec<report_model::WeakPlace> = said.weak.iter().map(|(((at, long), _), how)| report_model::WeakPlace { at: *at, long: *long, how: *how }).collect();
-        if !weak.is_empty() {
-            under.push((said_line(mtm, &said.text, said.mark, &weak, 15.0), 0.0));
-        }
-    }
     if let Outcome::Scored(attempt) = outcome {
         for (name, how) in report_model::attempt_advice(attempt, page) {
             let lead = prose(mtm, &name, 15.0, false);
@@ -1070,7 +1125,8 @@ fn try_plate(mtm: MainThreadMarker, controller: &Controller, outcome: &Outcome, 
 /// `first` the place of its first word among all the words they list.
 fn section_part(column: &Column, section: &Section, at: usize, first: usize) {
     let (mtm, controller) = (column.mtm, column.controller);
-    column.part(&section.heading);
+    let way = section.reading.map(|reading| way_to(mtm, controller, "Practice This Sound", sel!(openReading:), "Opens a text on the Practice page that leans on it", reading as isize));
+    column.part_with(&section.heading, way.as_deref());
     if let Some(lead) = &section.lead {
         // SAFETY: a constant of AppKit.
         let face = serif(17.0 * SCALE.get(), unsafe { NSFontWeightSemibold }, false);
@@ -1103,11 +1159,6 @@ fn section_part(column: &Column, section: &Section, at: usize, first: usize) {
     }
     if !section.text.is_empty() {
         column.add(&prose(mtm, &section.text, 16.0, false), 10.0);
-    }
-    if let Some(reading) = section.reading {
-        let read = button(mtm, controller, "Read Sentences with This Sound", None, sel!(openReading:), "Opens a text on the Practice page that leans on it");
-        read.setTag(reading as NSInteger);
-        column.add(&read, 10.0);
     }
     word_list(column, &section.words, first);
 }
@@ -1457,39 +1508,65 @@ const OWN_HEIGHT: f64 = 168.0;
 /// off than a line of the log is.
 const READ_SIZE: f64 = 20.0;
 
+/// The room of a sentence's rating beside it: "● 100".
+const RATED_ROOM: f64 = 46.0;
+
 /// Sets the sentences of a text, each with the mark that is shown beside the one to read,
 /// which stands in the column's margin. One that was read has what there is to hear of it
 /// at its end, and its weak words open their pages, once the microphone is closed.
-fn read_lines(column: &Column, page: &Page, lines: &[report_model::ReadLine], open: bool) -> Vec<(Retained<NSTextField>, String, Retained<NSBox>)> {
+fn read_lines(column: &Column, page: &Page, lines: &[report_model::ReadLine], open: bool) -> Vec<LineOfText> {
     let (mtm, controller) = (column.mtm, column.controller);
     let across = objc2_app_kit::NSLayoutConstraintOrientation::Horizontal;
     lines
         .iter()
         .map(|line| {
-            let set = read_line(mtm, &line.text, &line.state, READ_SIZE);
+            let set = read_line(mtm, line, READ_SIZE);
             says_where(&set, &line.text, &line.state);
             set.setContentCompressionResistancePriority_forOrientation(250.0, across);
             let words = column_of(mtm, &[(&**set as &NSView, 0.0)]);
             words.setContentHuggingPriority_forOrientation(1.0, across);
             words.setEdgeInsets(level_with_buttons(line_tall(READ_SIZE, false)));
+            // The ratings stand in one column, where the worst is found at a glance.
+            let rated = NSTextField::labelWithString(&ns(""), mtm);
+            set_rated(&rated, &line.state, READ_SIZE);
+            // The line says it with the sentence.
+            hide_from_voiceover(&rated);
+            let place = NSView::new(mtm);
+            rated.setTranslatesAutoresizingMaskIntoConstraints(false);
+            place.addSubview(&rated);
             let mut parts: Vec<Retained<NSView>> = Vec::new();
             if let Some((index, sentence)) = line.sentence.and_then(|index| Some((index, page.sentences.get(index)?))) {
                 if !sentence.open.is_empty() {
                     opens_words(mtm, controller, &set, index, sentence);
                 }
-                parts = sentence_heard(mtm, controller, page, index);
+                parts = sentence_heard(mtm, controller, page, index, !open);
             }
-            let mut views: Vec<&NSView> = vec![&**words as &NSView];
+            let gap = 8.0;
+            if parts.is_empty() {
+                // The room of what there is to hear is kept while there is nothing: a line
+                // breaks where it did, and its rating stands where it will.
+                let room = NSView::new(mtm);
+                activate(&[room.widthAnchor().constraintEqualToConstant(2.0 * QUIET + gap)]);
+                parts.push(room);
+            }
+            let mut views: Vec<&NSView> = vec![&**words as &NSView, &place];
             views.extend(parts.iter().map(|view| &**view));
-            let row = row_of(mtm, &views, 8.0, NSLayoutAttribute::Top);
+            let row = row_of(mtm, &views, gap, NSLayoutAttribute::Top);
             row.setDistribution(objc2_app_kit::NSStackViewDistribution::Fill);
             // As tall without the buttons as with them: the lines stay where they are when
             // the microphone opens and closes.
-            activate(&[row.heightAnchor().constraintGreaterThanOrEqualToConstant(QUIET)]);
+            activate(&[
+                row.heightAnchor().constraintGreaterThanOrEqualToConstant(QUIET),
+                place.widthAnchor().constraintEqualToConstant(RATED_ROOM * SCALE.get()),
+                place.heightAnchor().constraintEqualToConstant(QUIET),
+                rated.leadingAnchor().constraintEqualToAnchor(&place.leadingAnchor()),
+                rated.trailingAnchor().constraintEqualToAnchor(&place.trailingAnchor()),
+                rated.firstBaselineAnchor().constraintEqualToAnchor(&set.firstBaselineAnchor()),
+            ]);
             column.add_wide(&row, 10.0);
             let mark = now_mark(mtm, column.stack, &set);
             mark.setHidden(!(open && matches!(line.state, ReadState::Now { .. })));
-            (set, line.text.clone(), mark)
+            LineOfText { words: set, text: line.text.clone(), strong: line.strong.clone(), rated, mark }
         })
         .collect()
 }
@@ -1540,11 +1617,22 @@ struct Reading {
     rating: Option<RatingValue>,
     /// "3 of 8".
     place: Option<Retained<NSTextField>>,
-    /// Every sentence of the text, with its words and the mark that is shown beside the
-    /// one to read.
-    lines: Vec<(Retained<NSTextField>, String, Retained<NSBox>)>,
+    /// Every sentence of the text.
+    lines: Vec<LineOfText>,
     /// How much larger than it comes the page's text was set.
     scale: f64,
+}
+
+/// A sentence of the text being read, and what is set again of it where it stands.
+struct LineOfText {
+    words: Retained<NSTextField>,
+    text: String,
+    /// The places in it of the word it is read for.
+    strong: Vec<(usize, usize)>,
+    /// Its rating, beside it.
+    rated: Retained<NSTextField>,
+    /// The mark that is shown beside the one to read.
+    mark: Retained<NSBox>,
 }
 
 /// The mark of the sentence to read: a bar of the accent colour in the margin beside it,
@@ -1590,12 +1678,6 @@ fn says_where(label: &NSTextField, text: &str, state: &ReadState) {
         _ => text.to_owned(),
     };
     label.setAccessibilityLabel(Some(&ns(&says)));
-    // The line holds the mark of its rating, seen or not: what it says is the sentence. A
-    // label's value is asked of its cell.
-    if let Some(cell) = label.cell() {
-        // SAFETY: a string, which is what a text's value is.
-        unsafe { cell.setAccessibilityValue(Some(&ns(text))) };
-    }
     label.setAccessibilityHelp(matches!(state, ReadState::Now { .. }).then(|| ns("The sentence to read now")).as_deref());
 }
 
@@ -1605,10 +1687,11 @@ fn says_where(label: &NSTextField, text: &str, state: &ReadState) {
 pub(super) fn restyle(index: usize, state: &ReadState) {
     READING.with(|reading| {
         let reading = reading.borrow();
-        let Some((label, text, mark)) = reading.lines.get(index) else { return };
+        let Some(LineOfText { words: label, text, strong, rated, mark }) = reading.lines.get(index) else { return };
         // At the size the page was set in: it is not being laid out now.
         let was = SCALE.replace(reading.scale);
-        set_read(label, text, state, READ_SIZE);
+        set_read(label, text, strong, state, READ_SIZE);
+        set_rated(rated, state, READ_SIZE);
         SCALE.set(was);
         says_where(label, text, state);
         let now = matches!(state, ReadState::Now { .. });
@@ -1739,7 +1822,7 @@ fn sentence_line_of(column: &Column, page: &Page, index: usize) {
     let words = column_of(mtm, &[(&**said as &NSView, 0.0)]);
     words.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
     words.setEdgeInsets(level_with_buttons(line_tall(size, true)));
-    let heard = sentence_heard(mtm, column.controller, page, index);
+    let heard = sentence_heard(mtm, column.controller, page, index, page.speak.as_ref().is_none_or(|speak| !speak.open));
     let mut parts: Vec<&NSView> = vec![&**words as &NSView];
     parts.extend(heard.iter().map(|view| &**view));
     let line = row_of(mtm, &parts, 4.0, NSLayoutAttribute::Top);

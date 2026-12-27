@@ -442,8 +442,7 @@ pub struct Page {
     pub practice: Option<String>,
     /// Whether "Hear Yourself" plays the word out of the first sentence: a word's page.
     pub hear_word: bool,
-    /// Whether there is a reading of the person's own sentences with the page's word
-    /// ([`sov_core::readings::of_word`]).
+    /// Whether the page's sentences can be read for a score ([`to_read`]).
     pub reads: bool,
     /// How the person's speech was said over time: the chart the Summary opens with.
     pub speech: Option<Speech>,
@@ -593,6 +592,8 @@ pub struct TextItem {
 pub struct ReadLine {
     pub text: String,
     pub state: ReadState,
+    /// The word it is read for, where it is in the text, heavier as on the word's own page.
+    pub strong: Vec<(usize, usize)>,
     /// For a sentence that was read, which of the page's sentences it is, to hear it and to
     /// open its words; not while the microphone is open.
     pub sentence: Option<usize>,
@@ -663,7 +664,7 @@ pub struct Texts<'a> {
     /// Whether there is a reading of the bookmarked words too ([`sov_core::readings::of_bookmarks`]).
     pub bookmarked: bool,
     pub mode: Mode,
-    /// The word there is a reading of ([`sov_core::readings::of_word`]), once it was asked for.
+    /// The word there is a reading of ([`to_read`]), once it was asked for.
     pub word: Option<&'a str>,
     /// The reading chosen, by its place among `readings`; the bookmarks' comes after them, and
     /// the word's after that.
@@ -674,6 +675,19 @@ pub struct Texts<'a> {
     pub writing: bool,
     /// The request for an assistant, while it is shown.
     pub request: Option<&'a str>,
+}
+
+impl<'a> Texts<'a> {
+    /// The word whose sentences are being read, while they are the text on the page.
+    fn practises(&self) -> Option<&'a str> {
+        self.word.filter(|_| self.mode == Mode::Readings && self.reading == self.readings.len() + 1)
+    }
+}
+
+/// Where `word` is written in `text`, each time, in UTF-16 units.
+fn places_of(word: &str, text: &str) -> Vec<(usize, usize)> {
+    let key = word_key(word);
+    crate::practice::written(text).into_iter().filter(|(_, written)| *written == key).map(|(place, _)| place).collect()
 }
 
 fn text_bar(texts: &Texts, open: bool, place: String) -> TextBar {
@@ -724,8 +738,7 @@ pub fn reading_place(at: Option<usize>, sentences: usize, cut: bool) -> String {
 pub fn idle_note(text: Option<bool>) -> &'static str {
     match text {
         None => "Read aloud, or just talk",
-        Some(true) => "Read the text",
-        Some(false) => "Type or paste a text first",
+        Some(_) => "Read the text",
     }
 }
 
@@ -1001,6 +1014,7 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
         }
     }
     let live = sentences.len() * usize::from(open);
+    let practises = of.texts.as_ref().and_then(Texts::practises);
     let reading = match read.filter(|_| !writing) {
         Some(text) => (0..text.sentences.len())
             .map(|index| {
@@ -1011,7 +1025,8 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
                     sentences.push(sentence_of(line));
                     sentences.len() - 1
                 });
-                ReadLine { text: text.sentences[index].clone(), state: read_state(text, index, kept), sentence }
+                let strong = practises.map(|word| places_of(word, &text.sentences[index])).unwrap_or_default();
+                ReadLine { text: text.sentences[index].clone(), state: read_state(text, index, kept), strong, sentence }
             })
             .collect(),
         None => Vec::new(),
@@ -1297,6 +1312,10 @@ pub struct Speech {
     /// What the number is, under the pointer and to VoiceOver.
     pub help: String,
     pub chart: Chart,
+    /// Whether the chart is worth its room. One of a day is from its second hour with words
+    /// enough to be graded: a single bar beside the day's number, which counts the other
+    /// hours too, read as a mistake in one of them.
+    pub charted: bool,
     /// Under the chart, only what it cannot show: that the hours of a day are gone, or
     /// that nothing is rated yet.
     pub note: String,
@@ -1424,6 +1443,7 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
     let all: Vec<(&sov_core::trend::Bar, f64)> = bars.iter().filter_map(|bar| Some((bar, bar.score?))).collect();
     let solid: Vec<(&sov_core::trend::Bar, f64)> = all.iter().filter(|(bar, _)| !bar.is_thin()).copied().collect();
     let thin = all.len() - solid.len();
+    let charted = trend.span != Span::Day || solid.len() > 1;
     let rated = if solid.is_empty() { all } else { solid };
     let name = |bar: &sov_core::trend::Bar| bar_name(trend.span, &bar.key, hour_name);
     let spoken = match (trend.average, rated.iter().min_by(|a, b| a.1.total_cmp(&b.1)), rated.iter().max_by(|a, b| a.1.total_cmp(&b.1))) {
@@ -1500,6 +1520,7 @@ pub fn speech(trend: &Trend, by: Scoring, hour_name: &dyn Fn(u32) -> String, kep
             spoken,
             ..Chart::default()
         },
+        charted,
         note: notes.join(" "),
         period,
         earlier: trend.earlier,
@@ -1864,6 +1885,26 @@ pub fn model_says(page: &Page, sentence: Option<usize>) -> Option<String> {
     Some(sentence.line.map_or_else(|| sentence.text.clone(), |line| part_of(&sentence.text, line)))
 }
 
+/// What there is to read of `page`'s sentences for a score: of each the part a try of it asks
+/// for, in the order of the page, with the recording it is from. Nothing where they have too
+/// few words together for a score ([`sov_core::scale::ACCENT_WORDS`]).
+pub fn to_read(page: &Page) -> Vec<(String, i64)> {
+    let lines = (0..page.sentences.len()).filter_map(|index| asked_at(page, Spot::Sentence(index))?.line);
+    let lines: Vec<(String, i64)> = lines.map(|line| (line.text, line.clip_id)).collect();
+    let words: usize = lines.iter().map(|(text, _)| text.split_whitespace().count()).sum();
+    if words < sov_core::scale::ACCENT_WORDS as usize { Vec::new() } else { lines }
+}
+
+/// How many of a word's sentences its page has before the rest is asked for: what is under
+/// them, how the word came out by the day, is in sight then in a window as it opens.
+pub const SENTENCES_FIRST: usize = 3;
+
+/// How many of `all` sentences are on the page. One more than the first ones is not worth a
+/// button. `whole`: the rest was asked for.
+pub fn sentences_shown(all: usize, whole: bool) -> usize {
+    if whole || all <= SENTENCES_FIRST + 1 { all } else { SENTENCES_FIRST }
+}
+
 /// What a try at `spot` of `page` asks for. `None`: the page is no word's, or the
 /// sentence has nothing to say again.
 pub fn asked_at(page: &Page, spot: Spot) -> Option<Asked> {
@@ -2209,7 +2250,7 @@ pub fn nothing_scored_page(ready: &Ready) -> Page {
         Login::Problem(why) => step(StepKind::Login, "Open at login", format!("macOS would not open School of Voice at login: {why}"), StepEnd::Press("Try Again")),
         login => step(StepKind::Login, "Open at login", "It records only while it is running.".into(), StepEnd::Switch(login.is_on())),
     };
-    let mut page = Empty::page("Summary", "waveform", "Set Up School of Voice", "It records you as you dictate, and scores your pronunciation each night, on this Mac.");
+    let mut page = Empty::page("Summary", "waveform", "Set Up School of Voice", "It records you as you dictate and in your meetings, and scores your pronunciation each night, on this Mac.");
     // Nothing is recorded without the microphone and nothing scored without the engines:
     // until both are there no hour is promised.
     let in_place = ready.missing.is_none() && ready.microphone == MicAccess::Allowed;
@@ -2349,13 +2390,15 @@ pub struct Verdicted {
     pub mark: Option<Verdicts>,
     /// "Almost: the th was weak"
     pub words: String,
+    /// The words named in it that came out weak, to underline as everywhere.
+    pub weak: Vec<WeakPlace>,
     /// At the line's end: that the recording was poor, where it was.
     pub aside: &'static str,
 }
 
 /// What came of a try, for its line.
 pub fn verdicted(outcome: &Outcome) -> Verdicted {
-    let plain = |words: String| Verdicted { mark: None, words, aside: "" };
+    let plain = |words: String| Verdicted { mark: None, words, weak: Vec::new(), aside: "" };
     let clear = |doubt: &Option<String>| if doubt.is_some() { "not a clear recording, try again" } else { "" };
     match outcome {
         Outcome::Scored(attempt) => {
@@ -2366,7 +2409,7 @@ pub fn verdicted(outcome: &Outcome) -> Verdicted {
             };
             let weak = if attempt.grade == Grade::Clean { None } else { weak_sounds(attempt) };
             let words = weak.map_or_else(|| called.to_owned(), |weak| format!("{called}: {weak}"));
-            Verdicted { mark: Some(mark), words, aside: clear(&attempt.doubt) }
+            Verdicted { mark: Some(mark), words, weak: Vec::new(), aside: clear(&attempt.doubt) }
         }
         Outcome::Said(said) => {
             let (mark, words) = match (said.verdict, said.was_weak) {
@@ -2376,15 +2419,50 @@ pub fn verdicted(outcome: &Outcome) -> Verdicted {
                 (Verdict::Weak(_), false) => (Some(Verdicts::Wrong), "Weak this time"),
                 (Verdict::Missed, _) => (None, "Not heard. Say the whole line."),
             };
-            Verdicted { mark, words: words.to_owned(), aside: clear(&said.doubt) }
+            let (words, weak) = with_the_others(words, said);
+            Verdicted { mark, words, weak, aside: clear(&said.doubt) }
         }
         Outcome::NothingHeard => plain("Nothing was heard. Try again, a little closer to the microphone.".into()),
         Outcome::Failed(why) => plain(format!("That try could not be scored: {why}")),
     }
 }
 
-/// How many of a try's sounds are named: what one more try can hold in mind.
+/// How many of a try's sounds are named: what one more try can hold in mind. Of a sentence it
+/// is as many of its other words.
 const TRY_ADVICE: usize = 2;
+
+/// `words`, how the page's word came out in a sentence, and after it the sentence's other words
+/// that came out weak, by name, with where they are in the line: "Right this time, but wait
+/// was weak". The two are said in one breath, because an underline under a green dot, with
+/// nothing to say which of them is of which word, was read as the one taking back the other.
+fn with_the_others(words: &str, said: &LineTry) -> (String, Vec<WeakPlace>) {
+    let mut line = words.to_owned();
+    let mut places = Vec::new();
+    if said.weak.is_empty() || said.verdict == Verdict::Missed {
+        return (line, places);
+    }
+    let right = said.verdict == Verdict::Right;
+    let verb = if said.weak.len() == 1 { "was" } else { "were" };
+    line.push_str(&if right { ", but ".to_owned() } else { format!(", and so {verb} ") });
+    let more = said.weak.len().saturating_sub(TRY_ADVICE);
+    for (nth, (((at, long), _), how)) in said.weak.iter().take(TRY_ADVICE).enumerate() {
+        line.push_str(match nth {
+            0 => "",
+            _ if more > 0 => ", ",
+            _ => " and ",
+        });
+        let name = part_of(&said.text, (*at, *long));
+        places.push(WeakPlace { at: line.encode_utf16().count(), long: name.encode_utf16().count(), how: *how });
+        line.push_str(&name);
+    }
+    if more > 0 {
+        line.push_str(&format!(" and {more} more"));
+    }
+    if right {
+        line.push_str(&format!(" {verb} weak"));
+    }
+    (line, places)
+}
 
 /// What was off in a try, in a few words: "the th was weak", and of a sound that came out
 /// as another, "the th came out as s".
@@ -3611,6 +3689,9 @@ mod tests {
         // Of a whole day of few words the same is said beside its number, and nothing of up or down.
         let little = of("2026-12-11", &[at(14, 0.86, 21)]);
         assert_eq!((little.value.as_str(), little.compared.as_str(), little.thin), ("86", "only 21 words", true));
+        // A chart is of two hours that can be graded, or more; of a week it always is.
+        assert!(shown.charted && !little.charted && !of("2026-12-10", &[at(9, 0.93, 100), at(14, 0.86, 21)]).charted);
+        assert!(speech(&sov_core::trend::trend(Span::Week, day("2026-12-11"), day("2026-12-11"), &days[..1], &[]), Scoring::default(), &hour, 7, true, None).charted);
     }
 
     #[test]
@@ -3984,6 +4065,52 @@ mod tests {
         assert_eq!(short(Outcome::Said(said(Verdict::Weak(Weakness::Word), false))), (Some(Verdicts::Wrong), "Weak this time".to_owned()));
         assert_eq!(short(Outcome::Said(said(Verdict::Missed, false))), (None, "Not heard. Say the whole line.".to_owned()));
         assert_eq!(short(Outcome::NothingHeard).0, None);
+
+        // The other words that came out weak are named in the same line, and underlined in it.
+        let line = |verdict, was_weak, weak: &[(usize, usize, Weakness)]| {
+            let text = "I really want Monday, or the week after.";
+            let weak = weak.iter().map(|(at, long, how)| (((*at, *long), part_of(text, (*at, *long)).to_lowercase()), *how)).collect();
+            let came_to = verdicted(&Outcome::Said(LineTry { text: text.into(), weak, ..said(verdict, was_weak) }));
+            let named: Vec<(String, Weakness)> = came_to.weak.iter().map(|place| (part_of(&came_to.words, (place.at, place.long)), place.how)).collect();
+            (came_to.words, named)
+        };
+        let (want, monday, week, after) = ((9, 4, Weakness::Word), (14, 6, Weakness::Accent), (29, 4, Weakness::Word), (34, 5, Weakness::Word));
+        assert_eq!(line(Verdict::Right, true, &[want]), ("Right this time, but want was weak".into(), vec![("want".into(), Weakness::Word)]));
+        assert_eq!(
+            line(Verdict::Right, false, &[want, monday]),
+            ("Right again, but want and Monday were weak".into(), vec![("want".into(), Weakness::Word), ("Monday".into(), Weakness::Accent)])
+        );
+        assert_eq!(line(Verdict::Right, true, &[want, monday, week, after]).0, "Right this time, but want, Monday and 2 more were weak");
+        assert_eq!(line(Verdict::Weak(Weakness::Word), true, &[want]).0, "Still weak, and so was want");
+        assert_eq!(line(Verdict::Weak(Weakness::Word), false, &[want, monday]).0, "Weak this time, and so were want and Monday");
+        assert_eq!(line(Verdict::Missed, false, &[want]), ("Not heard. Say the whole line.".into(), Vec::new()));
+    }
+
+    #[test]
+    fn what_is_read_for_a_score_is_what_the_words_page_has() {
+        let sentence = |text: &str, line: Option<(usize, usize)>, clip_id| Sentence {
+            text: text.into(),
+            mark: Some((2, 5)),
+            weak_places: Vec::new(),
+            open: Vec::new(),
+            source: String::new(),
+            app: None,
+            clip_id,
+            start_ms: 0,
+            end_ms: 0,
+            word_start_ms: 0,
+            word_end_ms: 0,
+            weak: true,
+            line,
+        };
+        let page = |sentences| Page { practice: Some("think".into()), sentences, ..Page::default() };
+        // In the page's order, and of a long one the part a try of it asks for.
+        let both = page(vec![sentence("I think so.", Some((0, 11)), 4), sentence("I think we can. The rest is for later.", Some((0, 15)), 7), sentence("I think", None, 9)]);
+        assert_eq!(to_read(&both), [("I think so.".to_owned(), 4), ("I think we can.".to_owned(), 7)]);
+        // Fewer words than a score is made of are no reading.
+        assert!(to_read(&page(vec![sentence("I think so.", Some((0, 11)), 4)])).is_empty());
+        assert_eq!((3..=6).map(|all| sentences_shown(all, false)).collect::<Vec<_>>(), [3, 4, 3, 3]);
+        assert_eq!(sentences_shown(6, true), 6);
     }
 
     #[test]
@@ -4046,7 +4173,7 @@ mod tests {
 
         // On the page: a dot and a few words, and at the line's end only what was wrong with the recording.
         let short = |attempt: &Attempt| verdicted(&Outcome::Scored(attempt.clone()));
-        let line = |mark, words: &str, aside| Verdicted { mark: Some(mark), words: words.to_owned(), aside };
+        let line = |mark, words: &str, aside| Verdicted { mark: Some(mark), words: words.to_owned(), weak: Vec::new(), aside };
         assert_eq!(short(&clean), line(Verdicts::Right, "Right", ""));
         assert_eq!(short(&close), line(Verdicts::Almost, "Almost: the th was weak", ""));
         assert_eq!(short(&not_yet), line(Verdicts::Wrong, "Not yet: the th and the i were weak", ""));
@@ -4306,10 +4433,15 @@ mod tests {
         // Rough and crossing, as AppKit counts the text; and its own rating, to set after it.
         let rated = Some((82, scale::grade(said.lines[1].rating.unwrap())));
         assert_eq!(lines[1].state, ReadState::Read { weak: weak_two(), rated });
+        // Read for a word, each has the word heavier, wherever it is in it.
+        let own = Texts { word: Some("crossing"), reading: readings.len() + 1, ..bar().unwrap() };
+        let of_word = practice(&Practising { texts: Some(own), text: text(2, &now), ..practising(&said, Speaking::Open) }).speak.unwrap().reading;
+        assert_eq!((of_word[0].strong.as_slice(), of_word[1].strong.as_slice()), (&[][..], &[(13, 8)][..]));
+        assert!(lines.iter().all(|line| line.strong.is_empty()), "a reading of the app's own is of no one word");
         // The rating of the session is the one the page sets again beside the microphone
         // as a sentence is rated.
         assert_eq!(speak.now, rated_now(&said));
-        assert_eq!(lines[2], ReadLine { text: "Now this one, please.".into(), state: ReadState::Now { said: vec![(0, 3), (4, 4)] }, sentence: None });
+        assert_eq!(lines[2], ReadLine { text: "Now this one, please.".into(), state: ReadState::Now { said: vec![(0, 3), (4, 4)] }, strong: Vec::new(), sentence: None });
         assert!(lines[3..].iter().all(|line| line.state == ReadState::Ahead));
         // While it is read the page has the text alone: nothing to open, and no log.
         assert!(lines.iter().all(|line| line.sentence.is_none()) && speak.log.is_empty() && page.sentences.is_empty());
@@ -4349,7 +4481,7 @@ mod tests {
         // With no text written there is nothing to record.
         let none = TextRead { sentences: &[], listening: false, read: &[], ..text(0, &[]).unwrap() };
         let blank = practice(&Practising { text: Some(none), ..practising(&Said::default(), Speaking::Over) }).speak.unwrap();
-        assert_eq!((blank.note.as_str(), blank.ready, blank.reading.len()), ("Type or paste a text first", false, 0));
+        assert_eq!((blank.note.as_str(), blank.ready, blank.reading.len()), ("Read the text", false, 0), "what to do first is said in the empty place itself");
         assert_eq!(reading_place(Some(2), 120, true), "3 of 120, the beginning of your text");
         assert_eq!((reading_place(None, 1, false).as_str(), reading_place(Some(8), 8, false).as_str()), ("1 sentence", "8 of 8"));
         assert_eq!((idle_note(None), idle_note(Some(true))), ("Read aloud, or just talk", "Read the text"));

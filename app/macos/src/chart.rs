@@ -18,8 +18,8 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityImageRole, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSCursor,
-    NSEvent, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSTrackingArea,
+    NSAccessibility, NSAccessibilityImageRole, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSColorSpace, NSCompositingOperation, NSCursor,
+    NSEvent, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSImage, NSImageSymbolConfiguration, NSTrackingArea,
     NSTrackingAreaOptions, NSView,
 };
 use objc2_foundation::{
@@ -42,7 +42,7 @@ const MARKED_ROOM: f64 = 58.0;
 const TOP: f64 = 8.0;
 /// Room for a line of names under the plot.
 const LINE: f64 = 18.0;
-/// Room for the row of dots under the plot, where a chart has marked days.
+/// Room for the row of marks under the plot, where a chart has marked days.
 const MARKS: f64 = 14.0;
 const BAR: f64 = 14.0;
 /// The room round a value written in its bar.
@@ -671,13 +671,26 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
         }
     }
 
-    // The marked days: a dot under each, in the colour of the days' names, and at the end
-    // of the row what they are.
+    // The marked days: under each the sign Practice has in the sidebar, in the colour of the
+    // days' names, and at the end of the row what they are. It is the outline: a full
+    // microphone is a button that records, and a dot is how something came out.
     let names_at = if chart.marks.is_empty() { foot + 4.0 } else { foot + 4.0 + MARKS };
-    grey.set();
-    for ((middle, _), marked) in plot.points.iter().zip(&chart.marks) {
-        if *marked {
-            NSBezierPath::bezierPathWithOvalInRect(NSRect::new(NSPoint::new(middle - 2.5, foot + 6.0), NSSize::new(5.0, 5.0))).fill();
+    // A symbol inked in a colour that is seen through comes out paler than a text in it: it
+    // is inked in the full colour, and let through as a whole.
+    let through = grey.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()).map_or(1.0, |grey| grey.alphaComponent());
+    let mark = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str("mic"), None).and_then(|image| {
+        let inks = objc2_foundation::NSArray::from_retained_slice(&[grey.colorWithAlphaComponent(1.0)]);
+        // As large as its row has room for, in a large text.
+        // SAFETY: a constant of AppKit.
+        let small = NSImageSymbolConfiguration::configurationWithPointSize_weight(9.0 * scale.min(1.3), unsafe { objc2_app_kit::NSFontWeightRegular });
+        image.imageWithSymbolConfiguration(&small.configurationByApplyingConfiguration(&NSImageSymbolConfiguration::configurationWithPaletteColors(&inks)))
+    });
+    for ((middle, _), _) in plot.points.iter().zip(&chart.marks).filter(|(_, marked)| **marked) {
+        if let Some(mark) = &mark {
+            let size = mark.size();
+            let place = NSRect::new(NSPoint::new(middle - size.width / 2.0, foot + 8.5 - size.height / 2.0), size);
+            // SAFETY: no hints are given, and an empty source is the whole of the image.
+            unsafe { mark.drawInRect_fromRect_operation_fraction_respectFlipped_hints(place, NSRect::ZERO, NSCompositingOperation::SourceOver, through, true, None) };
         }
     }
     if chart.marks.contains(&true) {

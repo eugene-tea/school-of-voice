@@ -16,7 +16,8 @@ What changed, for someone who uses the app. Newest first.
 - **A single word has no number any more.** Almost any try at one got close to 100, a careless one too, because
   an accent cannot be told from one word: native speakers and learners get the same there. A try says
   what can be said of a word, **Right**, **Almost** or **Not yet** and which sound was off. For a score,
-  **Read Them for a Score** on the word's page opens Practice with your own sentences that have it.
+  **Practice These Sentences** on the word's page opens Practice with the sentences it shows, in the same order, with the word in bold.
+  Reading them counts as practising the word that day.
 - **An app School of Voice does not know is recorded only on headphones until you say what it is for.** It was recorded
   whenever it was in front with the microphone, a call in it included: Telegram's own app from its website, Viber, WeChat and
   LINE were not known. They are now, with some twenty more, and are never recorded; for any other, Settings asks under **New Apps**.
@@ -29,6 +30,14 @@ What changed, for someone who uses the app. Newest first.
   at once; it waited for the engine to answer.
 - **Wherever you practise, you see how well the microphone hears you,** on the Practice page and in a try of a word or a sentence: five marks beside it, as in the Mac's Sound settings, that light with your voice and
   do not run to and fro. Three or four is an everyday voice, one is too quiet. The ring round the button is gone.
+- **A word's page is calmer.** How a try went is the largest thing after the word, with **This Try** beside it, and a try of a sentence is told
+  in one line: **Right this time, but wait was weak**. **Your Voice** is called **In Your Speech**. The microphones before the sentences are
+  grey, so that **Record** is seen first, and three sentences show, with **Show 2 More**, so that the chart is in sight.
+  The days you practised have the small outline microphone of **Practice** under them again, where a dot was.
+- **Nothing plays into an open microphone.** While you recorded a word or a sentence, **Mac's Voice** still played when it was pressed, and on speakers it
+  could be scored as you. Whatever makes a sound waits until the microphone is closed.
+- The ratings of a text you read stand in one column. A day with one hour of enough words has its number and no chart. The first
+  page says that your side of meetings is recorded too.
 - **The engines leave the memory five minutes after you stop practising.** They stayed for as long as the window was open, up to 4 GB of
   it once you had used **Speak Freely**.
 - **Pause** takes hold at once, however busy the disk is.

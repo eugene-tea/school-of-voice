@@ -49,7 +49,7 @@ starting your day, unless you ask.
 
 The window opens on the Summary, on what has come since you last looked: the day if that
 was today or yesterday, the week after up to a week away, then the month, then the year.
-Its **Day** shows one day: the score by the hour, and the words that came out weak on that
+Its **Day** shows one day: the score by the hour, once two hours have words enough for one, and the words that came out weak on that
 day, each with how often it came out right that day (**0 of 2**). Under the words, whatever the stretch, is where
 you spoke: the apps, each with how long, and under them the ones that had the microphone
 and were not recorded, each with **Set Up…**, which asks what you use it for: dictation,
@@ -71,40 +71,42 @@ often is first. A word weak a single time is as likely the engine's doubt as you
 
 A word's page says how often the word came out right, and under that has everything that can
 be done with it, by name: **Record** takes a try of the word, **Mac's Voice** says it, and
-**Your Voice** plays it as you said it (cut out of your own recording), to hear one against
+**In Your Speech** plays it as you said it (cut out of your own recording), to hear one against
 the other. **Best Try** is there once you have made one, while it is kept. While a try is being recorded, five
 marks beside **Listening** show how well the microphone hears you.
 
 A try is judged on the spot: **Right**, **Almost** or **Not yet**, with
 the sound that was off (**Almost: the th was weak**). It has no number, because a word by itself is
-too short for one ([What a score means](#what-a-score-means)). **This Try** plays it back. The sound that was off need not be the one your
+too short for one ([What a score means](#what-a-score-means)). **This Try**, beside it, plays it back. While a
+microphone is open nothing else can be played, since the microphone would hear it. The sound that was off need not be the one your
 speech went wrong in: then how to make it is under the line.
 
 Then come **The Sound to Work On**, with how it is made and, when that sound is a habit of
 yours, a way to its page; and the **Sentences** you said the word in, the ones it was weak in first and
 then the newest, a line said twice in the same words once, each with the app, the day and the time. The word is underlined in the ones it was weak in. The
-microphone before a sentence takes a try of it, which says whether the word came out right
-in it this time and underlines the other words that came out weak. Of a long stretch only
+microphone before a sentence takes a try of it, which says in one line whether the word came out right
+in it this time and which other words came out weak (**Right this time, but wait was weak**). Three sentences show, and a button
+under them has the others. Of a long stretch only
 the sentence around the word is asked for, fifteen words at the most; the rest stands
 beside it in grey. After the sentence are the loudspeaker, where the Mac's voice says it,
 and the speaking figure, which plays it as you said it. The same two symbols stand wherever
 there is something to hear, and while either sounds the button is a stop.
 
-**Read Them for a Score**, over the sentences, goes to Practice with up to six of them to read
-aloud: the ones the word was weak in first, each of four to fifteen words. There you get a score out of 100, since
-sentences are long enough to hear how you speak. The button is there while what is kept has
-enough of them.
+**Practice These Sentences**, at the end of the line over them, goes to Practice with the same sentences to read
+aloud, in the same order, with the word in bold. There you get a score out of 100, since
+sentences are long enough to hear how you speak. It is there while they have six words or more
+between them.
 
 Tries are practice. A word said on purpose is easier than the same word in the middle of a
-conversation, so none counts in your speech: a day you practised on gets a dot
-in the chart, in the row called **Practiced**, and that is all.
+conversation, so none counts in your speech: a day you tried the word on, or read its sentences, gets the small outline microphone of
+**Practice** in the chart, in the row called **Practiced**, and that is all.
 
 The chart, **Times You Said It**, is last on the page and goes back 30 days. Each time you said
 the word is a block over its day: green where it came out right, and a red outline where
 it did not. A day under the pointer says its numbers.
 
 A sound's page has the same: how often it came out right, how it is made, and your words
-with it, the one that comes out right least often first. **Read Sentences with This Sound**
+with it, the one that comes out right least often first. **Practice This Sound**
 opens a text on the Practice page that leans on it, where there is one.
 
 **Practice** is a page to speak into, in one of three ways: **Speak Freely**, **Readings**
@@ -138,7 +140,7 @@ about half a second after you have said it well, so you see how you are doing wh
 still speak, and you can read straight on from one sentence to the next: the page is
 on the next sentence as soon as the last word of one is said, or a short pause follows
 it. A word that stays grey has no verdict yet: when its sentence is over, the words that
-did not come out well are underlined, and the sentence has its own rating after it,
+did not come out well are underlined, and the sentence has its own rating beside it, in one column with the others,
 with a dot of the colour that number has on a chart. The rating beside the microphone
 changes as each sentence is rated. If you say something else, or the recording cannot be judged
 (too much noise, too quiet), nothing is kept, the line beside the microphone says so,

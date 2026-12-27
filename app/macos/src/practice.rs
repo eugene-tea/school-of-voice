@@ -146,7 +146,7 @@ impl Waits {
 /// left tells nobody apart: of 4657 words of the Speech Accent Archive, each by itself, the
 /// middle one of 110 natives is at 96 and of 80 Russians at 95, and the second engine does no
 /// better (97 and 95; 2026-12-26). What can be said of one word is whether it was the word,
-/// and which sound was off. A number is for a sentence ([`sov_core::readings::of_word`]).
+/// and which sound was off. A number is for a sentence (`report_model::to_read`).
 ///
 /// Measured on 2026-12-09 with a voice of the Mac saying 17 words right and 18 near misses
 /// of them ("sink" for "think", "directly" for "directory"): the first engine called 15 of
@@ -386,7 +386,7 @@ pub fn judge_line(word: &str, line: &Line, pcm: Vec<f32>, paths: &DataPaths, by:
 }
 
 /// The words of `text` as they are written.
-fn written(text: &str) -> Vec<Written> {
+pub fn written(text: &str) -> Vec<Written> {
     let inside = |c: char| c.is_alphanumeric() || c == '\'' || c == '\u{2019}';
     let mut words = Vec::new();
     let mut start = None;
