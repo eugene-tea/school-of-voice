@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-or-later
 """School of Voice's Python side.
 
 The app starts this at night, and while someone practises, and talks to it over its standard

@@ -449,7 +449,13 @@ macOS may ask once more, for iCloud Drive, when you turn the copy of the history
 
 ## Licences
 
-School of Voice is MIT licensed ([LICENSE](../LICENSE)). It is built from Rust crates under
+School of Voice is free software under the GNU General Public License, version 3 or later
+([LICENSE](../LICENSE)). You may use it, change it and share it; whoever shares it, changed or not,
+passes on its source under the same licence. The name School of Voice and the app's icon are not
+part of that: a changed version goes by a name and an icon of its own. Versions up to 0.4.0 were
+published under the MIT licence and stay under it.
+
+It is built from Rust crates under
 permissive licences (MIT, Apache-2.0, BSD, Zlib, Unicode-3.0). Their notices go with the
 app: **Acknowledgements** in About School of Voice opens them, the file
 `THIRD-PARTY-LICENSES.txt` in the bundle's `Contents/Resources`, written by

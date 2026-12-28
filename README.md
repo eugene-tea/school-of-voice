@@ -123,6 +123,9 @@ recorded, without recording anything. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - [Notes for people and coding agents changing the code](AGENTS.md)
 - [Releasing](docs/RELEASING.md) · [Plan](PLAN.md) · [Changelog](CHANGELOG.md)
 
-The code is MIT licensed ([LICENSE](LICENSE)). The crates it is built from are under
+Copyright © 2026 Eugene T. School of Voice is free software under the GNU General Public License,
+version 3 or later ([LICENSE](LICENSE)): use it, change it and share it, and what you share stays open
+under the same licence. The name School of Voice and the app's icon are not part of that: a changed
+version goes by a name and an icon of its own. The crates it is built from are under
 permissive licences, and their notices go with the app. The engines and their models stay
 under their authors' licences, which [the guide](docs/GUIDE.md#licences) lists.

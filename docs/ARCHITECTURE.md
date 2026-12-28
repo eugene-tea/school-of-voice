@@ -1358,8 +1358,9 @@ process tree.
 - **Speech detection without a model, for now.** Silero through ONNX Runtime would add
   about 20 MB to an app of a few megabytes for a job the level threshold does.
 - **OpenPronounce's license.** Its repository says AGPL-3.0 from version 1.0 on, not MIT
-  as the plan had it. So it is an engine the person downloads and that runs as a separate
-  process, never bundled or linked into an MIT app. Pronunciada (Apache-2.0) stays the
+  as the plan had it. The GPL, which the app is under, allows the two to be joined, but the AGPL's
+  terms would then hold for the whole. So it is an engine the person downloads and that runs as a separate
+  process, never bundled or linked into the app. Pronunciada (Apache-2.0) stays the
   default.
 - **Per-word statistics are not anonymous.** A list of the words someone says is content.
   The plan kept per-word averages for good. For a while only averages by sound were kept;

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-or-later
 # It imports OpenPronounce (AGPL-3.0-or-later), which is not distributed with School of
 # Voice: a person installs it from the package index. Run together with it, the two are a
 # combination under the AGPL's terms.

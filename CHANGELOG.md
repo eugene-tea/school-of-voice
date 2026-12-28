@@ -63,6 +63,8 @@ What changed, for someone who uses the app. Newest first.
 - **Settings no longer ask which engine scores you.** Pronunciada does. OpenPronounce does not hear an accent, cannot
   score a text while you read it and knows English only, and which engine scores was a question nobody could
   answer. It is still there for who wants it, by a command (`school-of-voice engines use openpronounce`), and then Settings have the choice as before.
+- **School of Voice is under the GPL now, no longer the MIT licence.** Nothing changes for someone who uses it: it is free, and its
+  source is open. Whoever shares a version of their own shares its source too, under the same licence. Versions up to 0.4.0 stay under the MIT licence.
 
 ## 0.4.0 — 2026-12-26
 
