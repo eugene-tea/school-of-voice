@@ -102,9 +102,6 @@ struct Project {
     lock: &'static str,
     sidecar: &'static str,
     python_version: &'static str,
-    /// The scoring engine's package, and the bytes of the model it fetches when it is
-    /// installed: counted into an update of that package ([`Update::bytes`]).
-    scorer: (&'static str, u64),
 }
 
 /// The transcriber and the first scorer.
@@ -113,7 +110,6 @@ const MAIN: Project = Project {
     lock: include_str!("../../../scoring/uv.lock"),
     sidecar: include_str!("../../../scoring/sidecar.py"),
     python_version: include_str!("../../../scoring/.python-version"),
-    scorer: ("pronunciada", 52_000_000),
 };
 
 const OPENPRONOUNCE: Project = Project {
@@ -121,9 +117,6 @@ const OPENPRONOUNCE: Project = Project {
     lock: include_str!("../../../scoring/openpronounce/uv.lock"),
     sidecar: include_str!("../../../scoring/openpronounce/sidecar.py"),
     python_version: include_str!("../../../scoring/openpronounce/.python-version"),
-    // Its models are kept by the library that fetched them, and a newer engine reads the
-    // same ones.
-    scorer: ("openpronounce", 0),
 };
 
 /// What the transcriber heard in a recording.
@@ -375,9 +368,8 @@ pub struct InstalledScorer {
 pub struct Update {
     /// The packages pinned at another version than the one installed, in the lock's order.
     pub changes: Vec<Change>,
-    /// What is downloaded for them. The scorer's model is counted whole whenever its
-    /// engine changes, though a version may read the model that is there: the size said
-    /// is not under what comes.
+    /// What is downloaded for them. The first scorer's model is in its package, and the
+    /// second's are kept by the library that fetched them, for a newer version to read.
     pub bytes: u64,
 }
 
@@ -440,9 +432,6 @@ fn update_between(installed: &str, project: &Project, fits: &dyn Fn(&str) -> boo
         let largest = |wheels: &mut dyn Iterator<Item = &(&str, u64)>| wheels.map(|(_, size)| *size).max();
         let size = largest(&mut pin.wheels.iter().filter(|(file, _)| fits(file))).or_else(|| largest(&mut pin.wheels.iter()));
         update.bytes += size.unwrap_or(0);
-        if pin.name == project.scorer.0 {
-            update.bytes += project.scorer.1;
-        }
         update.changes.push(Change { package: pin.name.to_owned(), from: had.map(|had| had.version.to_owned()), to: pin.version.to_owned() });
     }
     update
@@ -1045,7 +1034,7 @@ mod tests {
         assert_eq!(update.changes, [Change { package: "pronunciada".into(), from: Some("0.0.1".into()), to: now.version.into() }]);
         let wheel = now.wheels.iter().map(|(_, size)| *size).max().expect("the lock names its files and their sizes");
         assert!(wheel > 1_000_000, "the engine's package is tens of megabytes: {wheel}");
-        assert_eq!(update.bytes, wheel + MAIN.scorer.1, "the package and the model it fetches");
+        assert_eq!(update.bytes, wheel, "the package, with its model in it");
         assert_eq!(update.of("pronunciada").unwrap().from.as_deref(), Some("0.0.1"));
         assert!(update.of("faster-whisper").is_none(), "the transcriber stays as it is");
         // Plain data for a UI that is not this one.
@@ -1068,11 +1057,11 @@ mod tests {
             )
         };
         let newer = lock("2");
-        let project = Project { lock: Box::leak(newer.into_boxed_str()), scorer: ("thing", 5), ..MAIN };
+        let project = Project { lock: Box::leak(newer.into_boxed_str()), ..MAIN };
         let mac = update_between(&lock("1"), &project, &|file| file.contains("macosx"));
-        assert_eq!((mac.changes.len(), mac.bytes), (1, 10 + 5), "the Mac's file, and the model of the engine");
+        assert_eq!((mac.changes.len(), mac.bytes), (1, 10), "the Mac's file");
         let unknown = update_between(&lock("1"), &project, &|_| false);
-        assert_eq!(unknown.bytes, 30 + 5, "no file known to fit: the largest, so the size said is not under");
+        assert_eq!(unknown.bytes, 30, "no file known to fit: the largest, so the size said is not under");
     }
 
     #[test]

@@ -33,6 +33,9 @@ WHISPER = "large-v3-turbo"
 EACH, SEED = 9, 23
 # As scale.rs has it: the accent takes up to MOST off as the log odds of nativeness fall from FROM by WIDTH.
 MOST, FROM, WIDTH, WORDS = 0.15, 1.0, 4.0, 6
+# And what it adds to the log odds of the version pinned (native_odds). For a new version: how far its
+# log odds are from the last one's, on the same recordings.
+SHIFT = 0.6
 
 
 def people(folder):
@@ -124,7 +127,7 @@ def main():
         fine = got.get("ok") and got.get("rating") is not None and not (got.get("audio") or {}).get("retry_recommended")
         return (len(got["words"]), got["rating"], got.get("nativeness")) if fine else None
 
-    odds = lambda p: math.log(min(max(p, 0.001), 0.999) / (1 - min(max(p, 0.001), 0.999)))
+    odds = lambda p: math.log(min(max(p, 0.001), 0.999) / (1 - min(max(p, 0.001), 0.999))) + SHIFT
     names = sorted({"pronunciada", *(args.engine or SCRIPTS)}, reverse=True)
     said = {name: through(name, jobs, score) for name in names}
     file = ROOT / "scoring/reference.json"

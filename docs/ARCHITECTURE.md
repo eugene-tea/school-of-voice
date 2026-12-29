@@ -617,7 +617,8 @@ number of its own on any page.
 
 **The scale (`scale.rs`)** turns what an engine said into the app's score, in one place and
 where it is read. The database keeps the engine's own numbers, so that a new fitting rates the days
-that are kept as well. `Scoring::score` takes the engine's rating, takes up to 15 points off it as the
+that are kept as well. One thing is done before: what a new version of an engine says differently of how native
+everybody sounds is taken out as it comes in (`scale::native_odds`), since a kept day does not tell which version heard it. `Scoring::score` takes the engine's rating, takes up to 15 points off it as the
 log odds of nativeness fall from 1 to -3, and divides by what the engine rates a typical
 native speaker (`native_level`), who so is at 100. There are two such levels for each engine and
 language, for talking and for words that were given (`Manner`), since natives are rated higher

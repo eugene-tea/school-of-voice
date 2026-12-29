@@ -52,9 +52,7 @@ impl ClipRating {
             self.rated += words;
         }
         if let Some(native) = said(scored.nativeness).filter(|_| words >= crate::scale::ACCENT_WORDS) {
-            // A certainty has no odds, and one stretch is not to outweigh a day.
-            let native = native.clamp(0.001, 0.999);
-            self.native_sum += (native / (1.0 - native)).ln() * f64::from(words);
+            self.native_sum += crate::scale::native_odds(native) * f64::from(words);
             self.native_words += words;
         }
     }
@@ -907,7 +905,7 @@ mod tests {
         assert_eq!((clip.rated, clip.native()), (5, None));
         clip.add(&scored(Some(0.7), Some(0.2)), 15);
         assert_eq!((clip.rated, clip.native_words), (20, 15));
-        assert!((clip.rating_sum - 15.0).abs() < 1e-9 && (clip.native().unwrap() - 0.25f64.ln()).abs() < 1e-9);
+        assert!((clip.rating_sum - 15.0).abs() < 1e-9 && (clip.native().unwrap() - crate::scale::native_odds(0.2)).abs() < 1e-9);
         clip.add(&scored(None, None), 10);
         assert_eq!((clip.rated, clip.native_words), (20, 15), "what the engine did not say is not counted");
         assert_eq!(ClipRating::default().score(FIRST, Some(-1.0), Manner::Talking), None);

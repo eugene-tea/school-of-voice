@@ -266,8 +266,8 @@ The Macs hear of each other when the app starts, after the night's scoring and w
 ## The engines
 
 Transcribing is done by Whisper (through faster-whisper, MIT), and scoring by
-**[Pronunciada](https://github.com/moglearn/Pronunciada)** (its code Apache-2.0; its speech model,
-ZIPA by Zhu et al., CC BY 4.0). It judges whether a listener would take each word and each
+**[Pronunciada](https://github.com/moglearn/Pronunciada)** (its code Apache-2.0; its speech
+models, Ciada, Apache-2.0, and an addition to it made from ZIPA by Zhu et al., CC BY 4.0). It judges whether a listener would take each word and each
 sound, and whether a consonant came out as itself or as its nearest twin ("sink" for
 "think"). Every number is kept with the name
 of the engine that gave it.
@@ -466,8 +466,8 @@ publishers and stays under their licences:
 
 - **faster-whisper** (MIT), with CTranslate2 (MIT) and OpenAI's Whisper model
   `large-v3-turbo` (MIT), in the copy converted for faster-whisper.
-- **Pronunciada** (its code Apache-2.0). Its speech model is ZIPA by Zhu et al.
-  (CC BY 4.0), in the compressed copy Pronunciada publishes. Its dictionaries keep their
+- **Pronunciada** (its code Apache-2.0). It listens with [Ciada](https://github.com/moglearn/ciada)
+  (Apache-2.0) and an addition of its own, made from ZIPA by Zhu et al. (CC BY 4.0). Its dictionaries keep their
   own licences: CMUdict for English (Carnegie Mellon University, BSD-style), ipa-dict for
   German, French and Spanish (MIT), and for Italian, Portuguese and Russian data derived
   from Wiktionary (Wiktionary contributors, CC BY-SA 4.0).

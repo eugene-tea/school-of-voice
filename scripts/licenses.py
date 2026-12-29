@@ -86,9 +86,9 @@ to your Mac from their own publishers, under their own licences:
   (MIT), in the copy converted for faster-whisper.
   https://github.com/SYSTRAN/faster-whisper
 
-  Pronunciada (its code Apache-2.0). Pronunciada uses the ZIPA phone recognition model by
-  Zhu et al. (CC BY 4.0), in the compressed copy Pronunciada publishes. Its dictionaries
-  keep their own licences: CMUdict for English (Carnegie Mellon University, BSD-style),
+  Pronunciada (its code Apache-2.0). It listens with Ciada (Apache-2.0,
+  https://github.com/moglearn/ciada) and an addition of its own, made from the ZIPA phone
+  recognition model by Zhu et al. (CC BY 4.0). Its dictionaries keep their own licences: CMUdict for English (Carnegie Mellon University, BSD-style),
   ipa-dict for German, French and Spanish (MIT), and for Italian, Portuguese and Russian
   data derived from Wiktionary (Wiktionary contributors, CC BY-SA 4.0).
   https://github.com/moglearn/Pronunciada

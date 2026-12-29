@@ -40,6 +40,10 @@ What changed, for someone who uses the app. Newest first.
   for charts to come. If you keep a copy in iCloud Drive, all of it is in there, so that a new Mac has your statistics from the first day.
 - **School of Voice on two Macs, or more, is one history.** Turn on the copy in iCloud Drive on each, and what you see is all of them added up: the day at the office
   and the evening at home. It showed the Mac you had spoken more on that day, and what was said on the other was lost. Every Mac needs this version. The hours of days whose recordings had gone before this version cannot be brought back.
+- **The pronunciation engine is Pronunciada 2.0.0** (it was 1.6.0). Your scores stay where they are, within a point a day: its ear
+  for an accent is set a little differently, and the app allows for it. Which words are called weak changes for some: about
+  three of four are the same. Names and rarer words are read better, and a score depends a little less on the moment a recording begins.
+  With the engines installed, it comes by itself when this version first starts, a download of about 100 MB.
 - The words of **Get a Text from an AI Assistant** stand in the middle of their button.
 - **Nothing plays into an open microphone.** While you recorded a word or a sentence, **Mac's Voice** still played when it was pressed, and on speakers it
   could be scored as you. Whatever makes a sound waits until the microphone is closed.

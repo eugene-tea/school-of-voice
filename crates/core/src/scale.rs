@@ -53,6 +53,9 @@ const ACCENT_MOST: f64 = 0.15;
 /// (2026-12-26): who has no accent loses nothing.
 const ACCENT_FROM: f64 = 1.0;
 const ACCENT_WIDTH: f64 = 4.0;
+/// What is added to the log odds of the version pinned, to have those of the version the
+/// accent was fitted with ([`native_odds`]).
+const NATIVE_SHIFT: f64 = 0.6;
 /// An accent is told from this many words up. By a word alone natives and learners are told
 /// apart hardly better than by chance (0.65, where chance is 0.5), by six in a row 0.92.
 /// So nothing shorter that stands by itself is given a number.
@@ -65,6 +68,20 @@ pub const ACCENT_WORDS: u32 = 6;
 pub fn grade(score: f64) -> f64 {
     let written = (score * 100.0).round() / 100.0;
     (0.25 + 0.5 * (written - POOR) / (GOOD - POOR) + 1e-9).clamp(0.0, 1.0)
+}
+
+/// How native something sounded, in the log odds that are kept and that the accent is taken
+/// by, from the probability `said` by the version of the engine that is pinned.
+///
+/// A new version may say it of everybody a little differently. The days that are kept do not
+/// tell which version heard them, so it is put on one footing here, before it is kept, or a
+/// chart would have a step where nobody's speech changed. Pronunciada 2.0.0 gives natives and
+/// learners alike 0.6 less than 1.6.0 (0.41 to 0.87 less by group: 38 people in meetings, 189
+/// reading, a person's eight days; 2026-12-29), and with that given back a day's score is within a point.
+pub fn native_odds(said: f64) -> f64 {
+    // A certainty has no odds, and one stretch is not to outweigh a day.
+    let said = said.clamp(0.001, 0.999);
+    (said / (1.0 - said)).ln() + NATIVE_SHIFT
 }
 
 impl Scoring {
@@ -117,6 +134,18 @@ mod tests {
         // The same rating is worth less where natives get more.
         assert!(BY.score(0.8, None, Manner::Aloud) < BY.score(0.8, None, Manner::Talking));
         assert_eq!((BY.score(0.0, Some(-5.0), Manner::Talking), BY.score(1.0, None, Manner::Aloud)), (0.0, 1.0));
+    }
+
+    /// What two versions of the engine said of the same people, a native's middle and a
+    /// learner's (`scripts/fit-scale.py`): kept, it is the same, so a chart has no step.
+    #[test]
+    fn an_accent_is_kept_on_one_footing_whichever_version_heard_it() {
+        let probability = |odds: f64| 1.0 / (1.0 + (-odds).exp());
+        for (before, now) in [(2.06, 1.41), (-0.94, -1.54)] {
+            let kept = native_odds(probability(now));
+            assert!((kept - before).abs() < 0.1, "{before} is kept as {kept:.2}");
+        }
+        assert!(native_odds(0.0).is_finite() && native_odds(1.0).is_finite());
     }
 
     #[test]

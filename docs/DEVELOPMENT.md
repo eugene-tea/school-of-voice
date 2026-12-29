@@ -214,6 +214,25 @@ same recordings:
   reading the engine's changelog, not by looking: a check of what the engine process
   writes outside the data folder, run in a scratch home, would have shown it.
 
+And on 12-29, pinning version 2.0.0 of the first engine in place of 1.6.0. It listens with another speech model, and
+its author warned that it tells natives from learners less well in one English test (0.774, where it was 0.866; four natives).
+Both versions, by the app's own script, on the same 1,108 recordings:
+
+- **The ratings stayed, and the accent moved for everybody.** Natives who read 90.7 (90.2), natives in meetings 82.8 (82.8),
+  the first person's eight days within 0.8 of a point of what they were. How native it sounds, in log odds, came out 0.6 lower for natives
+  and learners alike, which would have taken 2.7 points off each of those days. It is given back as it comes in (`scale::native_odds`),
+  and a day is then within a point.
+- **It tells people apart as well as it did, by the accent.** Natives from Russians in the Speech Accent Archive 0.958 (0.964), in
+  meetings natives from learners without a mistake by either; the accuracy alone a little less well, 0.849 (0.873). Among the Russians
+  the accent still follows how young they came to an English-speaking country (0.61, 0.62 before).
+- **A word's verdict hangs on the moment a recording begins, by either version.** The same samples with 0 to 13 ms of the silence
+  moved from the end to the beginning, 1,956 words: the strict verdict on 11 of 100 words changes with it (14 before), the everyday one on 2.
+  Of a word by itself it is 23 of 100 (26). Upstream issue 27 is about this.
+- **Of the words called weak, three of four are the same ones.** Of 8,155 of the person's words 9 of 100 are weak by either.
+- **The other languages**, by the Mac's voices: the middle single word a point or so lower (0.86 to 0.89), as many called weak, sentences the same.
+- **The model comes in the package.** Nothing is fetched when it first runs, and with the network denied and an
+  empty home folder it scores and leaves nothing behind. Its memory is 570 MB (640).
+
 ## Updating an engine
 
 A newer version of an engine is pinned only after it has been held against the one in
@@ -228,7 +247,9 @@ use, in this order:
    and what each version wrote outside its models folder. Then `scripts/fit-scale.py FOLDER --write`, which scores the reference speakers with each engine as
    the app would (natives and learners in meetings, 2.3 GB to download once): `make check`
    says whether they are where they were on the app's scale, and `Scoring::native_level` is
-   set so that they are. For the other languages it is set from what the first script prints.
+   set so that they are. How native they sound is put on one footing before that, by the
+   shift of the log odds between the two versions on the same recordings (`scale::native_odds`, and
+   `SHIFT` in the script). For the other languages the level is set from what the first script prints.
 3. **Score real speech with both,** in a copy of a data folder with its history copy turned
    off: its numbers, never its words, say what a person will see change (the share of
    words called weak, the ratings, how often a consonant is found said as its twin).
