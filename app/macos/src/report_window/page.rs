@@ -223,6 +223,10 @@ fn lay_out_page(mtm: MainThreadMarker, stack: &NSStackView, controller: &Control
     SCALE.set(1.0);
 }
 
+/// From an app's icon to its name in a list of apps: what is seen between them is half the
+/// icon's width, as System Settings has it, with the clear edge an icon has of its own.
+const APP_GAP: f64 = 6.0;
+
 /// The icon of an app, to stand before its name, which says the same.
 fn app_picture(mtm: MainThreadMarker, bundle_id: Option<&str>, side: f64) -> Retained<NSImageView> {
     let icon = match bundle_id.and_then(crate::apps::icon_of).or_else(crate::apps::no_icon) {
@@ -253,9 +257,10 @@ fn sources_part(column: &Column, sources: Option<&Sources>, unrecorded: &[Unreco
         label
     };
     if let Some(sources) = sources {
+        const COLUMNS: f64 = 18.0;
         let grid = NSGridView::new(mtm);
         grid.setRowSpacing(8.0);
-        grid.setColumnSpacing(18.0);
+        grid.setColumnSpacing(COLUMNS);
         for source in &sources.rows {
             let icon = picture(source.bundle_id.as_deref());
             let name = cell(&source.name, 13.0, false);
@@ -272,7 +277,7 @@ fn sources_part(column: &Column, sources: Option<&Sources>, unrecorded: &[Unreco
         }
         // How long is a column of numbers: they end on one line.
         grid.columnAtIndex(2).setXPlacement(NSGridCellPlacement::Trailing);
-        grid.columnAtIndex(0).setTrailingPadding(-8.0);
+        grid.columnAtIndex(0).setTrailingPadding(APP_GAP - COLUMNS);
         // As wide as what it holds, from the page's leading edge: a short table, and not
         // three columns spread over the page.
         grid.setContentHuggingPriority_forOrientation(900.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
@@ -290,7 +295,9 @@ fn sources_part(column: &Column, sources: Option<&Sources>, unrecorded: &[Unreco
         let choose = button(mtm, controller, "Set Up…", None, sel!(appChoice:), &format!("Set up recording in {}", app.name));
         choose.setTag(at as isize);
         let parts: [&NSView; 5] = [&icon, &name, &times, &filler, &choose];
-        column.add_wide(&row_of(mtm, &parts, 10.0, NSLayoutAttribute::CenterY), 8.0);
+        let row = row_of(mtm, &parts, 10.0, NSLayoutAttribute::CenterY);
+        row.setCustomSpacing_afterView(APP_GAP, &icon);
+        column.add_wide(&row, 8.0);
     }
     column.space(18.0);
 }
@@ -905,7 +912,7 @@ fn say_part(column: &Column, shown: &Shown) {
             match &sentence.app {
                 Some(app) => {
                     let icon = app_picture(mtm, Some(app), 14.0);
-                    words.addArrangedSubview(&row_of(mtm, &[&**icon as &NSView, &**source as &NSView], 5.0, NSLayoutAttribute::CenterY));
+                    words.addArrangedSubview(&row_of(mtm, &[&**icon as &NSView, &**source as &NSView], 3.0, NSLayoutAttribute::CenterY));
                 }
                 None => words.addArrangedSubview(&source),
             }
