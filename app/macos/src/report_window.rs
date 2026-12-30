@@ -24,6 +24,7 @@ mod list;
 mod page;
 mod parts;
 mod row;
+mod weak;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -34,7 +35,7 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
-    NSGestureRecognizer, NSImage,
+    NSImage,
     NSControlTextEditingDelegate, NSLayoutAttribute, NSLayoutConstraint, NSPasteboard, NSPasteboardTypeString, NSPopUpButton, NSScrollView, NSSearchField,
     NSSearchToolbarItem, NSSegmentedControl, NSSplitViewController, NSSplitViewItem, NSStackView, NSTableColumn,
     NSTableRowView, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextDelegate, NSTextField, NSTextView, NSTextViewDelegate, NSToolbar,
@@ -581,24 +582,6 @@ define_class!(
                 show_page(self.mtm());
                 back_to_the_list();
                 visit();
-            }
-        }
-
-        /// A click on a line of practice: the weak word under it, if one is, opens its page
-        /// under Practice, as a word of the Summary's list opens under the Summary. The
-        /// line's tag is its place among the page's sentences.
-        #[unsafe(method(openSpoken:))]
-        fn open_spoken(&self, sender: Option<&AnyObject>) {
-            let Some(recognizer) = sender.and_then(|sender| sender.downcast_ref::<NSGestureRecognizer>()) else { return };
-            let Some(label) = recognizer.view().and_then(|view| view.downcast::<NSTextField>().ok()) else { return };
-            let Some(at) = parts::text_index_at(&label, recognizer.locationInView(Some(&label))) else { return };
-            let word = with_state(|state| {
-                let sentence = state.page.sentences.get(usize::try_from(label.tag()).ok()?)?;
-                report_model::word_opened(sentence, at).map(str::to_owned)
-            })
-            .flatten();
-            if let Some(word) = word {
-                open_from_page(self.mtm(), word);
             }
         }
 

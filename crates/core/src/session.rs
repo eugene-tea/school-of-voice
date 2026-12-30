@@ -186,6 +186,8 @@ pub struct WeakWord {
     pub long: usize,
     pub word: String,
     pub how: Weakness,
+    /// What was off in it ([`report::off_in`]).
+    pub sounds: Vec<String>,
 }
 
 /// What was said into the Practice page and is still kept, and how the last of it came out.
@@ -377,7 +379,7 @@ fn places(text: &str, all: &[&WordRow], weak: &[(i64, Weakness)]) -> Vec<WeakWor
         next = found + 1;
         if let Some((_, how)) = weak.iter().find(|(position, _)| *position == row.position) {
             let (at, long) = written[found].0;
-            marks.push(WeakWord { at, long, word: row.word.clone(), how: *how });
+            marks.push(WeakWord { at, long, word: row.word.clone(), how: *how, sounds: report::off_in(row, *how) });
         }
     }
     marks
@@ -548,7 +550,7 @@ mod tests {
         assert_eq!(back.lines.len(), 1);
         let line = &back.lines[0];
         assert_eq!((line.text.as_str(), line.start_ms, line.end_ms), ("I think the weather is fine.", 0, 2_800));
-        assert_eq!(line.weak, [WeakWord { at: 12, long: 7, word: "weather".into(), how: Weakness::Word }]);
+        assert_eq!(line.weak, [WeakWord { at: 12, long: 7, word: "weather".into(), how: Weakness::Word, sounds: vec!["θ".into()] }]);
         // Read from the page, so held to what a native gets who reads.
         let score = by.score(0.82, None, Manner::Aloud);
         assert!((back.session.rating().unwrap() - score).abs() < 1e-9);

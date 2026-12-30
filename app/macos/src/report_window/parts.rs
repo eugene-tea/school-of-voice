@@ -16,7 +16,7 @@ use objc2_app_kit::{
     NSToolbarItem, NSUnderlineColorAttributeName, NSUnderlineStyle, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSAttributedString, NSInteger, NSMutableAttributedString, NSNumber, NSObjectProtocol, NSPoint, NSRange, NSSize, NSString,
+    MainThreadMarker, NSArray, NSAttributedString, NSInteger, NSMutableAttributedString, NSNumber, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString,
 };
 
 use sov_core::engine::Weakness;
@@ -507,44 +507,45 @@ pub(super) fn set_read(label: &NSTextField, text: &str, strong: &[(usize, usize)
     set_styled(label, &string);
 }
 
-/// The place in a label's text that the point `at` of the label is on, in UTF-16 units; none
-/// where the point is on no letter. The text is laid out again as the label draws it: a
-/// label says nothing of where its letters are.
-pub(in crate::report_window) fn text_index_at(label: &NSTextField, at: NSPoint) -> Option<usize> {
-    // Held whole until the answer is read: the layout does not keep its text alive.
-    let laid = laid_out(label)?;
-    let (manager, container) = (&laid.manager, &laid.container);
-    let point = NSPoint::new(at.x - laid.origin.x, at.y - laid.origin.y);
-    let glyph = manager.glyphIndexForPoint_inTextContainer(point, container);
-    // The nearest glyph is given for a point on none: only a point inside its box is on it.
-    let on = manager.boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), container);
-    let inside = point.x >= on.origin.x && point.x < on.origin.x + on.size.width && point.y >= on.origin.y && point.y < on.origin.y + on.size.height;
-    inside.then(|| manager.characterIndexForGlyphAtIndex(glyph))
+/// Where `words` of a label's text (places in UTF-16 units) are in the label: the box of each,
+/// in their order. The text is laid out again as the label draws it: a label says nothing of
+/// where its letters are. A word past the text's end has no box.
+pub(super) fn places_of(label: &NSTextField, words: impl Iterator<Item = NSRange>) -> Vec<NSRect> {
+    let Some(laid) = laid_out(label) else { return Vec::new() };
+    let long = laid.storage.length();
+    words
+        .map(|word| {
+            if word.location + word.length > long {
+                return NSRect::ZERO;
+            }
+            // SAFETY: the range is inside the text; no actual one is asked for.
+            let glyphs = unsafe { laid.manager.glyphRangeForCharacterRange_actualCharacterRange(word, std::ptr::null_mut()) };
+            let on = laid.manager.boundingRectForGlyphRange_inTextContainer(glyphs, &laid.container);
+            NSRect::new(NSPoint::new(laid.origin.x + on.origin.x, laid.origin.y + on.origin.y), on.size)
+        })
+        .collect()
 }
 
-/// How many of the underlined words under `root` a click would not find: in each line that
-/// opens its words, the middle of the first letter of each is looked up as a click is. For
-/// the check a build is given (`school-of-voice voiceover report`): a layout that finds no
-/// letter draws the same page, and nothing else would notice it.
+/// How many of the underlined words under `root` a click and the pointer would not find: in each line that opens its words, the middle of the first letter of each
+/// is looked up as a click is. For the check a build is given (`school-of-voice voiceover
+/// report`): a layout that finds no letter draws the same page, and nothing else would
+/// notice it.
 pub(in crate::report_window) fn words_a_click_misses(root: &NSView) -> usize {
     let mut missed = 0;
-    if let Some(label) = root.downcast_ref::<NSTextField>().filter(|label| !label.gestureRecognizers().is_empty()) {
+    let notes = root.subviews().iter().find_map(|over| over.downcast::<super::weak::WeakWords>().ok());
+    if let Some((label, notes)) = root.downcast_ref::<NSTextField>().zip(notes) {
         let text = label.attributedStringValue();
         let mut at = 0;
         while at < text.length() {
             let mut run = NSRange::new(at, 1);
             // SAFETY: the place is inside the text, and the range is ours to be written to.
             let underlined = unsafe { text.attribute_atIndex_effectiveRange(NSUnderlineStyleAttributeName, at, &mut run) }.is_some();
-            let found = underlined.then(|| {
-                let laid = laid_out(label)?;
-                // SAFETY: the place is inside the text; no actual range is asked for.
-                let glyphs = unsafe { laid.manager.glyphRangeForCharacterRange_actualCharacterRange(NSRange::new(at, 1), std::ptr::null_mut()) };
-                let on = laid.manager.boundingRectForGlyphRange_inTextContainer(glyphs, &laid.container);
-                let middle = NSPoint::new(laid.origin.x + on.origin.x + on.size.width / 2.0, laid.origin.y + on.origin.y + on.size.height / 2.0);
-                text_index_at(label, middle)
-            });
-            if let Some(found) = found {
-                missed += usize::from(found != Some(at));
+            if underlined {
+                let found = places_of(label, std::iter::once(NSRange::new(at, 1))).pop().and_then(|on| {
+                    let middle = NSPoint::new(on.origin.x + on.size.width / 2.0, on.origin.y + on.size.height / 2.0);
+                    notes.word_at(middle)
+                });
+                missed += usize::from(!found.is_some_and(|word| (word.location..word.location + word.length).contains(&at)));
             }
             at = (run.location + run.length).max(at + 1);
         }
@@ -556,7 +557,7 @@ pub(in crate::report_window) fn words_a_click_misses(root: &NSView) -> usize {
 struct LaidOut {
     /// The text. The layout reads it for as long as it is asked anything and does not own
     /// it: taken apart, this would let the text go and leave a layout of nothing.
-    _storage: Retained<NSTextStorage>,
+    storage: Retained<NSTextStorage>,
     manager: Retained<NSLayoutManager>,
     container: Retained<NSTextContainer>,
     /// Where in the label the layout begins.
@@ -575,7 +576,7 @@ fn laid_out(label: &NSTextField) -> Option<LaidOut> {
     manager.addTextContainer(&container);
     storage.addLayoutManager(&manager);
     manager.ensureLayoutForTextContainer(&container);
-    Some(LaidOut { _storage: storage, manager, container, origin: within.origin })
+    Some(LaidOut { storage, manager, container, origin: within.origin })
 }
 
 pub(super) fn row_of(mtm: MainThreadMarker, views: &[&NSView], spacing: f64, alignment: NSLayoutAttribute) -> Retained<NSStackView> {

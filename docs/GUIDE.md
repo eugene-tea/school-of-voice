@@ -123,7 +123,8 @@ and scored while you go on: each stretch appears a moment after the pause that e
 the newest first, with the words that came out weak underlined. The line says how far off a word was: solid
 and red, a listener would not have taken it for the word; dotted and orange, the word came
 across, but not as a native speaker says it. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
-speaking figure, which plays it as you said it. A click on an underlined word opens that word's page, with every time it is
+speaking figure, which plays it as you said it. An underlined word says under the pointer which of its sounds was off ("r as in red"), two at the most.
+A click on it opens that word's page, with every time it is
 still kept, the sound that went wrong and a microphone to try it again; Back, or a click
 on Practice in the sidebar, returns to the page.
 
@@ -145,8 +146,8 @@ with a dot of the colour that number has on a chart. The rating beside the micro
 changes as each sentence is rated. If you say something else, or the recording cannot be judged
 (too much noise, too quiet), nothing is kept, the line beside the microphone says so,
 and the sentence waits to be read again; if that happens twice it is skipped, and says so. The
-microphone closes by itself after the last sentence. Then each sentence can be heard and
-its weak words opened where it stands, how many words came out weak is beside the
+microphone closes by itself after the last sentence. Then each sentence can be heard, and
+its weak words say what was off in them under the pointer and open their pages where they stand; how many words came out weak is beside the
 microphone, and pressing it again reads the text from the start.
 
 **Readings** are the texts that come with the app, in a list over the text, in four

@@ -968,15 +968,19 @@ the one to work on marked, how that sound is made, and the sentences it was said
   for both, of the session over a chart of the day, and moved over the text while one was
   read, was not to be told apart.) The rating of the last seven days' speech
   (`week_rating`, the Summary's week), to hold the day against, is under the pointer.
-- **A weak word of a line opens its page.** A line is a label, which says nothing of
-  where its letters are: a click is found in the text by laying the text out again as the
-  label's cell draws it (`parts::text_index_at`; the press is held back from the label
-  until the click is decided, since a label whose text can be selected follows the mouse
-  itself once it has the press; the `voiceover` subcommand checks that every underlined
-  word is found), and the word under it, if it is one of
-  the weak ones, opens under Practice as a word of the Summary's list opens under the
-  Summary (`Target::Spoken`). Its page is of every time the word is still kept, the line
+- **A weak word of a line opens its page, and says under the pointer what was off in it.** A line
+  is a label, which says nothing of where its words are and has one help for all of its text. So a view lies over
+  it (`report_window/weak.rs`) that finds the weak words by laying the text out again as the label's cell draws it
+  (`parts::places_of`) and takes the pointer on them alone: a hand, a note, and a click that opens the page. It has
+  to take the pointer to change it: macOS gives a view that lets the press through no say in the pointer's shape. A
+  press that moves is a drag, and is given to the label's editor to select the text. The `voiceover` subcommand
+  checks that every underlined word is found. The word opens under Practice as a word of the Summary's list opens
+  under the Summary (`Target::Spoken`). Its page is of every time the word is still kept, the line
   just read among them, whatever the week's list has of the word: that list is of speech.
+- **The note is the sound's name and no more,** "r as in red": how weak the word was, its line says already, and that it can be
+  clicked, the hand. Of a dotted word they are the sounds that came out as another, which is what made it weak; of a
+  red one every weak sound, or else the stress (`report::off_in`); two at the most, the furthest off first. What was
+  said in place of a sound is not told: the engine's guess at that is right half the time. VoiceOver has the notes as the line's help.
 - **What is said there is a clip of the app's own, and no speech.** A session's clips name
   School of Voice itself as their app (`session::APP`). They are kept, purged and searched
   as any clip is, and that app is what leaves them out of everything that says how a

@@ -30,7 +30,7 @@ where it stands and how to report a barrier.
   one's own "Your text", with what it is for. Tab leaves the box for the next control and puts no
   tab in the text. Each sentence of a text is a line of its own, the one to read is called so, and a sentence that
   was read says its rating and names its weak words after itself (the ones a listener would not have
-  taken for the word first, as "Very weak"); one that was passed over says "Skipped". A line with weak words has an action for each of them in
+  taken for the word first, as "Very weak"), and its help says which sound was off in each ("crossing: r as in red"); one that was passed over says "Skipped". A line with weak words has an action for each of them in
   VoiceOver's Actions menu ("Open rough") that opens the word's page as a click on the
   word does. The rating beside the
   microphone is one sentence with what it is of ("86, this session"), and is set again without being spoken while

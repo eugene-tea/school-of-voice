@@ -1115,18 +1115,29 @@ fn put_in_front(mtm: MainThreadMarker, window: &NSWindow) {
         if window.isKeyWindow() {
             break;
         }
-        turn(0.25);
+        turn(mtm, 0.25);
     }
     // The window server draws it over the next turns of the run loop.
-    turn(1.5);
+    turn(mtm, 1.5);
     if !window.isKeyWindow() {
         eprintln!("note: the window was not given the keyboard, and is pictured as a window behind others");
     }
 }
 
-/// Lets the run loop turn for `seconds`.
-fn turn(seconds: f64) {
-    objc2_foundation::NSRunLoop::currentRunLoop().runUntilDate(&objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(seconds));
+/// Lets the window live for `seconds` as it does in the app: it answers the pointer, so that
+/// what stands under it can be pictured too.
+fn turn(mtm: MainThreadMarker, seconds: f64) {
+    use objc2_app_kit::{NSApplication, NSEventMask};
+    let app = NSApplication::sharedApplication(mtm);
+    let until = objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(seconds);
+    // SAFETY: a constant of Foundation.
+    let mode = unsafe { objc2_foundation::NSDefaultRunLoopMode };
+    while let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::Any, Some(&until), mode, true) {
+        app.sendEvent(&event);
+        if until.timeIntervalSinceNow() <= 0.0 {
+            break;
+        }
+    }
 }
 
 /// The window as the screen shows it, taken by macOS's own `screencapture` by its number.
@@ -1148,7 +1159,7 @@ fn photograph(mtm: MainThreadMarker, window: &NSWindow, file: &str) -> Outcome {
 fn show(mtm: MainThreadMarker, window: &NSWindow, file: &str, seconds: f64) -> Outcome {
     put_in_front(mtm, window);
     std::fs::write(file, window.windowNumber().to_string()).map_err(text)?;
-    turn(seconds);
+    turn(mtm, seconds);
     window.orderOut(None);
     Ok(())
 }
@@ -1231,11 +1242,12 @@ fn voiceover(args: &[String]) -> Outcome {
     for element in &elements {
         println!("{}", element.line());
     }
-    // A page's underlined words are the way to their pages: a click has to find them.
+    // A page's underlined words are the way to their pages, and say what was off in them: a
+    // click and the pointer have to find them.
     if which == "report" {
         match crate::report_window::words_a_click_misses(&window) {
             0 => {}
-            n => return Err(format!("{n} underlined words would not be found by a click on them")),
+            n => return Err(format!("{n} underlined words would not be found by a click or the pointer on them")),
         }
     }
     match elements.iter().filter(|element| element.unnamed()).count() {

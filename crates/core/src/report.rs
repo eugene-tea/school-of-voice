@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
-use crate::db::WordRow;
+use crate::db::{StoredPhone, WordRow};
 use crate::engine::{ScorerKind, Weakness};
 use crate::scale::Manner;
 use crate::{Db, Language, Result, Scoring, Settings, UnixMillis};
@@ -261,6 +261,24 @@ pub(crate) fn judged(row: &WordRow, language: Language, settings: &Settings, man
         Manner::Talking => content.then(|| weakness(row)),
         Manner::Aloud => Some(Weakness::aloud(row.score, ACCEPT, came_out_as_another(row), content)),
     }
+}
+
+/// What made a word weak that was so by `how`: the symbols of its sounds, the one furthest
+/// off first. Of a word that came across, the sounds that came out as another, which is what
+/// made it weak; of one that did not, every weak sound ([`StoredPhone::is_weak`]), or else
+/// the stress ([`STRESS`]). Empty where no part of it stands out from the rest.
+pub(crate) fn off_in(row: &WordRow, how: Weakness) -> Vec<String> {
+    let off = |phone: &StoredPhone| match how {
+        Weakness::Word => phone.is_weak(ACCEPT),
+        Weakness::Accent => phone.is_another(ACCEPT),
+    };
+    let level = |phone: &StoredPhone| phone.distinct.map_or(phone.prob, |distinct| distinct.min(phone.prob));
+    let mut sounds: Vec<&StoredPhone> = row.phones.iter().filter(|phone| off(phone)).collect();
+    sounds.sort_by(|a, b| level(a).total_cmp(&level(b)));
+    if sounds.is_empty() && row.stress.is_some_and(|stress| stress < ACCEPT) {
+        return vec![STRESS.to_owned()];
+    }
+    sounds.into_iter().map(|phone| phone.ipa.clone()).collect()
 }
 
 /// Whether a scored word is evidence of anything: it was said, the transcriber was sure of
@@ -1041,6 +1059,22 @@ mod tests {
         let report = build(&rows, TODAY, &["anthropic".into()]);
         assert_eq!(report.focus.iter().map(|w| w.word.as_str()).collect::<Vec<_>>(), ["thin"]);
         assert_eq!((report.words, report.accepted), (1, 0));
+    }
+
+    #[test]
+    fn a_weak_word_names_what_made_it_weak_the_furthest_off_first() {
+        let mut row = said(TODAY, "third", &[("θ", 0.9), ("ɜ˞", 0.4), ("d", 0.9)]);
+        row.phones[0].distinct = Some(0.1);
+        row.phones[2].distinct = Some(0.8);
+        // It came across: the th came out as another sound, which is what made it weak.
+        assert_eq!(off_in(&row, Weakness::Accent), ["θ"]);
+        // It did not: the sound a listener would not take is a part of why.
+        assert_eq!(off_in(&row, Weakness::Word), ["θ", "ɜ˞"]);
+
+        // No sound of it was off: the stress was, or nothing by itself.
+        let whole = WordRow { stress: Some(0.2), score: 0.3, ..said(TODAY, "record", &[("ɹ", 0.9), ("ɛ", 0.8)]) };
+        assert_eq!(off_in(&whole, Weakness::Word), [STRESS]);
+        assert!(off_in(&WordRow { stress: None, ..whole }, Weakness::Word).is_empty());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityCustomAction, NSBorderType, NSBox, NSBoxType, NSButton, NSClickGestureRecognizer, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
+    NSAccessibility, NSAccessibilityCustomAction, NSBorderType, NSBox, NSBoxType, NSButton, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightMedium,
     NSFontWeightRegular, NSFontWeightSemibold, NSGridCellPlacement, NSGridView, NSImage, NSImageSymbolConfiguration, NSImageSymbolScale, NSImageView, NSLayoutAttribute,
     NSCellImagePosition, NSLineBreakMode, NSMenuItem, NSPopUpButton, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextField, NSTextInputClient, NSTextView, NSUserInterfaceLayoutOrientation,
     NSView,
@@ -27,6 +27,7 @@ use crate::report_model::{
 
 use super::Controller;
 use super::row::{OpenRow, Plate};
+use super::weak::WeakWords;
 use super::parts::{
     cut_at_the_end, QUIET, Round, SCALE, accented, activate, button, choice, column_of, headword, heading, hide_from_voiceover, ns, pair, prose, quiet_button, read_line,
     recording_ink, round_button, row_of, rule, sentence_line, serif, set_rated, set_read, sounds_line, target, text, verdict_line,
@@ -1549,7 +1550,7 @@ fn read_lines(column: &Column, page: &Page, lines: &[report_model::ReadLine], op
             let mut parts: Vec<Retained<NSView>> = Vec::new();
             if let Some((index, sentence)) = line.sentence.and_then(|index| Some((index, page.sentences.get(index)?))) {
                 if !sentence.open.is_empty() {
-                    opens_words(mtm, controller, &set, index, sentence);
+                    opens_words(mtm, &set, sentence);
                 }
                 parts = sentence_heard(mtm, controller, page, index, !open);
             }
@@ -1783,24 +1784,17 @@ fn found_part(column: &Column, page: &Page) {
     }
 }
 
-/// Makes the weak words of a line the way to their pages: a click on one opens it, and
-/// VoiceOver has each as an action of the line ("Open rough"). The line's tag is its place
-/// among the page's sentences, by which the click finds its words.
-fn opens_words(mtm: MainThreadMarker, controller: &Controller, line: &NSTextField, index: usize, sentence: &report_model::Sentence) {
-    line.setTag(index as NSInteger);
-    // What the lines under its words say, and that they lead somewhere.
-    let words = &sentence.open;
-    line.setToolTip(Some(&ns(&format!("{} Click a word to open its page.", report_model::weak_spoken(&sentence.text, &sentence.weak_places).trim()))));
-    // SAFETY: the controller outlives the page's views, and the action takes its sender.
-    let click = unsafe { NSClickGestureRecognizer::initWithTarget_action(NSClickGestureRecognizer::alloc(mtm), target(controller), Some(sel!(openSpoken:))) };
-    // The line's text can be selected, and a label that is given the press follows the
-    // mouse itself until it is let go, so the click would never be seen here: the press is
-    // held back from the label until it is known to be no click. A drag still selects.
-    click.setDelaysPrimaryMouseButtonEvents(true);
-    line.addGestureRecognizer(&click);
+/// Makes the weak words of a line the way to their pages, each with what was off in it under
+/// the pointer: a click on one opens its page, and VoiceOver has each as an action of the
+/// line ("Open rough").
+fn opens_words(mtm: MainThreadMarker, line: &NSTextField, sentence: &report_model::Sentence) {
+    WeakWords::over(mtm, line, sentence);
+    line.setAccessibilityHelp(Some(&ns(&report_model::weak_notes_spoken(sentence))));
     let mut seen: Vec<&String> = Vec::new();
-    let actions: Vec<Retained<NSAccessibilityCustomAction>> = words
+    let actions: Vec<Retained<NSAccessibilityCustomAction>> = sentence
+        .open
         .iter()
+        .map(|opens| &opens.word)
         .filter(|word| !seen.contains(word) && { seen.push(word); true })
         .map(|word| {
             let opened = word.clone();
@@ -1829,7 +1823,7 @@ fn sentence_line_of(column: &Column, page: &Page, index: usize) {
         said.setAccessibilityLabel(Some(&ns(&spoken)));
     }
     if !sentence.open.is_empty() {
-        opens_words(mtm, column.controller, &said, index, sentence);
+        opens_words(mtm, &said, sentence);
     }
     let words = column_of(mtm, &[(&**said as &NSView, 0.0)]);
     words.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);

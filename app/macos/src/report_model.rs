@@ -964,7 +964,7 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
         text: line.text.clone(),
         mark: None,
         weak_places: line.weak.iter().map(|weak| WeakPlace::of(&line.text, weak)).collect(),
-        open: line.weak.iter().map(|weak| weak.word.clone()).collect(),
+        open: line.weak.iter().map(|weak| Opens { word: weak.word.clone(), off: what_was_off(of.by.language, &weak.sounds) }).collect(),
         // The sitting it is under says when.
         source: String::new(),
         app: None,
@@ -1056,13 +1056,6 @@ pub fn practice_page(of: &Practising, clock: impl Fn(UnixMillis) -> String, time
         }),
         ..Page::default()
     }
-}
-
-/// The word that the place `at` of a sentence's text opens (in UTF-16 units, as AppKit
-/// counts a text): one of its weak words that has a page to go to.
-pub fn word_opened(sentence: &Sentence, at: usize) -> Option<&str> {
-    let nth = sentence.weak_places.iter().position(|weak| (weak.at..weak.at + weak.long).contains(&at))?;
-    sentence.open.get(nth).map(String::as_str)
 }
 
 /// What a place with nothing in it says, as the Mac's own apps say it: a symbol, what is
@@ -1743,9 +1736,8 @@ pub struct Sentence {
     /// The words of it that came out weak, as places in `text`: underlined, as in a try of
     /// a line. On a word's page the page's word alone is looked at.
     pub weak_places: Vec<WeakPlace>,
-    /// The word each of `weak_places` opens the page of, as it is scored, in their order; empty
-    /// where they open nothing.
-    pub open: Vec<String>,
+    /// What each of `weak_places` opens, in their order; empty where they open nothing.
+    pub open: Vec<Opens>,
     /// "Claude · 20:48".
     pub source: String,
     /// The app the words were for, by its identifier, when that is known.
@@ -1763,6 +1755,39 @@ pub struct Sentence {
     /// length): the whole of a short sentence. `None`: the word is not found in the text,
     /// so there is nothing a try could say of it.
     pub line: Option<(usize, usize)>,
+}
+
+/// A weak word of a line of practice, which is the way to its page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opens {
+    /// The word whose page it is, as it is scored.
+    pub word: String,
+    /// What was off in it this time, by the names sounds have everywhere: "r as in red". It
+    /// stands under the pointer by itself: how weak the word was, its line says.
+    pub off: String,
+}
+
+/// How many sounds of a word are named: what one more reading can hold in mind.
+const OFF_NAMED: usize = 2;
+
+/// What was off in a weak word of a line, by its sounds, the furthest off first. Which sound
+/// was said in place of one is not told: the engine's guess at it is right half the time.
+fn what_was_off(language: Language, sounds: &[String]) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for name in sounds.iter().map(|ipa| sound_name(language, ipa)) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.truncate(OFF_NAMED);
+    if names.is_empty() { "No single sound stands out".to_owned() } else { names.join(", ") }
+}
+
+/// What was off in each weak word of a line, for VoiceOver, which has said already which
+/// words were weak: "crossing: r as in red."
+pub fn weak_notes_spoken(sentence: &Sentence) -> String {
+    let notes: Vec<String> = sentence.open.iter().map(|opens| format!("{}: {}.", opens.word, opens.off)).collect();
+    notes.join(" ")
 }
 
 /// A sentence as VoiceOver says it, when it has weak words underlined: the sentence, then
@@ -4323,14 +4348,14 @@ mod tests {
     /// A session of two sentences, the second with two weak words, in two minutes.
     fn session() -> Said {
         use sov_core::session::{Line, Minute};
-        let line = |nth: i64, text: &str, weak: &[(usize, usize, &str, Weakness)]| Line {
+        let line = |nth: i64, text: &str, weak: &[(usize, usize, &str, Weakness, &str)]| Line {
             clip_id: 7 + nth,
             said_at: 1_000 + nth * 70_000,
             text: text.into(),
             read: false,
             start_ms: 200,
             end_ms: 2_000,
-            weak: weak.iter().map(|(at, long, word, how)| WeakWord { at: *at, long: *long, word: (*word).into(), how: *how }).collect(),
+            weak: weak.iter().map(|(at, long, word, how, off)| WeakWord { at: *at, long: *long, word: (*word).into(), how: *how, sounds: vec![(*off).into()] }).collect(),
             rating: Some(0.9 - 0.08 * nth as f64),
             rated: 5,
         };
@@ -4338,7 +4363,7 @@ mod tests {
         Said {
             lines: vec![
                 line(0, "The ferry leaves at nine.", &[]),
-                line(1, "It’s a rough crossing, they say.", &[(9, 5, "rough", Weakness::Accent), (15, 8, "crossing", Weakness::Word)]),
+                line(1, "It’s a rough crossing, they say.", &[(9, 5, "rough", Weakness::Accent, "f"), (15, 8, "crossing", Weakness::Word, "ɹ")]),
             ],
             session,
             day: session,
@@ -4488,6 +4513,17 @@ mod tests {
     }
 
     #[test]
+    fn a_weak_word_of_a_line_says_which_of_its_sounds_were_off() {
+        let off = |sounds: &[&str]| what_was_off(Language::English, &sounds.iter().map(|ipa| (*ipa).to_owned()).collect::<Vec<_>>());
+        assert_eq!(off(&["θ"]), "th as in think");
+        assert_eq!(off(&["t", "ɔ", "s"]), "t as in ten, aw as in law", "two at the most, the furthest off first");
+        assert_eq!(off(&["ə", "ʌ", "t"]), "u as in cup, t as in ten", "two symbols of one sound are one sound");
+        assert_eq!(off(&[STRESS]), "word stress");
+        assert_eq!(off(&[]), "No single sound stands out");
+        assert_eq!(what_was_off(Language::German, &["ʁ".to_owned()]), "/ʁ/", "a language with no names for its sounds has their symbols");
+    }
+
+    #[test]
     fn the_practice_page_reads_back_what_was_said_the_newest_first() {
         let said = session();
         let page = practice(&practising(&said, Speaking::Open));
@@ -4504,6 +4540,8 @@ mod tests {
         assert_eq!(page.sentences[0].weak_places, weak_two());
         assert_eq!(sentence_spoken(&page.sentences[0]).as_deref(), Some("It’s a rough crossing, they say. Very weak: crossing. Weak: rough."));
         assert_eq!(sentence_spoken(&page.sentences[1]), None);
+        // Each says under the pointer what was off in it, and VoiceOver has the same.
+        assert_eq!(weak_notes_spoken(&page.sentences[0]), "rough: f as in fine. crossing: r as in red.");
         // The Mac says a sentence whole, and the person's own is played from its clip.
         assert_eq!(model_says(&page, Some(1)).as_deref(), Some("The ferry leaves at nine."));
         assert_eq!((page.sentences[0].clip_id, page.sentences[0].start_ms, page.sentences[0].end_ms), (8, 200, 2_000));
@@ -4537,12 +4575,10 @@ mod tests {
         let said = session();
         let page = practice(&practising(&said, Speaking::Over));
         let line = &page.sentences[1];
-        assert_eq!(word_opened(line, 7), Some("rough"));
-        assert_eq!(word_opened(line, 11), Some("rough"));
-        assert_eq!(word_opened(line, 12), None, "the space after it");
-        assert_eq!(word_opened(line, 20), Some("crossing"));
-        assert_eq!(word_opened(line, 0), None, "a word that came out well opens nothing");
-        assert_eq!(word_opened(&page.sentences[0], 4), None);
+        let opens = |word: &str, off: &str| Opens { word: word.into(), off: off.into() };
+        assert_eq!(line.open, [opens("rough", "f as in fine"), opens("crossing", "r as in red")], "each says what was off in it");
+        assert_eq!(line.weak_places, weak_two(), "in the order of the places they are at");
+        assert!(page.sentences[0].open.is_empty(), "words that came out well open nothing");
 
         // The word stays under Practice, and the way back is to Practice.
         let lists = Lists::default();
