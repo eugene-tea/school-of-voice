@@ -1373,7 +1373,8 @@ process tree.
   into the app. Python is needed for the scorer anyway, so the transcriber runs in the same
   environment: one install, one lock file, and no C++ toolchain in the app's build.
 - **The large Whisper model.** The plan had a mid-size one. On the first real clips the
-  small model's mishearings came back as mispronunciations.
+  small model's mishearings came back as mispronunciations. How it stands beside
+  other transcribers is in [TRANSCRIBERS.md](TRANSCRIBERS.md).
 - **The Mac's voice as the model.** The plan had Kokoro or Piper, a download each. The
   system's voices are there already; a better one is a later choice.
 - **Levels, and a second question.** The plan ranked "weakest words". A day has too many
