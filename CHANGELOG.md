@@ -44,8 +44,10 @@ What changed, for someone who uses the app. Newest first.
   for an accent is set a little differently, and the app allows for it. Which words are called weak changes for some: about
   three of four are the same. Names and rarer words are read better, and a score depends a little less on the moment a recording begins.
   With the engines installed, it comes by itself when this version first starts, a download of about 100 MB.
-- **An underlined word on the Practice page says which sound was off.** Rest the pointer on it: **r as in red**. It said only that a click
-  opens the word's page, which the pointer now shows by turning into a hand.
+- **An underlined word says which sound was off,** on the Practice page and on a word's page. Rest the pointer on it: **r as in red**. On Practice it
+  said only that a click opens the word's page, which the pointer now shows by turning into a hand.
+- **A try of a sentence names the sound too:** **Still weak: r as in red**. The other words it names open their pages for a click. In the sentences of a word's
+  page the word has the line it has on Practice: dotted and orange where it came across, solid and red where it did not. It was red in both.
 - An app's name stands closer to its icon, as in System Settings: in the lists of apps and under a sentence.
 - The words of **Get a Text from an AI Assistant** stand in the middle of their button.
 - **Nothing plays into an open microphone.** While you recorded a word or a sentence, **Mac's Voice** still played when it was pressed, and on speakers it

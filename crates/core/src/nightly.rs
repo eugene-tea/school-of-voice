@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::audio::{self, CLIP_RATE};
-use crate::db::{Clip, ClipRating, NewWordScore, StoredPhone, StoredSegment, StoredTranscript, StoredWord};
+use crate::db::{Clip, ClipRating, NewWordScore, StoredSegment, StoredTranscript, StoredWord};
 use crate::engine::{Scored, Scorer, Segment, Transcriber};
 use crate::{DataPaths, Db, Error, IoContext, Language, Result, Scoring, Settings, UnixMillis, report};
 
@@ -540,19 +540,8 @@ pub(crate) fn words_of(
                 omitted: word.omitted,
                 heard: found.map(|i| heard[i].1),
                 in_dictionary: !unknown.contains(&key),
-                stress: word.stress_prob.filter(|_| word.syllables.len() > 1),
-                phones: word
-                    .phones
-                    .iter()
-                    .map(|phone| StoredPhone {
-                        ipa: phone.ipa.clone(),
-                        prob: phone.prob,
-                        start_ms: ms(phone.start),
-                        end_ms: ms(phone.end),
-                        distinct: phone.distinct,
-                        heard: phone.heard.clone(),
-                    })
-                    .collect(),
+                stress: word.stress(),
+                phones: word.phones.iter().map(|phone| phone.stored(offset_ms)).collect(),
                 word: key,
             }
         })

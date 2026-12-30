@@ -968,14 +968,15 @@ the one to work on marked, how that sound is made, and the sentences it was said
   for both, of the session over a chart of the day, and moved over the text while one was
   read, was not to be told apart.) The rating of the last seven days' speech
   (`week_rating`, the Summary's week), to hold the day against, is under the pointer.
-- **A weak word of a line opens its page, and says under the pointer what was off in it.** A line
+- **An underlined word says under the pointer what was off in it, and opens its page:** in a line of practice, in
+  what came of a try of a sentence, and, where it is the page's own word and there is nowhere to go, in the sentences of a word's page. A line
   is a label, which says nothing of where its words are and has one help for all of its text. So a view lies over
-  it (`report_window/weak.rs`) that finds the weak words by laying the text out again as the label's cell draws it
-  (`parts::places_of`) and takes the pointer on them alone: a hand, a note, and a click that opens the page. It has
+  it (`report_window/weak.rs`) that finds the words by laying the text out again as the label's cell draws it
+  (`parts::places_of`), has a note on each, and takes the pointer on the ones that lead somewhere: a hand, and a click that opens the page. It has
   to take the pointer to change it: macOS gives a view that lets the press through no say in the pointer's shape. A
   press that moves is a drag, and is given to the label's editor to select the text. The `voiceover` subcommand
   checks that every underlined word is found. The word opens under Practice as a word of the Summary's list opens
-  under the Summary (`Target::Spoken`). Its page is of every time the word is still kept, the line
+  under the Summary (`Target::Spoken`), and one named by a try on another word's page stays under that word (`Target::OfWord`). Its page is of every time the word is still kept, the line
   just read among them, whatever the week's list has of the word: that list is of speech.
 - **The note is the sound's name and no more,** "r as in red": how weak the word was, its line says already, and that it can be
   clicked, the hand. Of a dotted word they are the sounds that came out as another, which is what made it weak; of a
@@ -1013,7 +1014,7 @@ the one to work on marked, how that sound is made, and the sentences it was said
   down for it: it belongs to the line, and a place kept empty for it under every line
   would be most of the page. It is to be taken in at a glance (`report_model::verdicted`): on one line what was off, after a dot in its colour,
   in the serif face and larger than what is under it. Of a sentence the line has the page's word and the others that came out weak, by name and underlined ("Right this time, but
-  wait was weak"): the sentence printed again under "Right this time", with another word underlined in it, read as one taking back the other. The
+  wait was weak", "Still weak: r as in red. Also: wait", where the page's word names its sound itself): the sentence printed again under "Right this time", with another word underlined in it, read as one taking back the other. The
   whole of it as sentences (`outcome_text`) is VoiceOver's. **This Try** beside it plays the try back. The last try stays there,
   dimmed, while the next one is
   said, with "Listening" and then "Scoring…" over it.

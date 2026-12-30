@@ -1,7 +1,7 @@
-//! What lies over a line of practice and takes the pointer on its weak words: each is the way
-//! to its page, so the pointer is a hand there and a click opens it, and says what was off in
-//! the word. On the rest of the line the pointer is the label's, and a drag selects its text
-//! wherever it begins.
+//! What lies over a line with underlined words: each says under the pointer what was off in
+//! it. One that is the way to its page takes the pointer too, which is a hand there, and a
+//! click opens the page. On the rest of the line the pointer is the label's, and a drag
+//! selects its text wherever it begins.
 //!
 //! A label has one help for all of its text and says nothing of where its words are, so they
 //! are found by laying the text out again ([`parts::places_of`]).
@@ -12,7 +12,7 @@ use objc2_app_kit::{NSCursor, NSEvent, NSEventMask, NSEventType, NSTextField, NS
 use objc2_foundation::{MainThreadMarker, NSObjectProtocol, NSPoint, NSRange, NSRect, NSString};
 
 use super::parts::{self, activate, ns};
-use crate::report_model::Sentence;
+use crate::report_model::{Note, WeakPlace};
 
 pub(super) struct Over {
     /// The line it lies over, which holds it.
@@ -25,8 +25,8 @@ struct Word {
     at: NSRange,
     /// What is said of it, kept as long as the view: AppKit does not keep it.
     note: Retained<NSString>,
-    /// The word whose page it opens.
-    opens: String,
+    /// The word whose page it opens, if it does.
+    opens: Option<String>,
 }
 
 /// How far the pointer moves with the button down before it is a drag, in points.
@@ -51,13 +51,13 @@ define_class!(
             true
         }
 
-        /// Its words are its own, and the rest of the line is the label's.
+        /// The words that lead somewhere are its own, and the rest of the line is the label's.
         // SAFETY: signature matches NSView's `hitTest:`, whose point is the superview's.
         #[unsafe(method_id(hitTest:))]
         fn hit_test(&self, at: NSPoint) -> Option<Retained<NSView>> {
             // SAFETY: the view is in its line, or in none.
             let at = self.convertPoint_fromView(at, unsafe { self.superview() }.as_deref());
-            self.nth_at(at).map(|_| Retained::into_super(self.retain()))
+            self.nth_at(at).filter(|nth| self.ivars().words[*nth].opens.is_some()).map(|_| Retained::into_super(self.retain()))
         }
 
         /// Let go where it was pressed, it is a click, and opens the word's page. Moved, it
@@ -66,7 +66,7 @@ define_class!(
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             let from = event.locationInWindow();
-            let word = self.nth_at(self.convertPoint_fromView(from, None)).map(|nth| self.ivars().words[nth].opens.clone());
+            let word = self.nth_at(self.convertPoint_fromView(from, None)).and_then(|nth| self.ivars().words[nth].opens.clone());
             let (Some(word), Some(line), Some(window)) = (word, self.ivars().line.load(), self.window()) else { return };
             while let Some(next) = window.nextEventMatchingMask(NSEventMask::LeftMouseUp | NSEventMask::LeftMouseDragged) {
                 if next.r#type() == NSEventType::LeftMouseUp {
@@ -92,7 +92,9 @@ define_class!(
         fn reset_cursor_rects(&self) {
             self.removeAllToolTips();
             for (on, word) in self.boxes().into_iter().zip(&self.ivars().words) {
-                self.addCursorRect_cursor(on, &NSCursor::pointingHandCursor());
+                if word.opens.is_some() {
+                    self.addCursorRect_cursor(on, &NSCursor::pointingHandCursor());
+                }
                 // SAFETY: a string is what it says of itself; it is kept by the view, which
                 // outlives its own tooltips.
                 unsafe { self.addToolTipRect_owner_userData(on, &word.note, std::ptr::null_mut()) };
@@ -102,10 +104,10 @@ define_class!(
 );
 
 impl WeakWords {
-    /// Lays itself over `line`, which shows `sentence`.
-    pub(super) fn over(mtm: MainThreadMarker, line: &NSTextField, sentence: &Sentence) {
-        let words = sentence.weak_places.iter().zip(&sentence.open);
-        let words = words.map(|(place, opens)| Word { at: NSRange::new(place.at, place.long), note: ns(&opens.off), opens: opens.word.clone() }).collect();
+    /// Lays itself over `line`, whose underlined words are at `places`.
+    pub(super) fn over(mtm: MainThreadMarker, line: &NSTextField, places: &[WeakPlace], notes: &[Note]) {
+        let words = places.iter().zip(notes);
+        let words = words.map(|(place, note)| Word { at: NSRange::new(place.at, place.long), note: ns(&note.off), opens: note.opens.clone() }).collect();
         let this = Self::alloc(mtm).set_ivars(Over { line: Weak::new(line), words });
         // SAFETY: NSView's designated initializer on a freshly allocated instance.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: line.bounds()] };

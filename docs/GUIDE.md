@@ -83,9 +83,10 @@ speech went wrong in: then how to make it is under the line.
 
 Then come **The Sound to Work On**, with how it is made and, when that sound is a habit of
 yours, a way to its page; and the **Sentences** you said the word in, the ones it was weak in first and
-then the newest, a line said twice in the same words once, each with the app, the day and the time. The word is underlined in the ones it was weak in. The
+then the newest, a line said twice in the same words once, each with the app, the day and the time. The word is underlined in the ones it was weak in, and says under the pointer which of its sounds was off. The
 microphone before a sentence takes a try of it, which says in one line whether the word came out right
-in it this time and which other words came out weak (**Right this time, but wait was weak**). Three sentences show, and a button
+in it this time, which sound was off if it did not, and which other words came out weak (**Right this time, but wait was weak**; **Still weak: r as in red**). Those say the
+same under the pointer, and a click opens their pages. Three sentences show, and a button
 under them has the others. Of a long stretch only
 the sentence around the word is asked for, fifteen words at the most; the rest stands
 beside it in grey. After the sentence are the loudspeaker, where the Mac's voice says it,

@@ -905,7 +905,9 @@ fn say_part(column: &Column, shown: &Shown) {
         words.setAlignment(NSLayoutAttribute::Leading);
         words.setSpacing(3.0);
         // A person's own sentence, set as a dictionary sets its examples.
-        words.addArrangedSubview(&sentence_line(mtm, &sentence.text, sentence.mark, &sentence.weak_places, sentence.line, 16.0));
+        let said = sentence_line(mtm, &sentence.text, sentence.mark, &sentence.weak_places, sentence.line, 16.0);
+        told_of(mtm, &said, sentence);
+        words.addArrangedSubview(&said);
         if !sentence.source.is_empty() {
             let source = text(mtm, &sentence.source, 11.0, true);
             // How the word came out is an underline to the eye, which is not read aloud.
@@ -1079,6 +1081,10 @@ fn try_plate(mtm: MainThreadMarker, controller: &Controller, outcome: &Outcome, 
     let words = verdict_line(mtm, &came_to.words, &came_to.weak, size);
     // VoiceOver has the whole of it here: how it came out, and what to work on.
     words.setAccessibilityLabel(Some(&ns(&report_model::outcome_text(outcome))));
+    // Not while a microphone is open: a click would leave the page it is open on.
+    if on && !came_to.notes.is_empty() {
+        told(mtm, &words, &came_to.weak, &came_to.notes);
+    }
     words.setContentHuggingPriority_forOrientation(200.0, across);
     words.setContentCompressionResistancePriority_forOrientation(250.0, across);
     head.push(Retained::into_super(Retained::into_super(words)));
@@ -1549,9 +1555,7 @@ fn read_lines(column: &Column, page: &Page, lines: &[report_model::ReadLine], op
             place.addSubview(&rated);
             let mut parts: Vec<Retained<NSView>> = Vec::new();
             if let Some((index, sentence)) = line.sentence.and_then(|index| Some((index, page.sentences.get(index)?))) {
-                if !sentence.open.is_empty() {
-                    opens_words(mtm, &set, sentence);
-                }
+                told_of(mtm, &set, sentence);
                 parts = sentence_heard(mtm, controller, page, index, !open);
             }
             let gap = 8.0;
@@ -1784,17 +1788,15 @@ fn found_part(column: &Column, page: &Page) {
     }
 }
 
-/// Makes the weak words of a line the way to their pages, each with what was off in it under
-/// the pointer: a click on one opens its page, and VoiceOver has each as an action of the
-/// line ("Open rough").
-fn opens_words(mtm: MainThreadMarker, line: &NSTextField, sentence: &report_model::Sentence) {
-    WeakWords::over(mtm, line, sentence);
-    line.setAccessibilityHelp(Some(&ns(&report_model::weak_notes_spoken(sentence))));
+/// Has each underlined word of a line say under the pointer what was off in it. One with a
+/// page to go to opens it for a click, and VoiceOver has it as an action of the line ("Open
+/// rough").
+fn told(mtm: MainThreadMarker, line: &NSTextField, places: &[report_model::WeakPlace], notes: &[report_model::Note]) {
+    WeakWords::over(mtm, line, places, notes);
     let mut seen: Vec<&String> = Vec::new();
-    let actions: Vec<Retained<NSAccessibilityCustomAction>> = sentence
-        .open
+    let actions: Vec<Retained<NSAccessibilityCustomAction>> = notes
         .iter()
-        .map(|opens| &opens.word)
+        .filter_map(|note| note.opens.as_ref())
         .filter(|word| !seen.contains(word) && { seen.push(word); true })
         .map(|word| {
             let opened = word.clone();
@@ -1810,6 +1812,14 @@ fn opens_words(mtm: MainThreadMarker, line: &NSTextField, sentence: &report_mode
     line.setAccessibilityCustomActions(Some(&NSArray::from_retained_slice(&actions)));
 }
 
+/// The same of a sentence's own line, with the notes as its help to VoiceOver.
+fn told_of(mtm: MainThreadMarker, line: &NSTextField, sentence: &report_model::Sentence) {
+    if !sentence.notes.is_empty() {
+        told(mtm, line, &sentence.weak_places, &sentence.notes);
+        line.setAccessibilityHelp(Some(&ns(&report_model::notes_spoken(sentence))));
+    }
+}
+
 /// The page's sentence `index` as a line, with what there is to hear of it at its end.
 fn sentence_line_of(column: &Column, page: &Page, index: usize) {
     let mtm = column.mtm;
@@ -1822,9 +1832,7 @@ fn sentence_line_of(column: &Column, page: &Page, index: usize) {
     if let Some(spoken) = report_model::sentence_spoken(sentence) {
         said.setAccessibilityLabel(Some(&ns(&spoken)));
     }
-    if !sentence.open.is_empty() {
-        opens_words(mtm, &said, sentence);
-    }
+    told_of(mtm, &said, sentence);
     let words = column_of(mtm, &[(&**said as &NSView, 0.0)]);
     words.setContentHuggingPriority_forOrientation(1.0, objc2_app_kit::NSLayoutConstraintOrientation::Horizontal);
     words.setEdgeInsets(level_with_buttons(line_tall(size, true)));

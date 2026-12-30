@@ -160,7 +160,10 @@ pub struct Occurrence {
     pub segment: i64,
     pub start_ms: i64,
     pub end_ms: i64,
-    pub weak: bool,
+    /// Whether the word came out weak, and how far off it was.
+    pub weak: Option<Weakness>,
+    /// What was off in it then ([`off_in`]); empty where it was right.
+    pub off: Vec<String>,
     pub score: f64,
     pub bundle_id: Option<String>,
     /// When the clip began.
@@ -263,19 +266,19 @@ pub(crate) fn judged(row: &WordRow, language: Language, settings: &Settings, man
     }
 }
 
-/// What made a word weak that was so by `how`: the symbols of its sounds, the one furthest
+/// What made a word of these sounds and this stress weak, when it was so by `how`: the symbols of its sounds, the one furthest
 /// off first. Of a word that came across, the sounds that came out as another, which is what
 /// made it weak; of one that did not, every weak sound ([`StoredPhone::is_weak`]), or else
 /// the stress ([`STRESS`]). Empty where no part of it stands out from the rest.
-pub(crate) fn off_in(row: &WordRow, how: Weakness) -> Vec<String> {
+pub fn off_in(phones: &[StoredPhone], stress: Option<f64>, how: Weakness) -> Vec<String> {
     let off = |phone: &StoredPhone| match how {
         Weakness::Word => phone.is_weak(ACCEPT),
         Weakness::Accent => phone.is_another(ACCEPT),
     };
     let level = |phone: &StoredPhone| phone.distinct.map_or(phone.prob, |distinct| distinct.min(phone.prob));
-    let mut sounds: Vec<&StoredPhone> = row.phones.iter().filter(|phone| off(phone)).collect();
+    let mut sounds: Vec<&StoredPhone> = phones.iter().filter(|phone| off(phone)).collect();
     sounds.sort_by(|a, b| level(a).total_cmp(&level(b)));
-    if sounds.is_empty() && row.stress.is_some_and(|stress| stress < ACCEPT) {
+    if sounds.is_empty() && stress.is_some_and(|stress| stress < ACCEPT) {
         return vec![STRESS.to_owned()];
     }
     sounds.into_iter().map(|phone| phone.ipa.clone()).collect()
@@ -468,7 +471,8 @@ fn focus_word(
             segment: row.segment,
             start_ms: row.start_ms,
             end_ms: row.end_ms,
-            weak: is_weak(row),
+            weak: weakness(row),
+            off: weakness(row).map(|how| off_in(&row.phones, row.stress, how)).unwrap_or_default(),
             score: row.score,
             bundle_id: row.bundle_id.clone(),
             clip_started_at: row.clip_started_at,
@@ -477,7 +481,7 @@ fn focus_word(
     // The weak times first, and among them the newest: how the word comes out now is
     // what there is to practise, and a list by day is read as one.
     let said_at = |occurrence: &Occurrence| occurrence.clip_started_at + occurrence.start_ms;
-    occurrences.sort_by(|a, b| b.weak.cmp(&a.weak).then(said_at(b).cmp(&said_at(a))).then(a.score.total_cmp(&b.score)));
+    occurrences.sort_by(|a, b| b.weak.is_some().cmp(&a.weak.is_some()).then(said_at(b).cmp(&said_at(a))).then(a.score.total_cmp(&b.score)));
 
     Some(FocusWord {
         word: word.to_owned(),
@@ -995,7 +999,8 @@ mod tests {
         assert_eq!((word.said, word.weak), (2, 1));
         assert_eq!(word.weak_phones, [1, 0, 0, 0]);
         assert_eq!(word.trouble, Trouble::Sound { index: 0, ipa: "θ".into() });
-        assert!(word.occurrences[0].weak && !word.occurrences[1].weak, "the weak one comes first");
+        assert_eq!(word.occurrences.iter().map(|time| time.weak).collect::<Vec<_>>(), [Some(Weakness::Accent), None], "the weak one comes first");
+        assert_eq!(word.occurrences.iter().map(|time| time.off.len()).collect::<Vec<_>>(), [1, 0], "with what was off in it");
         assert_eq!((report.words, report.accepted), (2, 1));
     }
 
@@ -1005,7 +1010,7 @@ mod tests {
         // The worst of them is the oldest, and a right one is the newest of all.
         let report = build(&[at(1_000, 0.05), at(3_000, 0.3), at(2_000, 0.2), at(4_000, 0.9)], TODAY, &[]);
 
-        let listed: Vec<(bool, UnixMillis)> = word(&report, "think").occurrences.iter().map(|time| (time.weak, time.clip_started_at)).collect();
+        let listed: Vec<(bool, UnixMillis)> = word(&report, "think").occurrences.iter().map(|time| (time.weak.is_some(), time.clip_started_at)).collect();
         assert_eq!(listed, [(true, 3_000), (true, 2_000), (true, 1_000), (false, 4_000)]);
     }
 
@@ -1067,6 +1072,7 @@ mod tests {
         row.phones[0].distinct = Some(0.1);
         row.phones[2].distinct = Some(0.8);
         // It came across: the th came out as another sound, which is what made it weak.
+        let off_in = |row: &WordRow, how| off_in(&row.phones, row.stress, how);
         assert_eq!(off_in(&row, Weakness::Accent), ["θ"]);
         // It did not: the sound a listener would not take is a part of why.
         assert_eq!(off_in(&row, Weakness::Word), ["θ", "ɜ˞"]);

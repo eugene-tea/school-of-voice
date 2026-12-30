@@ -566,7 +566,8 @@ define_class!(
         }
 
         /// A click on a row of the list. Choosing a row is the table's own doing; this is
-        /// for the row already chosen: on Bookmarks, with a word open, back to the words.
+        /// for the row already chosen: on Bookmarks, with a word open, back to the words; on a
+        /// word, with another one open from its page, back to its page.
         #[unsafe(method(rowClicked:))]
         fn row_clicked(&self, sender: Option<&AnyObject>) {
             let Some(table) = sender.and_then(|sender| sender.downcast_ref::<NSTableView>()) else { return };
@@ -574,7 +575,7 @@ define_class!(
             let closed = with_state(|state| {
                 let on_its_page = clicked.is_some()
                     && clicked == Some(state.selected)
-                    && matches!(state.rows.get(state.selected), Some(Row::Bookmarks | Row::Summary | Row::Practice));
+                    && matches!(state.rows.get(state.selected), Some(Row::Bookmarks | Row::Summary | Row::Practice | Row::Word(_) | Row::FoundWord(_)));
                 (on_its_page && state.opened.take().is_some()).then(|| state.player.stop())
             })
             .flatten();
@@ -1624,6 +1625,9 @@ fn place_now(state: &State) -> Option<Place> {
         (Some(word), Row::Sound(index)) => {
             Target::OfSound(state.report.as_ref()?.sounds.get(index)?.ipa.clone(), word.clone())
         }
+        (Some(word), Row::Word(_) | Row::FoundWord(_)) => {
+            Target::OfWord(report_model::row_word(state.report.as_ref(), &state.lists, row)?, word.clone())
+        }
         _ => report_model::target_of(state.report.as_ref(), &state.lists, row)?,
     };
     Some(Place { date: state.report.as_ref().map(|report| report.date.clone()), query: state.query.clone(), target })
@@ -1725,7 +1729,7 @@ fn go(mtm: MainThreadMarker, place: Place) {
     let found = with_state(|state| {
         let row = report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &place.target)?;
         let opened = match &place.target {
-            Target::Marked(word) | Target::Listed(word) | Target::Spoken(word) | Target::OfSound(_, word) => Some(word.clone()),
+            Target::Marked(word) | Target::Listed(word) | Target::Spoken(word) | Target::OfSound(_, word) | Target::OfWord(_, word) => Some(word.clone()),
             _ => None,
         };
         if row != state.selected || opened != state.opened {
@@ -1797,6 +1801,8 @@ fn open_from_page(mtm: MainThreadMarker, word: String) {
         state.rows.iter().position(|row| matches!(row, Row::Word(_)) && report_model::row_word(state.report.as_ref(), &state.lists, *row).as_ref() == Some(&word))
     })
     .flatten();
+    // The row chosen already has another word's page over its own: its own is opened there.
+    let row = row.filter(|row| with_state(|state| state.selected) != Some(*row));
     if let Some(row) = row {
         // The place left is noted with how far down it was, for the way back.
         choose(&views, row);

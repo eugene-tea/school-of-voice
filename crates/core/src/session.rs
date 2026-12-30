@@ -379,7 +379,7 @@ fn places(text: &str, all: &[&WordRow], weak: &[(i64, Weakness)]) -> Vec<WeakWor
         next = found + 1;
         if let Some((_, how)) = weak.iter().find(|(position, _)| *position == row.position) {
             let (at, long) = written[found].0;
-            marks.push(WeakWord { at, long, word: row.word.clone(), how: *how, sounds: report::off_in(row, *how) });
+            marks.push(WeakWord { at, long, word: row.word.clone(), how: *how, sounds: report::off_in(&row.phones, row.stress, *how) });
         }
     }
     marks

@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::db::StoredPhone;
 use crate::{Error, IoContext, Language, Result};
 
 /// The scoring engines the app can run. Each keeps its scores under its own name, so a day
@@ -241,6 +242,17 @@ impl ScoredWord {
         let another = |phone: &ScoredPhone| phone.distinct.is_some_and(|distinct| distinct < bar) || (phone.heard.is_some() && phone.prob < bar);
         Weakness::aloud(self.prob, bar, self.phones.iter().any(another), content)
     }
+
+    /// What was off in it, when it was weak by `how` ([`crate::report::off_in`]).
+    pub fn off(&self, how: Weakness) -> Vec<String> {
+        let phones: Vec<StoredPhone> = self.phones.iter().map(|phone| phone.stored(0)).collect();
+        crate::report::off_in(&phones, self.stress(), how)
+    }
+
+    /// How likely the stress was where it belongs: said of a word of more syllables than one.
+    pub fn stress(&self) -> Option<f64> {
+        self.stress_prob.filter(|_| self.syllables.len() > 1)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -257,6 +269,15 @@ pub struct ScoredPhone {
     /// The sound an engine heard in its place, when it names one; empty when it heard none.
     #[serde(default)]
     pub heard: Option<String>,
+}
+
+impl ScoredPhone {
+    /// As it is kept, with its times in milliseconds of a clip in which what the engine was
+    /// given begins at `offset_ms`.
+    pub fn stored(&self, offset_ms: i64) -> StoredPhone {
+        let ms = |seconds: f64| offset_ms + (seconds * 1000.0).round() as i64;
+        StoredPhone { ipa: self.ipa.clone(), prob: self.prob, start_ms: ms(self.start), end_ms: ms(self.end), distinct: self.distinct, heard: self.heard.clone() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

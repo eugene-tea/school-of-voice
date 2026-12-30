@@ -152,7 +152,7 @@ fn sentences_with(db: &Db, word: &str, settings: &Settings, most: usize) -> Resu
     let mut sentences: Vec<String> = Vec::new();
     let Some(found) = report::find_word(db, word, settings)? else { return Ok(sentences) };
     let mut said: Vec<&report::Occurrence> = found.occurrences.iter().filter(|said| !said.bundle_id.as_deref().is_some_and(session::is_here)).collect();
-    said.sort_by_key(|said| (!said.weak, std::cmp::Reverse((said.clip_started_at, said.position))));
+    said.sort_by_key(|said| (said.weak.is_none(), std::cmp::Reverse((said.clip_started_at, said.position))));
     for said in said {
         if sentences.len() == most {
             break;
