@@ -233,6 +233,20 @@ Both versions, by the app's own script, on the same 1,108 recordings:
 - **The model comes in the package.** Nothing is fetched when it first runs, and with the network denied and an
   empty home folder it scores and leaves nothing behind. Its memory is 570 MB (640).
 
+And on 12-30, version 2.1.0 in place of 2.0.0, before 2.0.0 was in a release. It listens a second time, and a third, to a word whose
+probability is neither high nor low, and its aligner no longer loads two models at once, which on a Mac could end the process. Both by the app's own script, on the same 1,178 recordings:
+
+- **The scale stayed.** Natives in meetings 0.827 by either, none of the 38 people there more than 0.8 of a point away; the first person's nine days within
+  0.2 of a point; how native it sounds within 0.04 in log odds, so `scale::native_odds` is as it was. Natives from Russians 0.960 (0.958) by the accent,
+  0.848 (0.849) by the accuracy. The other languages the same.
+- **The everyday verdict is steadier, the strict one is not.** With the start of a recording moved by 0 to 13 ms, the everyday verdict changes on 1.1 of 100 words
+  (2.2), the strict one on 12.0 (12.1); of a word by itself on 19.7 (20.1). The second listen is asked for by the everyday
+  probability, and a word that is in doubt only by the strict rule is not heard again.
+- **Somewhat fewer words are very weak in talk,** 2.3 of 100 (2.7), and as many are weak at all, 9.2 (9.3).
+- **A sentence left in the middle keeps its words.** Of "Please open the window" said for a sentence of ten words, 2.0.0 took one word for said and
+  2.1.0 all four, and the last word before the stop is not pulled down.
+- **It takes a fifth longer,** 25 times real time where it was 30, on a busy Mac. A reading is followed as fast as before, and a sentence is judged in 86 ms (80). Memory is 632 MB (615).
+
 ## Updating an engine
 
 A newer version of an engine is pinned only after it has been held against the one in
@@ -258,7 +272,9 @@ use, in this order:
 5. **Run the update** as a person's Mac will: a folder with the engines of the last
    release (`engines install` by that release's build), then this build's `engines`, which
    says what comes and how large it is, and the app started on that folder, which brings
-   it in by itself.
+   it in by itself. Look at what is left: the environment is built in place, so that one version of each package is in it,
+   and `prepare` in the script removes the models nothing opens any more. A move to another Python (`.python-version`) is the one thing that
+   leaves the older one behind, 72 MB in `engines/python`: it is to be removed in that change.
 6. **Say it:** a line in the changelog with what changes in the numbers, and in the release
    notes' first lines the engine and the size of its download (docs/RELEASING.md).
 

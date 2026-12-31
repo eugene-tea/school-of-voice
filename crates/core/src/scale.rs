@@ -78,6 +78,7 @@ pub fn grade(score: f64) -> f64 {
 /// chart would have a step where nobody's speech changed. Pronunciada 2.0.0 gives natives and
 /// learners alike 0.6 less than 1.6.0 (0.41 to 0.87 less by group: 38 people in meetings, 189
 /// reading, a person's eight days; 2026-12-29), and with that given back a day's score is within a point.
+/// 2.1.0 says the same as 2.0.0, within 0.04.
 pub fn native_odds(said: f64) -> f64 {
     // A certainty has no odds, and one stretch is not to outweigh a day.
     let said = said.clamp(0.001, 0.999);

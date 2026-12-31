@@ -40,10 +40,11 @@ What changed, for someone who uses the app. Newest first.
   for charts to come. If you keep a copy in iCloud Drive, all of it is in there, so that a new Mac has your statistics from the first day.
 - **School of Voice on two Macs, or more, is one history.** Turn on the copy in iCloud Drive on each, and what you see is all of them added up: the day at the office
   and the evening at home. It showed the Mac you had spoken more on that day, and what was said on the other was lost. Every Mac needs this version. The hours of days whose recordings had gone before this version cannot be brought back.
-- **The pronunciation engine is Pronunciada 2.0.0** (it was 1.6.0). Your scores stay where they are, within a point a day: its ear
+- **The pronunciation engine is Pronunciada 2.1.0** (it was 1.6.0). Your scores stay where they are, within a point a day: its ear
   for an accent is set a little differently, and the app allows for it. Which words are called weak changes for some: about
-  three of four are the same. Names and rarer words are read better, and a score depends a little less on the moment a recording begins.
-  With the engines installed, it comes by itself when this version first starts, a download of about 100 MB.
+  seven of ten are the same. Names and rarer words are read better. A word it is unsure of is listened to again, so that a score depends less on
+  the moment a recording begins, and where you stop in the middle of a sentence the words you did say are no longer marked for it.
+  With the engines installed, it comes by itself when this version first starts, a download of about 100 MB, and takes the place of the version before.
 - **An underlined word says which sound was off,** on the Practice page and on a word's page. Rest the pointer on it: **r as in red**. On Practice it
   said only that a click opens the word's page, which the pointer now shows by turning into a hand.
 - **A try of a sentence names the sound too:** **Still weak: r as in red**. The other words it names open their pages for a click. In the sentences of a word's

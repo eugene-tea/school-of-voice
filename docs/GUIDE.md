@@ -25,7 +25,7 @@ developer and notarized by Apple, and puts it in place of the old one, which is 
 anything fails. Nothing is installed without that click, and a version that is ready
 while you are being recorded waits for the recording to end. A version may come with a
 newer scoring engine. The same click covers it: when the new version starts it brings the
-engine up to date by itself, a download of some hundred megabytes that the foot of the
+engine up to date by itself, in place of the one before, a download of some hundred megabytes that the foot of the
 window names while it goes on. Whisper's model is not downloaded again. If the Mac is
 offline then, the night's run tries once more, and **Update** at the foot of the window
 and in Settings does it at any time; until it is in, recordings wait to be scored. Every version is also on the

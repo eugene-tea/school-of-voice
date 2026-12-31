@@ -57,16 +57,16 @@ wheels = [
 
 [[package]]
 name = "ciada"
-version = "0.2.0"
+version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "onnxruntime" },
     { name = "soundfile" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a8/d0/bb02dc8cf081cb45b294e8077a6287492c65938234c90b817c314ddbb32a/ciada-0.2.0.tar.gz", hash = "sha256:b8cdf8604d60851685f59e5276f243c9300ecf14ebea2ec24a55b444f89b6550", size = 18221106, upload-time = "2026-12-28T00:03:27.145Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d5/2f/8054e98906712f7145c5a698ef4105df8a706b6bccd4719e3e2917361fca/ciada-0.3.0.tar.gz", hash = "sha256:add76c4792bb12ab84407490f179c0d315a78626e65b852898eec7f5b8c14f34", size = 12813410, upload-time = "2026-12-30T23:10:32.795Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9e/f3/84b8a8d10bdbbdfb116dcddc9858269827b76856616460ba7ea0382d931b/ciada-0.2.0-py3-none-any.whl", hash = "sha256:bad819d8afd3eb753fd62ec766721cec525a69cb45d00a3ab9886cff5c8b0d85", size = 18195513, upload-time = "2026-12-28T00:03:24.229Z" },
+    { url = "https://files.pythonhosted.org/packages/8b/db/92d419e76a919489359a85addd39a169f910f8e13cf9569617911065abd5/ciada-0.3.0-py3-none-any.whl", hash = "sha256:43e213fb4d788659425741a7998045021c508152f85710a714a74ee588552005", size = 12769993, upload-time = "2026-12-30T23:10:30.471Z" },
 ]
 
 [[package]]
@@ -286,7 +286,7 @@ wheels = [
 
 [[package]]
 name = "pronunciada"
-version = "2.0.0"
+version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ciada" },
@@ -294,9 +294,9 @@ dependencies = [
     { name = "onnxruntime" },
     { name = "soundfile" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/27/c6/3570a6b77ca9f2b8a1c7762929acde44c36f330118c3e933f7fb7ce4a9a4/pronunciada-2.0.0.tar.gz", hash = "sha256:79bd3305b71000b10b6e43dba84d82998957b5523560d5d2623bed4e0106304d", size = 86924298, upload-time = "2026-12-28T21:33:46.852Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b1/76/2cab9284f01b188c3c5551161f7f0ecb7ad62ac580ba44a652db61102564/pronunciada-2.1.0.tar.gz", hash = "sha256:04cd32ae24085948545c349b5430eada8814a3f31badf601b5b0c6da9524c734", size = 86965883, upload-time = "2026-12-30T23:25:44.183Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/00/7b/1f3ea3bd77eedc8c7380625994a0648e3969778d9d18555d9dfe4280d042/pronunciada-2.0.0-py3-none-any.whl", hash = "sha256:6bafca2fb3b5527d13169eb002c023b80e849b44279712bd7578495de81fa54e", size = 86799462, upload-time = "2026-12-28T21:33:42.568Z" },
+    { url = "https://files.pythonhosted.org/packages/80/e5/98d8bc6c0aeb5bd948fad4efdf0f461b04ee2bde26e6a0718be517c630fb/pronunciada-2.1.0-py3-none-any.whl", hash = "sha256:3c9d99e3c5d380248a5489ac4929478724660aeb5b431a8c7f3b74b9a8f21ffe", size = 86817475, upload-time = "2026-12-30T23:25:40.104Z" },
 ]
 
 [[package]]
@@ -353,7 +353,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "faster-whisper", specifier = "==1.2.1" },
-    { name = "pronunciada", specifier = "==2.0.0" },
+    { name = "pronunciada", specifier = "==2.1.0" },
 ]
 
 [[package]]
