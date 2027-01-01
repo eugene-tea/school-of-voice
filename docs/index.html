@@ -203,6 +203,7 @@
   .listed { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 20px; }
   .listed:empty { display: none; }
   .listed img { display: block; width: auto; height: 40px; }
+  .listed img[height="28"] { height: 28px; max-width: 100%; object-fit: contain; }
 
   footer { background: var(--panel); margin-top: -1px; padding: 34px var(--gutter) 56px; display: grid; grid-template-columns: var(--thirds); align-items: center; font-size: 15px; }
   footer nav { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-right: 24px; }
@@ -445,7 +446,26 @@
       </div>
       <!-- Catalogs the app is listed on: a link with a badge for each, as on Stage Manager's page.
            The badges are kept in assets/badges, so that the page loads nothing from elsewhere. -->
-      <div class="listed"></div>
+      <div class="listed">
+        <a href="https://macpip.com/apps/school-of-voice?ref=badge">
+          <picture>
+            <source srcset="assets/badges/macpip-dark.svg" media="(prefers-color-scheme: dark)">
+            <img src="assets/badges/macpip-light.svg" alt="Listed on MacPip" width="190" height="52">
+          </picture>
+        </a>
+        <a href="https://www.trymacapps.com" target="_blank" rel="noopener">
+          <picture>
+            <source srcset="assets/badges/trymacapps-dark.png" media="(prefers-color-scheme: dark)">
+            <img src="assets/badges/trymacapps-light.png" alt="Featured on TryMacApps" width="120" height="40">
+          </picture>
+        </a>
+        <a href="https://www.opensourcealternatives.to">
+          <picture>
+            <source srcset="assets/badges/opensourcealternatives-dark.svg" media="(prefers-color-scheme: dark)">
+            <img src="assets/badges/opensourcealternatives-light.svg" alt="As seen on Open Source Alternatives" width="378" height="28">
+          </picture>
+        </a>
+      </div>
     </section>
   </div>
 </main>
