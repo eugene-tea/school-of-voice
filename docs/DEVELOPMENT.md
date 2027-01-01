@@ -425,8 +425,9 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       sidebar, and Back returns to the list where it was left. In dark mode nothing is
       drawn in black on dark.
 - [ ] A word that was said or practised in the last 30 days ends with a chart of them:
-      for each day it was said a stack of blocks, one for each time, green for the ones that came out right and
-      outlined in red for the others, and a
+      for each day it was said a stack of strips, one for each time, green for the ones that came out right and
+      outlined in red for the others, as high on every word's page (a word said more than 21 times on a day has
+      21 at the most, in proportion, and a number over every day), and an
       outline of a microphone under each day it was practised, in a row called **Practiced**, today's appearing with the first
       try, or with the first sentence read after **Practice These Sentences**.
 - [ ] A word with more than four sentences has three and **Show 2 More**; **Practice These Sentences** opens Practice with

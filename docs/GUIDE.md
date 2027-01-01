@@ -103,8 +103,9 @@ conversation, so none counts in your speech: a day you tried the word on, or rea
 **Practice** in the chart, in the row called **Practiced**, and that is all.
 
 The chart, **Times You Said It**, is last on the page and goes back 30 days. Each time you said
-the word is a block over its day: green where it came out right, and a red outline where
-it did not. A day under the pointer says its numbers.
+the word is a strip over its day: green where it came out right, and a red outline where
+it did not. Where you said it more than 21 times in a day, the strips are the day's share of right and wrong, and
+each day has its number of times over it. A day under the pointer says its numbers.
 
 A sound's page has the same: how often it came out right, how it is made, and your words
 with it, the one that comes out right least often first. **Practice This Sound**

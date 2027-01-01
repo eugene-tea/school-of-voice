@@ -716,7 +716,7 @@ In the manner of the Dictionary app: a sidebar, a page beside it, and a toolbar 
 and forward and a search at the trailing edge. The window's title is the page's own, for the
 Dock's menu and VoiceOver, and is not drawn: the page has it in large letters.
 
-- **The sidebar** starts with three anchors, each with a symbol and in the system's face:
+- **The sidebar** starts with three anchors, each with a symbol of the size Mail's have and in the system's face:
   the summary, practice and the bookmarks. They stay in sight while
   the rest scrolls: the list is one (`rows`), shown in two tables, the anchors' and the
   one in the scroll view, with one selection between them and the arrow keys crossing
@@ -1067,8 +1067,10 @@ the one to work on marked, how that sound is made, and the sentences it was said
   done with it, the sound to work on and how it is made, which is read before a try, the
   sentences, and last its history (`Page::history`): a chart of
   its last 30 days with a slot for every day up to today, and in it where the word was said
-  a stack of blocks, one for each time it was said, full where it came out right and an outline
-  where it did not (`chart::Bars::Said`), and under
+  a stack of strips, one for each time it was said, full where it came out right and an outline
+  where it did not (`chart::Bars::Said`), of one size on every word's page; where the busiest day
+  has more times than strips fit, the stacks are in proportion to it and each has its number
+  (`chart::strips`: a part with one time in it keeps a strip), and under
   each day it was practised on the sign Practice has in the sidebar, the outline of a microphone. (It was a full microphone at first, which is the button that records;
   then a dot, which is how something came out.) (A bar as tall as the share that came out right had no bar at all on
   a day the word went wrong its one time.) The sound to work on leads to its page where it

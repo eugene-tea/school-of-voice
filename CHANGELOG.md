@@ -34,7 +34,10 @@ What changed, for someone who uses the app. Newest first.
   in one line: **Right this time, but wait was weak**. **Your Voice** is called **In Your Speech**. The microphones before the sentences are
   grey, so that **Record** is seen first, and three sentences show, with **Show 2 More**, so that the chart is in sight.
   The days you practised have the small outline microphone of **Practice** under them again, where a dot was.
-- **Practice** is second in the sidebar, after **Summary**, and **Bookmarks** third.
+- **A word's chart looks the same for every word.** Each time you said it is a strip of one size, where a word said now and then had
+  squares, one said often thin lines and one said very often a solid bar. For a word you say more than 21 times a day the strips
+  show how the day divides, with the number of times over each day, and a day with one time wrong shows it: in a tall bar it was not to be seen.
+- **Practice** is second in the sidebar, after **Summary**, and **Bookmarks** third. Their icons are as large as Mail's; they were a little larger.
 - **Your statistics are for life.** The chart of a day by the hour was gone with its recordings, after a week or three. The hours stay now, as the days do, until you
   clear your history: when you spoke, for how long and how it was rated, and never what was said. What your practice came to by the hour is kept as well,
   for charts to come. If you keep a copy in iCloud Drive, all of it is in there, so that a new Mac has your statistics from the first day.
