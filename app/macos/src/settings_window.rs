@@ -539,8 +539,8 @@ const HISTORY_HELP: &str = "For each word that gave trouble, was practised or is
                             sentence, an app or a time of day. Turned off, no more is added; what is there stays until \
                             you clear it.";
 /// What clearing takes, and what it leaves.
-const CLEAR_DETAIL: &str = "The words, and each day’s totals, which are kept until then.";
-const CLEAR_HELP: &str = "Removes the history of words, each day's totals and the averages by sound. Recordings and bookmarks stay.";
+const CLEAR_DETAIL: &str = "The words, and your scores by the day and the hour, which are kept until then.";
+const CLEAR_HELP: &str = "Removes the history of words, the totals of each day and hour, and the averages by sound. Recordings and bookmarks stay.";
 
 /// The line under the iCloud switch, when there is something to say, and whether that is
 /// that something is wrong.
@@ -552,8 +552,9 @@ pub fn copy_detail(drive: &Drive) -> (Option<String>, bool) {
     }
 }
 
-const COPY_HELP: &str = "The history as one file, School of Voice/history.json in your iCloud Drive, so that it outlives this \
-                         Mac and reaches another. macOS carries it; the app makes no connection. Recordings never go there.";
+const COPY_HELP: &str = "The history and your scores, in the folder School of Voice of your iCloud Drive, so that they outlive this \
+                         Mac. With more than one Mac, each has a file there and what you see is all of them together. macOS \
+                         carries the files; the app makes no connection. Recordings never go there.";
 
 /// The line under the login switch, when something is in the way.
 pub fn login_detail(login: &Login) -> Option<String> {
@@ -569,9 +570,11 @@ pub const LANGUAGE_DETAIL: &str = "Speech in other languages is ignored.";
 const LANGUAGE_HELP: &str =
     "Speech in any other language is left out: it is not written down or scored. Each language keeps its own history.";
 
-/// The engines that score `language`, as the row of the scoring engine offers them.
-fn engines_for(language: Language) -> Vec<ScorerKind> {
-    Scoring::all(language).map(|by| by.scorer).collect()
+/// The engines a person can choose between for `language`: those offered, and the one that
+/// scores now (`chosen`), when a command chose another. The pane has a row for the choice
+/// only where there is one, which so is the way back.
+fn engines_for(language: Language, chosen: ScorerKind) -> Vec<ScorerKind> {
+    Scoring::all(language).map(|by| by.scorer).filter(|scorer| *scorer == chosen || ScorerKind::OFFERED.contains(scorer)).collect()
 }
 
 /// How the pop-up names an engine: the second with what sets it apart, where it is chosen.
@@ -588,7 +591,7 @@ const SCORER_DETAIL: &str = "Each engine keeps its own scores.";
 /// What the scoring engine's pop-up says under the pointer and to VoiceOver.
 pub fn scorer_help(scorer: ScorerKind, language: Language) -> String {
     let engine = scorer_words(scorer);
-    match ScorerKind::ALL.into_iter().find(|kind| !kind.scores(language)) {
+    match ScorerKind::OFFERED.into_iter().find(|kind| !kind.scores(language)) {
         Some(other) => format!("{engine} {} scores English only.", other.name()),
         None => engine.to_owned(),
     }
@@ -642,9 +645,9 @@ const MEETINGS_HELP: &str = "Your microphone only, in the apps under Apps, and o
 /// The parts of the list of apps, by how a person is recorded in them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// Nobody has said what it is: it had the microphone and was not in front. Were it in
-    /// front it would be recorded (`policy::AppRules::evaluate`), so it has no switch to
-    /// stand at off: a switch that is off is a promise.
+    /// Nobody has said what it is, and it had the microphone. In front and on headphones it
+    /// is recorded (`policy::AppRules::evaluate`), so it has no switch to stand at off: a
+    /// switch that is off is a promise. On speakers it is not, since it may be for calls.
     New,
     Dictation,
     Meetings,
@@ -662,7 +665,7 @@ impl Kind {
             _ if sov_core::policy::is_private_call(&row.bundle_id) => Kind::Calls,
             Some(Role::Meeting) => Kind::Meetings,
             Some(Role::Never) if own == Some(Role::Meeting) => Kind::Meetings,
-            None if !row.recorded => Kind::New,
+            None => Kind::New,
             _ => Kind::Dictation,
         }
     }
@@ -682,10 +685,12 @@ impl Kind {
 /// What an app's row says under its name, where its part of the list does not say it all.
 pub fn app_detail(row: &AppRow) -> Option<String> {
     match (Kind::of(row), row.role) {
-        (Kind::New, _) if row.unrecorded == 1 => Some("Used the microphone once this week".to_owned()),
-        (Kind::New, _) => Some(format!("Used the microphone {} times this week", row.unrecorded)),
+        (Kind::New, _) => Some(match row.unrecorded {
+            0 => "You were recorded in it on headphones".to_owned(),
+            1 => "Used the microphone once this week, not recorded".to_owned(),
+            times => format!("Used the microphone {times} times this week, not recorded"),
+        }),
         (Kind::Dictation, Some(Role::Tool)) => Some("In any app".to_owned()),
-        (Kind::Dictation, None) => Some("While it is in front".to_owned()),
         _ => None,
     }
 }
@@ -693,7 +698,7 @@ pub fn app_detail(row: &AppRow) -> Option<String> {
 /// What there is to choose for an app nobody has decided about, and the role each gives it.
 /// The first is how it is recorded as things stand, and gives none.
 pub const NEW_CHOICES: [(&str, Option<Role>); 4] =
-    [("Only While in Front", None), ("Dictation", Some(Role::Dictation)), ("Meetings", Some(Role::Meeting)), ("Never", Some(Role::Never))];
+    [("Only on Headphones", None), ("Dictation", Some(Role::Dictation)), ("Meetings", Some(Role::Meeting)), ("Never", Some(Role::Never))];
 
 /// What an app's row has to set it by.
 #[derive(Clone)]
@@ -757,7 +762,7 @@ fn apps_pane(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarg
     let mut foot = Form::under(mtm, WIDTH);
     let add = form::button(mtm, "Add App…", target, tag::ADD_APP);
     add.setEnabled(values.running);
-    foot.group(vec![Row::new("Any other app", Some(view(&add))).detail("Recorded only while it is in front.")]);
+    foot.group(vec![Row::new("Any other app", Some(view(&add))).detail("Recorded only in front and on headphones.")]);
     (form, foot, switches)
 }
 
@@ -925,7 +930,7 @@ fn change_for(open: &Open, tag: isize) -> Option<Change> {
             Change::NightlyAt(hour, minute)
         }
         tag::LANGUAGE => Change::Language(*Language::ALL.get(index(&controls.language))?),
-        tag::SCORER => Change::Scorer(*engines_for(open.shown.language).get(index(&controls.scorer))?),
+        tag::SCORER => Change::Scorer(*engines_for(open.shown.language, open.shown.scorer).get(index(&controls.scorer))?),
         tag::INSTALL => Change::Install,
         tag::MEETINGS => Change::Meetings(form::is_on(&controls.meetings)),
         tag::HEADPHONES => Change::Headphones(index(controls.worn.as_ref()?) == 0),
@@ -1112,7 +1117,7 @@ fn confirm_clear(mtm: MainThreadMarker) {
 pub fn clear_spec(copy: bool) -> AlertSpec {
     let mut text = "Your words and scores over time are deleted from this Mac. Recordings and bookmarks stay. You can’t undo this.".to_owned();
     if copy {
-        text.push_str(" The copy in iCloud Drive goes too; a history kept on another Mac stays there, and does not come back to this one.");
+        text.push_str(" The copy in iCloud Drive goes too, and so does the history of any other Mac that keeps it.");
     }
     AlertSpec {
         key: "clear-history",
@@ -1153,7 +1158,7 @@ const UPDATES_HELP: &str = "Asks GitHub when you open the School of Voice window
                             you. Nothing is installed until you choose to.";
 
 fn scorer_index(scorer: ScorerKind, language: Language) -> usize {
-    engines_for(language).iter().position(|kind| *kind == scorer).unwrap_or(0)
+    engines_for(language, scorer).iter().position(|kind| *kind == scorer).unwrap_or(0)
 }
 
 fn language_index(language: Language) -> usize {
@@ -1218,7 +1223,7 @@ fn scoring(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
     let nightly = time_field(mtm, values.nightly_at, target);
     let languages: Vec<String> = Language::ALL.iter().map(|language| language.name().to_owned()).collect();
     let language = form::popup(mtm, &languages, language_index(values.language), target, tag::LANGUAGE);
-    let engines: Vec<String> = engines_for(values.language).into_iter().map(scorer_title).collect();
+    let engines: Vec<String> = engines_for(values.language, values.scorer).into_iter().map(scorer_title).collect();
     let scorer = form::popup(mtm, &engines, scorer_index(values.scorer, values.language), target, tag::SCORER);
     for control in [&**nightly as &objc2_app_kit::NSControl, &**language, &**scorer] {
         control.setEnabled(values.running);
@@ -1228,7 +1233,9 @@ fn scoring(mtm: MainThreadMarker, values: &SettingsValues, target: &ActionTarget
         rows.push(stopped_row());
     }
     rows.push(Row::new("Language", Some(view(&language))).detail(LANGUAGE_DETAIL).help(LANGUAGE_HELP));
-    rows.push(Row::new("Scoring engine", Some(view(&scorer))).detail(SCORER_DETAIL).help(scorer_help(values.scorer, values.language)));
+    if engines.len() > 1 {
+        rows.push(Row::new("Scoring engine", Some(view(&scorer))).detail(SCORER_DETAIL).help(scorer_help(values.scorer, values.language)));
+    }
     if let Some(install) = install_row(values) {
         // An install needs nothing of the capture service, so the button works without it.
         let trailing = match install.button {
@@ -1649,15 +1656,15 @@ mod tests {
         assert_eq!((settings.language, settings.scorer), (Language::German, ScorerKind::Pronunciada));
         assert_eq!(Change::Language(Language::German).kind(), "language", "the log names no language");
 
-        // The row of the engine offers what scores the language, and says who does not.
-        assert_eq!(engines_for(Language::English), ScorerKind::ALL);
-        assert_eq!(engines_for(Language::German), [ScorerKind::Pronunciada]);
+        // With one engine offered there is nothing to choose, and none is spoken of that is
+        // not offered. One that a command chose is in the row, beside the way back.
+        for language in Language::ALL {
+            assert_eq!(engines_for(language, ScorerKind::Pronunciada), ScorerKind::OFFERED);
+        }
+        assert_eq!(engines_for(Language::English, ScorerKind::OpenPronounce), ScorerKind::ALL);
         assert_eq!(scorer_index(ScorerKind::OpenPronounce, Language::English), 1);
         assert_eq!(scorer_index(ScorerKind::OpenPronounce, Language::German), 0);
-        let english = scorer_help(ScorerKind::Pronunciada, Language::English);
-        let german = scorer_help(ScorerKind::Pronunciada, Language::German);
-        assert!(!english.contains("English only"), "{english}");
-        assert_eq!(german, format!("{english} OpenPronounce scores English only."));
+        assert!(!scorer_help(ScorerKind::Pronunciada, Language::German).contains("OpenPronounce"));
 
         // The language is in what decides the rows: another one builds the pane again.
         let german = SettingsValues { language: Language::German, ..values() };
@@ -1674,7 +1681,7 @@ mod tests {
         // Turned off, an app stays where it was.
         assert_eq!(kind("com.microsoft.VSCode", Some(Role::Never)), Kind::Dictation);
         assert_eq!(kind("com.apple.Safari", Some(Role::Never)), Kind::Meetings);
-        assert_eq!(kind("com.openai.chat", None), Kind::New);
+        assert_eq!(kind("com.example.chat", None), Kind::New);
         assert_eq!(kind("com.apple.FaceTime", Some(Role::Never)), Kind::Calls);
         assert_eq!(Kind::Calls.heading(true), "Private Calls, Never Recorded");
         assert_ne!(Kind::Meetings.heading(true), Kind::Meetings.heading(false), "a switch that is on says that nothing comes of it");
@@ -1682,34 +1689,39 @@ mod tests {
         // Under a name only what the heading does not say.
         assert_eq!(app_detail(&row("com.apple.Safari", Some(Role::Meeting), 0)), None);
         assert_eq!(app_detail(&row("com.superduper.superwhisper", Some(Role::Tool), 0)).as_deref(), Some("In any app"));
-        assert_eq!(app_detail(&row("com.openai.chat", None, 1)).as_deref(), Some("Used the microphone once this week"));
-        assert_eq!(app_detail(&row("com.openai.chat", None, 3)).as_deref(), Some("Used the microphone 3 times this week"));
+        assert_eq!(app_detail(&row("com.example.chat", None, 1)).as_deref(), Some("Used the microphone once this week, not recorded"));
+        assert_eq!(app_detail(&row("com.example.chat", None, 3)).as_deref(), Some("Used the microphone 3 times this week, not recorded"));
         assert!(row("x", Some(Role::Tool), 0).is_on() && !row("x", None, 3).is_on() && !row("x", Some(Role::Never), 0).is_on());
-        // A new app that was recorded in front says so and is on, whatever it missed behind the others.
-        let new = AppRow { recorded: true, ..row("com.openai.chat", None, 2) };
-        assert_eq!((Kind::of(&new), app_detail(&new).as_deref(), new.is_on()), (Kind::Dictation, Some("While it is in front"), true));
+        // One that was recorded on headphones is as undecided as the others, and says so.
+        let new = AppRow { recorded: true, ..row("com.example.chat", None, 0) };
+        assert_eq!((Kind::of(&new), app_detail(&new).as_deref()), (Kind::New, Some("You were recorded in it on headphones")));
 
         // One nobody has decided about has no switch, and the choice it stands on says what is so:
-        // in front with the microphone it is recorded, and from Never on it is not.
-        let id = "com.openai.chat";
-        let holder = || sov_platform::MicHolder { pid: 1, app_bundle_id: Some(id.into()), process_bundle_id: Some(id.into()), executable: None };
-        let recorded = |settings: &Settings, front: &str| {
-            matches!(settings.rules.evaluate(&[holder()], Some(front), sov_core::policy::Meetings::Off), sov_core::policy::Verdict::Record { .. })
+        // on headphones it is recorded and on speakers not, for dictation on both, and from
+        // Never on it is not at all.
+        let id = "com.example.chat";
+        let recorded = |settings: &Settings, headphones: bool| {
+            let holder = sov_platform::MicHolder { pid: 1, app_bundle_id: Some(id.into()), process_bundle_id: Some(id.into()), executable: None, outputs: Vec::new() };
+            let output = sov_platform::SoundOutput { id: "out".into(), name: "Out".into(), headphones, own_speakers: false };
+            let now = sov_platform::MicSnapshot { holders: vec![holder], output: Some(output) };
+            matches!(settings.verdict(&now, Some(id)), sov_core::policy::Verdict::Record { .. })
         };
-        let mut settings = Settings::default();
-        assert_eq!(NEW_CHOICES[0], ("Only While in Front", None));
-        assert!(recorded(&settings, id) && !recorded(&settings, "com.apple.finder"));
-        Change::App(id.into(), NEW_CHOICES[3].1.expect("a role")).apply_to(&mut settings, None);
-        assert_eq!((NEW_CHOICES[3].0, recorded(&settings, id)), ("Never", false));
+        for (choice, on_headphones, on_speakers) in [(0, true, false), (1, true, true), (3, false, false)] {
+            let mut settings = Settings::default();
+            if let Some(role) = NEW_CHOICES[choice].1 {
+                Change::App(id.into(), role).apply_to(&mut settings, None);
+            }
+            assert_eq!((recorded(&settings, true), recorded(&settings, false)), (on_headphones, on_speakers), "{}", NEW_CHOICES[choice].0);
+        }
 
         let mut settings = Settings::default();
-        Change::App("com.openai.chat".into(), Role::Dictation).apply_to(&mut settings, None);
+        Change::App("com.example.chat".into(), Role::Dictation).apply_to(&mut settings, None);
         Change::App("com.microsoft.VSCode".into(), Role::Never).apply_to(&mut settings, None);
-        assert!(settings.rules.allows("com.openai.chat") && settings.rules.blocks("com.microsoft.VSCode"));
+        assert!(settings.rules.allows("com.example.chat") && settings.rules.blocks("com.microsoft.VSCode"));
         // Turned on again, an app of the lists is the lists' again, and nothing is kept of the choice.
         Change::App("com.microsoft.VSCode".into(), Role::Dictation).apply_to(&mut settings, None);
         assert_eq!(settings.rules.choices.len(), 1);
-        assert_eq!(Change::App("com.openai.chat".into(), Role::Never).kind(), "an app's role", "the log names no app");
+        assert_eq!(Change::App("com.example.chat".into(), Role::Never).kind(), "an app's role", "the log names no app");
     }
 
     #[test]

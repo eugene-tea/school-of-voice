@@ -1,16 +1,31 @@
 //! The history's copy in iCloud Drive, and the history's own upkeep.
 //!
-//! The copy is one file in a folder of iCloud Drive that a person can see. The app writes
-//! and reads the file; macOS carries it. Nothing here runs on a timer: the copy is brought
-//! up to date when something changed it (a nightly run, practice in the report window) and
-//! when the app starts, and only while the person keeps one.
+//! The copy is a file for each of a person's Macs, in a folder of iCloud Drive that they can see.
+//! The app writes its own Mac's and reads the others; macOS carries them. Nothing here runs on a
+//! timer: the copy is brought up to date when something changed it (a nightly run, practice in the
+//! report window), when the app starts and when the report window is opened, and only while the
+//! person keeps one.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sov_core::{DataPaths, Db, Settings, history, now_ms};
 use sov_platform_macos::{data_dir, history_copy_dir};
 
 use crate::settings_window::Drive;
+
+/// One at a time: a copy that was read from the database before the history was cleared must
+/// not be written after it.
+static WRITING: Mutex<()> = Mutex::new(());
+/// Whether the person keeps a copy, as of now: work that was begun before they turned it off
+/// writes nothing.
+static KEPT: AtomicBool = AtomicBool::new(false);
+
+/// Says whether the person keeps a copy: at the start, and whenever that may have changed.
+pub fn keep(copy: bool) {
+    KEPT.store(copy, Ordering::SeqCst);
+}
 
 /// Whether there is a place for the copy on this Mac.
 pub fn drive() -> Drive {
@@ -39,13 +54,20 @@ fn open() -> Result<Db, String> {
 }
 
 /// Brings the history and its copy to the same state, with a connection of the caller's
-/// thread. Gives how many rows came from the copy. The log gets the count, never a word.
+/// thread. Gives how many rows came from the other Macs. The log gets the counts, never a word.
 pub fn sync() -> Result<usize, String> {
+    let _writing = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !KEPT.load(Ordering::SeqCst) {
+        return Ok(0);
+    }
     let folder = folder()?;
     let mut db = open()?;
-    let taken = history::sync(&mut db, &folder, now_ms()).map_err(|err| in_words(&err))?;
-    tracing::info!(taken, "history copy brought up to date");
-    Ok(taken)
+    let synced = history::sync(&mut db, &folder, now_ms()).map_err(|err| in_words(&err))?;
+    tracing::info!(taken = synced.taken, other_macs = synced.macs, "history copy brought up to date");
+    if synced.passed_over > 0 {
+        tracing::warn!(files = synced.passed_over, "a file of another Mac could not be read, or is of a newer version");
+    }
+    Ok(synced.taken)
 }
 
 /// The same on a thread of its own, when the person keeps a copy; `done` gets a failure.
@@ -65,14 +87,17 @@ pub fn sync_later(settings: &Settings, done: impl FnOnce(Result<usize, String>) 
     }
 }
 
-/// Forgets the history on this Mac, and removes the copy when one is kept: with it there,
-/// the history would come back at the next start.
+/// Forgets the history on this Mac, and in the copy when one is kept: with what was there it would
+/// come back at the next start. The other Macs' files go too; this one's says that the history was
+/// cleared, and a Mac that reads it clears its own.
 pub fn clear(settings: &Settings) -> Result<usize, String> {
+    let _writing = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut db = open()?;
-    let today = sov_core::paths::local_date(sov_core::now_ms());
-    let gone = history::clear(&mut db, &today).map_err(|err| err.to_string())?;
+    let gone = history::clear(&mut db, now_ms(), settings.history_copy).map_err(|err| err.to_string())?;
     if settings.history_copy {
-        history::remove_copy(&folder()?).map_err(|err| in_words(&err))?;
+        let folder = folder()?;
+        // First what says that it was cleared, or another Mac would find its file gone and write it again.
+        history::write_copy(&db, &folder, now_ms()).and_then(|()| history::remove_copies(&db, &folder, now_ms())).map_err(|err| in_words(&err))?;
     }
     tracing::info!(rows = gone, "history cleared");
     Ok(gone)

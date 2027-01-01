@@ -18,16 +18,19 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Mutex;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::db::StoredPhone;
 use crate::{Error, IoContext, Language, Result};
 
-/// The scoring engines a person can choose between. Each keeps its scores under its own
-/// name, so a day can be scored by both and the two compared.
+/// The scoring engines the app can run. Each keeps its scores under its own name, so a day
+/// can be scored by both and the two compared. A person is offered those of
+/// [`ScorerKind::OFFERED`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ScorerKind {
@@ -38,6 +41,13 @@ pub enum ScorerKind {
 
 impl ScorerKind {
     pub const ALL: [ScorerKind; 2] = [ScorerKind::Pronunciada, ScorerKind::OpenPronounce];
+
+    /// The engines a person is offered. The second hears no accent, does not follow a
+    /// reading and knows one language, and which engine scores is not a question for
+    /// someone who came to work on how they speak. It is kept in working order, and who
+    /// wants it has it by a command (`school-of-voice engines use`): named here, it is a
+    /// choice for everyone again.
+    pub const OFFERED: [ScorerKind; 1] = [ScorerKind::Pronunciada];
 
     /// The name scores are stored under.
     pub fn id(self) -> &'static str {
@@ -66,6 +76,13 @@ impl ScorerKind {
         self == ScorerKind::Pronunciada
     }
 
+    /// Whether the engine tells how native its speaker sounds ([`Scored::nativeness`]). The
+    /// second does not: natives and learners who talk are rated alike by it. The accent in its
+    /// scores is the first engine's to hear (`Scoring::accent_by`).
+    pub fn hears_accent(self) -> bool {
+        self == ScorerKind::Pronunciada
+    }
+
     /// Every engine, this one first.
     pub fn first(self) -> impl Iterator<Item = ScorerKind> {
         std::iter::once(self).chain(Self::ALL.into_iter().filter(move |kind| *kind != self))
@@ -86,9 +103,6 @@ struct Project {
     lock: &'static str,
     sidecar: &'static str,
     python_version: &'static str,
-    /// The scoring engine's package, and the bytes of the model it fetches when it is
-    /// installed: counted into an update of that package ([`Update::bytes`]).
-    scorer: (&'static str, u64),
 }
 
 /// The transcriber and the first scorer.
@@ -97,7 +111,6 @@ const MAIN: Project = Project {
     lock: include_str!("../../../scoring/uv.lock"),
     sidecar: include_str!("../../../scoring/sidecar.py"),
     python_version: include_str!("../../../scoring/.python-version"),
-    scorer: ("pronunciada", 52_000_000),
 };
 
 const OPENPRONOUNCE: Project = Project {
@@ -105,9 +118,6 @@ const OPENPRONOUNCE: Project = Project {
     lock: include_str!("../../../scoring/openpronounce/uv.lock"),
     sidecar: include_str!("../../../scoring/openpronounce/sidecar.py"),
     python_version: include_str!("../../../scoring/openpronounce/.python-version"),
-    // Its models are kept by the library that fetched them, and a newer engine reads the
-    // same ones.
-    scorer: ("openpronounce", 0),
 };
 
 /// What the transcriber heard in a recording.
@@ -216,14 +226,32 @@ impl Weakness {
             (false, false) => None,
         }
     }
+
+    /// The same of a word said aloud, with the words given. A word of grammar (`content` is
+    /// false) is weak only for a sound that came out as another: a native speaker shortens
+    /// it, and a verdict on the whole word would call that a fault.
+    pub fn aloud(accepted: f64, bar: f64, accent: bool, content: bool) -> Option<Self> {
+        if content { Self::of(accepted, bar, accent) } else { accent.then_some(Self::Accent) }
+    }
 }
 
 impl ScoredWord {
-    /// Whether the word is something to work on, as the night judges one (`report.rs`),
-    /// and how far off it was.
-    pub fn weakness(&self, bar: f64) -> Option<Weakness> {
+    /// Whether the word, said aloud, is something to work on ([`Weakness::aloud`]), and how
+    /// far off it was. `content`: it is a word of content and not of grammar.
+    pub fn weakness(&self, bar: f64, content: bool) -> Option<Weakness> {
         let another = |phone: &ScoredPhone| phone.distinct.is_some_and(|distinct| distinct < bar) || (phone.heard.is_some() && phone.prob < bar);
-        Weakness::of(self.prob, bar, self.phones.iter().any(another))
+        Weakness::aloud(self.prob, bar, self.phones.iter().any(another), content)
+    }
+
+    /// What was off in it, when it was weak by `how` ([`crate::report::off_in`]).
+    pub fn off(&self, how: Weakness) -> Vec<String> {
+        let phones: Vec<StoredPhone> = self.phones.iter().map(|phone| phone.stored(0)).collect();
+        crate::report::off_in(&phones, self.stress(), how)
+    }
+
+    /// How likely the stress was where it belongs: said of a word of more syllables than one.
+    pub fn stress(&self) -> Option<f64> {
+        self.stress_prob.filter(|_| self.syllables.len() > 1)
     }
 }
 
@@ -241,6 +269,15 @@ pub struct ScoredPhone {
     /// The sound an engine heard in its place, when it names one; empty when it heard none.
     #[serde(default)]
     pub heard: Option<String>,
+}
+
+impl ScoredPhone {
+    /// As it is kept, with its times in milliseconds of a clip in which what the engine was
+    /// given begins at `offset_ms`.
+    pub fn stored(&self, offset_ms: i64) -> StoredPhone {
+        let ms = |seconds: f64| offset_ms + (seconds * 1000.0).round() as i64;
+        StoredPhone { ipa: self.ipa.clone(), prob: self.prob, start_ms: ms(self.start), end_ms: ms(self.end), distinct: self.distinct, heard: self.heard.clone() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -286,8 +323,7 @@ pub enum Aim {
 /// reading of the English; at 1.5 with 4 to 9% and 52%. It judges no word: it tells one
 /// speaker from another, and not one person's strong accent from their best one (10 and 12
 /// words of the same 73), so that what it marks is no use to someone practising. It is
-/// kept with a word of practice for as long as the recording, to weigh one bar for speech
-/// and practice against (PLAN.md).
+/// kept with a word of practice for as long as the recording, and judges nothing.
 const STRICTEST: f64 = 1.5;
 
 impl Aim {
@@ -353,9 +389,8 @@ pub struct InstalledScorer {
 pub struct Update {
     /// The packages pinned at another version than the one installed, in the lock's order.
     pub changes: Vec<Change>,
-    /// What is downloaded for them. The scorer's model is counted whole whenever its
-    /// engine changes, though a version may read the model that is there: the size said
-    /// is not under what comes.
+    /// What is downloaded for them. The first scorer's model is in its package, and the
+    /// second's are kept by the library that fetched them, for a newer version to read.
     pub bytes: u64,
 }
 
@@ -418,9 +453,6 @@ fn update_between(installed: &str, project: &Project, fits: &dyn Fn(&str) -> boo
         let largest = |wheels: &mut dyn Iterator<Item = &(&str, u64)>| wheels.map(|(_, size)| *size).max();
         let size = largest(&mut pin.wheels.iter().filter(|(file, _)| fits(file))).or_else(|| largest(&mut pin.wheels.iter()));
         update.bytes += size.unwrap_or(0);
-        if pin.name == project.scorer.0 {
-            update.bytes += project.scorer.1;
-        }
         update.changes.push(Change { package: pin.name.to_owned(), from: had.map(|had| had.version.to_owned()), to: pin.version.to_owned() });
     }
     update
@@ -491,11 +523,15 @@ impl EnginePaths {
     }
 
     /// What an install would change, when a whole environment of another lock is on the
-    /// disk: one that an earlier version of the app installed. `None` when the environment
-    /// is this build's, when there is none, and when an install was left unfinished (it
-    /// takes its marker away first): that is an install, not an update. `fits`:
-    /// [`update_between`].
+    /// disk: one that an earlier version of the app installed. The same while an update of
+    /// one has not finished. `None` when the environment is this build's, when there is none,
+    /// and when a first install was left unfinished: that is an install, not an update.
+    /// `fits`: [`update_between`].
     pub fn update(&self, fits: &dyn Fn(&str) -> bool) -> Option<Update> {
+        if self.marker_before().exists() && !self.marker().exists() {
+            let before = std::fs::read_to_string(self.lock_before()).ok()?;
+            return Some(update_between(&before, &self.project, fits));
+        }
         self.interpreter()?;
         let installed = std::fs::read_to_string(self.project().join("uv.lock")).ok()?;
         (installed != self.project.lock && self.marker().exists()).then(|| update_between(&installed, &self.project, fits))
@@ -504,14 +540,42 @@ impl EnginePaths {
     /// The transcriber's model that the environment on the disk was installed with,
     /// whichever lock it is of.
     pub fn whisper_model_before(&self) -> Option<String> {
-        let left: Value = serde_json::from_slice(&std::fs::read(self.marker()).ok()?).ok()?;
+        let left = std::fs::read(self.marker()).or_else(|_| std::fs::read(self.marker_before())).ok()?;
+        let left: Value = serde_json::from_slice(&left).ok()?;
         left["whisper_model"].as_str().map(str::to_owned)
     }
 
     /// Leaves word of a finished install, for [`EnginePaths::marked`] to find.
     fn mark(&self, installed: &impl Serialize) -> Result<()> {
         let marker = self.marker();
-        std::fs::write(&marker, serde_json::to_vec_pretty(installed)?).at(&marker)
+        std::fs::write(&marker, serde_json::to_vec_pretty(installed)?).at(&marker)?;
+        let _ = std::fs::remove_file(self.marker_before());
+        let _ = std::fs::remove_file(self.lock_before());
+        Ok(())
+    }
+
+    /// What the environment was before an update that has not finished: its marker, which
+    /// vouches for nothing by that name, and its lock.
+    fn marker_before(&self) -> PathBuf {
+        self.marker().with_extension("before.json")
+    }
+
+    fn lock_before(&self) -> PathBuf {
+        self.project().join("uv.lock.before")
+    }
+
+    /// Takes the marker away before the environment is changed: one of an earlier install must
+    /// not vouch for a half-finished new one. That there was one is kept, with its lock: an
+    /// update that fails (no network) is then still an update, to be tried again without a
+    /// question, and not a first install that waits for a click.
+    fn unmark(&self) {
+        if !self.marker().exists() {
+            return;
+        }
+        let _ = std::fs::copy(self.project().join("uv.lock"), self.lock_before());
+        if std::fs::rename(self.marker(), self.marker_before()).is_err() {
+            let _ = std::fs::remove_file(self.marker());
+        }
     }
 
     /// Writes what uv builds the environment from, and the script.
@@ -654,8 +718,7 @@ fn text(answer: &Value, key: &str) -> String {
 /// Has uv build the environment of `paths` from its lock file.
 fn sync(paths: &EnginePaths, uv: &Path, launch: &Launch) -> Result<()> {
     std::fs::create_dir_all(paths.root()).at(paths.root())?;
-    // A marker from an earlier install must not vouch for a half-finished new one.
-    let _ = std::fs::remove_file(paths.marker());
+    paths.unmark();
     paths.write_project()?;
 
     let mut sync = Command::new(uv);
@@ -671,16 +734,47 @@ fn sync(paths: &EnginePaths, uv: &Path, launch: &Launch) -> Result<()> {
     if !launch.show_output {
         sync.stdout(Stdio::null()).stderr(Stdio::null());
     }
-    let status = sync.status().at(uv)?;
+    let mut uv = sync.spawn().at(uv)?;
+    let running = Known::new(uv.id());
+    let status = uv.wait().at(paths.root())?;
+    drop(running);
     if !status.success() {
         return Err(Error::Engine(format!("uv sync ended with {status}")));
     }
     Ok(())
 }
 
+/// The processes this program has started and not yet seen end, by their IDs.
+static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// The processes this program has going, an install's and the engines': an app that is
+/// quitting ends them, or a download goes on for a gigabyte with nothing to show for it, and an
+/// engine works on a clip with nobody to answer to.
+pub fn running() -> Vec<u32> {
+    RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}
+
+/// A process known to [`running`] for as long as this lives.
+struct Known(u32);
+
+impl Known {
+    fn new(pid: u32) -> Self {
+        RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(pid);
+        Self(pid)
+    }
+}
+
+impl Drop for Known {
+    fn drop(&mut self) {
+        RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|running| *running != self.0);
+    }
+}
+
 /// The engine process. Dropping it ends the process.
 pub struct Sidecar {
     child: Child,
+    /// Let go of after the process was seen to end: its ID is nobody else's until then.
+    _known: Known,
     stdin: Option<ChildStdin>,
     answers: mpsc::Receiver<std::io::Result<String>>,
     whisper_model: String,
@@ -690,12 +784,6 @@ pub struct Sidecar {
 const CALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 impl Sidecar {
-    /// The engine's process, for whoever has to end it from outside: an app that is
-    /// quitting cannot wait for a clip to be done.
-    pub fn pid(&self) -> u32 {
-        self.child.id()
-    }
-
     pub fn start(paths: &EnginePaths, launch: &Launch) -> Result<Self> {
         let python = paths
             .interpreter()
@@ -722,6 +810,7 @@ impl Sidecar {
             .stdout(Stdio::piped())
             .stderr(if launch.show_output { Stdio::inherit() } else { Stdio::null() });
         let mut child = command.spawn().at(&python)?;
+        let known = Known::new(child.id());
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().ok_or_else(|| Error::EngineDown("the engine has no output".into()))?;
 
@@ -738,7 +827,7 @@ impl Sidecar {
             })
             .at("engine-answers thread")?;
 
-        Ok(Self { child, stdin, answers, whisper_model: launch.whisper_model.clone() })
+        Ok(Self { child, _known: known, stdin, answers, whisper_model: launch.whisper_model.clone() })
     }
 
     fn call(&mut self, request: Value, timeout: Duration) -> Result<Value> {
@@ -966,7 +1055,7 @@ mod tests {
         assert_eq!(update.changes, [Change { package: "pronunciada".into(), from: Some("0.0.1".into()), to: now.version.into() }]);
         let wheel = now.wheels.iter().map(|(_, size)| *size).max().expect("the lock names its files and their sizes");
         assert!(wheel > 1_000_000, "the engine's package is tens of megabytes: {wheel}");
-        assert_eq!(update.bytes, wheel + MAIN.scorer.1, "the package and the model it fetches");
+        assert_eq!(update.bytes, wheel, "the package, with its model in it");
         assert_eq!(update.of("pronunciada").unwrap().from.as_deref(), Some("0.0.1"));
         assert!(update.of("faster-whisper").is_none(), "the transcriber stays as it is");
         // Plain data for a UI that is not this one.
@@ -989,11 +1078,11 @@ mod tests {
             )
         };
         let newer = lock("2");
-        let project = Project { lock: Box::leak(newer.into_boxed_str()), scorer: ("thing", 5), ..MAIN };
+        let project = Project { lock: Box::leak(newer.into_boxed_str()), ..MAIN };
         let mac = update_between(&lock("1"), &project, &|file| file.contains("macosx"));
-        assert_eq!((mac.changes.len(), mac.bytes), (1, 10 + 5), "the Mac's file, and the model of the engine");
+        assert_eq!((mac.changes.len(), mac.bytes), (1, 10), "the Mac's file");
         let unknown = update_between(&lock("1"), &project, &|_| false);
-        assert_eq!(unknown.bytes, 30 + 5, "no file known to fit: the largest, so the size said is not under");
+        assert_eq!(unknown.bytes, 30, "no file known to fit: the largest, so the size said is not under");
     }
 
     #[test]
@@ -1112,5 +1201,43 @@ mod tests {
         let ours = model("models--mobiuslabsgmbh--faster-whisper-large-v3-turbo", b"weights");
         assert_eq!(find_whisper("large-v3-turbo", &hubs), Some(FoundModel { dir: ours, bytes: 7 }));
         assert_eq!(find_whisper("large-v3", &hubs), None, "another size is another model");
+    }
+
+    #[test]
+    fn an_update_that_fails_is_still_an_update_and_a_first_install_is_not_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = EnginePaths::new(dir.path());
+        let nowhere = dir.path().join("no-uv");
+        let install = || super::install(&paths, &nowhere, &Launch::default(), &mut |_| {});
+        // A first install that cannot begin is one still to be asked for.
+        assert!(install().is_err());
+        assert!(paths.update(&|_| true).is_none());
+
+        // The environment of an earlier version, whole.
+        let python = paths.venv().join("bin/python");
+        std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+        std::fs::write(&python, "").unwrap();
+        let earlier = MAIN.lock.replacen("version", "version ", 1);
+        std::fs::write(paths.project().join("uv.lock"), &earlier).unwrap();
+        std::fs::write(paths.marker(), r#"{"whisper_model":"small"}"#).unwrap();
+        let before = paths.update(&|_| true).expect("an update");
+        for _ in 0..2 {
+            assert!(install().is_err(), "no network");
+            assert_eq!(paths.update(&|_| true), Some(before.clone()), "and it is tried again");
+            assert_eq!(paths.whisper_model_before().as_deref(), Some("small"));
+            assert!(paths.installed("small").is_none(), "what is half in is not used");
+        }
+        // Once it is in there is nothing left of it.
+        paths.mark(&Installed { python: String::new(), pronunciada: String::new(), faster_whisper: String::new(), whisper_model: "small".into(), whisper_bytes: 0, scorer_bytes: 0 }).unwrap();
+        assert!(paths.update(&|_| true).is_none() && paths.installed("small").is_some());
+        assert!(!paths.marker_before().exists() && !paths.lock_before().exists());
+    }
+
+    #[test]
+    fn a_process_is_known_for_as_long_as_it_runs() {
+        let known = Known::new(4_000_000_001);
+        assert!(running().contains(&4_000_000_001));
+        drop(known);
+        assert!(!running().contains(&4_000_000_001));
     }
 }

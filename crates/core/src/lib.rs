@@ -18,6 +18,7 @@ pub mod reading;
 pub mod readings;
 pub mod report;
 pub mod retention;
+pub mod scale;
 pub mod search;
 pub mod session;
 pub mod settings;

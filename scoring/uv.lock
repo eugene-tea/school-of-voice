@@ -56,6 +56,20 @@ wheels = [
 ]
 
 [[package]]
+name = "ciada"
+version = "0.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "onnxruntime" },
+    { name = "soundfile" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d5/2f/8054e98906712f7145c5a698ef4105df8a706b6bccd4719e3e2917361fca/ciada-0.3.0.tar.gz", hash = "sha256:add76c4792bb12ab84407490f179c0d315a78626e65b852898eec7f5b8c14f34", size = 12813410, upload-time = "2026-12-30T23:10:32.795Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8b/db/92d419e76a919489359a85addd39a169f910f8e13cf9569617911065abd5/ciada-0.3.0-py3-none-any.whl", hash = "sha256:43e213fb4d788659425741a7998045021c508152f85710a714a74ee588552005", size = 12769993, upload-time = "2026-12-30T23:10:30.471Z" },
+]
+
+[[package]]
 name = "click"
 version = "8.5.1"
 source = { registry = "https://pypi.org/simple" }
@@ -225,23 +239,6 @@ wheels = [
 ]
 
 [[package]]
-name = "kaldi-native-fbank"
-version = "1.23.3"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/61/28/a2055eb4434b4ae5bc9f17184f44507cecc60c6d45764a3b18359f1ff811/kaldi_native_fbank-1.23.3.tar.gz", hash = "sha256:af54eb91319c28f1a6ed37b15ff1bbb9006438a990bae040bb0c51d2c650f8b8", size = 198506, upload-time = "2026-11-19T12:05:34.917Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ab/59/e84c2cea553b3e36a1d04b0d47f49bf06f79e963d4c5ac350e696e9b26cc/kaldi_native_fbank-1.23.3-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:5c3aeb82ec77bdab65ad328c30b5f67db592df7c951ccd4143c3d9b653c5069b", size = 847823, upload-time = "2026-11-19T15:35:21.384Z" },
-    { url = "https://files.pythonhosted.org/packages/5f/3d/993846980473d2433d71916d8703cb1195e2d3214c9a55f63a0ec97b1b8c/kaldi_native_fbank-1.23.3-cp312-cp312-macosx_10_15_x86_64.whl", hash = "sha256:237be1d5ef2873ed7035c8d18f4a91d7dd63b56db5cd2136814613ef3f3ddca4", size = 483219, upload-time = "2026-11-19T15:47:15.065Z" },
-    { url = "https://files.pythonhosted.org/packages/27/44/b2c945c7520bd021b48beff70fe8b12b1061f21741c51b4174e5170fd7ab/kaldi_native_fbank-1.23.3-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:c3270c8b93636717964e15dc6144fe620cab345ba0348b6b8086a3967478ec14", size = 450655, upload-time = "2026-11-19T16:17:59.448Z" },
-    { url = "https://files.pythonhosted.org/packages/60/76/a8a0ba7dae115f72b926ee49f8e5897b64ad158acb2ac462cf584c19ac31/kaldi_native_fbank-1.23.3-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:6156694b9705814c5b923f14f1523c3c7182ff10408ae77b2ec2cc8a7eb28e3a", size = 508113, upload-time = "2026-11-19T12:08:53.182Z" },
-    { url = "https://files.pythonhosted.org/packages/aa/12/5ec7531f90e14a60317a7de5ea8918318db8dfbbf1bb2477c0d129dda0e1/kaldi_native_fbank-1.23.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:d9df921b59621faeeeea91bf9241d1efca6256bc8774a2801b0ff5d78147a78d", size = 549754, upload-time = "2026-11-19T12:06:12.92Z" },
-    { url = "https://files.pythonhosted.org/packages/c6/c1/106c7cfa3166e8d3bc7fc1bce74c529747be50637f441d04a175b93e63a3/kaldi_native_fbank-1.23.3-cp312-cp312-manylinux_2_34_armv7l.manylinux_2_35_armv7l.whl", hash = "sha256:f8a66c54aa5da4dc1e319b56c01108461ca82b5628e0acda1362854d8024d239", size = 424260, upload-time = "2026-11-19T11:18:59.457Z" },
-    { url = "https://files.pythonhosted.org/packages/2a/d9/fcd3ba44d3db0b2e0a0d2077ccb24cb58d5449235c318e7c708d2bff82c3/kaldi_native_fbank-1.23.3-cp312-cp312-win32.whl", hash = "sha256:40ad78787626c279ee38056af97cc577518c3818dc1ef0e655f2772a511c018f", size = 377913, upload-time = "2026-11-19T12:09:41.299Z" },
-    { url = "https://files.pythonhosted.org/packages/3b/2b/260b9fd448611f4ff4db671285585089e2fce626812f78c2e57dfedd4f0d/kaldi_native_fbank-1.23.3-cp312-cp312-win_amd64.whl", hash = "sha256:078b0b05925212ac43d1dc6a47af16f3a27c56bcd11f718a52d3943e4fbe174f", size = 432437, upload-time = "2026-11-19T12:07:27.447Z" },
-    { url = "https://files.pythonhosted.org/packages/1b/76/0a195c56843b6a95b8574e0793bb5ea4338df488f48d235d97a7f007d9b2/kaldi_native_fbank-1.23.3-cp312-cp312-win_arm64.whl", hash = "sha256:7174701081162de9d89f2c1b178e1f55837399b14eba643c8242b7b751ba7c91", size = 407427, upload-time = "2026-11-19T11:13:09.223Z" },
-]
-
-[[package]]
 name = "numpy"
 version = "2.5.5"
 source = { registry = "https://pypi.org/simple" }
@@ -289,17 +286,17 @@ wheels = [
 
 [[package]]
 name = "pronunciada"
-version = "1.6.0"
+version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "kaldi-native-fbank" },
+    { name = "ciada" },
     { name = "numpy" },
     { name = "onnxruntime" },
     { name = "soundfile" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5c/e3/7687475631f73770cf6e482526afcae704d3b7cc74325311aea357aeb7dc/pronunciada-1.6.0.tar.gz", hash = "sha256:7fcf9f46dbd5df73a40d1986810b29efc266ed6dd6f598f3b229447e262a4830", size = 72125091, upload-time = "2026-12-25T18:31:00.911Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b1/76/2cab9284f01b188c3c5551161f7f0ecb7ad62ac580ba44a652db61102564/pronunciada-2.1.0.tar.gz", hash = "sha256:04cd32ae24085948545c349b5430eada8814a3f31badf601b5b0c6da9524c734", size = 86965883, upload-time = "2026-12-30T23:25:44.183Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e3/e7/907e6dc4e5ddddc2403eefd94f905fb70f8ab71351d9fd9e261e6accac7b/pronunciada-1.6.0-py3-none-any.whl", hash = "sha256:e91cbe897a5398f0b48550be263ad1155599b4e532a01776f2c3ad8852b74700", size = 72006216, upload-time = "2026-12-25T18:30:57.628Z" },
+    { url = "https://files.pythonhosted.org/packages/80/e5/98d8bc6c0aeb5bd948fad4efdf0f461b04ee2bde26e6a0718be517c630fb/pronunciada-2.1.0-py3-none-any.whl", hash = "sha256:3c9d99e3c5d380248a5489ac4929478724660aeb5b431a8c7f3b74b9a8f21ffe", size = 86817475, upload-time = "2026-12-30T23:25:40.104Z" },
 ]
 
 [[package]]
@@ -356,7 +353,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "faster-whisper", specifier = "==1.2.1" },
-    { name = "pronunciada", specifier = "==1.6.0" },
+    { name = "pronunciada", specifier = "==2.1.0" },
 ]
 
 [[package]]

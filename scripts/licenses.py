@@ -86,9 +86,9 @@ to your Mac from their own publishers, under their own licences:
   (MIT), in the copy converted for faster-whisper.
   https://github.com/SYSTRAN/faster-whisper
 
-  Pronunciada (its code Apache-2.0). Pronunciada uses the ZIPA phone recognition model by
-  Zhu et al. (CC BY 4.0), in the compressed copy Pronunciada publishes. Its dictionaries
-  keep their own licences: CMUdict for English (Carnegie Mellon University, BSD-style),
+  Pronunciada (its code Apache-2.0). It listens with Ciada (Apache-2.0,
+  https://github.com/moglearn/ciada) and an addition of its own, made from the ZIPA phone
+  recognition model by Zhu et al. (CC BY 4.0). Its dictionaries keep their own licences: CMUdict for English (Carnegie Mellon University, BSD-style),
   ipa-dict for German, French and Spanish (MIT), and for Italian, Portuguese and Russian
   data derived from Wiktionary (Wiktionary contributors, CC BY-SA 4.0).
   https://github.com/moglearn/Pronunciada
@@ -102,11 +102,26 @@ The Python packages each of them depends on are named, with their versions, in t
 files of the app's source (scoring/uv.lock, scoring/openpronounce/uv.lock)."""
 
 
+# The app's own terms, in short: the whole text is long, and stands at the end, after the
+# notices this file is opened for.
+OWN = """Copyright (c) 2026 Eugene T
+
+School of Voice is free software: you can redistribute it and/or modify it under the terms
+of the GNU General Public License as published by the Free Software Foundation, either
+version 3 of the License, or (at your option) any later version.
+
+It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+The licence is given in full at the end of this file. The source code:
+https://github.com/eugene-tea/school-of-voice"""
+
+
 def notices(packages, own):
     out = [
         "School of Voice",
         RULE,
-        own.strip(),
+        OWN,
         "",
         RULE,
         "",
@@ -142,6 +157,7 @@ def notices(packages, own):
             files = [("MIT licence, which the package names and ships no copy of", MIT.format(holders=holders))]
         for name, text in files:
             out += ["", f"--- {name} ---", "", text]
+    out += ["", RULE, "School of Voice: the GNU General Public License", RULE, "", own.strip("\n")]
     return "\n".join(out) + "\n", bare
 
 

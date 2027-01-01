@@ -29,7 +29,7 @@ how each word and each sound came out. In the morning it lists the words worth p
 - **A page for each word**, set like a dictionary entry: its sounds, how to make the one
   that came out weak, and the sentences you said it in.
 - **Hear and say.** Your own recording beside a model voice, and a microphone button that
-  rates a try at once.
+  says at once how a try came out.
 - **A page to read aloud from.** Choose a reading or paste a text of your own: each word
   lights up a moment after you have said it well, and the ones that did not come out are
   underlined when the sentence is over. Or just talk, and what you say is written down and
@@ -48,7 +48,7 @@ said it in:
 <p align="center">
   <picture>
     <source srcset="docs/assets/word.png" media="(prefers-color-scheme: light)">
-    <img src="docs/assets/word-dark.png" width="760" alt="A word’s page: the word written out in its sounds with the one to work on marked, how to make that sound, the sentences the word was said in with it underlined where it came out weak, each with a microphone to say it again, and a chart with a block for every time it was said.">
+    <img src="docs/assets/word-dark.png" width="760" alt="A word’s page: the word written out in its sounds with the one to work on marked, how to make that sound, the sentences the word was said in with it underlined where it came out weak, each with a microphone to say it again, and a chart with a strip for every time it was said.">
   </picture>
 </p>
 
@@ -66,9 +66,11 @@ A text read aloud on the Practice page, scored while it is read:
 - Only while another app is using the microphone: the app never opens it by itself, except
   for practice you start.
 - Never the other side of a call. A meeting is recorded from your microphone alone, and
-  only while the sound is on headphones. Private calls are never recorded.
+  only while the sound is on headphones. Private calls are never recorded, and an app it does
+  not know is recorded on headphones only until you say what you use it for.
 - Recordings are deleted after a week (three at most, if you choose). What stays longer is
-  numbers: a word, a day, how often it was said and how often it came out weak.
+  numbers: when you spoke, for how long and how it was rated; and of a word, the day, how often it was said and
+  how often it came out weak.
 - Everything is scored on the Mac. No recording, transcript or sentence leaves it.
 
 The app goes online for two things: the engines' download, which you start, and a daily
@@ -76,16 +78,26 @@ check for a new version on GitHub, which Settings turns off.
 
 ## The engines
 
-The transcriber is Whisper. Scoring is done by [Pronunciada](https://github.com/moglearn/Pronunciada)
-or, for English, by [OpenPronounce](https://github.com/OpenPronounce/OpenPronounce) if you
-choose it. None of them is part of the app: **Install** in the app downloads them, about
-1.9 GB, of which Whisper's 1.5 GB is skipped when its model is on the Mac already. Nothing
-has to be on the Mac beforehand.
+The transcriber is Whisper. The main scoring engine is
+[Pronunciada](https://github.com/moglearn/Pronunciada). Neither is part of the app: **Install** in the app downloads them, about
+1.9 GB, of which Whisper's 1.5 GB is skipped when its model is on the Mac already. Nothing has to be on the Mac beforehand.
+
+The app is not tied to one engine. For English,
+[OpenPronounce](https://github.com/OpenPronounce/OpenPronounce) can score instead. It is not
+offered in Settings, since it does not hear an accent or score a text while it is read; to try it, quit the app and
+run
+
+```sh
+"/Applications/School of Voice.app/Contents/MacOS/school-of-voice" engines use openpronounce
+```
+
+then open the app again: Settings now have the choice of engine and the button that installs
+it (2.3 GB).
 
 ## First launch
 
-macOS asks once for the **microphone**. The window then shows what is left to set up, and
-after that a start shows the menu bar item only.
+The window opens with what is to be set up. macOS asks for the **microphone** when you press
+**Allow…** there, and not before. After that a start shows the menu bar item only.
 
 ## Building it
 
@@ -111,6 +123,9 @@ recorded, without recording anything. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - [Notes for people and coding agents changing the code](AGENTS.md)
 - [Releasing](docs/RELEASING.md) · [Plan](PLAN.md) · [Changelog](CHANGELOG.md)
 
-The code is MIT licensed ([LICENSE](LICENSE)). The crates it is built from are under
+Copyright © 2026 Eugene T. School of Voice is free software under the GNU General Public License,
+version 3 or later ([LICENSE](LICENSE)): use it, change it and share it, and what you share stays open
+under the same licence. The name School of Voice and the app's icon are not part of that: a changed
+version goes by a name and an icon of its own. The crates it is built from are under
 permissive licences, and their notices go with the app. The engines and their models stay
 under their authors' licences, which [the guide](docs/GUIDE.md#licences) lists.

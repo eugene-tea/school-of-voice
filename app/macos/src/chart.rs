@@ -6,7 +6,7 @@
 //!
 //! It reads without colour and without a sentence that explains it: of few bars each one's
 //! value is written in its top, the level to reach has its name on it, and what is said
-//! of a slot is said under the pointer. Each time a word was said is a block of its own, full
+//! of a slot is said under the pointer. Each time a word was said is a strip of its own, full
 //! where it came out right and hollow where it did not, so that a day's times are counted by
 //! looking at them, with no scale to read. The colour of a rating repeats what its bar's height and the number
 //! say. The whole chart is said in words to VoiceOver. System colours only, so light and
@@ -18,14 +18,14 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityImageRole, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSCursor,
-    NSEvent, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSTrackingArea,
+    NSAccessibility, NSAccessibilityImageRole, NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSColorSpace, NSCompositingOperation, NSCursor,
+    NSEvent, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSImage, NSImageSymbolConfiguration, NSTrackingArea,
     NSTrackingAreaOptions, NSView,
 };
 use objc2_foundation::{
     MainThreadMarker, NSAttributedString, NSDictionary, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
-use sov_core::Scoring;
+use sov_core::scale;
 
 /// The chart's height in points, and that of a chart set large.
 pub const HEIGHT: f64 = 110.0;
@@ -42,7 +42,7 @@ const MARKED_ROOM: f64 = 58.0;
 const TOP: f64 = 8.0;
 /// Room for a line of names under the plot.
 const LINE: f64 = 18.0;
-/// Room for the row of dots under the plot, where a chart has marked days.
+/// Room for the row of marks under the plot, where a chart has marked days.
 const MARKS: f64 = 14.0;
 const BAR: f64 = 14.0;
 /// The room round a value written in its bar.
@@ -66,14 +66,15 @@ pub struct Times {
 /// nothing to show.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Bars {
-    /// Ratings `by` an engine in a language, from `low` to `high`, each in the colour it has
-    /// wherever it is shown ([`Scoring::grade`]). The slots
-    /// in `thin`, with the words behind each, have too few to be rated by: they have no bar,
+    /// Scores, from `low` to `high`, each in the colour it has wherever it is shown
+    /// ([`scale::grade`]). The slots in `thin`, with the words behind each, have too few to be rated by: they have no bar,
     /// and say how many words there were where one would stand.
-    Ratings { values: Vec<Option<f64>>, thin: Vec<(usize, u32)>, low: f64, high: f64, by: Scoring },
-    /// The times a word was said, a block for each: the ones that came out right full and
+    Ratings { values: Vec<Option<f64>>, thin: Vec<(usize, u32)>, low: f64, high: f64 },
+    /// The times a word was said, a strip for each: the ones that came out right full and
     /// the others hollow over them. A share of one time is all or nothing, and
-    /// drawn as a share a day it came out wrong is a day with no bar.
+    /// drawn as a share a day it came out wrong is a day with no bar. A strip is the same
+    /// on every word's page; where a day has more times than strips fit, a stack is its
+    /// part of the busiest day's ([`strips`]).
     Said(Vec<Option<Times>>),
 }
 
@@ -113,14 +114,31 @@ pub struct Chart {
     pub spoken: String,
 }
 
-/// How much of the height a block has, with the space over it, while there is room; and how
-/// tall a stack of them grows before they are made lower.
-const BLOCK: f64 = 14.0;
-const STACK: f64 = 126.0;
+/// How much of the height a strip has, with the space over it: low enough for a busy day to
+/// have all of its own, and as high as an outline needs to be seen beside a full one.
+const STRIP: f64 = 8.0;
+/// The most strips a stack has.
+const MOST_STRIPS: u32 = 21;
 /// A stack of more than this many is not counted at a glance: it has its number over it.
 const COUNTED: u32 = 6;
-/// Lower than this a block cannot be drawn hollow: the times are then one bar of two parts.
-const LOWEST_BLOCK: f64 = 6.0;
+
+/// The strips of a day's stack, the right ones and the others, in the chart of a word said
+/// `most` times on its busiest day. One for each time, while the busiest day's fit. Where
+/// they do not, a stack is as tall beside the busiest day's as its times are beside that
+/// day's, and its two parts are to each other as the times are, but a part with anything in
+/// it has a strip: one time wrong of forty is not a day with nothing wrong.
+fn strips(day: Times, most: u32) -> (u32, u32) {
+    let right = day.right.min(day.said);
+    let wrong = day.said - right;
+    if most <= MOST_STRIPS {
+        return (right, wrong);
+    }
+    let part = |times: u32, of: u32, all: u32| (f64::from(times) * f64::from(all) / f64::from(of.max(1))).round() as u32;
+    let (some_right, some_wrong) = (u32::from(right > 0), u32::from(wrong > 0));
+    let all = part(day.said, most, MOST_STRIPS).max(some_right + some_wrong);
+    let hollow = part(wrong, day.said, all).clamp(some_wrong, all - some_right);
+    (all - hollow, hollow)
+}
 
 impl Chart {
     fn text_scale(&self) -> f64 {
@@ -141,7 +159,7 @@ impl Chart {
     fn ends(&self) -> (f64, f64) {
         match &self.bars {
             Bars::Ratings { low, high, .. } => (*low, *high),
-            Bars::Said(_) => (0.0, f64::from(self.most())),
+            Bars::Said(_) => (0.0, f64::from(self.most().min(MOST_STRIPS))),
         }
     }
 
@@ -158,20 +176,28 @@ impl Chart {
         TOP + if self.most() > COUNTED { LINE * self.text_scale() } else { 0.0 }
     }
 
-    /// The value of each slot on that scale: a rating, or the times said.
+    /// The value of each slot on that scale: a rating, or the strips of its stack.
     fn values(&self) -> Vec<Option<f64>> {
         match &self.bars {
             Bars::Ratings { values, .. } => values.clone(),
-            Bars::Said(days) => days.iter().map(|day| day.map(|day| f64::from(day.said))).collect(),
+            Bars::Said(days) => days
+                .iter()
+                .map(|day| {
+                    day.map(|day| {
+                        let (right, wrong) = strips(day, self.most());
+                        f64::from(right + wrong)
+                    })
+                })
+                .collect(),
         }
     }
 
     /// The view's height: a plot of ratings is as tall whatever stands under it, and one of
-    /// blocks as tall as its highest stack.
+    /// strips as tall as its highest stack.
     pub fn height(&self) -> f64 {
         let plot = match &self.bars {
             Bars::Ratings { .. } => (if self.tall { TALL } else { HEIGHT }) - 2.0 * LINE,
-            Bars::Said(_) => (BLOCK * f64::from(self.most())).min(STACK),
+            Bars::Said(_) => STRIP * self.ends().1,
         };
         self.over() + plot + self.under()
     }
@@ -191,7 +217,7 @@ pub struct Plot {
 
 pub fn plot(chart: &Chart, width: f64, height: f64) -> Plot {
     let scale = chart.text_scale();
-    // Blocks have no scale before them.
+    // Strips have no scale before them.
     let left = if matches!(chart.bars, Bars::Said(_)) { 0.0 } else { LEFT * scale };
     // Room for the name of the level, or of the marked days.
     let right = match (&chart.level, chart.marks.contains(&true)) {
@@ -403,8 +429,8 @@ pub struct Turns {
 
 /// A block in a row, and the space after it, at the page's usual size.
 const SMALL: f64 = 8.0;
-/// How much of a block that is an outline its line takes, in a row as on the chart of a
-/// word. Thin, and in a red that lets the ground through: the system's red is a darker and
+/// How much of a block that is an outline its line takes; a strip of a word's chart has the
+/// same line. Thin, and in a red that lets the ground through: the system's red is a darker and
 /// stronger colour than its green, and an outline of it at full strength outweighs a full
 /// green block beside it.
 const OUTLINE: f64 = 0.125;
@@ -414,7 +440,7 @@ fn wrong_ink() -> Retained<NSColor> {
     NSColor::systemRedColor().colorWithAlphaComponent(0.75)
 }
 
-/// How round its corners are: in proportion to the chart's blocks and less, since at this
+/// How round its corners are: in proportion to the chart's strips and less, since at this
 /// size an outline with the chart's corners is a ring.
 const CORNER: f64 = 1.0;
 const APART: f64 = 2.5;
@@ -582,9 +608,8 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
     };
     NSColor::separatorColor().set();
     line_at(y + h).stroke();
-    let (low, high) = chart.ends();
-    if matches!(chart.bars, Bars::Ratings { .. }) {
-        before_scale(&written(low), y + h);
+    if let Bars::Ratings { low, .. } = &chart.bars {
+        before_scale(&written(*low), y + h);
     }
 
     // The level: a dashed line, its number where the scale's are and its name at its end. It
@@ -604,15 +629,15 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
     // The bars.
     let foot = y + h;
     let bar_at = |middle: f64, top: f64, bottom: f64| NSRect::new(NSPoint::new(middle - plot.bar / 2.0, top), NSSize::new(plot.bar, (bottom - top).max(1.0)));
-    // `within`: how far inside a block's edge the path runs, for the middle of an outline: its
-    // outer corner is then the one a full block has.
+    // `within`: how far inside a strip's edge the path runs, for the middle of an outline: its
+    // outer corner is then the one a full strip has.
     let cornered = |rect: NSRect, within: f64| {
         let radius = ((rect.size.width / 2.0).min(rect.size.height / 2.0)).min(3.0 - within).max(0.0);
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius)
     };
     let rounded = |rect: NSRect| cornered(rect, 0.0);
     match &chart.bars {
-        Bars::Ratings { values, thin, by, .. } => {
+        Bars::Ratings { values, thin, .. } => {
             for (slot, ((middle, top), value)) in plot.points.iter().zip(values).enumerate() {
                 let (Some(top), Some(value)) = (*top, *value) else { continue };
                 if thin.iter().any(|(at, _)| *at == slot) {
@@ -623,16 +648,15 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
                     }
                     continue;
                 }
-                graded(by.grade(value)).set();
+                graded(scale::grade(value)).set();
                 // A day with something in it always shows, however low it is.
                 rounded(bar_at(*middle, top.min(foot - 2.0), foot)).fill();
             }
         }
         Bars::Said(days) => {
-            let each = h / high.max(1.0);
             let hollow = |rect: NSRect| {
-                // Its line is inside the block's own room.
-                let line = rect.size.height.min(rect.size.width).min(BLOCK) * OUTLINE;
+                // The line of a row's blocks, and inside the strip's own room.
+                let line = SMALL * OUTLINE;
                 let inner = NSRect::new(
                     NSPoint::new(rect.origin.x + line / 2.0, rect.origin.y + line / 2.0),
                     NSSize::new((rect.size.width - line).max(0.5), (rect.size.height - line).max(0.5)),
@@ -642,43 +666,51 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
                 outline.setLineWidth(line);
                 outline.stroke();
             };
-            let full = |rect: NSRect| {
-                NSColor::systemGreenColor().set();
-                rounded(rect).fill();
-            };
-            for ((middle, _), day) in plot.points.iter().zip(days) {
-                let Some(day) = day else { continue };
-                let right = day.right.min(day.said);
-                let level = |times: u32| foot - each * f64::from(times);
-                if each >= LOWEST_BLOCK {
-                    for nth in 0..day.said {
-                        let block = bar_at(*middle, level(nth + 1) + 1.0, level(nth) - 1.0);
-                        if nth < right { full(block) } else { hollow(block) }
-                    }
-                } else {
-                    if right > 0 {
-                        full(bar_at(*middle, level(right), foot));
-                    }
-                    if day.said > right {
-                        hollow(bar_at(*middle, level(day.said), level(right) - if right > 0 { 2.0 } else { 0.0 }));
+            let most = chart.most();
+            for ((middle, top), day) in plot.points.iter().zip(days) {
+                let (Some(top), Some(day)) = (*top, *day) else { continue };
+                let (right, wrong) = strips(day, most);
+                for nth in 0..right + wrong {
+                    let at = |strips: u32| foot - STRIP * f64::from(strips);
+                    let strip = bar_at(*middle, at(nth + 1) + 1.0, at(nth) - 1.0);
+                    if nth < right {
+                        NSColor::systemGreenColor().set();
+                        rounded(strip).fill();
+                    } else {
+                        hollow(strip);
                     }
                 }
-                if day.said > COUNTED {
+                // Where a strip is not one time, every stack has its number: nothing else
+                // says how many times a low one stands for.
+                if day.said > COUNTED || most > MOST_STRIPS {
                     let count = label(&day.said.to_string(), (TEXT + 1.0) * scale, &NSColor::labelColor());
                     let size = count.size();
-                    count.drawAtPoint(NSPoint::new(middle - size.width / 2.0, level(day.said) - size.height));
+                    count.drawAtPoint(NSPoint::new(middle - size.width / 2.0, top - size.height));
                 }
             }
         }
     }
 
-    // The marked days: a dot under each, in the colour of the days' names, and at the end
-    // of the row what they are.
+    // The marked days: under each the sign Practice has in the sidebar, in the colour of the
+    // days' names, and at the end of the row what they are. It is the outline: a full
+    // microphone is a button that records, and a dot is how something came out.
     let names_at = if chart.marks.is_empty() { foot + 4.0 } else { foot + 4.0 + MARKS };
-    grey.set();
-    for ((middle, _), marked) in plot.points.iter().zip(&chart.marks) {
-        if *marked {
-            NSBezierPath::bezierPathWithOvalInRect(NSRect::new(NSPoint::new(middle - 2.5, foot + 6.0), NSSize::new(5.0, 5.0))).fill();
+    // A symbol inked in a colour that is seen through comes out paler than a text in it: it
+    // is inked in the full colour, and let through as a whole.
+    let through = grey.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()).map_or(1.0, |grey| grey.alphaComponent());
+    let mark = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str("mic"), None).and_then(|image| {
+        let inks = objc2_foundation::NSArray::from_retained_slice(&[grey.colorWithAlphaComponent(1.0)]);
+        // As large as its row has room for, in a large text.
+        // SAFETY: a constant of AppKit.
+        let small = NSImageSymbolConfiguration::configurationWithPointSize_weight(9.0 * scale.min(1.3), unsafe { objc2_app_kit::NSFontWeightRegular });
+        image.imageWithSymbolConfiguration(&small.configurationByApplyingConfiguration(&NSImageSymbolConfiguration::configurationWithPaletteColors(&inks)))
+    });
+    for ((middle, _), _) in plot.points.iter().zip(&chart.marks).filter(|(_, marked)| **marked) {
+        if let Some(mark) = &mark {
+            let size = mark.size();
+            let place = NSRect::new(NSPoint::new(middle - size.width / 2.0, foot + 8.5 - size.height / 2.0), size);
+            // SAFETY: no hints are given, and an empty source is the whole of the image.
+            unsafe { mark.drawInRect_fromRect_operation_fraction_respectFlipped_hints(place, NSRect::ZERO, NSCompositingOperation::SourceOver, through, true, None) };
         }
     }
     if chart.marks.contains(&true) {
@@ -704,7 +736,7 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
     // And the value of each of few bars in its top, where it is the bar's own whatever stands
     // over it: the line of the level is there, and a number on that line cuts it. A bar too
     // short or too thin to hold its number has it over it.
-    if let (true, Bars::Ratings { values, thin, by, .. }) = (chart.writes(), &chart.bars) {
+    if let (true, Bars::Ratings { values, thin, .. }) = (chart.writes(), &chart.bars) {
         for (slot, ((middle, top), value)) in plot.points.iter().zip(values).enumerate() {
             let (Some(top), Some(value)) = (*top, *value) else { continue };
             if let Some((_, words)) = thin.iter().find(|(at, _)| *at == slot) {
@@ -718,7 +750,7 @@ fn draw(chart: &Chart, lit: Option<usize>, width: f64, height: f64) {
                 continue;
             }
             let top = top.min(foot - 2.0);
-            let bar = graded(by.grade(value));
+            let bar = graded(scale::grade(value));
             let set = |ink: &NSColor| label(&written(value), (TEXT + 1.0) * scale, ink);
             let within = set(&ink_on(&bar));
             let size = within.size();
@@ -737,7 +769,7 @@ mod tests {
     use super::*;
 
     fn ratings(values: Vec<Option<f64>>) -> Chart {
-        Chart { bars: Bars::Ratings { values, thin: Vec::new(), low: 0.6, high: 1.0, by: Scoring::default() }, level: Some((0.85, "Fluent")), ..Chart::default() }
+        Chart { bars: Bars::Ratings { values, thin: Vec::new(), low: 0.6, high: 1.0 }, level: Some((0.85, "Native")), ..Chart::default() }
     }
 
     #[test]
@@ -784,18 +816,37 @@ mod tests {
     }
 
     #[test]
-    fn a_word_has_a_block_for_each_time_it_was_said() {
+    fn a_word_has_a_strip_for_each_time_it_was_said() {
         let said = |days: &[(u32, u32)]| Chart { bars: Bars::Said(days.iter().map(|(right, said)| Some(Times { right: *right, said: *said })).collect()), ..Chart::default() };
         let tall_of = |chart: &Chart| plot(chart, 600.0, chart.height()).area.3;
         // As tall as its highest stack: a word said once a day has a low chart, not an empty one.
-        assert_eq!((tall_of(&said(&[(0, 1), (1, 1)])), tall_of(&said(&[(3, 6), (1, 1)]))), (BLOCK, 6.0 * BLOCK));
+        assert_eq!((tall_of(&said(&[(0, 1), (1, 1)])), tall_of(&said(&[(3, 6), (1, 1)]))), (STRIP, 6.0 * STRIP));
         // A day it came out wrong is as tall as a day it came out right.
         let once = plot(&said(&[(0, 1), (1, 1)]), 600.0, 60.0);
         assert_eq!(once.points[0].1, once.points[1].1);
         assert!(once.level_y.is_none() && once.area.0 == 0.0, "no scale stands before it");
-        // Said very often the blocks are lower, and the stack has its number, with room for it.
-        assert_eq!(tall_of(&said(&[(3, 40)])), STACK);
-        assert_eq!((said(&[(3, 6)]).over(), said(&[(3, 7)]).over()), (TOP, TOP + LINE));
+        // A strip is as high on every word's page, and a tall stack has its number, with room for it.
+        let (few, many) = (said(&[(3, 6)]), said(&[(3, 7), (9, 400)]));
+        assert_eq!((tall_of(&said(&[(3, 21)])), tall_of(&many)), (21.0 * STRIP, 21.0 * STRIP));
+        assert_eq!((few.over(), many.over()), (TOP, TOP + LINE));
+    }
+
+    #[test]
+    fn more_times_than_strips_fit_are_drawn_in_proportion() {
+        let of = |right: u32, said: u32, most: u32| strips(Times { right, said }, most);
+        assert_eq!((of(7, 21, 21), of(0, 1, 21), of(0, 0, 21)), ((7, 14), (0, 1), (0, 0)), "while they fit, one for each");
+        assert_eq!((of(21, 42, 42), of(10, 20, 42)), ((10, 11), (5, 5)));
+        // One time of many is still there, on either side, and the stack is no taller for it.
+        assert_eq!((of(41, 42, 42), of(1, 42, 42)), ((20, 1), (1, 20)));
+        assert_eq!((of(1, 1, 400), of(0, 1, 400), of(1, 2, 400)), ((1, 0), (0, 1), (1, 1)));
+        for most in [22, 45, 114, 1000] {
+            for said in 1..=most {
+                for right in 0..=said {
+                    let (full, hollow) = of(right, said, most);
+                    assert!(full + hollow <= MOST_STRIPS && (full > 0) == (right > 0) && (hollow > 0) == (right < said), "{right} of {said}, {most} at the most");
+                }
+            }
+        }
     }
 
     #[test]

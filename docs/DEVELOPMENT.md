@@ -35,7 +35,7 @@ cargo run -p school-of-voice -- mic
 
 | | |
 |---|---|
-| `mic` | Who has the microphone now and on every change, the app in front, where the sound goes, and whether that moment would be recorded and why. Records nothing, needs no permission. |
+| `mic` | Who has the microphone now and on every change, the app in front, where the sound goes and where each holder's own does, and whether that moment would be recorded and why. Records nothing, needs no permission. |
 | `sound [SECONDS]` | Which apps have sound going out, watched for `SECONDS` (30): each change, then how much of the time each had a stream open. A stream that carries silence counts. Records nothing, needs no permission. |
 | `capture` | Runs the capture service in the terminal and prints what it does. Records under the terminal's microphone permission. |
 | `clips [N]` | The newest clips: ID, start, length, status, app, file. |
@@ -44,7 +44,7 @@ cargo run -p school-of-voice -- mic
 | `purge` | Removes what is older than the retention, now. |
 | `devices` | The input devices, and where the sound goes: its name, its ID (what the settings keep when a person says it is headphones) and whether it counts as headphones. |
 | `paths` | Where the data and the logs are. |
-| `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores; where the engines are an earlier version's, what the update brings and how large it is. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. |
+| `engines` | Whether the transcriber and the two scoring engines are installed, their versions, and which engine scores; where the engines are an earlier version's, what the update brings and how large it is. `engines install` installs the transcriber and the first engine (about 1.9 GB) from `scoring/uv.lock`; `engines install openpronounce` installs the second (about 2.3 GB) from `scoring/openpronounce/uv.lock`, into a folder of its own beside them. `engines use ENGINE` chooses the one that scores, with the app closed. |
 | `nightly` | Transcribes and scores the clips that are waiting, now. `nightly --again` forgets every transcript and score first and does all the clips again: for after the model or an engine changed. |
 | `report [DATE]` | What to work on, for the newest day with scores or `DATE`. |
 | `progress [ENGINE] [LANGUAGE] [--json]` | Where the person stands over the weeks in the language practised or named, from the history: how the speech of the week, the month and the year was said, and each word by its speech (the ones weak most often first) with the days it was practised on. `--json` prints the whole model (`history::Standing`), the same data the Summary page is laid out from. |
@@ -172,9 +172,8 @@ And on 12-12, with the Mac's voices in eight languages, 40 single words each:
 
 - **A language has a scale of its own.** The middle rating of a native voice was 0.92 in
   English and 0.84 to 0.88 in Spanish, French, German, Italian, Portuguese and Russian; the
-  lowest tenth began at 0.88 in English and at 0.78 to 0.82 in the others. What a fluent
-  voice gets and from where a try is clean are set for each language
-  (`Scoring::fluent_rating`, `Scoring::clean_rating`).
+  lowest tenth began at 0.88 in English and at 0.78 to 0.82 in the others. What a
+  native gets is set for each language (`Scoring::native_level`).
 - **A word judged in the wrong language is judged wrong.** The German voice's "sprechen"
   was 91 as German and 75 as English, with three English sounds named to work on.
 - **The voice matters for a single word.** The compact Spanish, Italian and Portuguese
@@ -215,6 +214,39 @@ same recordings:
   reading the engine's changelog, not by looking: a check of what the engine process
   writes outside the data folder, run in a scratch home, would have shown it.
 
+And on 12-29, pinning version 2.0.0 of the first engine in place of 1.6.0. It listens with another speech model, and
+its author warned that it tells natives from learners less well in one English test (0.774, where it was 0.866; four natives).
+Both versions, by the app's own script, on the same 1,108 recordings:
+
+- **The ratings stayed, and the accent moved for everybody.** Natives who read 90.7 (90.2), natives in meetings 82.8 (82.8),
+  the first person's eight days within 0.8 of a point of what they were. How native it sounds, in log odds, came out 0.6 lower for natives
+  and learners alike, which would have taken 2.7 points off each of those days. It is given back as it comes in (`scale::native_odds`),
+  and a day is then within a point.
+- **It tells people apart as well as it did, by the accent.** Natives from Russians in the Speech Accent Archive 0.958 (0.964), in
+  meetings natives from learners without a mistake by either; the accuracy alone a little less well, 0.849 (0.873). Among the Russians
+  the accent still follows how young they came to an English-speaking country (0.61, 0.62 before).
+- **A word's verdict hangs on the moment a recording begins, by either version.** The same samples with 0 to 13 ms of the silence
+  moved from the end to the beginning, 1,956 words: the strict verdict on 11 of 100 words changes with it (14 before), the everyday one on 2.
+  Of a word by itself it is 23 of 100 (26). Upstream issue 27 is about this.
+- **Of the words called weak, three of four are the same ones.** Of 8,155 of the person's words 9 of 100 are weak by either.
+- **The other languages**, by the Mac's voices: the middle single word a point or so lower (0.86 to 0.89), as many called weak, sentences the same.
+- **The model comes in the package.** Nothing is fetched when it first runs, and with the network denied and an
+  empty home folder it scores and leaves nothing behind. Its memory is 570 MB (640).
+
+And on 12-30, version 2.1.0 in place of 2.0.0, before 2.0.0 was in a release. It listens a second time, and a third, to a word whose
+probability is neither high nor low, and its aligner no longer loads two models at once, which on a Mac could end the process. Both by the app's own script, on the same 1,178 recordings:
+
+- **The scale stayed.** Natives in meetings 0.827 by either, none of the 38 people there more than 0.8 of a point away; the first person's nine days within
+  0.2 of a point; how native it sounds within 0.04 in log odds, so `scale::native_odds` is as it was. Natives from Russians 0.960 (0.958) by the accent,
+  0.848 (0.849) by the accuracy. The other languages the same.
+- **The everyday verdict is steadier, the strict one is not.** With the start of a recording moved by 0 to 13 ms, the everyday verdict changes on 1.1 of 100 words
+  (2.2), the strict one on 12.0 (12.1); of a word by itself on 19.7 (20.1). The second listen is asked for by the everyday
+  probability, and a word that is in doubt only by the strict rule is not heard again.
+- **Somewhat fewer words are very weak in talk,** 2.3 of 100 (2.7), and as many are weak at all, 9.2 (9.3).
+- **A sentence left in the middle keeps its words.** Of "Please open the window" said for a sentence of ten words, 2.0.0 took one word for said and
+  2.1.0 all four, and the last word before the stop is not pulled down.
+- **It takes a fifth longer,** 25 times real time where it was 30, on a busy Mac. A reading is followed as fast as before, and a sentence is judged in 86 ms (80). Memory is 632 MB (615).
+
 ## Updating an engine
 
 A newer version of an engine is pinned only after it has been held against the one in
@@ -226,9 +258,12 @@ use, in this order:
 2. **Score the same recordings with both:** `scripts/engine-compare.py OLD NEW` (the Mac's
    voices, made-up words; a few minutes). It prints what a fluent voice's single words
    rate in each language, where their lowest tenth begins, the right words called weak,
-   and what each version wrote outside its models folder. `Scoring::fluent_rating` and
-   `clean_rating` are set from the first two, and their comments say the version and the
-   day they were measured.
+   and what each version wrote outside its models folder. Then `scripts/fit-scale.py FOLDER --write`, which scores the reference speakers with each engine as
+   the app would (natives and learners in meetings, 2.3 GB to download once): `make check`
+   says whether they are where they were on the app's scale, and `Scoring::native_level` is
+   set so that they are. How native they sound is put on one footing before that, by the
+   shift of the log odds between the two versions on the same recordings (`scale::native_odds`, and
+   `SHIFT` in the script). For the other languages the level is set from what the first script prints.
 3. **Score real speech with both,** in a copy of a data folder with its history copy turned
    off: its numbers, never its words, say what a person will see change (the share of
    words called weak, the ratings, how often a consonant is found said as its twin).
@@ -237,7 +272,9 @@ use, in this order:
 5. **Run the update** as a person's Mac will: a folder with the engines of the last
    release (`engines install` by that release's build), then this build's `engines`, which
    says what comes and how large it is, and the app started on that folder, which brings
-   it in by itself.
+   it in by itself. Look at what is left: the environment is built in place, so that one version of each package is in it,
+   and `prepare` in the script removes the models nothing opens any more. A move to another Python (`.python-version`) is the one thing that
+   leaves the older one behind, 72 MB in `engines/python`: it is to be removed in that change.
 6. **Say it:** a line in the changelog with what changes in the numbers, and in the release
    notes' first lines the engine and the size of its download (docs/RELEASING.md).
 
@@ -285,8 +322,8 @@ make sign
 export SCHOOL_OF_VOICE_HOME="$PWD/target/demo-home"
 export SCHOOL_OF_VOICE_ENGINES="$HOME/Library/Application Support/School of Voice/engines"
 scripts/picture.sh docs/assets/summary.png window 0 --press Week --light --height 788
-scripts/picture.sh docs/assets/word.png window 20 --light --height 788
-scripts/picture.sh docs/assets/practice.png window 2 read:1:4:5 --light --height 788
+scripts/picture.sh docs/assets/word.png window 12 --light --height 788
+scripts/picture.sh docs/assets/practice.png window 1 read:1:4:5 --light --height 788
 ```
 
 For the Practice page as it is for a text of one's own, the search argument is `own`,
@@ -298,7 +335,7 @@ of that sentence said well, and the sentences before it as they were last read i
 folder (`school-of-voice read` reads them into it):
 
 ```sh
-school-of-voice window reading.png 2 read:0:3:4 --light
+school-of-voice window reading.png 1 read:0:3:4 --light
 ```
 
 For a word's page with the result of a try, it takes `tried:FILE`, a recording (16 kHz mono
@@ -317,9 +354,9 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 
 - [ ] **Open School of Voice** in the menu shows the Summary, on the stretch that has come
       since the window was last opened (the day the same day or the day after, the week up
-      to a week later). The sidebar is Summary, Bookmarks and Practice (each with a symbol), then
+      to a week later). The sidebar is Summary, Practice and Bookmarks (each with a symbol), then
       **Words to work on**, twenty at most, the one that comes out right least often first,
-      each with its percentage and a small microphone if it was practised that week, and
+      each with its percentage, and
       **Sounds**, each with its percentage, and can be dragged wider. Opening the app again from the Finder shows the
       same window, on the same row.
 - [ ] With a list longer than the window, the three places stay in sight while the
@@ -347,26 +384,25 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       mark, and the word is on the **Bookmarks** page with the same number as in the sidebar; a click on it
       there opens its page. Taken off, the mark goes and the word leaves that page.
 - [ ] A word's page: the sound to work on is heavier and underlined in the word's sounds;
-      under them **Record**, **Mac's Voice** and **Your Voice**, and **Best Try** after a
+      under them **Record**, **Mac's Voice** and **In Your Speech**, and **Best Try** after a
       first try. Each that sounds shows a stop from the
       moment it is pressed until its sound ends, the Mac's voice at its first use too. The
       sound to work on has a mark that leads to its page when it is in the sidebar. No button of
       the page or of the sidebar's foot is glass.
 - [ ] A try at the word alone (**Record**, or ⌘R): the button turns to a red
-      Stop and the other microphones wait, "Listening" stands beside it, the try ends
+      Stop, the other microphones and all that plays are off, "Listening" and the five marks stand beside it and light with the word, the try ends
       by itself after the word (or at Stop), "Scoring…" shows, and the result opens under
-      the buttons: a number, a dot and a word, the last try and the best at the line's end, the word's sounds with the weak ones marked, and how
+      the buttons: a dot and a word, with no number, the sounds that were off, and how
       each of those is made, for two sounds at
-      most. The speaking figure at the left of the result plays the try back. Nothing is
-      recorded as a clip meanwhile. A try that beats the best says "new best", and **Best Try** plays it.
+      most. **This Try** beside the result plays the try back. Nothing is
+      recorded as a clip meanwhile. **Best Try** plays the best one.
 - [ ] A try at a sentence: it ends after a second and a half of silence or at Stop, a
-      pause inside the sentence does not end it, and the result opens under the sentence:
-      a tick or a cross with two or three words, and the line again with
-      the word heavier and the other weak words underlined. Of a stretch of several
+      pause inside the sentence does not end it, and the result opens under the sentence in one line:
+      how the word came out, and the other weak words by name and underlined ("Right this time, but wait was weak"). Of a stretch of several
       sentences only the one around the word is asked for, and the rest is dimmed. The day gets its
-      microphone in the chart; the word's rating and best try do not change.
+      mark in the chart; the word's rating and best try do not change.
       `score-line FILE WORD LINE` does the same on a recording.
-- [ ] With an engine chosen that is not installed, Settings shows a row under it with
+- [ ] (After `engines use openpronounce`, for this one and the next.) With an engine chosen that is not installed, Settings shows a row under it with
       Install; pressed, the row names the steps beside a spinner and goes away when the
       engine is there. With the Mac offline the row says in red that uv could not be
       downloaded and offers Try Again.
@@ -389,15 +425,20 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
       sidebar, and Back returns to the list where it was left. In dark mode nothing is
       drawn in black on dark.
 - [ ] A word that was said or practised in the last 30 days ends with a chart of them:
-      for each day it was said a stack of blocks, one for each time, green for the ones that came out right and
-      outlined in red for the others, and a
-      small microphone under each day it was practised, today's appearing with the first
-      try.
+      for each day it was said a stack of strips, one for each time, green for the ones that came out right and
+      outlined in red for the others, as high on every word's page (a word said more than 21 times on a day has
+      21 at the most, in proportion, and a number over every day), and an
+      outline of a microphone under each day it was practised, in a row called **Practiced**, today's appearing with the first
+      try, or with the first sentence read after **Practice These Sentences**.
+- [ ] A word with more than four sentences has three and **Show 2 More**; **Practice These Sentences** opens Practice with
+      all of them, in the page's order.
 - [ ] **Practice**: the way and the reading are the ones last chosen, after a quit too. The
-      microphone opened and closed moves no line of the text; while it is open the ring round it
-      swells with the voice and does not flicker with its syllables, and after four seconds of silence
+      microphone opened and closed moves no line of the text; while it is open the marks beside it
+      light with the voice, three or four of the five, and do not flicker with its syllables, and after four seconds of silence
       from the start the line beside it says "Nothing heard yet", until something is. Of a text of one's own the box gives way to its sentences, and **Edit Text**
       brings it back with the text in it; with nothing written the microphone cannot be pressed.
+- [ ] Five minutes after the last try or session the engines are gone (`ps -axo rss,command | grep sidecar.py` lists none), the
+      window still open, and the next try starts them again. A microphone that is open keeps them.
 - [ ] With no engine installed Practice asks for it and has **Install**; the foot of the
       sidebar does not say it a second time.
 - [ ] A first start (`SCHOOL_OF_VOICE_HOME` of an empty folder, signed build): macOS does not ask for the microphone
@@ -441,8 +482,10 @@ the info page are 1520 pixels wide (`sips --resampleWidth 1520`).
 - [ ] The School of Voice window opened with a newer version out and closed at once: nothing
       comes up over other apps, and the offer is there when the window is opened again.
 - [ ] **Keep a copy in iCloud Drive**: macOS may ask once for iCloud Drive; then
-      `School of Voice/history.json` is there in the Finder. Refused, the row says in red
-      where to allow it. **Clear…** asks first, and with a copy kept removes the file too.
+      a `history-….json` is there in `School of Voice` in the Finder. Refused, the row says in red
+      where to allow it. **Clear…** asks first, and with a copy kept removes the files too, the other Macs' among them.
+- [ ] Two Macs with the copy turned on in one iCloud account, both spoken on during a day: after both have scored it, the Summary of that
+      day is the same on both, with the hours of both, and there are two files in `School of Voice`.
 - [ ] With VoiceOver each control reads its row's title, and what there is to know of it as
       help, which is under the pointer too.
 

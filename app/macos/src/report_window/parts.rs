@@ -8,15 +8,15 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{AnyThread, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSBezelStyle, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl, NSControlBorderShape, NSControlSize, NSFont,
+    NSAccessibility, NSBaselineOffsetAttributeName, NSBezelStyle, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor, NSControl, NSControlBorderShape, NSControlSize, NSFont,
     NSFontAttributeName, NSForegroundColorAttributeName, NSFontDescriptorSymbolicTraits, NSFontDescriptorSystemDesignSerif, NSFontWeight, NSFontWeightBold,
     NSFontWeightRegular, NSFontWeightSemibold, NSImage, NSImageSymbolConfiguration, NSKernAttributeName, NSLayoutAttribute,
-    NSLayoutConstraint, NSLayoutManager, NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextContainer, NSTextField, NSTextStorage,
+    NSLayoutConstraint, NSLayoutManager, NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSSegmentSwitchTracking, NSSegmentedControl, NSStackView, NSTextAlignment, NSTextContainer, NSTextField, NSTextStorage,
     NSTintProminence,
     NSToolbarItem, NSUnderlineColorAttributeName, NSUnderlineStyle, NSUnderlineStyleAttributeName, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSAttributedString, NSInteger, NSMutableAttributedString, NSNumber, NSObjectProtocol, NSPoint, NSRange, NSSize, NSString,
+    MainThreadMarker, NSArray, NSAttributedString, NSInteger, NSMutableAttributedString, NSNumber, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString,
 };
 
 use sov_core::engine::Weakness;
@@ -144,19 +144,24 @@ const ROUND: f64 = 44.0;
 pub(super) const QUIET: f64 = 28.0;
 
 /// A small button at a line's end or before it, a symbol without a frame: lines have two or
-/// three each, and framed they would weigh more than the lines. The microphone among them
-/// has the accent, and is red with its stop while it is open.
+/// three each, and framed they would weigh more than the lines. They are all of one grey: the
+/// accent says where to begin, once on a page, and a column of microphones in it was seen before
+/// the word was. While it is open a microphone is the stop of every other one, a white square
+/// on red: a bare red square is near kin of the block of a word that came out wrong.
 pub(super) fn quiet_button(mtm: MainThreadMarker, controller: &Controller, what: Round, action: Sel, spoken: &str) -> Retained<NSButton> {
     let quiet = button(mtm, controller, "", Some(what.symbol()), action, spoken);
     quiet.setBordered(false);
     // SAFETY: a constant of AppKit.
-    quiet.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(15.0, unsafe { NSFontWeightRegular })));
-    let tint = match what {
-        Round::Say => NSColor::controlAccentColor(),
-        Round::Stop => NSColor::systemRedColor(),
-        Round::Model | Round::Mine => NSColor::secondaryLabelColor(),
-    };
-    quiet.setContentTintColor(Some(&tint));
+    let sized = |size: f64| NSImageSymbolConfiguration::configurationWithPointSize_weight(size, unsafe { NSFontWeightRegular });
+    if what == Round::Stop {
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("stop.circle.fill"), None);
+        let inks = NSImageSymbolConfiguration::configurationWithPaletteColors(&NSArray::from_retained_slice(&[NSColor::whiteColor(), NSColor::systemRedColor()]));
+        quiet.setImage(image.as_deref());
+        quiet.setSymbolConfiguration(Some(&sized(20.0).configurationByApplyingConfiguration(&inks)));
+    } else {
+        quiet.setSymbolConfiguration(Some(&sized(15.0)));
+        quiet.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    }
     quiet.setTranslatesAutoresizingMaskIntoConstraints(false);
     activate(&[quiet.widthAnchor().constraintEqualToConstant(QUIET), quiet.heightAnchor().constraintEqualToConstant(QUIET)]);
     quiet
@@ -409,39 +414,74 @@ pub(super) fn underlined(mtm: MainThreadMarker, line: &str, marks: &[WeakPlace],
     NSTextField::labelWithAttributedString(&string, mtm)
 }
 
-/// A sentence of a text that is read aloud, set by where it stands ([`set_read`]).
-pub(super) fn read_line(mtm: MainThreadMarker, text: &str, state: &crate::report_model::ReadState, size: f64) -> Retained<NSTextField> {
-    let label = prose(mtm, text, size, false);
-    set_read(&label, text, state, size);
+/// What a try came to, in the face of what is read, with the words named in it that came out
+/// weak underlined.
+pub(super) fn verdict_line(mtm: MainThreadMarker, words: &str, weak: &[WeakPlace], size: f64) -> Retained<NSTextField> {
+    let label = prose(mtm, words, size, false);
+    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(words));
+    let whole = NSRange::new(0, string.length());
+    // SAFETY: the attribute names are AppKit's and each value is of the class its name takes.
+    unsafe {
+        string.addAttribute_value_range(NSFontAttributeName, &serif(size * SCALE.get(), NSFontWeightSemibold, false), whole);
+        string.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::labelColor(), whole);
+    }
+    underline(&string, weak);
+    set_styled(&label, &string);
     label
+}
+
+/// A sentence of a text that is read aloud, set by where it stands ([`set_read`]).
+pub(super) fn read_line(mtm: MainThreadMarker, line: &crate::report_model::ReadLine, size: f64) -> Retained<NSTextField> {
+    let label = prose(mtm, &line.text, size, false);
+    set_read(&label, &line.text, &line.strong, &line.state, size);
+    label
+}
+
+/// Sets `label` to how a sentence that was read came out: its rating, a dot of its colour and
+/// the number, which says what the colour repeats; that one was passed over; or nothing yet.
+pub(super) fn set_rated(label: &NSTextField, state: &crate::report_model::ReadState, size: f64) {
+    use crate::report_model::ReadState;
+    let size = size * SCALE.get();
+    let (words, grade) = match state {
+        ReadState::Read { rated: Some((rating, grade)), .. } => (format!("●\u{a0}{rating}"), Some(*grade)),
+        ReadState::Passed => ("skipped".to_owned(), None),
+        _ => (String::new(), None),
+    };
+    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&words));
+    let whole = NSRange::new(0, string.length());
+    let small = if grade.is_some() { size * 0.65 } else { size * 0.55 };
+    let paragraph = NSMutableParagraphStyle::new();
+    paragraph.setAlignment(NSTextAlignment::Right);
+    // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
+    // and the ranges are inside the string.
+    unsafe {
+        string.addAttribute_value_range(NSFontAttributeName, &NSFont::monospacedDigitSystemFontOfSize_weight(small, NSFontWeightRegular), whole);
+        string.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::secondaryLabelColor(), whole);
+        string.addAttribute_value_range(NSParagraphStyleAttributeName, &paragraph, whole);
+        if let Some(grade) = grade {
+            let dot = NSRange::new(0, 1);
+            string.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(size * 0.45), dot);
+            string.addAttribute_value_range(NSForegroundColorAttributeName, &crate::chart::graded(grade), dot);
+            // The dot is smaller, and in the middle of the number and not at its foot.
+            string.addAttribute_value_range(NSBaselineOffsetAttributeName, &NSNumber::new_f64(size * 0.06), dot);
+        }
+    }
+    label.setAttributedStringValue(&string);
 }
 
 /// Sets a sentence of a text that is read aloud (`text`, in `label`) by where it stands.
 /// With the microphone closed it is in full ink, to be looked over. With it open what is
 /// still to be said is in grey, and each word turns to full ink once it is said well. One
-/// that was read has its weak words underlined and its rating after it, a dot of its colour
-/// and the number, which says what the colour repeats; one that was passed over says so in
-/// that place. Every sentence is of one size and stays where it is: the ink is all that
+/// that was read has its weak words underlined; its rating is beside it ([`set_rated`]).
+/// `strong` are the places of the word it is read for, heavier in every state. Every sentence is of one size and
+/// stays where it is: the ink is all that
 /// changes while a text is read, and it is a difference of how dark it is, not of colour.
 /// Places are in UTF-16 units.
-pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_model::ReadState, size: f64) {
+pub(super) fn set_read(label: &NSTextField, text: &str, strong: &[(usize, usize)], state: &crate::report_model::ReadState, size: f64) {
     use crate::report_model::ReadState;
     let size = size * SCALE.get();
-    let rated = match state {
-        ReadState::Read { rated, .. } => *rated,
-        _ => None,
-    };
-    let passed = *state == ReadState::Passed;
-    // What stands after it holds on to the last word, so that it is not alone on a line; and
-    // its room is there before it is, unseen, so that a sentence breaks into the same lines
-    // once it is rated and nothing under it moves.
-    let after = match rated {
-        _ if passed => "skipped".to_owned(),
-        Some((rating, _)) => format!("●\u{a0}{rating}"),
-        None => "●\u{a0}00".to_owned(),
-    };
-    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(&format!("{text}\u{a0}\u{a0}{after}")));
-    let whole = NSRange::new(0, text.encode_utf16().count());
+    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
+    let whole = NSRange::new(0, string.length());
     let inside = |(start, length): &&(usize, usize)| start + length <= whole.length;
     // The ink of the whole, the places in full ink, and the weak words.
     let none: &[(usize, usize)] = &[];
@@ -451,69 +491,61 @@ pub(super) fn set_read(label: &NSTextField, text: &str, state: &crate::report_mo
         ReadState::Now { said } => (NSColor::secondaryLabelColor(), said.as_slice(), &[][..]),
         ReadState::Ahead | ReadState::Passed => (NSColor::secondaryLabelColor(), none, &[][..]),
     };
-    let rest = NSRange::new(whole.length + 2, string.length() - whole.length - 2);
     // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
     // and the ranges are inside the string.
     unsafe {
         string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, false), whole);
+        for (start, length) in strong.iter().filter(inside) {
+            string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightBold, false), NSRange::new(*start, *length));
+        }
         string.addAttribute_value_range(NSForegroundColorAttributeName, &ink, whole);
         for (start, length) in full.iter().filter(inside) {
             string.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::labelColor(), NSRange::new(*start, *length));
-        }
-        // As wide, near enough, as a rating is.
-        let small = if passed { size * 0.55 } else { size * 0.65 };
-        string.addAttribute_value_range(NSFontAttributeName, &NSFont::monospacedDigitSystemFontOfSize_weight(small, NSFontWeightRegular), rest);
-        let unseen = rated.is_none() && !passed;
-        let ink = if unseen { NSColor::clearColor() } else { NSColor::secondaryLabelColor() };
-        string.addAttribute_value_range(NSForegroundColorAttributeName, &ink, rest);
-        if let Some((_, grade)) = rated {
-            let dot = NSRange::new(rest.location, 1);
-            string.addAttribute_value_range(NSFontAttributeName, &NSFont::systemFontOfSize(size * 0.45), dot);
-            string.addAttribute_value_range(NSForegroundColorAttributeName, &crate::chart::graded(grade), dot);
         }
     }
     underline(&string, weak);
     set_styled(label, &string);
 }
 
-/// The place in a label's text that the point `at` of the label is on, in UTF-16 units; none
-/// where the point is on no letter. The text is laid out again as the label draws it: a
-/// label says nothing of where its letters are.
-pub(in crate::report_window) fn text_index_at(label: &NSTextField, at: NSPoint) -> Option<usize> {
-    // Held whole until the answer is read: the layout does not keep its text alive.
-    let laid = laid_out(label)?;
-    let (manager, container) = (&laid.manager, &laid.container);
-    let point = NSPoint::new(at.x - laid.origin.x, at.y - laid.origin.y);
-    let glyph = manager.glyphIndexForPoint_inTextContainer(point, container);
-    // The nearest glyph is given for a point on none: only a point inside its box is on it.
-    let on = manager.boundingRectForGlyphRange_inTextContainer(NSRange::new(glyph, 1), container);
-    let inside = point.x >= on.origin.x && point.x < on.origin.x + on.size.width && point.y >= on.origin.y && point.y < on.origin.y + on.size.height;
-    inside.then(|| manager.characterIndexForGlyphAtIndex(glyph))
+/// Where `words` of a label's text (places in UTF-16 units) are in the label: the box of each,
+/// in their order. The text is laid out again as the label draws it: a label says nothing of
+/// where its letters are. A word past the text's end has no box.
+pub(super) fn places_of(label: &NSTextField, words: impl Iterator<Item = NSRange>) -> Vec<NSRect> {
+    let Some(laid) = laid_out(label) else { return Vec::new() };
+    let long = laid.storage.length();
+    words
+        .map(|word| {
+            if word.location + word.length > long {
+                return NSRect::ZERO;
+            }
+            // SAFETY: the range is inside the text; no actual one is asked for.
+            let glyphs = unsafe { laid.manager.glyphRangeForCharacterRange_actualCharacterRange(word, std::ptr::null_mut()) };
+            let on = laid.manager.boundingRectForGlyphRange_inTextContainer(glyphs, &laid.container);
+            NSRect::new(NSPoint::new(laid.origin.x + on.origin.x, laid.origin.y + on.origin.y), on.size)
+        })
+        .collect()
 }
 
-/// How many of the underlined words under `root` a click would not find: in each line that
-/// opens its words, the middle of the first letter of each is looked up as a click is. For
-/// the check a build is given (`school-of-voice voiceover report`): a layout that finds no
-/// letter draws the same page, and nothing else would notice it.
+/// How many of the underlined words under `root` a click and the pointer would not find: in each line that opens its words, the middle of the first letter of each
+/// is looked up as a click is. For the check a build is given (`school-of-voice voiceover
+/// report`): a layout that finds no letter draws the same page, and nothing else would
+/// notice it.
 pub(in crate::report_window) fn words_a_click_misses(root: &NSView) -> usize {
     let mut missed = 0;
-    if let Some(label) = root.downcast_ref::<NSTextField>().filter(|label| !label.gestureRecognizers().is_empty()) {
+    let notes = root.subviews().iter().find_map(|over| over.downcast::<super::weak::WeakWords>().ok());
+    if let Some((label, notes)) = root.downcast_ref::<NSTextField>().zip(notes) {
         let text = label.attributedStringValue();
         let mut at = 0;
         while at < text.length() {
             let mut run = NSRange::new(at, 1);
             // SAFETY: the place is inside the text, and the range is ours to be written to.
             let underlined = unsafe { text.attribute_atIndex_effectiveRange(NSUnderlineStyleAttributeName, at, &mut run) }.is_some();
-            let found = underlined.then(|| {
-                let laid = laid_out(label)?;
-                // SAFETY: the place is inside the text; no actual range is asked for.
-                let glyphs = unsafe { laid.manager.glyphRangeForCharacterRange_actualCharacterRange(NSRange::new(at, 1), std::ptr::null_mut()) };
-                let on = laid.manager.boundingRectForGlyphRange_inTextContainer(glyphs, &laid.container);
-                let middle = NSPoint::new(laid.origin.x + on.origin.x + on.size.width / 2.0, laid.origin.y + on.origin.y + on.size.height / 2.0);
-                text_index_at(label, middle)
-            });
-            if let Some(found) = found {
-                missed += usize::from(found != Some(at));
+            if underlined {
+                let found = places_of(label, std::iter::once(NSRange::new(at, 1))).pop().and_then(|on| {
+                    let middle = NSPoint::new(on.origin.x + on.size.width / 2.0, on.origin.y + on.size.height / 2.0);
+                    notes.word_at(middle)
+                });
+                missed += usize::from(!found.is_some_and(|word| (word.location..word.location + word.length).contains(&at)));
             }
             at = (run.location + run.length).max(at + 1);
         }
@@ -525,7 +557,7 @@ pub(in crate::report_window) fn words_a_click_misses(root: &NSView) -> usize {
 struct LaidOut {
     /// The text. The layout reads it for as long as it is asked anything and does not own
     /// it: taken apart, this would let the text go and leave a layout of nothing.
-    _storage: Retained<NSTextStorage>,
+    storage: Retained<NSTextStorage>,
     manager: Retained<NSLayoutManager>,
     container: Retained<NSTextContainer>,
     /// Where in the label the layout begins.
@@ -544,28 +576,7 @@ fn laid_out(label: &NSTextField) -> Option<LaidOut> {
     manager.addTextContainer(&container);
     storage.addLayoutManager(&manager);
     manager.ensureLayoutForTextContainer(&container);
-    Some(LaidOut { _storage: storage, manager, container, origin: within.origin })
-}
-
-/// A line as it was said in a practice try: the page's word heavier, and the other words
-/// that came out weak underlined, as a weak sound is under a headword (not by colour).
-pub(super) fn said_line(mtm: MainThreadMarker, text: &str, mark: Option<(usize, usize)>, weak: &[WeakPlace], size: f64) -> Retained<NSTextField> {
-    let label = prose(mtm, text, size, true);
-    let size = size * SCALE.get();
-    let string = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns(text));
-    let whole = NSRange::new(0, string.length());
-    let inside = |(start, length): &(usize, usize)| start + length <= whole.length;
-    // SAFETY: the attribute names are AppKit's, each value is of the class its name takes,
-    // and the ranges are inside the string.
-    unsafe {
-        string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightRegular, true), whole);
-        if let Some((start, length)) = mark.filter(inside) {
-            string.addAttribute_value_range(NSFontAttributeName, &serif(size, NSFontWeightBold, true), NSRange::new(start, length));
-        }
-    }
-    underline(&string, weak);
-    set_styled(&label, &string);
-    label
+    Some(LaidOut { storage, manager, container, origin: within.origin })
 }
 
 pub(super) fn row_of(mtm: MainThreadMarker, views: &[&NSView], spacing: f64, alignment: NSLayoutAttribute) -> Retained<NSStackView> {

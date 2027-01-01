@@ -1,0 +1,6 @@
+-- School of Voice, schema 13: nothing is changed.
+--
+-- The days from before an accent was listened for get the usual one where they are read
+-- (`history::DayTotal::score`). Written into them it would have to be known by now, which it
+-- is not for who comes from a version that never asked, and it would stand in the way of a
+-- measurement that came later.

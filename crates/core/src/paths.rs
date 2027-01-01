@@ -71,6 +71,18 @@ impl DataPaths {
         )
     }
 
+    /// The path of a clip that is to be written: [`Self::clip_rel_path`], unless a recording is
+    /// there already. The hour that comes twice in autumn has every millisecond twice, and a
+    /// try may begin with a dictation: neither is to be written over.
+    pub fn new_clip_path(&self, started_at: UnixMillis) -> String {
+        let rel = Self::clip_rel_path(started_at);
+        if !self.resolve(&rel).exists() {
+            return rel;
+        }
+        let plain = rel.trim_end_matches(".opus");
+        (2..).map(|nth| format!("{plain}-{nth}.opus")).find(|rel| !self.resolve(rel).exists()).unwrap_or(rel.clone())
+    }
+
     pub fn resolve(&self, rel: &str) -> PathBuf {
         self.root.join(rel)
     }
@@ -140,5 +152,21 @@ mod tests {
         assert!(a.starts_with("clips/") && a.ends_with("-123.opus"), "{a}");
         assert_ne!(a, b);
         assert!(a < b);
+    }
+
+    #[test]
+    fn a_recording_is_never_written_over_another_of_the_same_moment() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = DataPaths::new(dir.path());
+        let at = 1_796_666_400_123;
+        let mut taken = Vec::new();
+        for _ in 0..3 {
+            let rel = paths.new_clip_path(at);
+            std::fs::create_dir_all(paths.resolve(&rel).parent().unwrap()).unwrap();
+            std::fs::write(paths.resolve(&rel), b"x").unwrap();
+            taken.push(rel);
+        }
+        assert_eq!(taken[0], DataPaths::clip_rel_path(at));
+        assert!(taken[1].ends_with("-2.opus") && taken[2].ends_with("-3.opus"), "{taken:?}");
     }
 }

@@ -16,6 +16,7 @@ pub struct BestTry {
     pub word: String,
     #[serde(flatten)]
     pub scoring: Scoring,
+    /// As the engine gave it.
     pub rating: f64,
     /// Relative to the data folder.
     pub path: String,

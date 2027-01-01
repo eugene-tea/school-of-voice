@@ -225,7 +225,7 @@ impl Row {
 pub const MARGIN: f64 = 32.0;
 /// An app's icon in a list of apps, as System Settings sizes it, and the room after it.
 const ICON: f64 = 26.0;
-const ICON_GAP: f64 = 10.0;
+const ICON_GAP: f64 = 6.0;
 /// Space above and below a row's title block.
 const PAD_Y: f64 = 9.0;
 /// A row's least height: a one-line title with a switch.

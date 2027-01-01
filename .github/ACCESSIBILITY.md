@@ -30,7 +30,7 @@ where it stands and how to report a barrier.
   one's own "Your text", with what it is for. Tab leaves the box for the next control and puts no
   tab in the text. Each sentence of a text is a line of its own, the one to read is called so, and a sentence that
   was read says its rating and names its weak words after itself (the ones a listener would not have
-  taken for the word first, as "Very weak"); one that was passed over says "Skipped". A line with weak words has an action for each of them in
+  taken for the word first, as "Very weak"), and its help says which sound was off in each ("crossing: r as in red"); one that was passed over says "Skipped". A line with weak words has an action for each of them in
   VoiceOver's Actions menu ("Open rough") that opens the word's page as a click on the
   word does. The rating beside the
   microphone is one sentence with what it is of ("86, this session"), and is set again without being spoken while
@@ -55,8 +55,8 @@ where it stands and how to report a barrier.
   | ⌘0 | The report window |
   | ⌘, | Settings |
 
-  The arrow keys move through the sidebar, from its three fixed rows (Summary, Bookmarks and
-  Practice) into the list under
+  The arrow keys move through the sidebar, from its three fixed rows (Summary, Practice and
+  Bookmarks) into the list under
   them and back. The windows are built of the system's own controls, which Full Keyboard
   Access reaches.
 - **Voice Control.** A button is called by the words on it ("Click Record").
@@ -72,13 +72,13 @@ where it stands and how to report a barrier.
   appearance of the Mac.
 - **Increase Contrast.** The system's greys darken. A chart's numbers are in the colour of text in
   any case.
-- **Reduce Motion.** The Settings window takes the height of a pane at once. The ring round
-  the open microphone of the Practice page, which swells with the voice, is there or not and does not
-  move. The app has no other animation of its own.
+- **Reduce Motion.** The Settings window takes the height of a pane at once. The marks beside
+  an open microphone, on the Practice page and in a try, which light with the voice, do so without
+  fading. The app has no other animation of its own.
 - **Without colour.** Nothing is told by colour alone. The four states of the menu bar
   item differ by shape. The sound to work on is heavier and underlined. The
   red, orange and green of a rating repeat its number and its bar's height; where there are too few words to grade there is their count and no bar; in a word's chart the
-  times it came out right are full bars and the others outlines; a practised day has a dot under it, in a row that is called
+  times it came out right are full bars and the others outlines; a practised day has the outline of a microphone under it, in a row that is called
   Practiced. How a try came out is said in words, and the dot before them repeats it. That a word went up or down is said in words. The line under a
   weak word is solid or dotted, so that its red and orange repeat what its shape says. While a
   text is read, what is still to be said is greyer than what was said: a difference of how

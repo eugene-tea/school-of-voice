@@ -25,7 +25,7 @@ developer and notarized by Apple, and puts it in place of the old one, which is 
 anything fails. Nothing is installed without that click, and a version that is ready
 while you are being recorded waits for the recording to end. A version may come with a
 newer scoring engine. The same click covers it: when the new version starts it brings the
-engine up to date by itself, a download of some hundred megabytes that the foot of the
+engine up to date by itself, in place of the one before, a download of some hundred megabytes that the foot of the
 window names while it goes on. Whisper's model is not downloaded again. If the Mac is
 offline then, the night's run tries once more, and **Update** at the foot of the window
 and in Settings does it at any time; until it is in, recordings wait to be scored. Every version is also on the
@@ -38,17 +38,18 @@ of the Dictionary app: a sidebar of words, and a word's page beside it set like 
 
 The sidebar starts with three rows that stay in sight while the list under them scrolls:
 **Summary** (where you stand, by the day, the week, the month or the year),
-**Bookmarks** and **Practice**. Under them are the **words to work on**, twenty at most, and the **sounds**
+**Practice** and **Bookmarks**. Under them are the **words to work on**, twenty at most, and the **sounds**
 that are habits. Both are of the seven days up to the newest day scored, whatever stretch
 the Summary is on, and each heading says what its numbers are (**Right this week**). Beside
 each word and each sound is how often it came out right in those days, and under the pointer, whether you
 practised the word in them. While recordings wait to be scored, the foot of the sidebar counts
 them (**12 recordings**) beside **Score Now**, which scores them without waiting for
-the night.
+the night. If the Mac was off at that hour they wait for the next night: nothing is scored while you are
+starting your day, unless you ask.
 
 The window opens on the Summary, on what has come since you last looked: the day if that
 was today or yesterday, the week after up to a week away, then the month, then the year.
-Its **Day** shows one day: the score by the hour, and the words that came out weak on that
+Its **Day** shows one day: the score by the hour, once two hours have words enough for one, and the words that came out weak on that
 day, each with how often it came out right that day (**0 of 2**). Under the words, whatever the stretch, is where
 you spoke: the apps, each with how long, and under them the ones that had the microphone
 and were not recorded, each with **Set Up…**, which asks what you use it for: dictation,
@@ -70,41 +71,51 @@ often is first. A word weak a single time is as likely the engine's doubt as you
 
 A word's page says how often the word came out right, and under that has everything that can
 be done with it, by name: **Record** takes a try of the word, **Mac's Voice** says it, and
-**Your Voice** plays it as you said it (cut out of your own recording), to hear one against
-the other. **Best Try** is there once you have made one, while it is kept.
+**In Your Speech** plays it as you said it (cut out of your own recording), to hear one against
+the other. **Best Try** is there once you have made one, while it is kept. While a try is being recorded, five
+marks beside **Listening** show how well the microphone hears you.
 
-A try is rated on the spot: **Right**, **Almost** or **Not yet**, with
-the sound that was off (**Almost: the th was weak**), and at the line's end a number out of 100, your
-last try and your best. **This Try** plays it back. The sound that was off need not be the one your
+A try is judged on the spot: **Right**, **Almost** or **Not yet**, with
+the sound that was off (**Almost: the th was weak**). It has no number, because a word by itself is
+too short for one ([What a score means](#what-a-score-means)). **This Try**, beside it, plays it back. While a
+microphone is open nothing else can be played, since the microphone would hear it. The sound that was off need not be the one your
 speech went wrong in: then how to make it is under the line.
 
 Then come **The Sound to Work On**, with how it is made and, when that sound is a habit of
 yours, a way to its page; and the **Sentences** you said the word in, the ones it was weak in first and
-then the newest, a line said twice in the same words once, each with the app, the day and the time. The word is underlined in the ones it was weak in. The
-microphone before a sentence takes a try of it, which says whether the word came out right
-in it this time and underlines the other words that came out weak. Of a long stretch only
+then the newest, a line said twice in the same words once, each with the app, the day and the time. The word is underlined in the ones it was weak in, and says under the pointer which of its sounds was off. The
+microphone before a sentence takes a try of it, which says in one line whether the word came out right
+in it this time, which sound was off if it did not, and which other words came out weak (**Right this time, but wait was weak**; **Still weak: r as in red**). Those say the
+same under the pointer, and a click opens their pages. Three sentences show, and a button
+under them has the others. Of a long stretch only
 the sentence around the word is asked for, fifteen words at the most; the rest stands
 beside it in grey. After the sentence are the loudspeaker, where the Mac's voice says it,
 and the speaking figure, which plays it as you said it. The same two symbols stand wherever
 there is something to hear, and while either sounds the button is a stop.
 
+**Practice These Sentences**, at the end of the line over them, goes to Practice with the same sentences to read
+aloud, in the same order, with the word in bold. There you get a score out of 100, since
+sentences are long enough to hear how you speak. It is there while they have six words or more
+between them.
+
 Tries are practice. A word said on purpose is easier than the same word in the middle of a
-conversation, so none counts in your speech: a day you practised on gets a dot
-in the chart, in the row called **Practiced**, and that is all.
+conversation, so none counts in your speech: a day you tried the word on, or read its sentences, gets the small outline microphone of
+**Practice** in the chart, in the row called **Practiced**, and that is all.
 
 The chart, **Times You Said It**, is last on the page and goes back 30 days. Each time you said
-the word is a block over its day: green where it came out right, and a red outline where
-it did not. A day under the pointer says its numbers.
+the word is a strip over its day: green where it came out right, and a red outline where
+it did not. Where you said it more than 21 times in a day, the strips are the day's share of right and wrong, and
+each day has its number of times over it. A day under the pointer says its numbers.
 
 A sound's page has the same: how often it came out right, how it is made, and your words
-with it, the one that comes out right least often first. **Read Sentences with This Sound**
+with it, the one that comes out right least often first. **Practice This Sound**
 opens a text on the Practice page that leans on it, where there is one.
 
 **Practice** is a page to speak into, in one of three ways: **Speak Freely**, **Readings**
 and **Your Text**. Under the bar that chooses between them is the microphone, with what to
 do beside it and, once something is rated, the rating of the session at the end of the row.
-While the microphone is open a soft ring round it swells as you speak and settles as you
-stop, which says that it hears you; if it has heard nothing after a few seconds, the page says so.
+While the microphone is open five marks beside it show how well it hears you, as the Mac's Sound settings
+do: three or four for an everyday voice, one when you are too quiet. If it has heard nothing after a few seconds, the page says so.
 The choices that wait for it to close are out of sight. The page opens on the way and the reading you
 last used.
 
@@ -114,7 +125,8 @@ and scored while you go on: each stretch appears a moment after the pause that e
 the newest first, with the words that came out weak underlined. The line says how far off a word was: solid
 and red, a listener would not have taken it for the word; dotted and orange, the word came
 across, but not as a native speaker says it. At the end of each line are the loudspeaker, where the Mac's voice says it, and the
-speaking figure, which plays it as you said it. A click on an underlined word opens that word's page, with every time it is
+speaking figure, which plays it as you said it. An underlined word says under the pointer which of its sounds was off ("r as in red"), two at the most.
+A click on it opens that word's page, with every time it is
 still kept, the sound that went wrong and a microphone to try it again; Back, or a click
 on Practice in the sidebar, returns to the page.
 
@@ -131,13 +143,13 @@ about half a second after you have said it well, so you see how you are doing wh
 still speak, and you can read straight on from one sentence to the next: the page is
 on the next sentence as soon as the last word of one is said, or a short pause follows
 it. A word that stays grey has no verdict yet: when its sentence is over, the words that
-did not come out well are underlined, and the sentence has its own rating after it,
+did not come out well are underlined, and the sentence has its own rating beside it, in one column with the others,
 with a dot of the colour that number has on a chart. The rating beside the microphone
 changes as each sentence is rated. If you say something else, or the recording cannot be judged
 (too much noise, too quiet), nothing is kept, the line beside the microphone says so,
 and the sentence waits to be read again; if that happens twice it is skipped, and says so. The
-microphone closes by itself after the last sentence. Then each sentence can be heard and
-its weak words opened where it stands, how many words came out weak is beside the
+microphone closes by itself after the last sentence. Then each sentence can be heard, and
+its weak words say what was off in them under the pointer and open their pages where they stand; how many words came out weak is beside the
 microphone, and pressing it again reads the text from the start.
 
 **Readings** are the texts that come with the app, in a list over the text, in four
@@ -164,16 +176,11 @@ all of it before **Copy** puts it on the clipboard. Paste it into any assistant,
 sends nothing; you carry both. A text of your own lasts as long as the window is
 open.
 
-Reading a text is the first engine's part: with OpenPronounce chosen there is no bar,
-and the page is for speaking freely.
-
-Practice is held to more than your speech is. Through the day the question is whether a
-listener would accept each word; here vowels are checked too for having come out as
-another sound, and the small words
-("the", "this") count where one of their sounds was another. The lines are about the
-sounds of words: the melody and the rhythm of an accent are not in them. The rating is the
-engine's own and forgives an accent that is easy to follow, so the underlined words say
-more than the number does.
+You are held to what a native speaker manages doing the same. When you read a text, or try a
+word or a sentence, vowels are checked too for having come out as another sound, and the small
+words ("the", "this") count where one of their sounds was another. When you talk, in your day or with
+**Speak Freely**, they are not: native speakers blur them as well. The lines are about the
+sounds of words; the melody and the rhythm of an accent are in the score alone.
 
 Beside the microphone is the rating of the **session**, out of 100: what you said since you last
 pressed the microphone, set large so that you can read it at a glance from a book. When
@@ -218,12 +225,12 @@ included. No recording and no sentence is part of it.
 **Summary**, at the top of the report's sidebar, shows where you stand:
 
 - **Your speech**, the chart the page opens with: how everything you dictated on a day was
-  said, as one number out of 100 on the scale of a practice try. It can be looked at by
+  said, as one [score](#what-a-score-means), where 100 is a native speaker. It can be looked at by
   the **day**, the **week**, the **month** or the **year**, and opens on the one that holds
   what has come since you last looked. A week, a month and a year have a bar for each day
-  or month, green from 85, orange
-  from 70 and red under that, as a rating is wherever the app shows one. The line across the chart is a
-  fluent voice (about 90). Over the chart is the average of the stretch and how that stands against the stretch before. Fewer than fifty words say
+  or month, green from 95, orange
+  from 78 and red under that, as a score is wherever the app shows one. The line at the top of the chart is a
+  native speaker. Over the chart is the average of the stretch and how that stands against the stretch before. Fewer than fifty words say
   little of how you speak: they have no bar, and their count in its place (**21 words**). Each is counted back from the newest day that has a score, and is not
   cut by the calendar: the last seven days, the last month, the last twelve months, so
   that a week is a whole week on a Monday too. The arrows go a whole stretch back and
@@ -232,8 +239,7 @@ included. No recording and no sentence is part of it.
   where nothing later is scored. **Day** shows one day by the hour, to see whether the morning goes
   better than the evening. A click on a bar goes into it: a month of the year, the week up
   to a day of the month, a day of the week. The day's number is kept until you clear the history, so the
-  chart goes back as far as you have used the app; the hours of a day go with its
-  recordings.
+  chart goes back as far as you have used the app, and so are its hours.
 - **What Changed**, for the same stretch as the chart: the words that moved furthest since
   the stretch before, each with where it stands, each time you said it, and what it is up or down from. **Show More** goes on to every other word of your history that you
   said in the stretch, the one that came out right least often first. A word said fewer than
@@ -249,35 +255,32 @@ it, since a word said well for the microphone is not yet a word said well.
 
 Nothing reminds you of any of it. The count is there when you open the report.
 
-Beside each day's score the app keeps one more number that no page shows: how close to a native
-speaker's the day's speech sounded to the engine. It is for making the score take an accent into account
-later on, stays on your Mac like the rest, and goes when you clear the history.
+The history stays until you clear it (Settings, Storage, **Clear…**), and you can turn it off. What was cleared stays cleared: what you said until then does not come back from the
+recordings still kept or from a copy, and the history begins again with what you say next. Another Mac that keeps the copy
+clears its own.
 
-The history stays until you clear it (Settings, Storage, **Clear…**), and you can turn it off. What was cleared stays cleared: the days up to then do not come back from the
-recordings still kept or from a copy, and the history begins again with what you say next. **Keep a copy in iCloud Drive** writes it as one file, `School of Voice/history.json`,
-so that it outlives the Mac and reaches another; it is off until you turn it on.
+**Keep a copy in iCloud Drive** puts your history and your scores into the folder `School of Voice` there, so that they outlive the Mac. It is off until you
+turn it on. **With more than one Mac**, turn it on on each: every Mac has a file of its own in that folder, and what you see on any of them is all of them
+together. A day at the office and an evening at home are one day, with the hours of both in its chart; a word said five times on one and
+twice on the other was said seven times. Bookmarks are the same on all. A new Mac has everything from the first day, and one you no longer use stays in the sum.
+What stays with the Mac it was made on are the recordings, the sentences, the settings and which words are in **Words to work on**: those are the ones you said on that Mac.
+The Macs hear of each other when the app starts, after the night's scoring and when you open the window, as soon as iCloud Drive has brought the files. Each needs version 0.5.0 or later.
 
 ## The engines
 
-Transcribing is done by Whisper (through faster-whisper, MIT). Scoring is done by one of two
-engines, chosen in Settings:
+Transcribing is done by Whisper (through faster-whisper, MIT), and scoring by
+**[Pronunciada](https://github.com/moglearn/Pronunciada)** (its code Apache-2.0; its speech
+models, Ciada, Apache-2.0, and an addition to it made from ZIPA by Zhu et al., CC BY 4.0). It judges whether a listener would take each word and each
+sound, and whether a consonant came out as itself or as its nearest twin ("sink" for
+"think"). Every number is kept with the name
+of the engine that gave it.
 
-- **[Pronunciada](https://github.com/moglearn/Pronunciada)** (its code Apache-2.0; its speech
-  model, ZIPA by Zhu et al., CC BY 4.0), the one that is there first. It judges whether a listener would take
-  each word and each sound, and whether a consonant came out as itself or as its nearest
-  twin ("sink" for "think").
-- **[OpenPronounce](https://github.com/OpenPronounce/OpenPronounce)** (AGPL-3.0 or later). It
-  recognises the sounds that were said, and names the one it heard in place of a sound it
-  would not accept ("th: the engine heard s"). It is strict about the ends of words, with
-  fluent speakers too, and its hearing is wrong about one sound in ten by its authors' own
-  count.
-
-Each engine keeps its own scores, on its own scale, and every number is kept with the name
-of the engine that gave it. After another is chosen, the clips still kept are scored by it
-at the next run (or at once, with the button at the foot of the report's sidebar). Until it
-has numbers of its own, the report goes on showing the other engine's, and says whose they
-are: a day it has not scored yet, the Summary while it has no history, a word it has not
-rated. The two are never put into one average or one chart.
+Another engine can take its place. For English there is [OpenPronounce](https://github.com/OpenPronounce/OpenPronounce)
+(AGPL-3.0 or later), which names the sound it heard in place of one it would not accept. It does not hear
+an accent and does not score a text while it is read, so Settings do not offer it. With the app
+closed, `school-of-voice engines use openpronounce` (the program is inside the app, under
+`Contents/MacOS`) chooses it; Settings then have the choice, and the button that installs it, a
+download of 2.3 GB. It is never part of the app or shipped with it, and runs on your Mac as a program of its own.
 
 ### Languages
 
@@ -287,9 +290,9 @@ speech in any other language than the one chosen is left out: it is not written 
 not scored. Each language keeps a history of its own, so going from one to another and
 back loses nothing.
 
-English is where the app is furthest. Both engines score it, and each of its sounds has a
-plain name and a note on how it is made ("th as in think"). The other languages are scored
-by Pronunciada alone, and their sounds are shown by their phonetic symbols. They were
+English is where the app is furthest: each of its sounds has a plain name and a note on how
+it is made ("th as in think"). The sounds of the other languages are shown by their
+phonetic symbols. They were
 checked with the Mac's own voices and not yet with people learning them.
 
 Neither is part of the app. **Install**, in Settings or at the foot of the report's
@@ -298,27 +301,28 @@ folder from a lock file that pins the version and checksum of every package: Whi
 model is 1.5 GB, Pronunciada with its Python 0.4 GB. If another program on the Mac has
 already downloaded the same Whisper model in the form this transcriber reads, the install
 starts from a copy of it and downloads only what is missing.
-OpenPronounce is a second download of about 2.3 GB, offered the same way once it is chosen.
-Because it is under the AGPL it is never built into the app or shipped with it: it comes
-from the Python package index to your Mac and runs there as a program of its own.
-Everything runs on the Mac, and OpenPronounce's own reference voice, which would send your
-words to a service on the network, is never used. Deleting the `engines` folder in the data
+Everything runs on the Mac. Deleting the `engines` folder in the data
 folder removes all of it.
 
 ### What a score means
 
-Both engines learned from people rating learners, and both give two kinds of number.
+A score is out of 100, and **100 is a typical native speaker** doing what you did: talking, when
+it is of your day, or reading, when it is of a text. An accent takes from it. So a score says how
+near you are, and as you get nearer it goes up.
 
-- **A verdict:** the probability that a listener would accept a word or a sound. It is near
-  100% for anything a listener can follow, with an accent or without. The night's report is
-  built from verdicts: it lists what a listener would stumble on.
-- **A rating:** how accurately a recording was said, out of 100, on the raters' scale. This
-  is what a practice try shows. Nobody gets 100: in English a fluent voice gets about 90
-  from Pronunciada and about 80 from OpenPronounce, in the other languages about 85, and
-  the line under a try says so.
+The scale is the app's own. It was set with recordings of 25 Americans and Canadians talking in
+meetings, nine of ten of whom are at 95 or more, and stays where it is when the scoring engine
+gets a new version. People with another first language, in the same meetings, were mostly between 84
+and 95. In the other languages it was set with the Mac's own voices, and is less sure.
 
-Neither engine measures an accent as such. An accent that listeners follow passes the
-verdict and shows in the rating.
+Under it are two things the engine says of a recording: how accurately the words were said, and
+how much it sounds like a native speaker's. The second takes up to fifteen points off the
+first. It is told from six words up, so a try at a single word has no score: without the accent, native
+speakers and learners get the same there (96 and 95, in a test with 190 people).
+
+What the lists count is something else, **a verdict** on each word: would a listener have taken it? An
+accent that listeners follow passes it. A word is right or weak by its verdict, and the score is of how
+you sound.
 
 ## What is recorded, and what is not
 
@@ -326,20 +330,23 @@ verdict and shows in the rating.
   microphone by itself. It records alongside a dictation tool and stops when the tool does.
   The exceptions are the microphones you press: the one that takes a practice try, and
   the one of the Practice page, which stays open until you press it again or leave the page.
-- **For apps on its list:** code editors, terminals, Claude, and dictation that types
-  into any app (the system's, and tools like it). **An app it does not know** is recorded
-  while it is in front and has the microphone, since that is you talking to it; it then
-  appears in Settings turned on, and can be turned off there. An app that holds the
+  A call that begins closes it too, and so do a pause and five minutes with nothing said. While it is open the menu says **Recording your practice**.
+- **For apps on its list:** code editors, terminals, coding agents (Claude, ChatGPT, Codex and others), and dictation that types
+  into any app (the system's, and tools like it). **An app it does not know** may be one you
+  dictate in or one you are called in. Until you say which, it is recorded only while it is in
+  front and your sound is on headphones, where nobody but you is heard. On speakers it is not recorded,
+  and it is listed under **New Apps** in Settings and on the Summary's **Day**, to be set up. An app that holds the
   microphone in the background is not recorded.
 - **Never the other side of a call.** While FaceTime, Zoom, Teams, Slack, Discord or
-  another call app it knows has the microphone, nothing is recorded. Nor is dictation typed into
+  another call app it knows has the microphone (Telegram, WhatsApp, Signal, Viber, WeChat, LINE among them), nothing is recorded. Nor is dictation typed into
   one of them, or anything while one is in front and the microphone is held by a process
   the app cannot name. Browsers count as call apps, since a meeting in a browser looks
   like any other tab.
 - **Your own side of meetings.** Meetings are where most people speak most, so **Record
   my side of meetings** is on from the first day, the window says so before the first
   report, and Settings turns it off. A meeting in a browser, Zoom, Teams, Webex or Slack
-  is recorded from your microphone, and only while the sound is on headphones. On speakers
+  is recorded from your microphone, and only while the sound is on headphones: the meeting's own
+  sound, where you have chosen another output in it than the Mac's. On speakers
   the microphone would hear the others, so nothing is recorded and the menu says why. A
   Bluetooth output is taken for a headset, and the Mac's own speakers for speakers; for
   anything else (a USB headset, headphones on a cable) the output's row in Settings has a
@@ -347,14 +354,15 @@ verdict and shows in the rating.
   calls (FaceTime, the phone, WhatsApp, Signal and the like) are never recorded, whatever
   is turned on: Settings lists those apps and has no switch for them.
 - **Silence is cut.** A recording with no speech in it is not kept at all.
-- **A week, unless you choose otherwise.** Clips, their transcripts, scores and reports,
+- **A week, unless you choose otherwise.** Clips, their transcripts and scores,
   and the recordings of your best practice tries, are deleted after 7 days. Settings can
-  shorten that, or lengthen it to two or three weeks, and no further.
-- **What stays longer is numbers.** Averages by sound, and each day's counts and its one
-  rating, which name no word and no hour; and the history of words described under
+  shorten that, or lengthen it to two or three weeks, and no further. A shorter time takes hold at once.
+- **What stays longer is numbers.** Averages by sound, and for each day and each hour how long you spoke, how many words
+  and how they were rated, in your speech and in practice: when you spoke and how, and never what you said or in which app. These are
+  yours to look back on for years, and stay until you clear your history: on this Mac, and in your iCloud Drive if you keep a copy there. And the history of words described under
   [Progress](#progress): a word, a day, how often said and weak, and practice ratings. Only
-  words that gave trouble, that you practised or that you bookmarked are in it. No audio,
-  no sentence, no app, no time of day. You can turn it off and clear it.
+  words that gave trouble, that you practised or that you bookmarked are in it, with no audio,
+  no sentence, no app and no time of day. You can turn it off and clear it.
 - **No recording leaves the Mac.** The app itself goes online for two things: downloading
   the engines and their models, once each, when you ask; and asking GitHub whether a newer
   version is out, which carries nothing of you or the Mac and is turned off in Settings
@@ -404,10 +412,11 @@ five panes.
 - **Apps:** the apps on your Mac by how you are recorded in them: dictation, meetings, and
   the private calls that never are. Each but the last has a switch. **Add App…** puts one
   on the list, and asks what you use it for. An app that used the microphone and that nobody has
-  decided about comes first, under **New Apps**: it is recorded only while it is in front, and you
-  can make it one for dictation or for meetings, or never record it.
-- **Scoring:** the language you practise, the scoring engine, and when the day's speech is
-  scored. When the engine chosen is not on the Mac, a row under it says so and has
+  decided about comes first, under **New Apps**: it is recorded **Only on Headphones** and in front, and you
+  can make it one for dictation or for meetings, or never record it. A browser or a meeting app is recorded
+  on headphones only, whatever you choose: you may be called in it.
+- **Scoring:** the language you practise, and when the day's speech is
+  scored. When the engine is not on the Mac, a row under it says so and has
   **Install**; while an engine is being updated for a new version of the app, the row
   says what comes and how large it is.
 - **Storage:** under **Recordings**, how long they are kept (a day to a week, or two or
@@ -443,7 +452,13 @@ macOS may ask once more, for iCloud Drive, when you turn the copy of the history
 
 ## Licences
 
-School of Voice is MIT licensed ([LICENSE](../LICENSE)). It is built from Rust crates under
+School of Voice is free software under the GNU General Public License, version 3 or later
+([LICENSE](../LICENSE)). You may use it, change it and share it; whoever shares it, changed or not,
+passes on its source under the same licence. The name School of Voice and the app's icon are not
+part of that: a changed version goes by a name and an icon of its own. Versions up to 0.4.0 were
+published under the MIT licence and stay under it.
+
+It is built from Rust crates under
 permissive licences (MIT, Apache-2.0, BSD, Zlib, Unicode-3.0). Their notices go with the
 app: **Acknowledgements** in About School of Voice opens them, the file
 `THIRD-PARTY-LICENSES.txt` in the bundle's `Contents/Resources`, written by
@@ -454,24 +469,21 @@ publishers and stays under their licences:
 
 - **faster-whisper** (MIT), with CTranslate2 (MIT) and OpenAI's Whisper model
   `large-v3-turbo` (MIT), in the copy converted for faster-whisper.
-- **Pronunciada** (its code Apache-2.0). Its speech model is ZIPA by Zhu et al.
-  (CC BY 4.0), in the compressed copy Pronunciada publishes. Its dictionaries keep their
+- **Pronunciada** (its code Apache-2.0). It listens with [Ciada](https://github.com/moglearn/ciada)
+  (Apache-2.0) and an addition of its own, made from ZIPA by Zhu et al. (CC BY 4.0). Its dictionaries keep their
   own licences: CMUdict for English (Carnegie Mellon University, BSD-style), ipa-dict for
   German, French and Spanish (MIT), and for Italian, Portuguese and Russian data derived
   from Wiktionary (Wiktionary contributors, CC BY-SA 4.0).
-- **OpenPronounce** (AGPL-3.0 or later), only when you choose it, with the wav2vec2 model
-  it recognises sounds with (Apache-2.0). It is never built into the app or shipped with
-  it, and runs as a program of its own.
+
 
 They are installed by [uv](https://github.com/astral-sh/uv) (Apache-2.0 or MIT), which
 the app downloads from its makers' releases and does not ship either.
 
 The packages each of them depends on come from the Python package index under licences of
-their own; `scoring/uv.lock` and `scoring/openpronounce/uv.lock` name every one. Most are
+their own; `scoring/uv.lock` names every one. Most are
 permissive. Some are not: PyAV's wheel carries FFmpeg (GPL), soundfile's carries
 libsndfile and soxr is LGPL, and certifi and tqdm are MPL-2.0. None of them is part of the
 app or of its download.
 
 Mac, macOS and iCloud are trademarks of Apple Inc. School of Voice is an independent
-project, not affiliated with Apple, OpenAI, or the authors of Pronunciada, ZIPA or
-OpenPronounce.
+project, not affiliated with Apple, OpenAI, or the authors of Pronunciada or ZIPA.

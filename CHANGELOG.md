@@ -2,6 +2,83 @@
 
 What changed, for someone who uses the app. Newest first.
 
+## 0.5.0 — 2027-01-01
+
+- **100 is a native speaker now, and an accent counts.** The score was the engine's own, on which a native who
+  talks gets 82 and nobody gets 100, and which forgave an accent that can be followed. It is the app's own
+  now: 100 is a typical native speaker doing the same, talking or reading, and an accent takes up to fifteen points.
+  Green begins at 95 and orange at 78. Your days so far are scored by it too; the ones whose recordings had
+  gone have the accent you usually have. The line at the top of the charts is **Native**.
+- **One rule for how you speak, wherever you speak.** The Practice page was strict about vowels and small words even when
+  you just talked, and a try at a word was not. Now reading a text and trying a word or a sentence are held to the strict rule, and
+  talking, in your day or with **Speak Freely**, to the everyday one: native speakers who talk blur vowels and
+  swallow "the" and "of" as often as learners do.
+- **A single word has no number any more.** Almost any try at one got close to 100, a careless one too, because
+  an accent cannot be told from one word: native speakers and learners get the same there. A try says
+  what can be said of a word, **Right**, **Almost** or **Not yet** and which sound was off. For a score,
+  **Practice These Sentences** on the word's page opens Practice with the sentences it shows, in the same order, with the word in bold.
+  Reading them counts as practising the word that day.
+- **An app School of Voice does not know is recorded only on headphones until you say what it is for.** It was recorded
+  whenever it was in front with the microphone, a call in it included: Telegram's own app from its website, Viber, WeChat and
+  LINE were not known. They are now, with some twenty more, and are never recorded; for any other, Settings asks under **New Apps**.
+  Coding apps are recorded as before, and many more of them are known: ChatGPT with Codex in it, Kiro, Grok Bot, Android Studio, Emacs, cmux.
+- **A meeting is judged by where it plays.** With the Mac's sound on headphones and the meeting put on the
+  speakers in Zoom itself, the others were in the recording. And a browser or a meeting app you
+  set up for dictation is recorded on headphones only, since you may be called in it.
+- **The microphone you open to practise closes when a call begins, when you pause, and after five minutes with nothing said.** The menu says **Recording your
+  practice** while it is open, where it could say that nothing was recorded, and a newer version waits for it. **Stop** closes it
+  at once; it waited for the engine to answer.
+- **Wherever you practise, you see how well the microphone hears you,** on the Practice page and in a try of a word or a sentence: five marks beside it, as in the Mac's Sound settings, that light with your voice and
+  do not run to and fro. Three or four is an everyday voice, one is too quiet. The ring round the button is gone.
+- **A word's page is calmer.** How a try went is the largest thing after the word, with **This Try** beside it, and a try of a sentence is told
+  in one line: **Right this time, but wait was weak**. **Your Voice** is called **In Your Speech**. The microphones before the sentences are
+  grey, so that **Record** is seen first, and three sentences show, with **Show 2 More**, so that the chart is in sight.
+  The days you practised have the small outline microphone of **Practice** under them again, where a dot was.
+- **A word's chart looks the same for every word.** Each time you said it is a strip of one size, where a word said now and then had
+  squares, one said often thin lines and one said very often a solid bar. For a word you say more than 21 times a day the strips
+  show how the day divides, with the number of times over each day, and a day with one time wrong shows it: in a tall bar it was not to be seen.
+- **Practice** is second in the sidebar, after **Summary**, and **Bookmarks** third. Their icons are as large as Mail's; they were a little larger.
+- **Your statistics are for life.** The chart of a day by the hour was gone with its recordings, after a week or three. The hours stay now, as the days do, until you
+  clear your history: when you spoke, for how long and how it was rated, and never what was said. What your practice came to by the hour is kept as well,
+  for charts to come. If you keep a copy in iCloud Drive, all of it is in there, so that a new Mac has your statistics from the first day.
+- **School of Voice on two Macs, or more, is one history.** Turn on the copy in iCloud Drive on each, and what you see is all of them added up: the day at the office
+  and the evening at home. It showed the Mac you had spoken more on that day, and what was said on the other was lost. Every Mac needs this version. The hours of days whose recordings had gone before this version cannot be brought back.
+- **The pronunciation engine is Pronunciada 2.1.0** (it was 1.6.0). Your scores stay where they are, within a point a day: its ear
+  for an accent is set a little differently, and the app allows for it. Which words are called weak changes for some: about
+  seven of ten are the same. Names and rarer words are read better. A word it is unsure of is listened to again, so that a score depends less on
+  the moment a recording begins, and where you stop in the middle of a sentence the words you did say are no longer marked for it.
+  With the engines installed, it comes by itself when this version first starts, a download of about 100 MB, and takes the place of the version before.
+- **An underlined word says which sound was off,** on the Practice page and on a word's page. Rest the pointer on it: **r as in red**. On Practice it
+  said only that a click opens the word's page, which the pointer now shows by turning into a hand.
+- **A try of a sentence names the sound too:** **Still weak: r as in red**. The other words it names open their pages for a click. In the sentences of a word's
+  page the word has the line it has on Practice: dotted and orange where it came across, solid and red where it did not. It was red in both.
+- An app's name stands closer to its icon, as in System Settings: in the lists of apps and under a sentence.
+- The words of **Get a Text from an AI Assistant** stand in the middle of their button.
+- **Nothing plays into an open microphone.** While you recorded a word or a sentence, **Mac's Voice** still played when it was pressed, and on speakers it
+  could be scored as you. Whatever makes a sound waits until the microphone is closed.
+- The ratings of a text you read stand in one column. A day with one hour of enough words has its number and no chart. The first
+  page says that your side of meetings is recorded too.
+- **The engines leave the memory five minutes after you stop practising.** They stayed for as long as the window was open, up to 4 GB of
+  it once you had used **Speak Freely**.
+- **Pause** takes hold at once, however busy the disk is.
+- **One recording no longer holds up all the others.** Where the engine gave up over one, everything after it waited, night after
+  night, until that one was a week old. It is set aside for the night, and the rest is scored.
+- An update of the engines that failed for want of a network is tried again by itself, as the guide says. It
+  had turned into a first install that waited for a click.
+- **Less is kept, and what you clear stays cleared.** Words could outlive their recordings by some days in a table
+  nothing showed; it is gone. Clearing the history on a day brought that day's morning back in the evening. Another Mac that keeps
+  the copy in iCloud Drive clears its history too. A bookmark you take off is gone. The
+  log names no app you spoke in and goes when your recordings do, and a shorter time to keep them takes hold at once.
+- Days made of short sentences, and days from before 0.4.0, no longer stand ten points above the others: they have your usual accent.
+- The app deletes nothing outside its folder, should you have linked a folder into it.
+- Quitting during an install ends the download with it.
+- macOS is never made to ask for the microphone in the middle of a dictation: nothing opens it before you pressed **Allow…**.
+- **Settings no longer ask which engine scores you.** Pronunciada does. OpenPronounce does not hear an accent, cannot
+  score a text while you read it and knows English only, and which engine scores was a question nobody could
+  answer. It is still there for who wants it, by a command (`school-of-voice engines use openpronounce`), and then Settings have the choice as before.
+- **School of Voice is under the GPL now, no longer the MIT licence.** Nothing changes for someone who uses it: it is free, and its
+  source is open. Whoever shares a version of their own shares its source too, under the same licence. Versions up to 0.4.0 stay under the MIT licence.
+
 ## 0.4.0 — 2026-12-26
 
 - **The pages explain themselves.** Every page of the window was gone over for text that told

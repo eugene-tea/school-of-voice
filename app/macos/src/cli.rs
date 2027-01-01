@@ -50,6 +50,8 @@ The nightly run and the report:
                                      the data folder (downloads)
   school-of-voice engines install openpronounce
                                      install the second scoring engine beside them
+  school-of-voice engines use ENGINE score with ENGINE (pronunciada, openpronounce) from now on;
+                                     quit the app first, and open it again after
   school-of-voice nightly            transcribe and score the clips that are waiting, now
   school-of-voice nightly --again    the same for every clip, forgetting earlier results
   school-of-voice report [DATE]      what to work on, for the newest day with scores or DATE
@@ -230,7 +232,6 @@ fn mic() -> Outcome {
     let settings = settings();
     let show = move |snapshot: MicSnapshot| {
         let now = clock(now_ms());
-        let meetings = settings.meetings(snapshot.output.as_ref());
         let sound = match &snapshot.output {
             Some(output) if settings.is_headphones(output) => format!("{} (headphones)", output.name),
             Some(output) => format!("{} (speakers, or not known to be headphones)", output.name),
@@ -249,10 +250,13 @@ fn mic() -> Outcome {
                 holder.executable.as_deref().unwrap_or("?"),
                 holder.pid,
             );
+            for output in &holder.outputs {
+                println!("          plays on {}{}", output.name, if settings.is_headphones(output) { " (headphones)" } else { "" });
+            }
         }
         println!("          in front: {}", front.as_deref().unwrap_or("nothing"));
         println!("          sound: {sound}");
-        let verdict = match settings.rules.evaluate(&snapshot.holders, front.as_deref(), meetings) {
+        let verdict = match settings.verdict(&snapshot, front.as_deref()) {
             Verdict::Idle => return,
             Verdict::Record { app, trigger } => {
                 format!("would record, for {} (because of {trigger})", app.as_deref().unwrap_or("no app"))
@@ -265,7 +269,7 @@ fn mic() -> Outcome {
             Verdict::Speakers { by } => {
                 format!("would not record the meeting in {by}: the sound is not on headphones")
             }
-            Verdict::NotAllowed => "would not record: nobody here is on the allow or dictation list".into(),
+            Verdict::NotAllowed => "would not record: nobody here is on the allow or dictation list (an app no list names is recorded in front, on headphones)".into(),
         };
         println!("          {verdict}");
     };
@@ -307,6 +311,8 @@ fn describe(event: &Event) -> String {
         Event::ClipDiscarded { reason, recorded_ms } => {
             format!("recording of {:.1} s not kept: {reason:?}", *recorded_ms as f64 / 1000.0)
         }
+        Event::Calls { begun: Some(by), .. } => format!("{by} may be on a call"),
+        Event::Calls { begun: None, .. } => "a call may be over".into(),
         Event::Purged { report } => format!("purged {} clips, {} files", report.clips, report.files),
         Event::Output { output: Some(output) } => format!("the sound goes to {}", output.name),
         Event::Output { output: None } => "the sound goes nowhere".into(),
@@ -316,6 +322,9 @@ fn describe(event: &Event) -> String {
 
 fn capture() -> Outcome {
     let paths = DataPaths::new(data_dir());
+    paths.ensure().map_err(text)?;
+    // Two that record would keep everything twice, and the menu's pause would hold for one.
+    let _lock = crate::app::lock(&paths).ok_or("School of Voice is running and records already: quit it first")?;
     println!("Capturing into {} (Ctrl-C ends, keeping what is being said).", paths.root().display());
     let handle = capture::spawn(Deps {
         paths,
@@ -323,6 +332,8 @@ fn capture() -> Outcome {
         frontmost: Arc::new(MacFrontmost),
         audio: Box::new(|| Box::new(CpalCapture::new())),
         events: Box::new(|event| println!("{}  {}", clock(now_ms()), describe(&event))),
+        // Under the terminal's own permission: whoever runs it is looking.
+        may_open: Box::new(|| true),
     })
     .map_err(text)?;
 
@@ -399,7 +410,7 @@ fn import(args: &[String]) -> Outcome {
         settings.retention_days = days.parse().map_err(|_| format!("not a number of days: {days}"))?;
         db.save_settings(&settings.sanitized()).map_err(text)?;
     }
-    let rel = DataPaths::clip_rel_path(began);
+    let rel = paths.new_clip_path(began);
     let to = paths.resolve(&rel);
     if let Some(folder) = to.parent() {
         std::fs::create_dir_all(folder).map_err(text)?;
@@ -533,15 +544,14 @@ fn purge() -> Outcome {
     let days = db.load_settings().map_err(text)?.retention_days;
     let now = now_ms();
     let report = retention::purge(&db, &paths, now, days).map_err(text)?;
-    let logs = crate::log::purge(&log_dir(), now);
+    let logs = crate::log::purge(&log_dir(), now, days);
     println!(
-        "older than {days} days: {} clips, {} files ({} bytes), {} reports, {} practice attempts; {logs} logs older than {} days",
+        "older than {days} days: {} clips, {} files ({} bytes), {} practice attempts; {logs} logs older than {} days",
         report.clips,
         report.files,
         report.bytes,
-        report.daily_reports,
         report.practice_attempts,
-        crate::log::KEPT_DAYS
+        crate::log::kept_days(days)
     );
     for problem in &report.problems {
         eprintln!("  {problem}");
@@ -597,6 +607,16 @@ fn engines(args: &[String]) -> Outcome {
                 ),
             }
             println!("Scoring with {}", settings.scorer.name());
+            Ok(())
+        }
+        [choose, engine] if choose == "use" => {
+            let scorer = ScorerKind::from_id(engine).ok_or_else(|| format!("not a scoring engine: {engine}"))?;
+            if !scorer.scores(settings.language) {
+                return Err(format!("{} does not score {}", scorer.name(), settings.language.name()));
+            }
+            let (_, db) = existing_db()?;
+            db.save_settings(&Settings { scorer, ..settings }).map_err(text)?;
+            println!("Scoring with {}. The recordings still kept are scored by it at the next run.", scorer.name());
             Ok(())
         }
         [install] if install == "install" => {
@@ -862,6 +882,7 @@ fn names_known() -> String {
 
 fn print_try(attempt: &crate::practice::Attempt) {
     println!("{}", crate::report_model::attempt_text(attempt));
+    println!("The engine's own rating: {:.3}", attempt.rating);
     println!("{}", crate::report_model::attempt_sounds(attempt).0);
 }
 
@@ -1094,18 +1115,29 @@ fn put_in_front(mtm: MainThreadMarker, window: &NSWindow) {
         if window.isKeyWindow() {
             break;
         }
-        turn(0.25);
+        turn(mtm, 0.25);
     }
     // The window server draws it over the next turns of the run loop.
-    turn(1.5);
+    turn(mtm, 1.5);
     if !window.isKeyWindow() {
         eprintln!("note: the window was not given the keyboard, and is pictured as a window behind others");
     }
 }
 
-/// Lets the run loop turn for `seconds`.
-fn turn(seconds: f64) {
-    objc2_foundation::NSRunLoop::currentRunLoop().runUntilDate(&objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(seconds));
+/// Lets the window live for `seconds` as it does in the app: it answers the pointer, so that
+/// what stands under it can be pictured too.
+fn turn(mtm: MainThreadMarker, seconds: f64) {
+    use objc2_app_kit::{NSApplication, NSEventMask};
+    let app = NSApplication::sharedApplication(mtm);
+    let until = objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(seconds);
+    // SAFETY: a constant of Foundation.
+    let mode = unsafe { objc2_foundation::NSDefaultRunLoopMode };
+    while let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::Any, Some(&until), mode, true) {
+        app.sendEvent(&event);
+        if until.timeIntervalSinceNow() <= 0.0 {
+            break;
+        }
+    }
 }
 
 /// The window as the screen shows it, taken by macOS's own `screencapture` by its number.
@@ -1127,7 +1159,7 @@ fn photograph(mtm: MainThreadMarker, window: &NSWindow, file: &str) -> Outcome {
 fn show(mtm: MainThreadMarker, window: &NSWindow, file: &str, seconds: f64) -> Outcome {
     put_in_front(mtm, window);
     std::fs::write(file, window.windowNumber().to_string()).map_err(text)?;
-    turn(seconds);
+    turn(mtm, seconds);
     window.orderOut(None);
     Ok(())
 }
@@ -1210,11 +1242,12 @@ fn voiceover(args: &[String]) -> Outcome {
     for element in &elements {
         println!("{}", element.line());
     }
-    // A page's underlined words are the way to their pages: a click has to find them.
+    // A page's underlined words are the way to their pages, and say what was off in them: a
+    // click and the pointer have to find them.
     if which == "report" {
         match crate::report_window::words_a_click_misses(&window) {
             0 => {}
-            n => return Err(format!("{n} underlined words would not be found by a click on them")),
+            n => return Err(format!("{n} underlined words would not be found by a click or the pointer on them")),
         }
     }
     match elements.iter().filter(|element| element.unnamed()).count() {

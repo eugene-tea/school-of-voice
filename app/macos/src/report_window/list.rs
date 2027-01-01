@@ -191,6 +191,9 @@ pub(super) fn reload_list(views: &Views, selected: Option<usize>) {
 /// their right.
 const INDENT: f64 = 13.0;
 
+/// The size of an anchor's symbol: Mail's, in rows as high and beside names as large.
+const ANCHOR_SYMBOL: f64 = 16.0;
+
 /// What the list shows on a row.
 pub(super) struct Line {
     kind: Row,
@@ -313,9 +316,9 @@ pub(super) fn row_view(mtm: MainThreadMarker, shown: &Line) -> Retained<NSView> 
             hide_from_voiceover(&image);
             image.setContentTintColor(Some(&NSColor::controlAccentColor()));
             // SAFETY: a constant of AppKit.
-            image.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(18.0, unsafe { NSFontWeightRegular })));
+            image.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(ANCHOR_SYMBOL, unsafe { NSFontWeightRegular })));
             // Not handed to the cell as its image view: the table would then size the
-            // symbol itself, smaller than the sidebars of the Mac's own apps have theirs.
+            // symbol itself, smaller than Mail has its own.
             activate(&[
                 image.leadingAnchor().constraintEqualToAnchor_constant(&cell.leadingAnchor(), INDENT - 5.0),
                 image.centerYAnchor().constraintEqualToAnchor(&cell.centerYAnchor()),

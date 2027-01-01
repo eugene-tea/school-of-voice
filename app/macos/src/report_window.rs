@@ -19,11 +19,12 @@
 //! its full height and the line beside it are the system's. Standard controls, system
 //! fonts and system colours only. Main thread only.
 
-mod halo;
+mod heard;
 mod list;
 mod page;
 mod parts;
 mod row;
+mod weak;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -34,7 +35,7 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
-    NSGestureRecognizer, NSImage,
+    NSImage,
     NSControlTextEditingDelegate, NSLayoutAttribute, NSLayoutConstraint, NSPasteboard, NSPasteboardTypeString, NSPopUpButton, NSScrollView, NSSearchField,
     NSSearchToolbarItem, NSSegmentedControl, NSSplitViewController, NSSplitViewItem, NSStackView, NSTableColumn,
     NSTableRowView, NSTableView, NSTableViewDataSource, NSTableViewDelegate, NSTextDelegate, NSTextField, NSTextView, NSTextViewDelegate, NSToolbar,
@@ -150,6 +151,8 @@ struct State {
     words_shown: usize,
     /// The best try kept of the page's word.
     best: Option<BestTry>,
+    /// The word all of whose sentences were asked for on its page.
+    whole: Option<String>,
     /// The list, as its two tables show it, and the row of it that is chosen.
     rows: Vec<Row>,
     selected: usize,
@@ -177,8 +180,12 @@ struct State {
 struct Text {
     /// Which of the three ways to practise is chosen.
     mode: Mode,
-    /// The reading last chosen, by its place among the language's.
+    /// The reading last chosen, by its place among the language's; the bookmarks' comes after
+    /// those, and `word`'s after that.
     reading: usize,
+    /// The word whose sentences were asked for on its page, with the sentences, each with the
+    /// recording it is from.
+    word: Option<(String, Vec<(String, i64)>)>,
     /// The request for an assistant, while the page shows it: as it was when it was opened,
     /// so that what is read is what is copied.
     request: Option<String>,
@@ -203,16 +210,22 @@ struct Text {
 
 impl Text {
     /// Makes `mode` the way to practise, with its text read from its first sentence: the
-    /// reading last chosen, or what was pasted. `bookmarked` is the reading that comes after
-    /// the app's own ones.
+    /// reading last chosen, or what was pasted. `bookmarked` is the reading made of the
+    /// bookmarks.
     fn choose(&mut self, mode: Mode, language: Language, bookmarked: &[String]) {
         let readings = sov_core::readings::of(language);
-        if self.reading >= readings.len() && bookmarked.is_empty() {
+        let made: &[String] = match self.reading.checked_sub(readings.len()) {
+            Some(0) => bookmarked,
+            Some(1) => &self.word.as_ref().map_or_else(Vec::new, |(_, sentences)| sentences.iter().map(|(text, _)| text.clone()).collect()),
+            _ => &[],
+        };
+        let made = made.to_vec();
+        if self.reading >= readings.len() && made.is_empty() {
             self.reading = 0;
         }
         self.sentences = match mode {
             Mode::Free => Vec::new(),
-            Mode::Readings => readings.get(self.reading).map_or_else(|| bookmarked.to_vec(), |reading| sov_core::reading::sentences(reading.text)),
+            Mode::Readings => readings.get(self.reading).map_or(made, |reading| sov_core::reading::sentences(reading.text)),
             Mode::Own => self.pasted.as_deref().map(sov_core::reading::sentences).unwrap_or_default(),
         };
         // A text longer than one reading is read from its beginning.
@@ -225,6 +238,14 @@ impl Text {
         self.read.clear();
         self.told = None;
         self.pending = None;
+    }
+}
+
+impl Text {
+    /// The word whose sentences are being read, while they are the text on the page.
+    fn practises(&self, language: Language) -> Option<&str> {
+        let its_own = self.mode == Mode::Readings && self.reading == sov_core::readings::of(language).len() + 1;
+        self.word.as_ref().filter(|_| its_own).map(|(word, _)| word.as_str())
     }
 }
 
@@ -265,6 +286,8 @@ struct Spoken {
     scoring: bool,
     /// Why the session could not go on.
     problem: Option<String>,
+    /// Why its microphone was closed, where the person did not close it.
+    closed: Option<String>,
     /// The transcriber's process, once a session has started it.
     transcriber: SharedEngine,
     /// How many of the sittings kept the page lists.
@@ -280,7 +303,7 @@ impl Spoken {
     }
 
     fn new() -> Self {
-        Self { number: 0, since: now_ms(), day: midnight(), open: None, scoring: false, problem: None, transcriber: SharedEngine::default(), shown: report_model::LOG_STEP, turned: HashSet::new() }
+        Self { number: 0, since: now_ms(), day: midnight(), open: None, scoring: false, problem: None, closed: None, transcriber: SharedEngine::default(), shown: report_model::LOG_STEP, turned: HashSet::new() }
     }
 
     fn speaking(&self) -> Speaking {
@@ -306,6 +329,10 @@ thread_local! {
     /// How many practice tries were started, in every window there was: a try's number
     /// is its own, so that its result is not taken for another's.
     static TRIES: Cell<u64> = const { Cell::new(0) };
+    /// Whether the app was last told that a microphone of the practice is open.
+    static PRACTISING: Cell<bool> = const { Cell::new(false) };
+    /// When the engines of the practice go ([`rest_engines`]).
+    static WAITS: RefCell<practice::Waits> = RefCell::default();
 }
 
 /// Runs `f` with the window's state. `None` when no window is open, or when the state is in
@@ -501,6 +528,7 @@ define_class!(
                 (state.settings.clone(), std::mem::take(&mut state.engine), std::mem::take(&mut state.spoken.transcriber))
             });
             let Some((settings, engine, transcriber)) = closed else { return };
+            tell_practising();
             retire(engine);
             retire(transcriber);
             // What was practised is in the history: its copy follows, when one is kept.
@@ -538,7 +566,8 @@ define_class!(
         }
 
         /// A click on a row of the list. Choosing a row is the table's own doing; this is
-        /// for the row already chosen: on Bookmarks, with a word open, back to the words.
+        /// for the row already chosen: on Bookmarks, with a word open, back to the words; on a
+        /// word, with another one open from its page, back to its page.
         #[unsafe(method(rowClicked:))]
         fn row_clicked(&self, sender: Option<&AnyObject>) {
             let Some(table) = sender.and_then(|sender| sender.downcast_ref::<NSTableView>()) else { return };
@@ -546,7 +575,7 @@ define_class!(
             let closed = with_state(|state| {
                 let on_its_page = clicked.is_some()
                     && clicked == Some(state.selected)
-                    && matches!(state.rows.get(state.selected), Some(Row::Bookmarks | Row::Summary | Row::Practice));
+                    && matches!(state.rows.get(state.selected), Some(Row::Bookmarks | Row::Summary | Row::Practice | Row::Word(_) | Row::FoundWord(_)));
                 (on_its_page && state.opened.take().is_some()).then(|| state.player.stop())
             })
             .flatten();
@@ -554,24 +583,6 @@ define_class!(
                 show_page(self.mtm());
                 back_to_the_list();
                 visit();
-            }
-        }
-
-        /// A click on a line of practice: the weak word under it, if one is, opens its page
-        /// under Practice, as a word of the Summary's list opens under the Summary. The
-        /// line's tag is its place among the page's sentences.
-        #[unsafe(method(openSpoken:))]
-        fn open_spoken(&self, sender: Option<&AnyObject>) {
-            let Some(recognizer) = sender.and_then(|sender| sender.downcast_ref::<NSGestureRecognizer>()) else { return };
-            let Some(label) = recognizer.view().and_then(|view| view.downcast::<NSTextField>().ok()) else { return };
-            let Some(at) = parts::text_index_at(&label, recognizer.locationInView(Some(&label))) else { return };
-            let word = with_state(|state| {
-                let sentence = state.page.sentences.get(usize::try_from(label.tag()).ok()?)?;
-                report_model::word_opened(sentence, at).map(str::to_owned)
-            })
-            .flatten();
-            if let Some(word) = word {
-                open_from_page(self.mtm(), word);
             }
         }
 
@@ -633,6 +644,13 @@ define_class!(
         fn more_words(&self, _sender: Option<&AnyObject>) {
             with_state(|state| state.words_shown += report_model::WORDS_STEP);
             // The button asked for a page it is not on: it is let go of once its action is over.
+            after_the_click(show_page);
+        }
+
+        /// The rest of the word's sentences is to be on its page.
+        #[unsafe(method(moreSentences:))]
+        fn more_sentences(&self, _sender: Option<&AnyObject>) {
+            with_state(|state| state.whole = state.page.practice.clone());
             after_the_click(show_page);
         }
 
@@ -875,6 +893,22 @@ define_class!(
             open_practice(self.mtm(), reading);
         }
 
+        /// The page's word is to be practised in the sentences it was said in.
+        #[unsafe(method(readWord:))]
+        fn read_word(&self, _sender: Option<&AnyObject>) {
+            after_the_click(|mtm| {
+                let reading = with_state(|state| {
+                    let word = state.page.practice.clone()?;
+                    // The ones the page has: what is opened is what was asked for.
+                    state.text.word = Some((word, report_model::to_read(&state.page)));
+                    Some(sov_core::readings::of(state.settings.language).len() + 1)
+                });
+                if let Some(Some(reading)) = reading {
+                    open_practice(mtm, Some(reading));
+                }
+            });
+        }
+
         /// The request for an assistant is to be shown, or to be closed.
         #[unsafe(method(turnRequest:))]
         fn turn_request(&self, _sender: Option<&AnyObject>) {
@@ -926,11 +960,17 @@ fn turned_on(sender: Option<&AnyObject>) -> bool {
 }
 
 /// Keeps the way to practise and the reading last chosen, for the next time the window is
-/// opened: a choice, and nothing of what was said.
+/// opened: a choice, and nothing of what was said. The sentences of one word are gone with the
+/// window, and the reading chosen before them is the one kept: a word of the person's has no
+/// place in the settings, which nothing clears.
 fn keep_way(state: &mut State) {
     let way = state.text.mode;
-    let title = sov_core::readings::of(state.settings.language).get(state.text.reading).map_or(sov_core::readings::BOOKMARKED, |reading| reading.title);
-    let reading = Some(title.to_owned());
+    let readings = sov_core::readings::of(state.settings.language);
+    let reading = match readings.get(state.text.reading) {
+        Some(reading) => Some(reading.title.to_owned()),
+        None if state.text.reading == readings.len() => Some(sov_core::readings::BOOKMARKED.to_owned()),
+        None => state.settings.practice_reading.clone(),
+    };
     state.settings.practice_way = way;
     state.settings.practice_reading = reading.clone();
     (state.save)(Box::new(move |settings| {
@@ -976,9 +1016,18 @@ struct Playing {
 /// How often the end of a sound is looked for, while a button shows a stop for it.
 const PLAYING_LOOK: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// Whether the click on `button` was on the stop of the sound that button started: then
-/// the sound is stopped.
+/// Whether a microphone of the page is open. Nothing is played then: on loudspeakers it would
+/// be heard, and the Mac's voice judged as the person's.
+fn hears(state: &State) -> bool {
+    state.spoken.open.is_some() || state.practice.is_recording()
+}
+
+/// Whether the click on `button` starts no sound: a microphone is open, or it was on the stop
+/// of the sound that button started, which is stopped.
 fn stopped_by(state: &mut State, button: Option<&NSButton>) -> bool {
+    if hears(state) {
+        return true;
+    }
     let same = matches!((&state.playing, button), (Some(playing), Some(button)) if std::ptr::eq(&*playing.button, button));
     if same && state.player.is_busy() {
         state.player.stop();
@@ -1146,7 +1195,7 @@ fn speech_for(state: &State, standing: &Standing, span: Span, end: chrono::Naive
     let trend = trend::trend(span, end, today, &standing.days, &hours);
     let rated_ever = standing.days.iter().any(|day| day.score_words > 0);
     let words = trend::words(span, end, &[], &standing.days, trend::WordRank::Changed);
-    Some(report_model::speech(&trend, standing.scoring, &crate::dates::hour, state.settings.retention_days, rated_ever, Some(&words)))
+    Some(report_model::speech(&trend, standing.scoring, &crate::dates::hour, rated_ever, Some(&words)))
 }
 
 /// The words of the stretch the chart of speech is on. None while no history of words is
@@ -1238,7 +1287,8 @@ fn page_of_word(state: &State, word: &str) -> Page {
         }
     };
     let page = report_model::word_with_history(word, said, history, Engines { chosen, day: day_engine(state) }, &today, &kept);
-    Page { sounds: page.sounds.or_else(|| looked_up(state, word)), ..page }
+    let reads = chosen.follows() && !report_model::to_read(&page).is_empty();
+    Page { sounds: page.sounds.or_else(|| looked_up(state, word)), reads, ..page }
 }
 
 /// Fills the page on the right from the state.
@@ -1248,6 +1298,7 @@ fn show_page(mtm: MainThreadMarker) {
     let title = shown.page.empty.as_ref().map_or(&shown.page.title, |empty| &empty.title);
     views.window.setTitle(&ns(if title.is_empty() { "School of Voice" } else { title }));
     lay_out(mtm, &views.page, &controller, &shown);
+    tell_practising();
     // The foot of the list says less beside a page that says it all.
     show_foot();
 }
@@ -1309,6 +1360,7 @@ fn page_now(state: &State) -> Page {
                 texts: follows.then(|| report_model::Texts {
                     readings: sov_core::readings::of(by.language),
                     bookmarked: !bookmarked(state).is_empty(),
+                    word: state.text.word.as_ref().filter(|(_, sentences)| !sentences.is_empty()).map(|(word, _)| word.as_str()),
                     mode: state.text.mode,
                     reading: state.text.reading,
                     own: state.text.pasted.as_deref().unwrap_or_default(),
@@ -1499,7 +1551,8 @@ fn page_shown(state: &mut State) -> Shown {
             .last_asked()
             .and_then(|asked| report_model::spot_of(&state.page, asked))
             .zip(state.practice.last().cloned()),
-        best: state.best.as_ref().map(|best| (best.rating, best.made_at)),
+        best: state.best.as_ref().map(|best| best.made_at),
+        whole: state.whole.is_some() && state.whole == state.page.practice,
         scale: report_model::text_scale(state.settings.text_size),
     }
 }
@@ -1572,6 +1625,9 @@ fn place_now(state: &State) -> Option<Place> {
         (Some(word), Row::Sound(index)) => {
             Target::OfSound(state.report.as_ref()?.sounds.get(index)?.ipa.clone(), word.clone())
         }
+        (Some(word), Row::Word(_) | Row::FoundWord(_)) => {
+            Target::OfWord(report_model::row_word(state.report.as_ref(), &state.lists, row)?, word.clone())
+        }
         _ => report_model::target_of(state.report.as_ref(), &state.lists, row)?,
     };
     Some(Place { date: state.report.as_ref().map(|report| report.date.clone()), query: state.query.clone(), target })
@@ -1626,6 +1682,10 @@ fn load(mtm: MainThreadMarker) {
         state.marked = standing.map(|standing| standing.bookmarks.iter().cloned().collect()).unwrap_or_default();
         state.bookmarked = std::cell::OnceCell::new();
         state.lists.bookmarks = standing.map(|standing| standing.bookmarks.clone()).unwrap_or_default();
+        // A sentence is gone from a reading when its recording goes.
+        if let (Some(db), Some((_, sentences))) = (&state.db, &mut state.text.word) {
+            sentences.retain(|(_, clip)| db.clip(*clip).is_ok_and(|clip| clip.is_some()));
+        }
         find(state);
         rebuild_rows(state);
         state.selected = was
@@ -1669,7 +1729,7 @@ fn go(mtm: MainThreadMarker, place: Place) {
     let found = with_state(|state| {
         let row = report_model::row_of(state.report.as_ref(), &state.lists, &state.rows, &place.target)?;
         let opened = match &place.target {
-            Target::Marked(word) | Target::Listed(word) | Target::Spoken(word) | Target::OfSound(_, word) => Some(word.clone()),
+            Target::Marked(word) | Target::Listed(word) | Target::Spoken(word) | Target::OfSound(_, word) | Target::OfWord(_, word) => Some(word.clone()),
             _ => None,
         };
         if row != state.selected || opened != state.opened {
@@ -1741,6 +1801,8 @@ fn open_from_page(mtm: MainThreadMarker, word: String) {
         state.rows.iter().position(|row| matches!(row, Row::Word(_)) && report_model::row_word(state.report.as_ref(), &state.lists, *row).as_ref() == Some(&word))
     })
     .flatten();
+    // The row chosen already has another word's page over its own: its own is opened there.
+    let row = row.filter(|row| with_state(|state| state.selected) != Some(*row));
     if let Some(row) = row {
         // The place left is noted with how far down it was, for the way back.
         choose(&views, row);
@@ -1799,12 +1861,7 @@ fn toggle_bookmark(mtm: MainThreadMarker) {
     let done = with_state(|state| {
         let word = state.page.practice.clone()?;
         let marked = !state.marked.contains(&word);
-        // A connection of its own: the window's is for reading.
-        let kept = Db::open(&state.paths.db()).and_then(|db| history::set_bookmark(&db, state.settings.language, &word, marked, now_ms()));
-        if let Err(err) = kept {
-            tracing::warn!("a bookmark could not be kept: {err}");
-            return None;
-        }
+        keep_bookmark(state, word.clone(), marked);
         if marked {
             state.marked.insert(word);
         } else {
@@ -1830,6 +1887,26 @@ fn toggle_bookmark(mtm: MainThreadMarker) {
         let Some(selected) = with_state(|state| state.selected) else { return };
         reload_list(&views, Some(selected));
         show_page(mtm);
+    }
+}
+
+/// Writes a bookmark on a thread of its own, with a connection of its own: the window's is
+/// for reading, and a run that is writing makes everyone else wait. The page has it at
+/// once; where it could not be written, the page is read again as it is kept.
+fn keep_bookmark(state: &State, word: String, marked: bool) {
+    let (path, language) = (state.paths.db(), state.settings.language);
+    let spawned = std::thread::Builder::new().name("bookmark".into()).spawn(move || {
+        if let Err(err) = Db::open(&path).and_then(|db| history::set_bookmark(&db, language, &word, marked, now_ms())) {
+            tracing::warn!("a bookmark could not be kept: {err}");
+            DispatchQueue::main().exec_async(|| {
+                if let Some(mtm) = MainThreadMarker::new() {
+                    reload(mtm);
+                }
+            });
+        }
+    });
+    if let Err(err) = spawned {
+        tracing::warn!("the bookmark thread did not start: {err}");
     }
 }
 
@@ -1912,7 +1989,7 @@ pub fn offer(command: Command) -> (bool, Option<String>) {
             // On the Practice page it is that page's microphone.
             Command::Practise => {
                 let ready = state.page.speak.as_ref().is_some_and(|speak| speak.ready || speak.open);
-                let open = state.practice.is_recording() || state.spoken.open.is_some();
+                let open = hears(state);
                 (word.is_some() || ready, Some(if open { "Stop" } else { "Record" }.to_owned()))
             }
             Command::Bookmark => {
@@ -1927,6 +2004,9 @@ pub fn offer(command: Command) -> (bool, Option<String>) {
 /// The page's word in the Mac's voice.
 fn hear_it() {
     with_state(|state| {
+        if hears(state) {
+            return;
+        }
         if let Some(text) = report_model::model_says(&state.page, None) {
             state.player.say(&text, state.settings.language);
         }
@@ -1960,6 +2040,7 @@ fn show_latest(mtm: MainThreadMarker) {
 /// Starts a practice try at `spot` of the page (its word alone, or one of its sentences),
 /// or stops the one going on.
 fn practise(mtm: MainThreadMarker, spot: Spot) {
+    let call = crate::app::on_a_call();
     // `Some(false)`: the try could not start. `None`: the page is no word's.
     let started = with_state(|state| {
         // Stop: the microphone closes, and what was said is scored.
@@ -1968,6 +2049,10 @@ fn practise(mtm: MainThreadMarker, spot: Spot) {
         }
         let asked = report_model::asked_at(&state.page, spot)?;
         state.player.stop();
+        if let Some(name) = call {
+            state.practice.refuse(asked, Outcome::Failed(format!("{name} has the microphone")));
+            return Some(false);
+        }
         if !engines::scorer_installed(state.settings.scorer, &state.settings) {
             let why = format!("{} is not installed", state.settings.scorer.name());
             state.practice.refuse(asked, Outcome::Failed(why));
@@ -1999,12 +2084,14 @@ fn practise(mtm: MainThreadMarker, spot: Spot) {
 /// Opens the Practice page's microphone, or closes it: what was said is then scored to
 /// its end.
 fn speak(mtm: MainThreadMarker) {
+    let call = crate::app::on_a_call();
     with_state(|state| {
         if state.spoken.open.take().is_some() {
             return;
         }
         state.player.stop();
         state.spoken.problem = match engines::missing(&state.settings) {
+            _ if call.is_some() => call.map(|name| format!("{name} has the microphone. Practice when the call is over.")),
             Some(engines::Missing::Engines) => Some("The engines are not installed yet.".to_owned()),
             Some(engines::Missing::Scorer(kind)) => Some(format!("{} is not installed.", kind.name())),
             Some(engines::Missing::Update(_)) if engines::going().is_some() => Some("The engines are being updated. Try again in a minute.".to_owned()),
@@ -2046,6 +2133,7 @@ fn speak(mtm: MainThreadMarker) {
                 open: Some(session),
                 scoring: false,
                 problem: None,
+                closed: None,
                 transcriber: state.spoken.transcriber.clone(),
                 shown: report_model::LOG_STEP,
                 turned: HashSet::new(),
@@ -2067,12 +2155,38 @@ fn speak(mtm: MainThreadMarker) {
             open: Some(session),
             scoring: true,
             problem: None,
+            closed: None,
             transcriber: state.spoken.transcriber.clone(),
             shown: report_model::LOG_STEP,
             turned: HashSet::new(),
         };
     });
     show_page(mtm);
+}
+
+/// Closes the microphone of the practice, a session's or a try's, and says `why` on the page
+/// of the one it was open on: what was said until then is scored as after Stop.
+pub fn close_practice(why: String) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let closed = with_state(|state| {
+        let session = state.spoken.open.take().is_some();
+        if session {
+            state.spoken.closed = Some(why);
+        }
+        session | state.practice.stop()
+    });
+    if closed == Some(true) {
+        show_page(mtm);
+    }
+}
+
+/// Tells the app whether a microphone of the practice is open, when that has changed: the
+/// menu says so, and a newer version does not go in under it.
+fn tell_practising() {
+    let now = with_state(|state| hears(state)).unwrap_or_default();
+    if PRACTISING.replace(now) != now {
+        crate::app::practising(now);
+    }
 }
 
 /// The text of one's own was typed in or pasted into: it is the text to read from here on,
@@ -2113,6 +2227,9 @@ fn request_for(state: &State) -> String {
 /// Session `number` says something of itself, on the main thread.
 fn spoke(number: u64, event: session::Event) {
     let Some(mtm) = MainThreadMarker::new() else { return };
+    if matches!(event, session::Event::Over(_)) {
+        rest_engines();
+    }
     // `Some(true)`: it is over, and it is the session the window is on.
     let over = with_state(|state| {
         if state.spoken.number != number {
@@ -2124,7 +2241,7 @@ fn spoke(number: u64, event: session::Event) {
             session::Event::Over(problem) => {
                 state.spoken.open = None;
                 state.spoken.scoring = false;
-                state.spoken.problem = problem.map(|why| format!("That could not be recorded and scored: {why}"));
+                state.spoken.problem = problem.map(|why| format!("That could not be recorded and scored: {why}")).or(state.spoken.closed.take());
                 state.text.said.clear();
                 return Some(true);
             }
@@ -2145,6 +2262,7 @@ fn spoke(number: u64, event: session::Event) {
             }
             session::Event::Read { sentence, clip } => {
                 state.text.read.push((sentence, clip));
+                note_practised(state);
                 state.text.at = state.text.at.max(sentence + 1);
                 if state.text.pending == Some(sentence) {
                     state.text.pending = None;
@@ -2161,6 +2279,8 @@ fn spoke(number: u64, event: session::Event) {
                 return Some(false);
             }
             session::Event::Heard => return Some(false),
+            // The end follows.
+            session::Event::Quiet => state.spoken.closed = Some("The microphone was closed: nothing was said for five minutes.".to_owned()),
         }
         // What was said so far is read back for the words that came out weak and for the
         // rating, once a sentence is kept.
@@ -2177,10 +2297,10 @@ fn spoke(number: u64, event: session::Event) {
             pending: state.text.pending,
         };
         for index in changed.into_iter().filter(|index| *index < state.text.sentences.len()) {
-            let kept = said.as_ref().and_then(|said| report_model::kept_of(&text, index, said, by));
+            let kept = said.as_ref().and_then(|said| report_model::kept_of(&text, index, said));
             page::restyle(index, &report_model::read_state(&text, index, kept));
         }
-        let rated = said.as_ref().map(|said| report_model::rated_now(said, by));
+        let rated = said.as_ref().map(report_model::rated_now);
         page::set_place(&report_model::reading_place(Some(state.text.at), state.text.sentences.len(), state.text.cut), rated.flatten().as_ref());
         None
     })
@@ -2204,9 +2324,21 @@ fn spoke(number: u64, event: session::Event) {
     }
 }
 
+/// A sentence was read for the word it has: the day is one the word was practised on, as it is
+/// by a try, when a history is kept.
+fn note_practised(state: &mut State) {
+    let by = state.settings.scoring();
+    let Some((db, word)) = state.db.as_ref().zip(state.text.practises(by.language)).filter(|_| state.settings.keep_history) else { return };
+    if let Err(err) = history::note_practice(db, &local_date(now_ms()), by, word) {
+        tracing::warn!("a practice could not be noted: {err}");
+    }
+    read_standing(state);
+}
+
 /// The result of try `number` is here, seconds after the try and on the main thread.
 fn tried(number: u64, outcome: Outcome) {
     let Some(mtm) = MainThreadMarker::new() else { return };
+    rest_engines();
     let waited_for = with_state(|state| {
         let waited_for = state.practice.arrived(number, outcome);
         // Waited for or not, the try is in the history now: the word's page and the
@@ -2230,6 +2362,27 @@ fn say_try() {
     let said = with_state(|state| state.practice.last().map(report_model::outcome_text)).flatten();
     if let (Some(said), Some((views, _))) = (said, views()) {
         announce(&views.window, &said);
+    }
+}
+
+/// The engines were used and are not for now: unless they are again, they go in a while,
+/// however long the window stays open.
+fn rest_engines() {
+    let wait = WAITS.with(|waits| waits.borrow_mut().begin());
+    let when = dispatch2::DispatchTime::try_from(practice::ENGINES_KEPT).unwrap_or(dispatch2::DispatchTime::NOW);
+    let waiting = DispatchQueue::main().after(when, move || {
+        let gone = with_state(|state| {
+            let in_use = state.spoken.open.is_some() || state.practice.awaited().is_some();
+            // Whoever still has a hold of an engine keeps it until they are done with it.
+            WAITS.with(|waits| waits.borrow().ends(wait, in_use)).then(|| [std::mem::take(&mut state.engine), std::mem::take(&mut state.spoken.transcriber)])
+        });
+        if let Some(engines) = gone.flatten() {
+            tracing::info!("nothing was practised for a while: the engines are let go");
+            engines.into_iter().for_each(retire);
+        }
+    });
+    if waiting.is_err() {
+        tracing::warn!("the engines stay until the window is closed");
     }
 }
 
@@ -2372,6 +2525,7 @@ pub fn set_scoring(mtm: MainThreadMarker, by: Scoring) {
 pub fn settings_changed(mtm: MainThreadMarker, settings: &Settings) {
     with_state(|state| {
         state.settings.rules = settings.rules.clone();
+        state.settings.record_meetings = settings.record_meetings;
         state.settings.keep_history = settings.keep_history;
         state.settings.history_copy = settings.history_copy;
         state.settings.retention_days = settings.retention_days;
@@ -2389,6 +2543,14 @@ pub fn set_microphone(device: Option<String>) {
 pub fn reload(mtm: MainThreadMarker) {
     // `None`: no report window is open.
     if with_state(|_| ()).is_some() {
+        load(mtm);
+    }
+}
+
+/// Numbers of another Mac came in: an open window adds them, but for one that is being spoken into, which
+/// has them when it is opened next.
+pub fn copied_in(mtm: MainThreadMarker) {
+    if with_state(|state| hears(state)) == Some(false) {
         load(mtm);
     }
 }
@@ -2412,6 +2574,14 @@ pub fn show(mtm: MainThreadMarker, save: SaveSettings) {
         None => open(mtm, save),
     }
     visit();
+    // What the person's other Macs have counted since this one looked last.
+    if let Some(settings) = with_state(|state| state.settings.clone()) {
+        crate::history_copy::sync_later(&settings, |result| {
+            if matches!(result, Ok(taken) if taken > 0) {
+                DispatchQueue::main().exec_async(|| MainThreadMarker::new().map_or((), copied_in));
+            }
+        });
+    }
     let Some((views, _)) = views() else { return };
     #[allow(deprecated)] // An accessory app is not brought forward by the cooperative call.
     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
@@ -2507,12 +2677,14 @@ pub fn press(window: &NSWindow, name: &str) -> Result<(), String> {
     fn within(view: &NSView, found: &mut dyn FnMut(&NSView) -> bool) -> bool {
         !view.isHidden() && (found(view) || view.subviews().iter().any(|inner| within(&inner, found)))
     }
-    let goes: [Sel; 14] = [
+    let goes: [Sel; 16] = [
         sel!(openWord:),
+        sel!(readWord:),
         sel!(openSound:),
         sel!(openReading:),
         sel!(editText:),
         sel!(moreWords:),
+        sel!(moreSentences:),
         sel!(moreSaid:),
         sel!(turnSitting:),
         sel!(turnRequest:),
@@ -2836,6 +3008,7 @@ fn open(mtm: MainThreadMarker, save: SaveSettings) {
         speech_settled: false,
         words_shown: report_model::WORDS_FIRST,
         best: None,
+        whole: None,
         report: None,
         rows: Vec::new(),
         selected: 0,

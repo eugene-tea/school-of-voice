@@ -38,6 +38,10 @@ pub struct MicHolder {
     /// The executable's file name, for diagnostics. Never the full path: it can hold a
     /// person's folder names.
     pub executable: Option<String>,
+    /// Where the sound of the holder's app goes right now, by any of its processes: a call
+    /// app can play on another output than the system's. Empty while it plays nothing, and
+    /// where the system cannot say.
+    pub outputs: Vec<SoundOutput>,
 }
 
 impl MicHolder {

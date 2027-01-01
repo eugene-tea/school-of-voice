@@ -35,19 +35,16 @@ pub struct AppRow {
     pub role: Option<Role>,
     /// How many times in the last week it had the microphone and nothing was recorded.
     pub unrecorded: u32,
-    /// It is an app no list names that the person was recorded in while it was in front
-    /// (`Settings::met_apps`): what puts it on the list, turned on.
+    /// It is an app no list names that the person was recorded in, in front and on headphones
+    /// (`Settings::met_apps`): what puts it on the list, for them to say what they use it for.
     pub recorded: bool,
 }
 
 impl AppRow {
-    /// Whether anything is recorded while this app has the microphone: by its role, or,
-    /// for an app no list names, because it is recorded while it is in front and was.
+    /// Whether anything is recorded while this app has the microphone, by its role. An app
+    /// no list names has none, and no switch either.
     pub fn is_on(&self) -> bool {
-        match self.role {
-            Some(role) => matches!(role, Role::Dictation | Role::Tool | Role::Meeting),
-            None => self.recorded,
-        }
+        matches!(self.role, Some(Role::Dictation | Role::Tool | Role::Meeting))
     }
 }
 
@@ -241,12 +238,12 @@ mod tests {
             app("us.zoom.xos", "zoom.us"),
             app("com.microsoft.VSCode", "Visual Studio Code"),
             app("com.apple.Notes", "Notes"),
-            app("com.openai.chat", "ChatGPT"),
+            app("com.example.chat", "ChatGPT"),
             app("com.apple.FaceTime", "FaceTime"),
             app("com.microsoft.VSCode", "Visual Studio Code"),
         ];
         let mut rules = AppRules::default();
-        let rows = self::rows(&rules, &installed, &[("com.openai.chat".into(), 3)], &[]);
+        let rows = self::rows(&rules, &installed, &[("com.example.chat".into(), 3)], &[]);
         let shown: Vec<(&str, Option<Role>, u32, bool)> =
             rows.iter().map(|row| (row.name.as_str(), row.role, row.unrecorded, row.is_on())).collect();
         // By name; an app nobody has is not listed, nor one with no role that was never seen.
@@ -261,20 +258,20 @@ mod tests {
         );
 
         // A choice shows at once, and one for an app that is not found stays in sight.
-        rules.choose("com.openai.chat", Role::Dictation);
+        rules.choose("com.example.chat", Role::Dictation);
         rules.choose("com.example.Gone", Role::Never);
-        let rows = self::rows(&rules, &installed, &[("com.openai.chat".into(), 3)], &[]);
+        let rows = self::rows(&rules, &installed, &[("com.example.chat".into(), 3)], &[]);
         assert_eq!((rows[0].name.as_str(), rows[0].role, rows[0].is_on()), ("ChatGPT", Some(Role::Dictation), true));
         assert_eq!((rows[1].name.as_str(), rows[1].path.as_deref(), rows[1].role), ("com.example.Gone", None, Some(Role::Never)));
         let unseen = self::rows(&AppRules::default(), &[], &[("com.example.Portable".into(), 2)], &[]);
         assert_eq!((unseen[0].name.as_str(), unseen[0].role, unseen[0].unrecorded), ("com.example.Portable", None, 2));
 
-        // A new app that was recorded in front is listed turned on, so that it can be turned
-        // off; a clip of an app the lists know changes nothing about its row.
+        // A new app that was recorded is listed, for the person to say what they use it for;
+        // a clip of an app the lists know changes nothing about its row.
         let recorded = ["com.example.NewChat".to_owned(), "com.microsoft.VSCode".to_owned()];
         let met = self::rows(&AppRules::default(), &[], &[("com.example.Portable".into(), 2)], &recorded);
         let new = met.iter().find(|row| row.bundle_id == "com.example.NewChat").expect("listed");
-        assert_eq!((new.role, new.recorded, new.is_on()), (None, true, true));
+        assert_eq!((new.role, new.recorded, new.is_on()), (None, true, false));
         assert!(!met.iter().find(|row| row.bundle_id == "com.example.Portable").unwrap().is_on());
         assert!(!met.iter().any(|row| row.bundle_id == "com.microsoft.VSCode"), "not on this Mac, and no new app");
         let mut off = AppRules::default();

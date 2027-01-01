@@ -160,6 +160,9 @@ pub struct MenuState {
     /// The last thing that went wrong, in words for a person. Gone with the next clip kept.
     pub problem: Option<String>,
     pub mic_access: MicAccess,
+    /// Whether the microphone a person opened to practise is open: it records, whatever the
+    /// capture service does meanwhile.
+    pub practising: bool,
     /// Whether the app is in the Dock, where its own menus show beside the Apple menu.
     pub in_dock: bool,
 }
@@ -237,11 +240,13 @@ pub const MICROPHONE_OFF_LINE: &str = "Microphone access is off";
 /// into a time of day as the person's Mac writes it.
 pub fn status_line(
     status: Option<&Status>,
+    practising: bool,
     now: UnixMillis,
     name_of: impl Fn(&str) -> String,
     clock: impl Fn(UnixMillis) -> String,
 ) -> String {
     match status {
+        _ if practising => "Recording your practice".into(),
         None => "Not running".into(),
         Some(Status::Idle) => "Waiting for dictation".into(),
         Some(Status::Recording { app: Some(app) }) => format!("Recording dictation in {}", name_of(app)),
@@ -270,8 +275,9 @@ pub fn problem_line(message: &str) -> String {
     }
 }
 
-pub fn glyph_for(status: Option<&Status>) -> Glyph {
+pub fn glyph_for(status: Option<&Status>, practising: bool) -> Glyph {
     match status {
+        _ if practising => Glyph::Recording,
         Some(Status::Idle) => Glyph::Waiting,
         Some(Status::Recording { .. } | Status::Meeting { .. }) => Glyph::Recording,
         Some(Status::Paused { .. }) => Glyph::Paused,
@@ -379,7 +385,7 @@ impl StatusItem {
         name_of: impl Fn(&str) -> String,
         clock: impl Fn(UnixMillis) -> String,
     ) {
-        let status = status_line(state.status.as_ref(), now, name_of, clock);
+        let status = status_line(state.status.as_ref(), state.practising, now, name_of, clock);
         let shown = items(state);
         for (which, entry) in &self.entries {
             entry.setHidden(!shown.contains(which));
@@ -395,7 +401,7 @@ impl StatusItem {
             }
         }
 
-        let glyph = glyph_for(state.status.as_ref());
+        let glyph = glyph_for(state.status.as_ref(), state.practising);
         let Some(button) = self.item.button(mtm) else { return };
         button.setToolTip(Some(&NSString::from_str(&status)));
         if self.shown != Some(glyph) {
@@ -420,7 +426,7 @@ mod tests {
     }
 
     fn line(status: Status, now: UnixMillis) -> String {
-        status_line(Some(&status), now, |id| format!("<{id}>"), |at| format!("@{at}"))
+        status_line(Some(&status), false, now, |id| format!("<{id}>"), |at| format!("@{at}"))
     }
 
     #[test]
@@ -459,7 +465,7 @@ mod tests {
         for status in [Status::Idle, Status::Paused { until: None }, Status::Recording { app: None }] {
             for mic_access in [MicAccess::Allowed, MicAccess::NotAsked, MicAccess::Denied] {
                 for in_dock in [false, true] {
-                    let state = MenuState { status: Some(status.clone()), mic_access, problem: Some("x".into()), in_dock };
+                    let state = MenuState { status: Some(status.clone()), mic_access, problem: Some("x".into()), in_dock, practising: false };
                     let shown = items(&state);
                     // In the menu's own order, so hiding the rest gives exactly this list.
                     let in_menu: Vec<Item> = all.iter().copied().filter(|which| shown.contains(which)).collect();
@@ -493,7 +499,7 @@ mod tests {
             line(Status::Speakers { by: "com.apple.Safari".into() }, now),
             "Not recording in <com.apple.Safari> while the sound is on speakers"
         );
-        assert_eq!(status_line(None, now, |id| id.into(), |_| String::new()), "Not running");
+        assert_eq!(status_line(None, false, now, |id| id.into(), |_| String::new()), "Not running");
     }
 
     #[test]
@@ -507,14 +513,19 @@ mod tests {
 
     #[test]
     fn the_glyph_follows_the_status() {
-        assert_eq!(glyph_for(Some(&Status::Idle)), Glyph::Waiting);
-        assert_eq!(glyph_for(Some(&Status::Recording { app: None })), Glyph::Recording);
-        assert_eq!(glyph_for(Some(&Status::Paused { until: None })), Glyph::Paused);
-        assert_eq!(glyph_for(Some(&Status::Paused { until: Some(1) })), Glyph::Paused);
-        assert_eq!(glyph_for(Some(&Status::Blocked { by: "us.zoom.xos".into() })), Glyph::Off);
-        assert_eq!(glyph_for(Some(&Status::Meeting { app: "com.apple.Safari".into() })), Glyph::Recording);
-        assert_eq!(glyph_for(Some(&Status::Speakers { by: "com.apple.Safari".into() })), Glyph::Off);
-        assert_eq!(glyph_for(None), Glyph::Off);
+        assert_eq!(glyph_for(Some(&Status::Idle), false), Glyph::Waiting);
+        assert_eq!(glyph_for(Some(&Status::Recording { app: None }), false), Glyph::Recording);
+        assert_eq!(glyph_for(Some(&Status::Paused { until: None }), false), Glyph::Paused);
+        assert_eq!(glyph_for(Some(&Status::Paused { until: Some(1) }), false), Glyph::Paused);
+        assert_eq!(glyph_for(Some(&Status::Blocked { by: "us.zoom.xos".into() }), false), Glyph::Off);
+        assert_eq!(glyph_for(Some(&Status::Meeting { app: "com.apple.Safari".into() }), false), Glyph::Recording);
+        assert_eq!(glyph_for(Some(&Status::Speakers { by: "com.apple.Safari".into() }), false), Glyph::Off);
+        assert_eq!(glyph_for(None, false), Glyph::Off);
+        // The microphone a person opened to practise records, whatever the service does.
+        for status in [None, Some(Status::Idle), Some(Status::Blocked { by: "com.apple.Safari".into() }), Some(Status::Paused { until: None })] {
+            assert_eq!(glyph_for(status.as_ref(), true), Glyph::Recording);
+            assert_eq!(status_line(status.as_ref(), true, 0, |id| id.into(), |_| String::new()), "Recording your practice");
+        }
     }
 
     #[test]

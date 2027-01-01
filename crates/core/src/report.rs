@@ -35,8 +35,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
-use crate::db::{DailyReport, WordRow};
+use crate::db::{StoredPhone, WordRow};
 use crate::engine::{ScorerKind, Weakness};
+use crate::scale::Manner;
 use crate::{Db, Language, Result, Scoring, Settings, UnixMillis};
 
 /// The engine's bar: below it a listener would probably not accept the word or the sound.
@@ -159,7 +160,10 @@ pub struct Occurrence {
     pub segment: i64,
     pub start_ms: i64,
     pub end_ms: i64,
-    pub weak: bool,
+    /// Whether the word came out weak, and how far off it was.
+    pub weak: Option<Weakness>,
+    /// What was off in it then ([`off_in`]); empty where it was right.
+    pub off: Vec<String>,
     pub score: f64,
     pub bundle_id: Option<String>,
     /// When the clip began.
@@ -237,8 +241,7 @@ pub(crate) fn is_weak(row: &WordRow) -> bool {
     weakness(row).is_some()
 }
 
-/// The same, with how far off the word was. A word of practice is held to more than one of
-/// speech: its vowels are asked about too.
+/// The same, with how far off the word was.
 pub(crate) fn weakness(row: &WordRow) -> Option<Weakness> {
     Weakness::of(row.score, ACCEPT, came_out_as_another(row))
 }
@@ -247,19 +250,38 @@ fn came_out_as_another(row: &WordRow) -> bool {
     row.phones.iter().any(|phone| phone.is_another(ACCEPT))
 }
 
-/// How a word said in practice came out: `None`, it is evidence of nothing; else whether
-/// it was weak, and how. Every word counts, the words of grammar too ("the", "this"), where
-/// an accent is heard first. Of those only a sound that came out as another is held
-/// against the person: a native speaker shortens them, and a verdict on the whole word
-/// would call that a fault (4 of 37 of one voice of the Mac, while of five voices' 250
-/// consonants and 190 vowels in them none was called another; of a Russian voice's reading
-/// of the same, a third and nearly half, 2026-12-25).
-pub(crate) fn practised(row: &WordRow, language: Language, settings: &Settings) -> Option<Option<Weakness>> {
+/// How a word came out that was said on the Practice page: `None`, it is evidence of nothing;
+/// else whether it was weak, and how. One rule for one way of speaking, wherever it is done
+/// ([`Manner`]): what is said freely is held to what all speech is, and of what is read every
+/// word counts, those of grammar too ("the", "this"), for a sound that came out as another.
+/// Of 100 such words read, natives have one or two of those and Russian speakers eight.
+pub(crate) fn judged(row: &WordRow, language: Language, settings: &Settings, manner: Manner) -> Option<Option<Weakness>> {
     if !is_evidence(row) || settings.ignores(&row.word) {
         return None;
     }
-    let said = if language.is_content(&row.word) { weakness(row) } else { came_out_as_another(row).then_some(Weakness::Accent) };
-    Some(said)
+    let content = language.is_content(&row.word);
+    match manner {
+        Manner::Talking => content.then(|| weakness(row)),
+        Manner::Aloud => Some(Weakness::aloud(row.score, ACCEPT, came_out_as_another(row), content)),
+    }
+}
+
+/// What made a word of these sounds and this stress weak, when it was so by `how`: the symbols of its sounds, the one furthest
+/// off first. Of a word that came across, the sounds that came out as another, which is what
+/// made it weak; of one that did not, every weak sound ([`StoredPhone::is_weak`]), or else
+/// the stress ([`STRESS`]). Empty where no part of it stands out from the rest.
+pub fn off_in(phones: &[StoredPhone], stress: Option<f64>, how: Weakness) -> Vec<String> {
+    let off = |phone: &StoredPhone| match how {
+        Weakness::Word => phone.is_weak(ACCEPT),
+        Weakness::Accent => phone.is_another(ACCEPT),
+    };
+    let level = |phone: &StoredPhone| phone.distinct.map_or(phone.prob, |distinct| distinct.min(phone.prob));
+    let mut sounds: Vec<&StoredPhone> = phones.iter().filter(|phone| off(phone)).collect();
+    sounds.sort_by(|a, b| level(a).total_cmp(&level(b)));
+    if sounds.is_empty() && stress.is_some_and(|stress| stress < ACCEPT) {
+        return vec![STRESS.to_owned()];
+    }
+    sounds.into_iter().map(|phone| phone.ipa.clone()).collect()
 }
 
 /// Whether a scored word is evidence of anything: it was said, the transcriber was sure of
@@ -449,7 +471,8 @@ fn focus_word(
             segment: row.segment,
             start_ms: row.start_ms,
             end_ms: row.end_ms,
-            weak: is_weak(row),
+            weak: weakness(row),
+            off: weakness(row).map(|how| off_in(&row.phones, row.stress, how)).unwrap_or_default(),
             score: row.score,
             bundle_id: row.bundle_id.clone(),
             clip_started_at: row.clip_started_at,
@@ -458,7 +481,7 @@ fn focus_word(
     // The weak times first, and among them the newest: how the word comes out now is
     // what there is to practise, and a list by day is read as one.
     let said_at = |occurrence: &Occurrence| occurrence.clip_started_at + occurrence.start_ms;
-    occurrences.sort_by(|a, b| b.weak.cmp(&a.weak).then(said_at(b).cmp(&said_at(a))).then(a.score.total_cmp(&b.score)));
+    occurrences.sort_by(|a, b| b.weak.is_some().cmp(&a.weak.is_some()).then(said_at(b).cmp(&said_at(a))).then(a.score.total_cmp(&b.score)));
 
     Some(FocusWord {
         word: word.to_owned(),
@@ -637,38 +660,17 @@ pub fn tally(rows: &[WordRow], date: &str, language: Language, settings: &Settin
     tally
 }
 
-/// Renews what is kept of a day after its clips were scored: the day's summary, which goes
-/// with the day, and what stays: its averages by sound and its two counts, which name no
-/// word, and, while a history is kept, the day of each word that gave trouble or is being
-/// practised (`history.rs`). All of it is `by`'s: one engine's, of one language.
-pub fn save_day(db: &mut Db, date: &str, by: Scoring, settings: &Settings, now: UnixMillis) -> Result<()> {
-    let rows = db.scored_words(by, &window_start(date), date)?;
-    let report = build(&rows, date, by, settings);
-
-    #[derive(Serialize)]
-    struct Word<'a> {
-        word: &'a str,
-        level: u8,
-        said: u32,
-        weak: u32,
-    }
-    let top: Vec<Word> = report
-        .top()
-        .iter()
-        .map(|word| Word { word: &word.word, level: word.level, said: word.said, weak: word.weak })
-        .collect();
-    db.save_daily_report(&DailyReport {
-        date: date.to_owned(),
-        scoring: by,
-        overall_score: report.overall(),
-        top_words: serde_json::to_string(&top)?,
-        problem_sounds: serde_json::to_string(&report.sounds)?,
-        clip_count: report.clips as i64,
-        created_at: now,
-    })?;
+/// Renews what stays of a day after its clips were scored: its averages by sound and its two
+/// counts, which name no word, and, while a history is kept, the day of each word that gave
+/// trouble or is being practised (`history.rs`). All of it is `by`'s: one engine's, of one
+/// language. What was said before the history was cleared is none of it.
+pub fn save_day(db: &mut Db, date: &str, by: Scoring, settings: &Settings) -> Result<()> {
+    let since = crate::history::said_since(db)?;
+    let mut rows = db.scored_words(by, date, date)?;
+    rows.retain(|row| row.clip_started_at >= since);
 
     let mut sounds: HashMap<&str, (f64, i64)> = HashMap::new();
-    for row in rows.iter().filter(|row| row.local_date == date && counts(row, by.language, settings)) {
+    for row in rows.iter().filter(|row| counts(row, by.language, settings)) {
         for phone in &row.phones {
             let entry = sounds.entry(phone.ipa.as_str()).or_default();
             entry.0 += phone.prob;
@@ -952,9 +954,9 @@ mod tests {
     }
 
     #[test]
-    fn practice_is_held_to_more_than_speech() {
+    fn a_text_read_is_held_to_more_than_what_is_said_freely() {
         let settings = Settings::default();
-        let came = |row: &WordRow| practised(row, Language::English, &settings);
+        let came = |row: &WordRow| judged(row, Language::English, &settings, Manner::Aloud);
         let good = fine(TODAY, "man");
         assert_eq!(came(&good), Some(None));
         assert_eq!(came(&WordRow { score: 0.2, ..good.clone() }), Some(Some(Weakness::Word)));
@@ -971,10 +973,11 @@ mod tests {
         assert_eq!(came(&the), Some(None), "a native speaker shortens it");
         the.phones[0].distinct = Some(0.1);
         assert_eq!(came(&the), Some(Some(Weakness::Accent)));
-        assert!(!counts(&the, Language::English, &settings), "of speech it is no evidence still");
+        assert_eq!(judged(&the, Language::English, &settings, Manner::Talking), None, "of speech it is no evidence, on whichever page");
+        assert_eq!(judged(&men, Language::English, &settings, Manner::Talking), Some(weakness(&men)), "and speech has one rule");
         // What was not surely said is evidence of nothing, and a word left out stays out.
         assert_eq!(came(&WordRow { omitted: true, ..men.clone() }), None);
-        assert_eq!(practised(&men, Language::English, &Settings { ignore_words: vec!["man".into()], ..Settings::default() }), None);
+        assert_eq!(judged(&men, Language::English, &Settings { ignore_words: vec!["man".into()], ..Settings::default() }, Manner::Aloud), None);
     }
 
     #[test]
@@ -996,7 +999,8 @@ mod tests {
         assert_eq!((word.said, word.weak), (2, 1));
         assert_eq!(word.weak_phones, [1, 0, 0, 0]);
         assert_eq!(word.trouble, Trouble::Sound { index: 0, ipa: "θ".into() });
-        assert!(word.occurrences[0].weak && !word.occurrences[1].weak, "the weak one comes first");
+        assert_eq!(word.occurrences.iter().map(|time| time.weak).collect::<Vec<_>>(), [Some(Weakness::Accent), None], "the weak one comes first");
+        assert_eq!(word.occurrences.iter().map(|time| time.off.len()).collect::<Vec<_>>(), [1, 0], "with what was off in it");
         assert_eq!((report.words, report.accepted), (2, 1));
     }
 
@@ -1006,7 +1010,7 @@ mod tests {
         // The worst of them is the oldest, and a right one is the newest of all.
         let report = build(&[at(1_000, 0.05), at(3_000, 0.3), at(2_000, 0.2), at(4_000, 0.9)], TODAY, &[]);
 
-        let listed: Vec<(bool, UnixMillis)> = word(&report, "think").occurrences.iter().map(|time| (time.weak, time.clip_started_at)).collect();
+        let listed: Vec<(bool, UnixMillis)> = word(&report, "think").occurrences.iter().map(|time| (time.weak.is_some(), time.clip_started_at)).collect();
         assert_eq!(listed, [(true, 3_000), (true, 2_000), (true, 1_000), (false, 4_000)]);
     }
 
@@ -1060,6 +1064,23 @@ mod tests {
         let report = build(&rows, TODAY, &["anthropic".into()]);
         assert_eq!(report.focus.iter().map(|w| w.word.as_str()).collect::<Vec<_>>(), ["thin"]);
         assert_eq!((report.words, report.accepted), (1, 0));
+    }
+
+    #[test]
+    fn a_weak_word_names_what_made_it_weak_the_furthest_off_first() {
+        let mut row = said(TODAY, "third", &[("θ", 0.9), ("ɜ˞", 0.4), ("d", 0.9)]);
+        row.phones[0].distinct = Some(0.1);
+        row.phones[2].distinct = Some(0.8);
+        // It came across: the th came out as another sound, which is what made it weak.
+        let off_in = |row: &WordRow, how| off_in(&row.phones, row.stress, how);
+        assert_eq!(off_in(&row, Weakness::Accent), ["θ"]);
+        // It did not: the sound a listener would not take is a part of why.
+        assert_eq!(off_in(&row, Weakness::Word), ["θ", "ɜ˞"]);
+
+        // No sound of it was off: the stress was, or nothing by itself.
+        let whole = WordRow { stress: Some(0.2), score: 0.3, ..said(TODAY, "record", &[("ɹ", 0.9), ("ɛ", 0.8)]) };
+        assert_eq!(off_in(&whole, Weakness::Word), [STRESS]);
+        assert!(off_in(&WordRow { stress: None, ..whole }, Weakness::Word).is_empty());
     }
 
     #[test]
@@ -1129,14 +1150,11 @@ mod tests {
     }
 
     #[test]
-    fn a_days_summary_and_its_averages_by_sound_are_kept() {
+    fn a_days_counts_and_its_averages_by_sound_are_kept() {
         let (mut db, date, _) = scored([0.2, 0.4]);
 
-        save_day(&mut db, &date, FIRST, &Settings::default(), 5).unwrap();
+        save_day(&mut db, &date, FIRST, &Settings::default()).unwrap();
 
-        let kept = db.daily_report(&date, FIRST).unwrap().unwrap();
-        assert_eq!((kept.overall_score, kept.clip_count), (Some(0.0), 1));
-        assert!(kept.top_words.contains("\"think\""), "{}", kept.top_words);
         let (average, count): (f64, i64) = db
             .conn()
             .query_row("SELECT avg_score, count FROM progress_stats WHERE kind = 'sound' AND key = 'θ'", [], |r| {
@@ -1156,8 +1174,8 @@ mod tests {
         assert_eq!((days[0].word.as_str(), days[0].said, days[0].weak), ("think", 2, 2));
 
         // With no history kept, the counts are renewed and no word is added.
-        crate::history::clear(&mut db, "2026-01-01").unwrap();
-        save_day(&mut db, &date, FIRST, &Settings { keep_history: false, ..Settings::default() }, 6).unwrap();
+        crate::history::clear(&mut db, 1, false).unwrap();
+        save_day(&mut db, &date, FIRST, &Settings { keep_history: false, ..Settings::default() }).unwrap();
         assert_eq!(crate::history::day_totals(&db, FIRST).unwrap().len(), 1);
         assert!(crate::history::word_days(&db, FIRST).unwrap().is_empty());
     }
@@ -1223,8 +1241,8 @@ mod tests {
         assert_eq!((report.words, report.focus.len(), report.focus[0].word.as_str()), (1, 1, "sprechen"), "the article is grammar in German");
         assert_eq!(load(&db, &date, &Settings::default()).unwrap().words, 2);
 
-        save_day(&mut db, &date, GERMAN, &german, 5).unwrap();
-        save_day(&mut db, &date, FIRST, &Settings::default(), 5).unwrap();
+        save_day(&mut db, &date, GERMAN, &german).unwrap();
+        save_day(&mut db, &date, FIRST, &Settings::default()).unwrap();
         assert_eq!(crate::history::day_totals(&db, GERMAN).unwrap()[0].words, 1);
         assert_eq!(crate::history::day_totals(&db, FIRST).unwrap()[0].words, 2);
         assert_eq!(crate::history::word_days(&db, GERMAN).unwrap()[0].word, "sprechen");

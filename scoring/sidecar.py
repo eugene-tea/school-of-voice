@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-or-later
 """School of Voice's Python side.
 
 The app starts this at night, and while someone practises, and talks to it over its standard
@@ -56,7 +56,6 @@ MODELS = os.environ["SOV_MODELS"]
 
 # The models are in the app's folder and nowhere else, whatever the environment the app was
 # started in names: deleting that folder removes all of them.
-os.environ["PRONUNCIADA_CACHE"] = os.path.join(MODELS, "pronunciada")
 os.environ["HF_HOME"] = os.path.join(MODELS, "huggingface")
 for elsewhere in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "HF_XET_CACHE"):
     os.environ.pop(elsewhere, None)
@@ -69,7 +68,6 @@ if not ONLINE:
     os.environ["HF_HUB_OFFLINE"] = "1"
 
 WHISPER_DIR = os.path.join(MODELS, "whisper")
-SCORER_PRECISION = "q4"
 
 _whisper = {}
 _scorers = {}
@@ -121,10 +119,14 @@ def folder_bytes(path):
     return total
 
 
-def scorer_cached():
-    from pronunciada.acoustic import model_cached
+def scorer_models():
+    """The files the pronunciation engine listens with. They come inside its packages, so
+    there is nothing of it to download once those are installed."""
+    from importlib.resources import files
 
-    return model_cached(precision=SCORER_PRECISION)
+    from ciada.models import path
+
+    return [path("speech"), str(files("pronunciada") / "data" / "addon.onnx")]
 
 
 def whisper_cached(name):
@@ -163,12 +165,10 @@ def scorer(language):
     """The engine for one language. One model hears every language; what differs is how a
     text is read into the sounds it should have."""
     if language not in _scorers:
-        if not ONLINE and not scorer_cached():
-            raise Setup("the pronunciation model is not installed")
         import pronunciada
 
         try:
-            _scorers[language] = pronunciada.Scorer(language, precision=SCORER_PRECISION, threads=THREADS)
+            _scorers[language] = pronunciada.Scorer(language, threads=THREADS)
         except ValueError as error:
             # A language the engine does not score, or one whose own packages are not in
             # the lock: this request's fault, and no other's.
@@ -195,19 +195,12 @@ def drop_other_whisper_models(name):
         cache.delete_revisions(*others).execute()
 
 
-def drop_other_scorer_models():
-    """Removes the pronunciation model of an earlier version of the engine: a later one may
-    read a file of another name, and the old one is tens of megabytes nothing opens again."""
-    from pronunciada.acoustic import PRECISION_FILES
+def drop_downloaded_scorer_model():
+    """Removes the model that versions of the engine before 2.0 downloaded into a folder of
+    their own: tens of megabytes nothing opens again."""
+    import shutil
 
-    kept = PRECISION_FILES[SCORER_PRECISION].removesuffix("onnx")
-    for root, _dirs, files in os.walk(os.environ["PRONUNCIADA_CACHE"]):
-        for name in files:
-            if name.startswith("model.") and not name.startswith(kept):
-                try:
-                    os.remove(os.path.join(root, name))
-                except OSError:
-                    pass
+    shutil.rmtree(os.path.join(MODELS, "pronunciada"), ignore_errors=True)
 
 
 def seed_whisper(found):
@@ -251,7 +244,6 @@ def hello(_request):
         "python": sys.version.split()[0],
         "pronunciada": version("pronunciada"),
         "faster_whisper": version("faster-whisper"),
-        "scorer_ready": scorer_cached(),
         "online": ONLINE,
     }
 
@@ -263,14 +255,14 @@ def prepare(request):
     if request.get("whisper_from") and not whisper_cached(name):
         seed_whisper(request["whisper_from"])
     whisper(name)
-    # The model is the same for every language, so the first one fetches it for all.
+    # Loaded once, so that packages that do not fit together are found now and not at night.
     scorer("en")
     drop_other_whisper_models(name)
-    drop_other_scorer_models()
+    drop_downloaded_scorer_model()
     return {
         "whisper_model": name,
         "whisper_bytes": folder_bytes(WHISPER_DIR),
-        "scorer_bytes": folder_bytes(os.environ["PRONUNCIADA_CACHE"]),
+        "scorer_bytes": sum(os.path.getsize(path) for path in scorer_models()),
     }
 
 
@@ -436,14 +428,15 @@ def main():
             if not isinstance(op, str) or op not in OPS:
                 raise ValueError("not a request this script answers")
             answer({"ok": True, **OPS[op](request)})
-        except (ValueError, OSError) as error:
-            # This request, this recording or this text cannot be read (the engines raise
-            # ValueError for the last two). The next request may be fine.
-            answer({"ok": False, "error": f"{type(error).__name__}: {error}"})
-        except Exception as error:
-            # Anything else is the setup: a missing model, or packages that do not fit
-            # together. Every request would fail the same way.
+        except (Setup, ImportError) as error:
+            # A missing model, or packages that do not fit together: every request would fail
+            # the same way.
             answer({"ok": False, "setup": True, "error": f"{type(error).__name__}: {error}"})
+        except Exception as error:
+            # This request, this recording or this text: the engines raise ValueError for one
+            # they cannot read, and a library may raise anything at all over one it did not
+            # expect. The next request may be fine.
+            answer({"ok": False, "error": f"{type(error).__name__}: {error}"})
 
 
 if __name__ == "__main__":

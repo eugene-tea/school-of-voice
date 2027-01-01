@@ -315,7 +315,10 @@ pub fn session(settings: &Settings) -> crate::session::Engines {
 /// The clips the next run has work to do on, with `settings.scorer` as the engine.
 pub fn waiting(db: &Db, settings: &Settings) -> i64 {
     let count = |status: &str| db.count_clips_with_status(status).unwrap_or(0);
-    count("captured") + count("failed") + db.count_clips_to_score(settings.scoring()).unwrap_or(0)
+    // Where the engine chosen hears no accent, the clips wait for the one that does as well.
+    let by = settings.scoring();
+    let to_score = |by| db.count_clips_to_score(by).unwrap_or(0);
+    count("captured") + count("failed") + to_score(by).max(to_score(by.accent_by()))
 }
 
 /// Whether every clip that waits was made on `date`, the local day.
@@ -371,7 +374,15 @@ pub fn run_nightly(
     let summary = if waiting(&db, &settings) == 0 {
         Summary::default()
     } else {
-        score_waiting(&mut db, &paths, &settings, &engines, &launch, stop, progress)?
+        let summary = score_waiting(&mut db, &paths, &settings, &engines, &launch, stop, progress)?;
+        // The accent is a part of every score. An engine that hears none has it listened
+        // for by the first one, which is there whichever is chosen.
+        let accent = settings.scoring().accent_by();
+        if accent.scorer != settings.scorer && !stop() && db.count_clips_to_score(accent).map_err(text)? > 0 {
+            let settings = Settings { scorer: accent.scorer, ..settings.clone() };
+            score_waiting(&mut db, &paths, &settings, &engines, &launch, stop, progress)?;
+        }
+        summary
     };
     // The night's numbers are kept by now. Words without their sounds are listed all the
     // same, and are looked up again after the next run.
@@ -391,9 +402,9 @@ fn look_up_sounds(db: &mut Db, engines: &EnginePaths, launch: &Launch) -> sov_co
     if words.is_empty() {
         return Ok(());
     }
-    let mut speller = Running::new(Sidecar::start(engines, launch)?);
+    let mut speller = Sidecar::start(engines, launch)?;
     for (language, words) in words {
-        history::spell(db, language, &words, &mut speller.0)?;
+        history::spell(db, language, &words, &mut speller)?;
     }
     Ok(())
 }
@@ -415,7 +426,7 @@ fn score_waiting(
             Role::Transcriber => engines.clone(),
             Role::Scorer => engines.scorer(settings.scorer),
         };
-        Sidecar::start(&paths, launch).map(Running::new)
+        Sidecar::start(&paths, launch)
     }));
     nightly::run(
         Night {
@@ -529,13 +540,23 @@ impl<P, F: FnMut(Role) -> sov_core::Result<P>> Turns<P, F> {
             None => Err(sov_core::Error::EngineDown("the engine did not start".into())),
         }
     }
+
+    /// Puts a question to the process of `role`. One that is gone is let go of, so that the next
+    /// question has a new one.
+    fn ask<T>(&mut self, role: Role, question: impl FnOnce(&mut P) -> sov_core::Result<T>) -> sov_core::Result<T> {
+        let answer = question(self.of(role)?);
+        if matches!(answer, Err(sov_core::Error::EngineDown(_))) {
+            self.running = None;
+        }
+        answer
+    }
 }
 
 struct Transcribing<'a, P, F>(&'a RefCell<Turns<P, F>>);
 
 impl<P: Transcriber, F: FnMut(Role) -> sov_core::Result<P>> Transcriber for Transcribing<'_, P, F> {
     fn transcribe(&mut self, wav: &Path, languages: &[Language]) -> sov_core::Result<Transcript> {
-        self.0.borrow_mut().of(Role::Transcriber)?.transcribe(wav, languages)
+        self.0.borrow_mut().ask(Role::Transcriber, |process| process.transcribe(wav, languages))
     }
 }
 
@@ -543,48 +564,16 @@ struct Scoring<'a, P, F>(&'a RefCell<Turns<P, F>>);
 
 impl<P: Scorer, F: FnMut(Role) -> sov_core::Result<P>> Scorer for Scoring<'_, P, F> {
     fn score(&mut self, wav: &Path, text: &str, language: Language, aim: Aim) -> sov_core::Result<Scored> {
-        self.0.borrow_mut().of(Role::Scorer)?.score(wav, text, language, aim)
+        self.0.borrow_mut().ask(Role::Scorer, |process| process.score(wav, text, language, aim))
     }
 }
 
-/// The engine processes that runs have going, by their process IDs: what [`end_runs`]
-/// ends.
-static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-
-/// An engine process of a run, known to [`end_runs`] for as long as it lives.
-struct Running(Sidecar);
-
-impl Running {
-    fn new(sidecar: Sidecar) -> Self {
-        RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(sidecar.pid());
-        Self(sidecar)
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        let pid = self.0.pid();
-        RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|running| *running != pid);
-    }
-}
-
-impl Transcriber for Running {
-    fn transcribe(&mut self, wav: &Path, languages: &[Language]) -> sov_core::Result<Transcript> {
-        self.0.transcribe(wav, languages)
-    }
-}
-
-impl Scorer for Running {
-    fn score(&mut self, wav: &Path, text: &str, language: Language, aim: Aim) -> sov_core::Result<Scored> {
-        self.0.score(wav, text, language, aim)
-    }
-}
-
-/// Ends the engine processes of the runs going on, for an app that is quitting. A process
-/// in the middle of a clip would otherwise work on for minutes with nobody to answer to;
-/// its clip is left as it was, for the next run.
-pub fn end_runs() {
-    for pid in RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).drain(..) {
+/// Ends every process the app has going, for one that is quitting: the engines' and an
+/// install's. A process in the middle of a clip would otherwise work on for minutes with
+/// nobody to answer to; its clip is left as it was, for the next run. An install that is ended
+/// begins again where it was, when it is next asked for.
+pub fn end_all() {
+    for pid in engine::running() {
         let Ok(pid) = libc::pid_t::try_from(pid) else { continue };
         // SAFETY: a signal to a process this app started and has not yet waited for.
         unsafe { libc::kill(pid, libc::SIGTERM) };

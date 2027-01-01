@@ -34,6 +34,7 @@ pub fn describe(pid: i32, process_bundle_id: Option<String>) -> MicHolder {
             .as_deref()
             .and_then(Path::file_name)
             .map(|name| name.to_string_lossy().into_owned()),
+        outputs: Vec::new(),
     }
 }
 

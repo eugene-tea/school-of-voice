@@ -15,10 +15,11 @@ use sov_core::audio::resample::Resampler;
 use sov_core::audio::vad::{EnergyVad, SpeechDetector, trim};
 use sov_core::audio::{self, CLIP_RATE, ms_to_samples};
 use sov_core::db::PracticeAttempt;
-use sov_core::engine::{Aim, Launch, Scored, Scorer, ScorerKind, Sidecar, Weakness};
+use sov_core::engine::{Launch, Scored, ScoredWord, Scorer, ScorerKind, Sidecar, Weakness};
 use sov_core::paths::local_date;
 use sov_core::nightly::word_key;
 use sov_core::report::ACCEPT;
+use sov_core::scale::{self, Manner};
 use sov_core::{DataPaths, Db, Language, Scoring, engine, now_ms};
 use sov_platform::AudioCapture;
 use sov_platform::cpal_capture::CpalCapture;
@@ -90,34 +91,84 @@ pub enum Verdict {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LineTry {
     pub scorer: ScorerKind,
+    /// The language it was judged in, whose sounds `off` are.
+    pub language: Language,
     pub word: String,
     pub text: String,
     /// Where the page's word is in `text`, in UTF-16 units, and how it came out.
     pub mark: Option<(usize, usize)>,
     pub verdict: Verdict,
+    /// What was off in it, where it came out weak ([`sov_core::report::off_in`]).
+    pub off: Vec<String>,
     /// Whether the word came out weak in this line in speech: what the try stands against.
     pub was_weak: bool,
     /// The other words that came out weak.
-    pub weak: Vec<(Written, Weakness)>,
+    pub weak: Vec<WeakOther>,
     /// Why the engine doubts its own answer about this recording, when it does.
     pub doubt: Option<String>,
     /// What was said, 16 kHz, silence cut: to hear it back.
     pub pcm: Vec<f32>,
 }
 
+/// Another word of a line that came out weak.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WeakOther {
+    pub written: Written,
+    pub how: Weakness,
+    /// What was off in it, as of the page's word.
+    pub off: Vec<String>,
+}
+
+/// How the words of a line came out: the page's word, with what was off in it, and the
+/// others that came out weak.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineVerdicts {
+    pub verdict: Verdict,
+    pub off: Vec<String>,
+    pub weak: Vec<WeakOther>,
+}
+
 /// The engine process of the practice, shared with the window so that closing it ends the
 /// process.
 pub type SharedEngine = Arc<Mutex<Option<Sidecar>>>;
+
+/// How long the engines stay in memory after the last try or session: long enough to think
+/// and say it again, and no longer, because the transcriber alone takes near four gigabytes.
+pub const ENGINES_KEPT: Duration = Duration::from_secs(5 * 60);
+
+/// The waits for the engines to be let go, one after each time they were used. Only the
+/// one that began last counts, and nobody looks at a clock meanwhile.
+#[derive(Debug, Default)]
+pub struct Waits(u64);
+
+impl Waits {
+    /// The engines have done what they were asked for: a wait begins, and this is which.
+    pub fn begin(&mut self) -> u64 {
+        self.0 += 1;
+        self.0
+    }
+
+    /// Whether the engines go now that `wait` is over. While they are in use they stay: a
+    /// wait of its own begins after that.
+    pub fn ends(&self, wait: u64, in_use: bool) -> bool {
+        wait == self.0 && !in_use
+    }
+}
 
 /// How a try is judged.
 ///
 /// An engine gives two kinds of number. Its probabilities are verdicts: would a listener
 /// take this word, this sound? They sit near 1 for anything a listener would take, an
 /// accent included, so they say "not yet" and little else. Its rating is the grade: how
-/// accurately the recording was said, on the scale of the people the engine learned from,
-/// where a fluent voice gets about [`Scoring::fluent_rating`] and never 1. The rating is
-/// the number shown, and a try is clean from [`Scoring::clean_rating`] up with every
-/// sound in place.
+/// accurately the recording was said, on the scale of the people the engine learned from.
+/// The app's score is made of it ([`sov_core::scale`]), and a try is clean from where a
+/// score is good ([`scale::GOOD`]) with every sound in place.
+///
+/// The number itself is not shown. A word alone is too short to tell an accent by, and what is
+/// left tells nobody apart: of 4657 words of the Speech Accent Archive, each by itself, the
+/// middle one of 110 natives is at 96 and of 80 Russians at 95, and the second engine does no
+/// better (97 and 95; 2026-12-26). What can be said of one word is whether it was the word,
+/// and which sound was off. A number is for a sentence (`report_model::to_read`).
 ///
 /// Measured on 2026-12-09 with a voice of the Mac saying 17 words right and 18 near misses
 /// of them ("sink" for "think", "directly" for "directory"): the first engine called 15 of
@@ -125,7 +176,7 @@ pub type SharedEngine = Arc<Mutex<Option<Sidecar>>>;
 /// for once more that often.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grade {
-    /// The engine's clean rating or better, and no sound under the bar.
+    /// A good score, and no sound under the bar.
     Clean,
     /// A listener would take it, and would hear that something is off.
     Close,
@@ -149,18 +200,14 @@ pub struct Attempt {
     /// The engine that judged it, and the language it judged it in.
     pub scorer: ScorerKind,
     pub language: Language,
-    /// The engine's rating of the try, 0 to 1: the number shown.
-    pub score: f64,
+    /// The engine's own rating of the try, 0 to 1: for a terminal, where engines are compared,
+    /// and not for a person ([`Grade`]).
+    pub rating: f64,
     pub grade: Grade,
     /// Why the engine doubts its own answer about this recording, when it does.
     pub doubt: Option<String>,
     /// The word's sounds, in order.
     pub sounds: Vec<TriedSound>,
-    /// The score of the try before this one, on any day still remembered.
-    pub previous: Option<f64>,
-    /// The best try of the word before this one, in the history. `None`: there was none,
-    /// or no history is kept.
-    pub best_before: Option<f64>,
     /// What was said, 16 kHz, silence cut: to hear it back.
     pub pcm: Vec<f32>,
 }
@@ -288,7 +335,7 @@ fn scored(text: &str, pcm: &[f32], paths: &DataPaths, by: &Judge, shared: &Share
             Some(sidecar) => Ok(sidecar),
             None => Sidecar::start(&by.engines, &by.launch).map(|sidecar| engine.insert(sidecar)),
         };
-        let scored = started.and_then(|sidecar| sidecar.score(&wav, text, by.language, Aim::Understood));
+        let scored = started.and_then(|sidecar| sidecar.score(&wav, text, by.language, Manner::Aloud.aim()));
         if matches!(scored, Err(sov_core::Error::EngineDown(_))) {
             *engine = None;
         }
@@ -315,12 +362,14 @@ pub fn judge(word: &str, pcm: Vec<f32>, paths: &DataPaths, by: &Judge, shared: &
         Ok(scored) => scored,
         Err(why) => return Outcome::Failed(why),
     };
-    let Some((score, grade, sounds)) = grade(&scored, by.scoring()) else {
+    let Some((rating, grade, sounds)) = grade(&scored, by.scoring()) else {
         return Outcome::NothingHeard;
     };
     let doubt = doubt_of(&scored);
-    let (previous, best_before) = if note { remember(word, score, &pcm, by, paths) } else { (None, None) };
-    Outcome::Scored(Attempt { scorer: by.scorer, language: by.language, score, grade, doubt, sounds, previous, best_before, pcm })
+    if note {
+        remember(word, rating, &pcm, by, paths);
+    }
+    Outcome::Scored(Attempt { scorer: by.scorer, language: by.language, rating, grade, doubt, sounds, pcm })
 }
 
 /// Has `pcm` (16 kHz) scored as `line` said again, for how `word` came out in it. The day
@@ -332,21 +381,27 @@ pub fn judge_line(word: &str, line: &Line, pcm: Vec<f32>, paths: &DataPaths, by:
         Ok(scored) => scored,
         Err(why) => return Outcome::Failed(why),
     };
-    let Some((verdict, weak)) = line_verdicts(&scored, line, by.language) else {
+    let Some(LineVerdicts { verdict, off, weak }) = line_verdicts(&scored, line, by.language) else {
         return Outcome::NothingHeard;
     };
     if note && by.history && verdict != Verdict::Missed {
-        let noted = Db::open(&paths.db()).and_then(|db| sov_core::history::note_practice(&db, &local_date(now_ms()), by.scoring(), word));
+        // Asked again: the person may have turned the history off while the try was scored.
+        let noted = Db::open(&paths.db()).and_then(|db| match db.load_settings()?.keep_history {
+            true => sov_core::history::note_practice(&db, &local_date(now_ms()), by.scoring(), word),
+            false => Ok(()),
+        });
         if let Err(err) = noted {
             tracing::warn!("a practice try could not be noted: {err}");
         }
     }
     Outcome::Said(LineTry {
         scorer: by.scorer,
+        language: by.language,
         word: word.to_owned(),
         text: line.text.clone(),
         mark: line.mark,
         verdict,
+        off,
         was_weak: line.was_weak,
         weak,
         doubt: doubt_of(&scored),
@@ -355,7 +410,7 @@ pub fn judge_line(word: &str, line: &Line, pcm: Vec<f32>, paths: &DataPaths, by:
 }
 
 /// The words of `text` as they are written.
-fn written(text: &str) -> Vec<Written> {
+pub fn written(text: &str) -> Vec<Written> {
     let inside = |c: char| c.is_alphanumeric() || c == '\'' || c == '\u{2019}';
     let mut words = Vec::new();
     let mut start = None;
@@ -375,50 +430,53 @@ fn written(text: &str) -> Vec<Written> {
     words
 }
 
-/// How the page's word came out in a line, and the other words of content that came out
-/// weak. `None`: the engine found nothing of the line in the recording.
+/// How the page's word came out in a line, and the other words that came out weak, those of
+/// grammar too, as in a text that is read ([`Weakness::aloud`]). `None`: the engine found nothing of the line in the recording.
 ///
 /// The engine answers word by word in the order of the text; where it cut the text into
 /// words otherwise than it is written (a number, a hyphen), each of its words is given to
 /// the next written word of the same letters.
-pub fn line_verdicts(scored: &Scored, line: &Line, language: Language) -> Option<(Verdict, Vec<(Written, Weakness)>)> {
+pub fn line_verdicts(scored: &Scored, line: &Line, language: Language) -> Option<LineVerdicts> {
     if scored.words.iter().all(|word| word.omitted) {
         return None;
     }
     let written = written(&line.text);
-    let mut verdicts: Vec<Option<Verdict>> = vec![None; written.len()];
-    let verdict = |word: &sov_core::engine::ScoredWord| match word.weakness(ACCEPT) {
+    let mut said: Vec<Option<&ScoredWord>> = vec![None; written.len()];
+    let verdict = |word: &ScoredWord| match word.weakness(ACCEPT, language.is_content(&word_key(&word.text))) {
         _ if word.omitted => Verdict::Missed,
         Some(how) => Verdict::Weak(how),
         None => Verdict::Right,
     };
     if scored.words.len() == written.len() {
-        for (place, word) in verdicts.iter_mut().zip(&scored.words) {
-            *place = Some(verdict(word));
+        for (place, word) in said.iter_mut().zip(&scored.words) {
+            *place = Some(word);
         }
     } else {
         let mut from = 0;
         for word in &scored.words {
             let key = word_key(&word.text);
             if let Some(at) = (from..written.len()).find(|&at| written[at].1 == key) {
-                verdicts[at] = Some(verdict(word));
+                said[at] = Some(word);
                 from = at + 1;
             }
         }
     }
     let target = line.mark.and_then(|mark| written.iter().position(|(place, _)| *place == mark));
-    let of_the_word = target.and_then(|at| verdicts[at]).unwrap_or(Verdict::Missed);
+    let of_the_word = target.and_then(|at| said[at]).map_or((Verdict::Missed, Vec::new()), |word| match verdict(word) {
+        Verdict::Weak(how) => (Verdict::Weak(how), word.off(how)),
+        other => (other, Vec::new()),
+    });
     let weak = written
         .iter()
-        .zip(&verdicts)
+        .zip(&said)
         .enumerate()
-        .filter(|(at, ((_, key), _))| Some(*at) != target && language.is_content(key))
-        .filter_map(|(_, (written, verdict))| match verdict {
-            Some(Verdict::Weak(how)) => Some((written.clone(), *how)),
+        .filter(|(at, _)| Some(*at) != target)
+        .filter_map(|(_, (written, word))| match word.map(verdict) {
+            Some(Verdict::Weak(how)) => Some(WeakOther { written: written.clone(), how, off: word.map(|word| word.off(how)).unwrap_or_default() }),
             _ => None,
         })
         .collect();
-    Some((of_the_word, weak))
+    Some(LineVerdicts { verdict: of_the_word.0, off: of_the_word.1, weak })
 }
 
 /// The folder, under the work folder, that holds the recording of this process's `nth` try
@@ -427,7 +485,7 @@ fn work_folder(process: u32, nth: u64) -> String {
     format!("practice-{process}-{nth}")
 }
 
-/// The rating, the grade and the sounds of a try. `None`: the engine did not find the word
+/// The engine's rating, the grade and the sounds of a try. `None`: the engine did not find the word
 /// in the recording.
 pub fn grade(scored: &Scored, by: Scoring) -> Option<(f64, Grade, Vec<TriedSound>)> {
     if scored.words.iter().any(|word| word.omitted) {
@@ -449,7 +507,7 @@ pub fn grade(scored: &Scored, by: Scoring) -> Option<(f64, Grade, Vec<TriedSound
     let in_place = !sounds.iter().any(|sound| sound.weak);
     let grade = match score {
         _ if accepted < ACCEPT => Grade::NotYet,
-        score if score >= by.clean_rating() && in_place => Grade::Clean,
+        score if by.score(score, None, Manner::Aloud) >= scale::GOOD && in_place => Grade::Clean,
         _ => Grade::Close,
     };
     // A try that is not clean always says where to look: with no sound under the bar, at
@@ -464,11 +522,10 @@ pub fn grade(scored: &Scored, by: Scoring) -> Option<(f64, Grade, Vec<TriedSound
 }
 
 /// Notes the try (the word and its rating, never the sound), with a connection of this
-/// thread's own, and gives the rating of the try before it and the best one before it, by
-/// the same engine: the two engines' ratings are on different scales. The try joins the
-/// word's day in the history when one is kept, and its recording is kept when it is the
-/// best try of the word so far (`sov_core::tries`), to be heard again.
-fn remember(word: &str, score: f64, pcm: &[f32], by: &Judge, paths: &DataPaths) -> (Option<f64>, Option<f64>) {
+/// thread's own. The try joins the word's day in the history when one is kept, and its
+/// recording is kept when it is the best try of the word so far (`sov_core::tries`), to be
+/// heard again.
+fn remember(word: &str, rating: f64, pcm: &[f32], by: &Judge, paths: &DataPaths) {
     let now = now_ms();
     let engine = by.scoring();
     let noted = Db::open(&paths.db()).and_then(|db| {
@@ -477,21 +534,18 @@ fn remember(word: &str, score: f64, pcm: &[f32], by: &Judge, paths: &DataPaths) 
             date: local_date(now),
             word: word.to_owned(),
             scoring: engine,
-            score,
+            score: rating,
             previous_score: previous,
             attempted_at: now,
         })?;
-        let best = match by.history {
-            true => sov_core::history::record_try(&db, &local_date(now), engine, word, score)?,
-            false => None,
-        };
-        sov_core::tries::keep_if_best(&db, paths, word, engine, score, pcm, now)?;
-        Ok((previous, best))
+        if by.history && db.load_settings()?.keep_history {
+            sov_core::history::record_try(&db, &local_date(now), engine, word, rating)?;
+        }
+        sov_core::tries::keep_if_best(&db, paths, word, engine, rating, pcm, now)
     });
-    noted.unwrap_or_else(|err| {
+    if let Err(err) = noted {
         tracing::warn!("a practice try could not be noted: {err}");
-        (None, None)
-    })
+    }
 }
 
 /// How loud the last of what the open microphone heard was, for the page to show that it
@@ -577,7 +631,7 @@ impl Listening {
 
 #[cfg(test)]
 mod tests {
-    use sov_core::engine::{ScoredPhone, ScoredWord};
+    use sov_core::engine::ScoredPhone;
 
     use super::*;
 
@@ -607,12 +661,24 @@ mod tests {
     }
 
     #[test]
+    fn the_engines_go_after_the_last_use_and_never_during_one() {
+        let mut waits = Waits::default();
+        let first = waits.begin();
+        assert!(waits.ends(first, false));
+        // A microphone was opened meanwhile, or a try is still being scored.
+        assert!(!waits.ends(first, true));
+        // Another try since: its own wait is the one that counts.
+        let second = waits.begin();
+        assert!(!waits.ends(first, false) && waits.ends(second, false));
+    }
+
+    #[test]
     fn a_careful_try_is_clean_and_a_careless_one_is_only_close() {
         // What the first engine gave "directory" said right by a voice of the Mac, and said
         // as "tirectory".
         let right = tried(0.89, 0.94, &[("d", 0.62, Some(0.95)), ("ɜ˞", 0.97, None), ("k", 0.98, Some(1.0))]);
         let (score, grade_of, sounds) = grade(&right, Scoring::new(Language::English, Pronunciada)).unwrap();
-        assert_eq!((score, grade_of), (0.89, Grade::Clean), "the number shown is the rating");
+        assert_eq!((score, grade_of), (0.89, Grade::Clean), "with the engine's own rating");
         assert!(weak(&sounds).is_empty());
 
         let off = tried(0.84, 0.61, &[("d", 0.26, Some(0.82)), ("ɜ˞", 0.37, None), ("k", 0.94, Some(1.0))]);
@@ -705,11 +771,12 @@ mod tests {
     }
 
     #[test]
-    fn a_line_gives_the_words_verdict_and_the_other_words_of_content_that_came_out_weak() {
+    fn a_line_gives_the_words_verdict_and_the_other_words_that_came_out_weak() {
         let text = "I think the second option is really close.";
         let right = line(&[("i", 0.9, false), ("think", 0.9, false), ("the", 0.2, false), ("second", 0.3, false), ("option", 0.9, true), ("is", 0.9, false), ("really", 0.9, false), ("close", 0.9, false)]);
-        let (verdict, weak) = line_verdicts(&right, &asked(text, "really"), Language::English).unwrap();
-        assert_eq!(verdict, Verdict::Right);
+        let LineVerdicts { verdict, off, weak } = line_verdicts(&right, &asked(text, "really"), Language::English).unwrap();
+        assert_eq!((verdict, off), (Verdict::Right, Vec::new()));
+        let weak: Vec<_> = weak.into_iter().map(|other| (other.written, other.how)).collect();
         // "the" is a word of grammar: a low score on it says little, and it is not marked.
         // The one was not taken for the word; of the other one sound came out as another.
         assert_eq!(weak, [(((12, 6), "second".to_owned()), Weakness::Word), (((19, 6), "option".to_owned()), Weakness::Accent)]);
@@ -717,17 +784,22 @@ mod tests {
         // The same bar as the night's: not accepted, or a sound that came out as another.
         let mut off = right.clone();
         off.words[6].prob = 0.4;
-        assert_eq!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().0, Verdict::Weak(Weakness::Word));
+        assert_eq!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().verdict, Verdict::Weak(Weakness::Word));
         let mut twin = right.clone();
         twin.words[6].phones[0].distinct = Some(0.2);
-        assert_eq!(line_verdicts(&twin, &asked(text, "really"), Language::English).unwrap().0, Verdict::Weak(Weakness::Accent));
+        assert_eq!(line_verdicts(&twin, &asked(text, "really"), Language::English).unwrap().off, ["x"], "with the sound that was off");
+        assert_eq!(line_verdicts(&twin, &asked(text, "really"), Language::English).unwrap().verdict, Verdict::Weak(Weakness::Accent));
+        // A small word is marked for a sound that came out as another, as in a text read.
+        let mut small = right.clone();
+        small.words[2].phones[0].distinct = Some(0.1);
+        assert_eq!(line_verdicts(&small, &asked(text, "really"), Language::English).unwrap().weak[0], WeakOther { written: ((8, 3), "the".to_owned()), how: Weakness::Accent, off: vec!["x".into()] });
         // The page's word is not among the others, weak or not.
-        assert!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().1.iter().all(|((_, word), _)| word != "really"));
+        assert!(line_verdicts(&off, &asked(text, "really"), Language::English).unwrap().weak.iter().all(|other| other.written.1 != "really"));
 
         // Said without the word: the rest still has its verdicts.
         let mut without = right.clone();
         without.words[6].omitted = true;
-        assert_eq!(line_verdicts(&without, &asked(text, "really"), Language::English).unwrap().0, Verdict::Missed);
+        assert_eq!(line_verdicts(&without, &asked(text, "really"), Language::English).unwrap().verdict, Verdict::Missed);
         // Nothing of the line was found: no try.
         let mut nothing = right.clone();
         nothing.words.iter_mut().for_each(|word| word.omitted = true);
@@ -742,8 +814,8 @@ mod tests {
         let text = "Really, it is 2.5 times - really close.";
         let scored = line(&[("really", 0.9, false), ("it", 0.9, false), ("is", 0.9, false), ("two", 0.9, false), ("five", 0.9, false), ("times", 0.9, false), ("really", 0.3, false), ("close", 0.9, false)]);
         let second = Line { mark: Some((26, 6)), ..asked(text, "Really") };
-        assert_eq!(line_verdicts(&scored, &second, Language::English).unwrap().0, Verdict::Weak(Weakness::Word));
-        assert_eq!(line_verdicts(&scored, &asked(text, "Really"), Language::English).unwrap().0, Verdict::Right);
+        assert_eq!(line_verdicts(&scored, &second, Language::English).unwrap().verdict, Verdict::Weak(Weakness::Word));
+        assert_eq!(line_verdicts(&scored, &asked(text, "Really"), Language::English).unwrap().verdict, Verdict::Right);
     }
 
     #[test]
