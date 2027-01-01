@@ -41,14 +41,13 @@ body:
   - type: input
     id: engine
     attributes:
-      label: Scoring engine and language
-      description: As chosen in Settings, Scoring.
+      label: Language you practice
+      description: As chosen in Settings, Scoring. Say so if OpenPronounce scores you.
   - type: textarea
     id: log
     attributes:
       label: Log (optional)
       description: >
         The day's log is in `~/Library/Logs/School of Voice`. It says what the app did,
-        never what was said, but it does name the apps you were recorded in: read it
-        before pasting.
+        never what was said or in which app. Read it before pasting all the same.
       render: text

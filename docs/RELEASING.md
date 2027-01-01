@@ -26,8 +26,8 @@ self-signed identity (`scripts/sign.sh`).
      --apple-id you@example.com --team-id TEAMID1234
    ```
 
-   It asks for the password, which so stays out of the shell's history. A profile stored
-   for another app of the same team works as well.
+   It asks for the password, which so stays out of the shell's history. A profile stored for
+   another app of the same team works as well.
 
 3. **Environment** (on the `make` line, or in a shell profile):
 
@@ -38,14 +38,16 @@ self-signed identity (`scripts/sign.sh`).
 
 4. **The default branch**, once `master` exists (the first release makes it): Repository
    Settings → General → Default branch → `master`, so that the repository opens on the
-   released files. Pull requests still go to `dev`: `.github/workflows/pr-to-dev.yml`,
-   which GitHub runs from the default branch, moves one opened against `master`.
+   released files. Pull requests still go to `dev`: `.github/workflows/pr-to-dev.yml`, which
+   GitHub runs from the default branch, moves one opened against `master`.
 
-5. **GitHub Pages**, once `master` exists. Repository Settings
-   → Pages → Build and deployment → Deploy from a branch → `master`, folder `/docs`. The
-   page is `docs/index.html` (static, no scripts; `docs/.nojekyll` serves the folder as
-   is). It appears at https://eugene-tea.github.io/school-of-voice/. The picture at its top
-   is written by `scripts/page-art.py` from the icon's measures.
+5. **GitHub Pages**, once `master` exists. Repository Settings → Pages → Build and
+   deployment → Deploy from a branch → `master`, folder `/docs`. The page is
+   `docs/index.html` (one static file with its pictures and its typeface beside it;
+   `docs/.nojekyll` serves the folder as is). It appears at
+   https://eugene-tea.github.io/school-of-voice/. The mark behind its title is written by
+   `scripts/page-art.py` from the icon's measures. Between releases a change to it reaches
+   `master` with `scripts/master-commit.sh repo`.
 
 ## Each release
 
@@ -54,29 +56,30 @@ self-signed identity (`scripts/sign.sh`).
 2. In `CHANGELOG.md`, head what was under Unreleased with `## X.Y.Z — YYYY-MM-DD`. That
    section becomes the message of the release's commit on `master`.
 3. Commit the bump on `dev`: `Cargo.toml`, `Cargo.lock` and the changelog together.
-   `make release` builds only the last commit of `dev`, as committed: it refuses
-   uncommitted or untracked files, another commit, a version that is tagged already or
-   has no section in the changelog. It builds with `--locked`, which fails on a
-   `Cargo.lock` that still names the old version.
+   `make release` builds only the last commit of `dev`, as committed: it refuses uncommitted
+   or untracked files, another commit, a version that is tagged already or has no section in
+   the changelog. It builds with `--locked`, which fails on a `Cargo.lock` that still names
+   the old version.
 4. Optional: `DRY_RUN=1 make release` builds everything except the signing and notary steps,
-   which it prints; what a real release refuses, it only warns of. Its DMG holds an
-   unsigned app and is named `School-of-Voice-DRY-RUN.dmg`: never publish it.
+   which it prints; what a real release refuses, it only warns of. Its DMG holds an unsigned
+   app and is named `School-of-Voice-DRY-RUN.dmg`: never publish it.
 5. `make release` (or `make release DEVELOPER_ID=… NOTARY_PROFILE=…`):
    - builds and bundles a fresh app, and checks that the binary does not name the home
      folder of the Mac it was built on (an account's name);
    - signs it with the Developer ID: hardened runtime, secure timestamp,
      `packaging/entitlements.plist` (one entitlement, the microphone; the file says why);
-   - notarizes the app on its own (a zip of it, `xcrun notarytool submit --keychain-profile …
-     --wait`) and staples the ticket to the bundle (`xcrun stapler staple`, then `validate`),
-     so Gatekeeper accepts it without reaching Apple;
+   - notarizes the app on its own (a zip of it,
+     `xcrun notarytool submit --keychain-profile … --wait`) and staples the ticket to the
+     bundle (`xcrun stapler staple`, then `validate`), so Gatekeeper accepts it without
+     reaching Apple;
    - builds `target/release/School-of-Voice.dmg` (`scripts/dmg.sh`, dmgbuild, no Finder
      scripting) around the stapled app and signs it;
    - submits the DMG the same way and staples its ticket too; on any rejection it prints the
      notary log and stops;
-   - checks Gatekeeper: `spctl -a -t open --context context:primary-signature -vv` on the DMG
-     and `spctl -a -t exec -vv` on the app;
-   - copies the DMG to `School-of-Voice-X.Y.Z.dmg` for the archive, and names the commit
-     it was built from.
+   - checks Gatekeeper: `spctl -a -t open --context context:primary-signature -vv` on the
+     DMG and `spctl -a -t exec -vv` on the app;
+   - copies the DMG to `School-of-Voice-X.Y.Z.dmg` for the archive, and names the commit it
+     was built from.
 
    A release that stops at any of these leaves no DMG behind.
 6. Try the DMG on a clean account or Mac: open it, drag the app to Applications, launch, and
@@ -103,14 +106,14 @@ self-signed identity (`scripts/sign.sh`).
      --title "School of Voice X.Y.Z" --notes-file <release notes>.md
    ```
 
-   The release notes are for someone who uses the app: short, what they will notice, with
-   a link to the changelog for the rest. Their first lines show in the app's update alert
-   (up to six lines, Markdown reduced to plain text), so they lead with what people will
-   notice. When `scoring/uv.lock` or `scoring/openpronounce/uv.lock` changed since the
-   last release, those first lines also say that the update brings a newer engine and how
-   large its download is (`school-of-voice engines` on engines of the last release prints
-   both): the click on **Install and Relaunch** is the person's yes to it, and the new
-   version starts that download by itself.
+   The release notes are for someone who uses the app: short, what they will notice, with a
+   link to the changelog for the rest. Their first lines show in the app's update alert (up
+   to six lines, Markdown reduced to plain text), so they lead with what people will notice.
+   When `scoring/uv.lock` or `scoring/openpronounce/uv.lock` changed since the last release,
+   those first lines also say that the update brings a newer engine and how large its
+   download is (`school-of-voice engines` on engines of the last release prints both): the
+   click on **Install and Relaunch** is the person's yes to it, and the new version starts
+   that download by itself.
 
 **What every release must keep, or installed copies cannot update themselves:** the asset
 named `School-of-Voice.dmg` on the release; the same Developer ID team (the running app
@@ -121,10 +124,10 @@ with another, every installed copy is asked again); the DMG signed with
 does both); a higher version, and a release version: a tag with a pre-release part
 (`v0.1.0-rc.1`) is never offered or installed.
 
-An installed copy asks GitHub for the newest release when its window is opened, at most
-once a day and not at all once that is turned off in Settings, and installs one only on a
-click (AGENTS.md, "Fully local"; `app/macos/src/updates.rs`). So a release reaches people
-from the moment it is published.
+An installed copy asks GitHub for the newest release when its window is opened, at most once
+a day and not at all once that is turned off in Settings, and installs one only on a click
+(AGENTS.md, "Fully local"; `app/macos/src/updates.rs`). So a release reaches people from the
+moment it is published.
 
 The tag, the release, `master` and the Pages deploy are public: each one only on the
 maintainer's word.
@@ -140,22 +143,22 @@ own, cut from the commit of `dev` that the release it fixes was built from
    `dev`'s checkout and its build as they are), and in it `git cherry-pick` the fix.
 3. Steps 1 to 3 of a release on that branch: the version, the changelog section with the
    fix's line, `make check`, one commit.
-4. `RELEASE_BRANCH=patch-X.Y.Z make release` there. Without the variable the release
-   refuses a commit that is not `dev`'s last.
+4. `RELEASE_BRANCH=patch-X.Y.Z make release` there. Without the variable the release refuses
+   a commit that is not `dev`'s last.
 5. Steps 7 and 8, with `RELEASE_BRANCH=patch-X.Y.Z scripts/master-commit.sh release …`:
    `master`'s commit then has the patch branch's files. The branch is pushed beside `dev`.
-6. On `dev` the changelog gets the same section under Unreleased, and the fix's line
-   leaves Unreleased. The version on `dev` is set to its next release's, if it is not
-   above the patch's already: a build of `dev` that calls itself an older version is
-   offered the patch as an update.
+6. On `dev` the changelog gets the same section under Unreleased, and the fix's line leaves
+   Unreleased. The version on `dev` is set to its next release's, if it is not above the
+   patch's already: a build of `dev` that calls itself an older version is offered the patch
+   as an update.
 
 ## Art
 
 - `make icon` makes the app icon of its drawing (`app/macos/src/icon.rs`), twice:
   `packaging/AppIcon.icon`, an Icon Composer document that `actool` compiles into
   `packaging/Assets.car`, the layered icon macOS 26 and later light as glass; and
-  `packaging/AppIcon.icns`, the bitmaps older systems read. It needs Xcode 26 or later.
-  All three are committed, so a build and a release need neither Xcode nor a drawing step.
+  `packaging/AppIcon.icns`, the bitmaps older systems read. It needs Xcode 26 or later. All
+  three are committed, so a build and a release need neither Xcode nor a drawing step.
 - `make dmg` builds a DMG of the locally signed app for checking its window:
-  `target/release/School-of-Voice-local.dmg`. It is not for publishing, and so does not
-  have a release's name.
+  `target/release/School-of-Voice-local.dmg`. It is not for publishing, and so does not have
+  a release's name.

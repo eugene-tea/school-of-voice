@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The picture at the top of the info page (docs/index.html): the app icon's mark, the
+"""The mark behind the title of the website (docs/index.html): the app icon's, the
 sound of "th" between a dictionary's slashes, set in pronunciation symbols.
 
 The measures are the icon's own (app/macos/src/icon.rs). The ring of the theta is filled
@@ -104,10 +104,9 @@ def picture():
             y = (row + 1) * CELL[1] - 3
             lines.append(f'    <text y="{y:g}" x="{" ".join(xs)}">{"".join(letters)}</text>')
     width, height = COLUMNS * CELL[0], rows * CELL[1]
-    label = "The sound of th in think, written between slashes as a dictionary writes a sound, and drawn in pronunciation symbols."
     return "\n".join(
         [
-            f'  <svg class="art" viewBox="0 0 {width:g} {height:g}" role="img" aria-label="{label}">',
+            f'  <svg class="art" viewBox="0 0 {width:g} {height:g}" aria-hidden="true">',
             *lines,
             "  </svg>",
         ]
