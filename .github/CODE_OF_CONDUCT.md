@@ -11,10 +11,10 @@ requests) is expected to be kind and constructive.
 
 ## Reporting
 
-If someone's behaviour bothers you, report it privately with
-[Report a vulnerability](https://github.com/eugene-tea/school-of-voice/security/advisories/new)
-on the Security tab (it is the repository's private channel; say it is about conduct).
-Reports are read only by the maintainer and kept confidential.
+If someone's behavior bothers you, report it privately with [Report a
+vulnerability](https://github.com/eugene-tea/school-of-voice/security/advisories/new) on the
+Security tab (it is the repository's private channel; say it is about conduct). Reports are
+read only by the maintainer and kept confidential.
 
 ## What happens
 

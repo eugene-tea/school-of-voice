@@ -19,6 +19,7 @@ cd "$(dirname "$0")/.."
 
 BUILT="$PWD/target/School of Voice.app"
 APP="$PWD/target/picture/School of Voice.app"
+ID=dev.eugene.schoolofvoice.picture
 [ -x "$BUILT/Contents/MacOS/school-of-voice" ] || { echo "error: $BUILT missing; run make sign" >&2; exit 1; }
 [ $# -ge 2 ] || { echo "usage: scripts/picture.sh FILE.png window|settings [what the subcommand takes]" >&2; exit 1; }
 [ -n "${SCHOOL_OF_VOICE_HOME:-}" ] || { echo "error: set SCHOOL_OF_VOICE_HOME to a folder of made-up speech; a picture is not taken of a person's own" >&2; exit 1; }
@@ -30,8 +31,13 @@ if [ ! -x "$APP/Contents/MacOS/school-of-voice" ] || [ "$BUILT/Contents/MacOS/sc
   rm -rf "$PWD/target/picture/School of Voice.app"
   ditto "$BUILT" "$APP"
   plutil -replace LSUIElement -bool false "$APP/Contents/Info.plist"
+  plutil -replace CFBundleIdentifier -string "$ID" "$APP/Contents/Info.plist"
   codesign --force --sign - "$APP" 2>/dev/null
 fi
+
+# Blue, the accent a Mac comes with, whatever this one is set to. The copy has an identifier of
+# its own, so this is its setting alone.
+defaults write "$ID" AppleAccentColor -int 4
 
 NUMBER="$(mktemp -t school-of-voice-window)"
 trap 'rm -f "$NUMBER"' EXIT
