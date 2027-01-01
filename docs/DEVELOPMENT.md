@@ -322,7 +322,7 @@ make sign
 export SCHOOL_OF_VOICE_HOME="$PWD/target/demo-home"
 export SCHOOL_OF_VOICE_ENGINES="$HOME/Library/Application Support/School of Voice/engines"
 scripts/picture.sh docs/assets/summary.png window 0 --press Week --light --height 788
-scripts/picture.sh docs/assets/word.png window 20 --light --height 788
+scripts/picture.sh docs/assets/word.png window 12 --light --height 788
 scripts/picture.sh docs/assets/practice.png window 1 read:1:4:5 --light --height 788
 ```
 

@@ -48,7 +48,7 @@ said it in:
 <p align="center">
   <picture>
     <source srcset="docs/assets/word.png" media="(prefers-color-scheme: light)">
-    <img src="docs/assets/word-dark.png" width="760" alt="A word’s page: the word written out in its sounds with the one to work on marked, how to make that sound, the sentences the word was said in with it underlined where it came out weak, each with a microphone to say it again, and a chart with a block for every time it was said.">
+    <img src="docs/assets/word-dark.png" width="760" alt="A word’s page: the word written out in its sounds with the one to work on marked, how to make that sound, the sentences the word was said in with it underlined where it came out weak, each with a microphone to say it again, and a chart with a strip for every time it was said.">
   </picture>
 </p>
 

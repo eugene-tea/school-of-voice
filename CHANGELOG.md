@@ -2,7 +2,7 @@
 
 What changed, for someone who uses the app. Newest first.
 
-## Unreleased
+## 0.5.0 — 2027-01-01
 
 - **100 is a native speaker now, and an accent counts.** The score was the engine's own, on which a native who
   talks gets 82 and nobody gets 100, and which forgave an accent that can be followed. It is the app's own

@@ -8,9 +8,9 @@ week. It goes through the app's own run: each recording is put into the folder a
 (`school-of-voice import`) and the real engines transcribe and score it
 (`school-of-voice nightly`), so the windows show what the engines made of it. Three
 things are then written by hand, as the app would have written them: a few words get days
-of practice and a bookmark, which are a person's own doing; and the last weekend is rated
-lower than it was scored (`DIP`), since a voice made by a program is rated the same every
-day and a person's weeks are not that even. A short text is read into the Practice page
+of practice and a bookmark, which are a person's own doing; and each day is rated as a
+learner's would be (`WEEKS`, `DIP`), since a voice made by a program has no accent and is at 100
+every day, and a person's weeks are not that even. A short text is read into the Practice page
 twice, yesterday and a quarter of an hour ago (`PRACTICE`). Some clips of today are left
 waiting to be scored.
 
@@ -111,10 +111,14 @@ PRACTISED = {
 }
 # A practised word slips this much less often from its first day of practice on.
 PRACTICE_HELPS = 0.45
+# The engine's rating of a day, written after the scoring: by the week before today it is in,
+# the newest first (older days have the last), and how far each day of the week is from that,
+# Monday first. A native who talks has 0.82, which is the app's 100.
+WEEKS = [0.74, 0.65, 0.61]
+DAY = [0.01, -0.005, 0.015, 0.045, -0.01, -0.02, 0.0]
 # A weekend off form: the rating of the last Friday, Saturday and Sunday before today, by
-# the day of the week (Monday is 0). Every slip is made on those days, and their ratings
-# are written down to these after the scoring.
-DIP = {4: 0.73, 5: 0.67, 6: 0.70}
+# the day of the week (Monday is 0). Every slip is made on those days.
+DIP = {4: 0.66, 5: 0.59, 6: 0.62}
 BOOKMARKS = ["think", "anything", "variable", "through"]
 # What was read aloud into the Practice page, a line to a stretch: yesterday evening, and
 # a quarter of an hour ago. It is kept as the app's own speech and counts for nothing in
@@ -145,6 +149,30 @@ def dips(today, days):
     """The days of the dip that are among the `days` up to `today`, each with its rating."""
     last_week = (today - datetime.timedelta(days=ago) for ago in range(1, min(days, 8)))
     return {day: DIP[day.weekday()] for day in last_week if day.weekday() in DIP}
+
+
+def learners(today, days):
+    """Every day before today with a learner's rating."""
+    rated = {}
+    for ago in range(1, days):
+        day = today - datetime.timedelta(days=ago)
+        rated[day] = WEEKS[min((ago - 1) // 7, len(WEEKS) - 1)] + DAY[day.weekday()]
+    return rated | dips(today, days)
+
+
+def rate(db, ratings):
+    """Writes the days' ratings, and those of their clips, which their hours are made of."""
+    for day, rating in ratings.items():
+        row = db.execute("SELECT rating_sum, rated FROM day_totals WHERE date = ? AND language = 'en' AND engine = 'pronunciada'", (day.isoformat(),)).fetchone()
+        if not row or not row[0]:
+            continue
+        down = rating * row[1] / row[0]
+        db.execute("UPDATE day_totals SET rating_sum = rating_sum * ? WHERE date = ? AND language = 'en' AND engine = 'pronunciada'", (down, day.isoformat()))
+        db.execute(
+            "UPDATE clip_ratings SET rating_sum = rating_sum * ? WHERE engine = 'pronunciada' AND clip_id IN "
+            "(SELECT id FROM clips WHERE local_date = ?)",
+            (down, day.isoformat()),
+        )
 
 
 def say(sentence, day_share, days_ago, chance, off_form=False):
@@ -275,18 +303,7 @@ def main():
     # as the app writes them (crates/core/src/history.rs, `record_try`; the bookmarks table).
     db = sqlite3.connect(folder / "coach.db")
     with db:
-        # The dip: the days' ratings and those of their clips, which their hours are made of.
-        for day, rating in off_form.items():
-            row = db.execute("SELECT rating_sum, rated FROM day_totals WHERE date = ? AND language = 'en' AND engine = 'pronunciada'", (day.isoformat(),)).fetchone()
-            if not row or not row[0]:
-                continue
-            down = rating * row[1] / row[0]
-            db.execute("UPDATE day_totals SET rating_sum = rating_sum * ? WHERE date = ? AND language = 'en' AND engine = 'pronunciada'", (down, day.isoformat()))
-            db.execute(
-                "UPDATE clip_ratings SET rating_sum = rating_sum * ? WHERE engine = 'pronunciada' AND clip_id IN "
-                "(SELECT id FROM clips WHERE local_date = ?)",
-                (down, day.isoformat()),
-            )
+        rate(db, learners(today, days))
         for word, practice in PRACTISED.items():
             for ago, ratings in practice:
                 if ago >= days:
