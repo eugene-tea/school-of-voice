@@ -2,6 +2,12 @@
 
 What changed, for someone who uses the app. Newest first.
 
+## Unreleased
+
+- **The size of the engines' download is right when another program has a Whisper model on
+  the Mac.** A copy from a publisher the app does not use was counted as found: the button
+  said 0.4 GB, and 1.9 GB came. Now only the copy the app will use counts.
+
 ## 0.5.0 — 2027-01-01
 
 - **100 is a native speaker now, and an accent counts.** The score was the engine's own, on

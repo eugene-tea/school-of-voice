@@ -634,28 +634,39 @@ pub struct FoundModel {
     pub bytes: u64,
 }
 
-/// Looks in `hubs` for the transcriber's model `name`: the caches its library and others
-/// like it keep, a folder for each model, named after where it came from. A model for
-/// another transcriber (whisper.cpp, MLX, Core ML, the original) is another form of the
-/// same weights and cannot be read: only one made for this transcriber counts, and only
-/// when its weights are whole.
-pub fn find_whisper(name: &str, hubs: &[PathBuf]) -> Option<FoundModel> {
-    let wanted = format!("--faster-whisper-{name}");
-    for hub in hubs {
-        let models = std::fs::read_dir(hub).into_iter().flatten().flatten().map(|entry| entry.path());
-        for dir in models.filter(|dir| dir.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("models--") && name.ends_with(&wanted))) {
-            let snapshots = std::fs::read_dir(dir.join("snapshots")).into_iter().flatten().flatten();
-            // The weights by the name the snapshot has them under: a link into the blobs.
-            let whole = snapshots.filter_map(|snapshot| std::fs::metadata(snapshot.path().join("model.bin")).ok()).any(|weights| weights.len() > 0);
-            if whole {
-                let blobs = std::fs::read_dir(dir.join("blobs")).into_iter().flatten().flatten();
-                // A cache may keep a large file elsewhere and link to it: the file's size, not the link's.
-                let bytes = blobs.filter_map(|blob| std::fs::metadata(blob.path()).ok()).map(|blob| blob.len()).sum();
-                return Some(FoundModel { dir, bytes });
-            }
-        }
+/// Where the transcriber's library downloads the model `name` from, `publisher/model`. The
+/// library has a table of its own for this (`_MODELS` in `faster_whisper/utils.py`), and it is
+/// said here again because the app looks for a copy before there is a library to ask. A name
+/// this gets wrong is one no copy is found of, and the model is downloaded.
+fn whisper_source(name: &str) -> String {
+    match name {
+        // The library takes a source itself for a name.
+        source if source.contains('/') => source.to_owned(),
+        "large-v3-turbo" | "turbo" => "mobiuslabsgmbh/faster-whisper-large-v3-turbo".to_owned(),
+        size => format!("Systran/faster-whisper-{size}"),
     }
-    None
+}
+
+/// Looks in `hubs` for the transcriber's model `name`: the caches its library and others
+/// like it keep, a folder for each model, named after where it came from. Only the one the
+/// library would download counts, and only when its weights are whole. A model for another
+/// transcriber (whisper.cpp, MLX, Core ML, the original) is another form of the same weights
+/// and cannot be read; one from another publisher the library does not look at, and nobody
+/// has measured what it hears.
+pub fn find_whisper(name: &str, hubs: &[PathBuf]) -> Option<FoundModel> {
+    let folder = format!("models--{}", whisper_source(name).replace('/', "--"));
+    hubs.iter().map(|hub| hub.join(&folder)).find_map(|dir| {
+        let snapshots = std::fs::read_dir(dir.join("snapshots")).into_iter().flatten().flatten();
+        // The weights by the name the snapshot has them under: a link into the blobs.
+        let whole = snapshots.filter_map(|snapshot| std::fs::metadata(snapshot.path().join("model.bin")).ok()).any(|weights| weights.len() > 0);
+        if !whole {
+            return None;
+        }
+        let blobs = std::fs::read_dir(dir.join("blobs")).into_iter().flatten().flatten();
+        // A cache may keep a large file elsewhere and link to it: the file's size, not the link's.
+        let bytes = blobs.filter_map(|blob| std::fs::metadata(blob.path()).ok()).map(|blob| blob.len()).sum();
+        Some(FoundModel { dir, bytes })
+    })
 }
 
 /// Builds the Python environment from the lock and downloads the models, into
@@ -1180,7 +1191,7 @@ mod tests {
     }
 
     #[test]
-    fn a_model_another_program_downloaded_is_found_only_in_the_form_the_transcriber_reads() {
+    fn a_model_another_program_downloaded_is_found_only_when_it_is_the_one_the_library_looks_for() {
         let dir = tempfile::tempdir().unwrap();
         let hub = dir.path().join("hub");
         let model = |folder: &str, weights: &[u8]| {
@@ -1191,9 +1202,11 @@ mod tests {
             std::fs::write(at.join("snapshots").join("abc").join("model.bin"), weights).unwrap();
             at
         };
-        // The same weights for another transcriber, and a download of ours that was cut short.
+        // The same weights for another transcriber, a copy from a publisher the library does
+        // not ask, and a download of ours that was cut short.
         model("models--mlx-community--whisper-large-v3-turbo", b"weights");
-        model("models--someone--faster-whisper-small", b"");
+        model("models--someone--faster-whisper-large-v3-turbo", b"weights");
+        model("models--Systran--faster-whisper-small", b"");
         let hubs = [dir.path().join("no such folder"), hub.clone()];
         assert_eq!(find_whisper("large-v3-turbo", &hubs), None);
         assert_eq!(find_whisper("small", &hubs), None, "weights that are not whole are no model");
@@ -1201,6 +1214,14 @@ mod tests {
         let ours = model("models--mobiuslabsgmbh--faster-whisper-large-v3-turbo", b"weights");
         assert_eq!(find_whisper("large-v3-turbo", &hubs), Some(FoundModel { dir: ours, bytes: 7 }));
         assert_eq!(find_whisper("large-v3", &hubs), None, "another size is another model");
+        let theirs = find_whisper("someone/faster-whisper-large-v3-turbo", &hubs).expect("a source asked for by its whole name");
+        assert!(theirs.dir.ends_with("models--someone--faster-whisper-large-v3-turbo"));
+    }
+
+    #[test]
+    fn a_new_version_of_the_transcriber_asks_for_a_look_at_where_its_models_come_from() {
+        let pinned = pins(MAIN.lock).into_iter().find(|pin| pin.name == "faster-whisper").unwrap().version;
+        assert_eq!(pinned, "1.2.1", "compare `whisper_source` with `_MODELS` in this version's faster_whisper/utils.py, then put the version here");
     }
 
     #[test]

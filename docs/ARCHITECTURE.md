@@ -392,13 +392,14 @@ the version and the checksum together, and the older copy goes when the new one 
 GitHub cannot be reached and the Mac has a uv of its own, the install goes on with that one.
 
 Before an install the app looks for the transcriber's model in the caches other programs
-keep (`engine::find_whisper`): one made for this transcriber, with its weights whole. A
-model for another transcriber (whisper.cpp, MLX, Core ML, the original) is the same weights
-in another form and cannot be read. What is found is copied into the app's own folder, as a
-clone where the file system makes them, with the files a cache keeps elsewhere and links to
-brought over themselves; the library then fetches only what the copy lacks. The other
-program's copy is left alone, and deleting the app's folder still removes everything the app
-has.
+keep (`engine::find_whisper`): the one the library would download, from the same publisher
+(`engine::whisper_source`), with its weights whole. A model for another transcriber
+(whisper.cpp, MLX, Core ML, the original) is the same weights in another form and cannot be
+read, and one from another publisher the library does not look at. What is found is copied
+into the app's own folder, as a clone where the file system makes them, with the files a
+cache keeps elsewhere and links to brought over themselves; the library then fetches only
+what the copy lacks. The other program's copy is left alone, and deleting the app's folder
+still removes everything the app has.
 
 The app talks to `scoring/sidecar.py` over its standard input and output, a line of JSON
 each way. The script calls the two packages and hands back what they return: it judges
